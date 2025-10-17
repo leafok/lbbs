@@ -112,7 +112,6 @@ int article_post(const SECTION_LIST *p_section, ARTICLE *p_article_new)
 			case KEY_TIMEOUT:
 				goto cleanup;
 			case CR:
-				igetch_reset();
 				break;
 			case 'T':
 				moveto(24, 1);
@@ -178,7 +177,6 @@ int article_post(const SECTION_LIST *p_section, ARTICLE *p_article_new)
 				case KEY_TIMEOUT:
 					goto cleanup;
 				case CR:
-					igetch_reset();
 				case 'S':
 					break;
 				case 'C':
@@ -519,7 +517,6 @@ int article_modify(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTI
 			case KEY_TIMEOUT:
 				goto cleanup;
 			case CR:
-				igetch_reset();
 			case 'S':
 				break;
 			case 'C':
@@ -907,7 +904,6 @@ int article_reply(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTIC
 			case KEY_TIMEOUT:
 				goto cleanup;
 			case CR:
-				igetch_reset();
 				break;
 			case 'T':
 				moveto(24, 1);
@@ -967,7 +963,6 @@ int article_reply(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTIC
 				case KEY_TIMEOUT:
 					goto cleanup;
 				case CR:
-					igetch_reset();
 				case 'S':
 					break;
 				case 'C':
