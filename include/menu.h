@@ -138,7 +138,7 @@ inline MENU *get_menu_by_id(MENU_SET *p_menu_set, MENU_ID menu_id)
 		return NULL;
 	}
 
-	return (p_menu_set->p_menu_pool + sizeof(MENU) * menu_id);
+	return (MENU *)((char *)(p_menu_set->p_menu_pool) + sizeof(MENU) * menu_id);
 }
 
 inline MENU_ITEM *get_menu_item_by_id(MENU_SET *p_menu_set, MENU_ITEM_ID menu_item_id)
@@ -148,7 +148,7 @@ inline MENU_ITEM *get_menu_item_by_id(MENU_SET *p_menu_set, MENU_ITEM_ID menu_it
 		return NULL;
 	}
 
-	return (p_menu_set->p_menu_item_pool + sizeof(MENU_ITEM) * menu_item_id);
+	return (MENU_ITEM *)((char *)(p_menu_set->p_menu_item_pool) + sizeof(MENU_ITEM) * menu_item_id);
 }
 
 inline MENU_SCREEN *get_menu_screen_by_id(MENU_SET *p_menu_set, MENU_SCREEN_ID menu_screen_id)
@@ -158,7 +158,7 @@ inline MENU_SCREEN *get_menu_screen_by_id(MENU_SET *p_menu_set, MENU_SCREEN_ID m
 		return NULL;
 	}
 
-	return (p_menu_set->p_menu_screen_pool + sizeof(MENU_ITEM) * menu_screen_id);
+	return (MENU_SCREEN *)((char *)(p_menu_set->p_menu_screen_pool) + sizeof(MENU_ITEM) * menu_screen_id);
 }
 
 #endif //_MENU_H_

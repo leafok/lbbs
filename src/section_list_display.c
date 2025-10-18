@@ -363,6 +363,7 @@ static enum select_cmd_t section_list_select(int total_page, int item_count, int
 		case 'x':
 			return VIEW_EX_DIR;
 		default:
+			break;
 		}
 
 		if (old_page_id != *p_page_id)
