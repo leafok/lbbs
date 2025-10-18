@@ -243,7 +243,7 @@ int str_input(char *buffer, int buf_size, int echo_mode)
 	iflush();
 
 	return len;
-};
+}
 
 int get_data(int row, int col, char *prompt, char *buffer, int buf_size, int echo_mode)
 {
