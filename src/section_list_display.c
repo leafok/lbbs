@@ -667,7 +667,7 @@ int section_list_display(const char *sname, int32_t aid)
 		{
 		case EXIT_SECTION:
 			// Update current aid location
-			if (p_articles[selected_index] != NULL)
+			if (selected_index < article_count && p_articles[selected_index] != NULL)
 			{
 				section_aid_locations[section_index] = (p_articles[selected_index]->visible ? p_articles[selected_index]->aid : 0);
 			}
