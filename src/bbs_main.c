@@ -418,9 +418,6 @@ int bbs_main()
 	// Main
 	bbs_center();
 
-	// Logout
-	bbs_logout();
-
 	// Save incremental article view log
 	if (article_view_log_save_inc(&BBS_article_view_log) < 0)
 	{
@@ -434,6 +431,9 @@ int bbs_main()
 	}
 
 cleanup:
+	// Logout
+	bbs_logout();
+
 	// Cleanup iconv
 	io_conv_cleanup();
 
