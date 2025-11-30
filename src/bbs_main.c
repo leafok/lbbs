@@ -186,16 +186,31 @@ int bbs_logout(void)
 		return -2;
 	}
 
-	if (user_online_del(db) < 0)
-	{
-		return -3;
-	}
-
 	mysql_close(db);
 
 	display_file(DATA_GOODBYE, 1);
 
 	log_common("User [%s] logout, idle for %ld seconds since last input\n", BBS_username, time(NULL) - BBS_last_access_tm);
+
+	return 0;
+}
+
+int bbs_session_cleanup(void)
+{
+	MYSQL *db;
+
+	db = db_open();
+	if (db == NULL)
+	{
+		return -1;
+	}
+
+	if (user_online_del(db) < 0)
+	{
+		return -2;
+	}
+
+	mysql_close(db);
 
 	return 0;
 }
@@ -418,6 +433,9 @@ int bbs_main()
 	// Main
 	bbs_center();
 
+	// Logout
+	bbs_logout();
+
 	// Save incremental article view log
 	if (article_view_log_save_inc(&BBS_article_view_log) < 0)
 	{
@@ -431,8 +449,8 @@ int bbs_main()
 	}
 
 cleanup:
-	// Logout
-	bbs_logout();
+	// Cleanup session
+	bbs_session_cleanup();
 
 	// Cleanup iconv
 	io_conv_cleanup();
