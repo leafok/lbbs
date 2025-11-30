@@ -172,6 +172,15 @@ int bbs_welcome(void)
 
 int bbs_logout(void)
 {
+	display_file(DATA_GOODBYE, 1);
+
+	log_common("User logout\n");
+
+	return 0;
+}
+
+int bbs_session_cleanup(void)
+{
 	MYSQL *db;
 
 	db = db_open();
@@ -186,10 +195,6 @@ int bbs_logout(void)
 	}
 
 	mysql_close(db);
-
-	display_file(DATA_GOODBYE, 1);
-
-	log_common("User logout\n");
 
 	return 0;
 }
@@ -355,6 +360,9 @@ int bbs_main()
 	// Main
 	bbs_center();
 
+	// Logout
+	bbs_logout();
+
 	// Save incremental article view log
 	if (article_view_log_save_inc(&BBS_article_view_log) < 0)
 	{
@@ -362,8 +370,8 @@ int bbs_main()
 	}
 
 cleanup:
-	// Logout
-	bbs_logout();
+	// Cleanup session
+	bbs_session_cleanup();
 
 	// Cleanup editor memory pool
 	editor_memory_pool_cleanup();
