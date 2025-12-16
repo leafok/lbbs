@@ -51,8 +51,8 @@ static int stdout_conv_offset = 0;
 // A CR that ended the last converted buffer: the LF of the same CRLF pair may open the next one
 static int stdin_cr_pending = 0;
 
-static iconv_t stdin_cd = NULL;
-static iconv_t stdout_cd = NULL;
+static iconv_t stdin_cd = (iconv_t)(-1);
+static iconv_t stdout_cd = (iconv_t)(-1);
 
 // Telnet sub-negotiation is protocol, not data. It must not reach an SSH channel, where those bytes
 // arrive as ordinary text and a UTF-8 client renders the invalid 0xff as a bad glyph, and it must
@@ -1253,7 +1253,7 @@ int io_buf_conv(iconv_t cd, char *p_buf, int *p_buf_len, int *p_buf_offset, char
 	int in_control = 0;
 	size_t i = 0;
 
-	if (cd == NULL || p_buf == NULL || p_buf_len == NULL || p_buf_offset == NULL || p_conv == NULL || p_conv_len == NULL)
+	if (cd == (iconv_t)(-1) || p_buf == NULL || p_buf_len == NULL || p_buf_offset == NULL || p_conv == NULL || p_conv_len == NULL)
 	{
 		log_error("NULL pointer error\n");
 		return -1;
@@ -1395,6 +1395,7 @@ int io_conv_init(const char *charset)
 	{
 		log_error("iconv_open(%s->%s) error: %d\n", BBS_DEFAULT_CHARSET, tocode, errno);
 		iconv_close(stdin_cd);
+		stdin_cd = (iconv_t)(-1);
 		return -2;
 	}
 
@@ -1403,15 +1404,15 @@ int io_conv_init(const char *charset)
 
 int io_conv_cleanup(void)
 {
-	if (stdin_cd != NULL)
+	if (stdin_cd != (iconv_t)(-1))
 	{
 		iconv_close(stdin_cd);
-		stdin_cd = NULL;
+		stdin_cd = (iconv_t)(-1);
 	}
-	if (stdout_cd != NULL)
+	if (stdout_cd != (iconv_t)(-1))
 	{
 		iconv_close(stdout_cd);
-		stdout_cd = NULL;
+		stdout_cd = (iconv_t)(-1);
 	}
 
 	return 0;
