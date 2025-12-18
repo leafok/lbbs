@@ -491,7 +491,16 @@ static int bbsnet_connect(int n)
 
 		for (int i = 0; i < nfds; i++)
 		{
-			if (events[i].data.fd == STDIN_FILENO)
+			if (events[i].events & (EPOLLRDHUP | EPOLLHUP | EPOLLERR))
+			{
+#ifdef _DEBUG
+				log_error("FD (%d) error events (%d)\n", events[i].data.fd, events[i].events);
+#endif
+				loop = 0;
+				break;
+			}
+
+			if (events[i].data.fd == STDIN_FILENO && (events[i].events & EPOLLIN))
 			{
 				stdin_read_wait = 1;
 			}
@@ -508,7 +517,7 @@ static int bbsnet_connect(int n)
 				}
 			}
 
-			if (events[i].data.fd == STDOUT_FILENO)
+			if (events[i].data.fd == STDOUT_FILENO && (events[i].events & EPOLLOUT))
 			{
 				stdout_write_wait = 1;
 			}
