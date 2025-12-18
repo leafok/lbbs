@@ -791,7 +791,7 @@ cleanup:
 
 	if (close(sock) == -1)
 	{
-		log_error("Close socket failed\n");
+		log_error("close(socket) error (%d)\n", errno);
 	}
 
 	t_used = time(NULL) - t_used;

@@ -97,21 +97,23 @@ int prints(const char *format, ...)
 
 	if (ret > 0)
 	{
-		if (stdout_buf_len + ret > BUFSIZ)
+		int written = (ret >= (int)sizeof(buf) ? (int)sizeof(buf) - 1 : ret);
+
+		if (stdout_buf_len + written > BUFSIZ)
 		{
 			iflush();
 		}
 
-		if (stdout_buf_len + ret <= BUFSIZ)
+		if (stdout_buf_len + written <= BUFSIZ)
 		{
-			memcpy(stdout_buf + stdout_buf_len, buf, (size_t)ret);
-			stdout_buf_len += ret;
+			memcpy(stdout_buf + stdout_buf_len, buf, (size_t)written);
+			stdout_buf_len += written;
 		}
 		else
 		{
 			errno = EAGAIN;
-			ret = (BUFSIZ - stdout_buf_len - ret);
-			log_error("Output buffer is full, additional %d is required\n", ret);
+			int need = stdout_buf_len + ret - BUFSIZ;
+			log_error("Output buffer is full, additional %d is required\n", need);
 		}
 	}
 
@@ -120,7 +122,7 @@ int prints(const char *format, ...)
 
 int outc(char c)
 {
-	int ret;
+	int ret = 0;
 
 	if (stdout_buf_len + 1 > BUFSIZ)
 	{
@@ -1301,7 +1303,7 @@ int io_buf_conv(iconv_t cd, char *p_buf, int *p_buf_len, int *p_buf_offset, char
 			if (errno == EINVAL) // Incomplete
 			{
 #ifdef _DEBUG
-				log_error("iconv(inbytes=%d, outbytes=%d) error: EINVAL, in_buf[0]=%d\n", in_bytes, out_bytes, in_buf[0]);
+				log_error("iconv(inbytes=%zu, outbytes=%zu) error: EINVAL, in_buf[0]=%d\n", in_bytes, out_bytes, in_buf[0]);
 #endif
 				if (p_buf != in_buf)
 				{
@@ -1315,14 +1317,14 @@ int io_buf_conv(iconv_t cd, char *p_buf, int *p_buf_len, int *p_buf_offset, char
 			}
 			else if (errno == E2BIG)
 			{
-				log_error("iconv(inbytes=%d, outbytes=%d) error: E2BIG\n", in_bytes, out_bytes);
+				log_error("iconv(inbytes=%zu, outbytes=%zu) error: E2BIG\n", in_bytes, out_bytes);
 				return -1;
 			}
 			else if (errno == EILSEQ)
 			{
 				if (in_bytes > out_bytes || out_bytes <= 0)
 				{
-					log_error("iconv(inbytes=%d, outbytes=%d) error: EILSEQ and E2BIG\n", in_bytes, out_bytes);
+					log_error("iconv(inbytes=%zu, outbytes=%zu) error: EILSEQ and E2BIG\n", in_bytes, out_bytes);
 					return -2;
 				}
 
