@@ -159,8 +159,7 @@ int iflush(void)
 	fcntl(STDOUT_FILENO, F_SETFL, flags | O_NONBLOCK);
 
 	// Retry wait / flush for at most 3 times
-	retry = 3;
-	while (retry > 0 && !SYS_server_exit)
+	for (int retry = 3; retry > 0 && !SYS_server_exit; retry--)
 	{
 		retry--;
 
@@ -182,7 +181,16 @@ int iflush(void)
 
 		for (int i = 0; i < nfds; i++)
 		{
-			if (events[i].data.fd == STDOUT_FILENO)
+			if (events[i].data.fd == STDOUT_FILENO && (events[i].events & (EPOLLRDHUP | EPOLLHUP | EPOLLERR)))
+			{
+#ifdef _DEBUG
+				log_error("STDOUT error events (%d)\n", events[i].events);
+#endif
+				retry = 0;
+				break;
+			}
+
+			if (events[i].data.fd == STDOUT_FILENO && (events[i].events & EPOLLOUT))
 			{
 				while (stdout_buf_offset < stdout_buf_len && !SYS_server_exit) // write until complete or error
 				{
@@ -484,7 +492,17 @@ int igetch(int timeout)
 
 				for (int i = 0; i < nfds; i++)
 				{
-					if (events[i].data.fd == STDIN_FILENO)
+					if (events[i].data.fd == STDIN_FILENO && (events[i].events & (EPOLLRDHUP | EPOLLHUP | EPOLLERR)))
+					{
+#ifdef _DEBUG
+						log_error("STDIN error events (%d)\n", events[i].events);
+#endif
+						in_eof = 1;
+						loop = 0;
+						break;
+					}
+
+					if (events[i].data.fd == STDIN_FILENO && (events[i].events & EPOLLIN))
 					{
 						stdin_read_wait = 1;
 					}
