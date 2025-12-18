@@ -81,21 +81,23 @@ int prints(const char *format, ...)
 
 	if (ret > 0)
 	{
-		if (stdout_buf_len + ret > BUFSIZ)
+		int written = (ret >= (int)sizeof(buf) ? (int)sizeof(buf) - 1 : ret);
+
+		if (stdout_buf_len + written > BUFSIZ)
 		{
 			iflush();
 		}
 
-		if (stdout_buf_len + ret <= BUFSIZ)
+		if (stdout_buf_len + written <= BUFSIZ)
 		{
-			memcpy(stdout_buf + stdout_buf_len, buf, (size_t)ret);
-			stdout_buf_len += ret;
+			memcpy(stdout_buf + stdout_buf_len, buf, (size_t)written);
+			stdout_buf_len += written;
 		}
 		else
 		{
 			errno = EAGAIN;
-			ret = (BUFSIZ - stdout_buf_len - ret);
-			log_error("Output buffer is full, additional %d is required\n", ret);
+			int need = stdout_buf_len + ret - BUFSIZ;
+			log_error("Output buffer is full, additional %d is required\n", need);
 		}
 	}
 
@@ -104,7 +106,7 @@ int prints(const char *format, ...)
 
 int outc(char c)
 {
-	int ret;
+	int ret = 0;
 
 	if (stdout_buf_len + 1 > BUFSIZ)
 	{
