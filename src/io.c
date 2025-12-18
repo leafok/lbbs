@@ -181,7 +181,7 @@ int iflush(void)
 
 		for (int i = 0; i < nfds; i++)
 		{
-			if (events[i].data.fd == STDOUT_FILENO && (events[i].events & (EPOLLRDHUP | EPOLLHUP | EPOLLERR)))
+			if (events[i].data.fd == STDOUT_FILENO && (events[i].events & (EPOLLHUP | EPOLLERR)))
 			{
 #ifdef _DEBUG
 				log_error("STDOUT error events (%d)\n", events[i].events);
@@ -492,7 +492,7 @@ int igetch(int timeout)
 
 				for (int i = 0; i < nfds; i++)
 				{
-					if (events[i].data.fd == STDIN_FILENO && (events[i].events & (EPOLLRDHUP | EPOLLHUP | EPOLLERR)))
+					if (events[i].data.fd == STDIN_FILENO && (events[i].events & (EPOLLHUP | EPOLLERR)))
 					{
 #ifdef _DEBUG
 						log_error("STDIN error events (%d)\n", events[i].events);
