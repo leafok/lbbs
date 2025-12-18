@@ -491,7 +491,7 @@ static int bbsnet_connect(int n)
 
 		for (int i = 0; i < nfds; i++)
 		{
-			if (events[i].events & (EPOLLRDHUP | EPOLLHUP | EPOLLERR))
+			if (events[i].events & (EPOLLHUP | EPOLLERR))
 			{
 #ifdef _DEBUG
 				log_error("FD (%d) error events (%d)\n", events[i].data.fd, events[i].events);
