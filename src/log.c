@@ -24,22 +24,24 @@ enum _log_constant_t
 	STR_LOG_TIME_MAX_LEN = 50,
 };
 
-static FILE *fp_common_log;
-static FILE *fp_error_log;
+static FILE *fp_common_log = NULL;
+static FILE *fp_error_log = NULL;
 
 int log_begin(const char *common_log_file, const char *error_log_file)
 {
 	fp_common_log = fopen(common_log_file, "a");
 	if (fp_common_log == NULL)
 	{
-		perror("log_begin failed\n");
+		fprintf(stderr, "fopen(%s) error: %s\n", common_log_file, strerror(errno));
 		return -1;
 	}
 
 	fp_error_log = fopen(error_log_file, "a");
 	if (fp_error_log == NULL)
 	{
-		perror("log_begin failed\n");
+		fprintf(stderr, "fopen(%s) error: %s\n", error_log_file, strerror(errno));
+		fclose(fp_common_log);
+		fp_common_log = NULL;
 		return -2;
 	}
 
@@ -48,15 +50,24 @@ int log_begin(const char *common_log_file, const char *error_log_file)
 
 void log_end()
 {
-	fclose(fp_common_log);
-	fclose(fp_error_log);
+	if (fp_common_log)
+	{
+		fclose(fp_common_log);
+		fp_common_log = NULL;
+	}
+	if (fp_error_log)
+	{
+		fclose(fp_error_log);
+		fp_error_log = NULL;
+	}
 }
 
-inline static void log_head(char *buf, size_t len, int log_level, const char *app_file, int app_line)
+inline static int log_head(char *buf, size_t len, int log_level, const char *app_file, int app_line)
 {
 	time_t t;
 	struct tm gm_tm;
 	char s_time[STR_LOG_TIME_MAX_LEN + 1];
+	int ret;
 
 	time(&t);
 	gmtime_r(&t, &gm_tm);
@@ -64,33 +75,62 @@ inline static void log_head(char *buf, size_t len, int log_level, const char *ap
 
 	if (log_level == LOG_LEVEL_COMMON)
 	{
-		snprintf(buf, len, "[%s] [%d] [INFO] ", s_time, getpid());
+		ret = snprintf(buf, len, "[%s] [%d] [INFO] ", s_time, getpid());
 	}
 	else // if (log_level == LOG_LEVEL_ERROR)
 	{
-		snprintf(buf, len, "[%s] [%d] [ERROR] [%s:%d] ", s_time, getpid(), app_file, app_line);
+		ret = snprintf(buf, len, "[%s] [%d] [ERROR] [%s:%d] ", s_time, getpid(), app_file, app_line);
 	}
+
+	return ret;
 }
 
 int log_printf(enum log_level_t log_level, const char *app_file, int app_line, const char *format, ...)
 {
 	va_list args;
-	int retval;
 	char buf[LINE_BUFFER_LEN];
 	FILE *fp_log;
+	int offset;
+	int ret;
 
 	fp_log = (log_level == LOG_LEVEL_ERROR ? fp_error_log : fp_common_log);
 
-	log_head(buf, sizeof(buf), log_level, app_file, app_line);
-	strncat(buf, format, sizeof(buf) - strnlen(buf, sizeof(buf)));
+	offset = log_head(buf, sizeof(buf), log_level, app_file, app_line);
 
 	va_start(args, format);
-	retval = vfprintf(fp_log, buf, args);
+	ret = vsnprintf(buf + offset, sizeof(buf) - (size_t)offset, format, args);
 	va_end(args);
 
-	fflush(fp_log);
+	if (ret < 0)
+	{
+		// Encoding error
+		return -1;
+	}
+	else if (offset + ret >= sizeof(buf))
+	{
+		buf[sizeof(buf) - 2] = '\n'; // Add newline for truncated messages
+		buf[sizeof(buf) - 1] = '\0'; // Ensure null termination
+		if (fputs(buf, fp_log) == EOF)
+		{
+			return -3; // Write error
+		}
+		ret = -2; // Indicate truncation
+	}
+	else
+	{
+		if (fputs(buf, fp_log) == EOF)
+		{
+			return -3; // Write error
+		}
+		ret = offset + ret;
+	}
 
-	return retval;
+	if (fflush(fp_log) == EOF)
+	{
+		return -4; // Flush error
+	}
+
+	return ret;
 }
 
 int log_common_redir(int fd)
