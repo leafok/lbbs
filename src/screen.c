@@ -166,7 +166,7 @@ static int _str_input(char *buffer, int buf_size, int echo_mode)
 		{
 			continue;
 		}
-		else if (c == BACKSPACE)
+		else if (c == BACKSPACE || c == KEY_DEL)
 		{
 			if (offset > 0)
 			{
