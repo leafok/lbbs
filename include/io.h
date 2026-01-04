@@ -33,6 +33,7 @@
 #define KEY_NULL 0xffff
 #define KEY_TIMEOUT 0xfffe
 #define KEY_CONTROL 0xff
+#define KEY_BACKSPACE 0x7f
 #define KEY_UP 0x0101
 #define KEY_DOWN 0x0102
 #define KEY_RIGHT 0x0103
