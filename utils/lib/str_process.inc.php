@@ -16,6 +16,10 @@ function str_length(string $str) : int
 			while ($v2 & 0b10000000)
 			{
 				$i++;
+				if ($i >= $len) // Truncated multi-byte sequence
+				{
+					break;
+				}
 				$c .= $str[$i];
 				$v2 = ($v2 & 0b01111111) << 1;
 			}
@@ -78,6 +82,10 @@ function split_line(string $str, string $prefix = "", int $width = 76, int $line
 			while ($v2 & 0b10000000)
 			{
 				$i++;
+				if ($i >= $len) // Truncated multi-byte sequence
+				{
+					break;
+				}
 				$c .= $str[$i];
 				$v2 = ($v2 & 0b01111111) << 1;
 			}
