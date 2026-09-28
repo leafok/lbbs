@@ -13,6 +13,10 @@ function str_length(string $str) : int
 		if ($v1 > 127 && $v1 <= 255) // GBK chinese character
 		{
 			$i++;
+			if ($i >= $len) // Truncated multi-byte sequence
+			{
+				break;
+			}
 			$c .= $str[$i];
 
 			$ret += 2;
@@ -70,6 +74,10 @@ function split_line(string $str, string $prefix = "", int $width = 76, int $line
 		if ($v1 > 127 && $v1 <= 255) // GBK chinese character
 		{
 			$i++;
+			if ($i >= $len) // Truncated multi-byte sequence
+			{
+				break;
+			}
 			$c .= $str[$i];
 
 			// Each GBK CJK character should use two character length for display

@@ -52,6 +52,13 @@ int split_line(const char *buffer, int max_display_len, int *p_eol, int *p_displ
 			{
 				break;
 			}
+			if (buffer[i + 1] == '\0')
+			{
+				log_error("Truncated multi-byte sequence, i=%d\n", i + 1);
+				i++;
+				(*p_display_len) += 2;
+				break;
+			}
 			i++;
 			(*p_display_len) += 2;
 		}
