@@ -64,6 +64,12 @@ int str_length(const char *str, int skip_ctrl_seq)
 			while (c & 0x80)
 			{
 				i++;
+				if (str[i] == '\0')
+				{
+					log_error("Truncated multi-byte sequence, i=%d\n", i);
+					i--;
+					break;
+				}
 				c = (c & 0x7f) << 1;
 			}
 
@@ -115,6 +121,12 @@ int split_line(const char *buffer, int max_display_len, int *p_eol, int *p_displ
 			while (c & 0x80)
 			{
 				i++;
+				if (buffer[i] == '\0')
+				{
+					log_error("Truncated multi-byte sequence, i=%d\n", i);
+					i--;
+					break;
+				}
 				c = (c & 0x7f) << 1;
 			}
 
