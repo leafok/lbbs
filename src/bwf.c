@@ -57,6 +57,7 @@ int bwf_load(const char *filename)
 		{
 			log_error("Data line %d (len=%d) is truncated\n", line_id, len_line);
 			bwf_pattern_str[0] = '\0';
+			fclose(fp);
 			return -3;
 		}
 
@@ -80,6 +81,7 @@ int bwf_load(const char *filename)
 		{
 			log_error("Data in %s exceed length limit %d\n", filename, sizeof(bwf_pattern_str) - 1);
 			bwf_pattern_str[0] = '\0';
+			fclose(fp);
 			return -3;
 		}
 
@@ -135,6 +137,11 @@ int check_badwords(char *str, char c_mask)
 	}
 
 	match_data = pcre2_match_data_create_from_pattern(bwf_code, NULL);
+	if (match_data == NULL)
+	{
+		log_error("pcre2_match_data_create_from_pattern() error: OOM\n");
+		return -1;
+	}
 
 	while (1)
 	{
@@ -147,10 +154,13 @@ int check_badwords(char *str, char c_mask)
 		else if (ret < 0)
 		{
 			log_error("pcre2_match() error: %d\n", ret);
+			break;
 		}
 		else if (ret == 0)
 		{
 			log_error("Vector of offsets is too small\n");
+			ret = -2;
+			break;
 		}
 		else // ret >= 1
 		{
@@ -163,6 +173,7 @@ int check_badwords(char *str, char c_mask)
 				log_error("Bug: match pattern #%d of %d with invalid offsets [%d, %d)",
 						  i, match_count, ovector[i * 2], ovector[i * 2 + 1]);
 				ret = -2;
+				break;
 			}
 			else
 			{
