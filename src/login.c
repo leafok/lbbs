@@ -581,7 +581,7 @@ int user_online_update(const char *action)
 	db = db_open();
 	if (db == NULL)
 	{
-		log_error("db_open() error: %s\n", mysql_error(db));
+		log_error("db_open() error\n");
 		return -1;
 	}
 

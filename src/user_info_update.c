@@ -45,7 +45,7 @@ int user_intro_edit(int uid)
 	db = db_open();
 	if (db == NULL)
 	{
-		log_error("db_open() error: %s\n", mysql_error(db));
+		log_error("db_open() error\n");
 		ret = -1;
 		goto cleanup;
 	}
@@ -146,7 +146,7 @@ int user_intro_edit(int uid)
 	db = db_open();
 	if (db == NULL)
 	{
-		log_error("db_open() error: %s\n", mysql_error(db));
+		log_error("db_open() error\n");
 		ret = -1;
 		goto cleanup;
 	}
