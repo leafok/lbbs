@@ -102,7 +102,7 @@ MENU;
 
 		$section_count = count($section_class["sections"]);
 
-		$title_f = str_repeat(" ", 5 - intval(log10($section_count))) . $section_count . " ＋  " .
+		$title_f = str_repeat(" ", 5 - intval(log10($section_count == 0 ? 1 : $section_count))) . $section_count . " ＋  " .
 			$section_class['name'] . str_repeat(" ", 32 - strlen($section_class['name'])) .
 			"[" . addslashes($section_class['title']) . "]";
 
@@ -136,7 +136,7 @@ MENU;
 
 			$article_count = $section['udf_values']['article_count'];
 
-			$title_f = str_repeat(" ", 5 - intval(log10($article_count))) . $article_count . " ＋  " .
+			$title_f = str_repeat(" ", 5 - intval(log10($article_count == 0 ? 1 : $article_count))) . $article_count . " ＋  " .
 				$section['name'] . str_repeat(" ", 20 - strlen($section['name'])) .
 				$class_title_f . addslashes($section['title']) . str_repeat(" ", 22 - str_length($section['title'])) .
 				($section['udf_values']['section_master'] == "" ? "诚征版主中" : $section['udf_values']['section_master']);
@@ -247,7 +247,7 @@ MENU;
 
 		$section_count = count($section_class["sections"]);
 
-		$title_f = str_repeat(" ", 5 - intval(log10($section_count))) . $section_count . " ＋  " .
+		$title_f = str_repeat(" ", 5 - intval(log10($section_count == 0 ? 1 : $section_count))) . $section_count . " ＋  " .
 			$section_class['name'] . str_repeat(" ", 32 - strlen($section_class['name'])) .
 			"[" . addslashes($section_class['title']) . "]";
 
@@ -324,7 +324,7 @@ MENU;
 		{
 			$article_count = $section['udf_values']['article_count'];
 
-			$title_f = str_repeat(" ", 5 - intval(log10($article_count))) . $article_count . " ＋  " .
+			$title_f = str_repeat(" ", 5 - intval(log10($article_count == 0 ? 1 : $article_count))) . $article_count . " ＋  " .
 				$section['name'] . str_repeat(" ", 20 - strlen($section['name'])) .
 				$class_title_f . addslashes($section['title']) . str_repeat(" ", 22 - str_length($section['title'])) .
 				($section['udf_values']['section_master'] == "" ? "诚征版主中" : $section['udf_values']['section_master']);
@@ -364,7 +364,7 @@ MENU;
 		{
 			$article_count = $section['udf_values']['article_count'];
 
-			$title_f = str_repeat(" ", 5 - intval(log10($article_count))) . $article_count . " ＋  " .
+			$title_f = str_repeat(" ", 5 - intval(log10($article_count == 0 ? 1 : $article_count))) . $article_count . " ＋  " .
 				$section['name'] . str_repeat(" ", 20 - strlen($section['name'])) .
 				$class_title_f . addslashes($section['title']) . str_repeat(" ", 22 - str_length($section['title'])) .
 				($section['udf_values']['section_master'] == "" ? "诚征版主中" : $section['udf_values']['section_master']);
