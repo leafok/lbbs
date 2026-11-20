@@ -53,7 +53,7 @@ int bwf_load(const char *filename)
 	while (fgets(line, sizeof(line), fp) != NULL)
 	{
 		len_line = strnlen(line, sizeof(line) - 1);
-		if (!feof(fp) && line[len_line - 1] != '\n')
+		if (len_line == 0 || (!feof(fp) && line[len_line - 1] != '\n'))
 		{
 			log_error("Data line %d (len=%d) is truncated\n", line_id, len_line);
 			bwf_pattern_str[0] = '\0';
