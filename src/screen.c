@@ -247,7 +247,7 @@ static int _str_input(char *buffer, int buf_size, int max_display_len, int echo_
 			switch (echo_mode)
 			{
 			case DOECHO:
-				prints(input_str);
+				prints("%s", input_str);
 				break;
 			case NOECHO:
 				prints("**");
