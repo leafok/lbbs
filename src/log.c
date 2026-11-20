@@ -96,6 +96,10 @@ int log_printf(int log_level, const char *app_file, int app_line, const char *fo
 	int ret;
 
 	fp_log = (log_level == LOG_LEVEL_ERROR ? fp_error_log : fp_common_log);
+	if (fp_log == NULL)
+	{
+		fp_log = stderr; // Logging outside log_begin() must not take the process down
+	}
 
 	offset = log_head(buf, sizeof(buf), log_level, app_file, app_line);
 
