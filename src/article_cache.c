@@ -67,6 +67,7 @@ int article_cache_generate(const char *cache_dir, const ARTICLE *p_article, cons
 	char header[ARTICLE_HEADER_MAX_LEN];
 	size_t header_len;
 	long header_line_cnt;
+	long render_len;
 	char footer[ARTICLE_FOOTER_MAX_LEN];
 	size_t footer_len;
 	long footer_line_cnt;
@@ -133,7 +134,14 @@ int article_cache_generate(const char *cache_dir, const ARTICLE *p_article, cons
 	}
 
 	// Apply LML render to content body
-	cache.data_len = header_len + (size_t)lml_render(content, content_f, ARTICLE_CONTENT_MAX_LEN, SCREEN_COLS, 0);
+	render_len = lml_render(content, content_f, ARTICLE_CONTENT_MAX_LEN, SCREEN_COLS, 0);
+	if (render_len < 0)
+	{
+		log_error("lml_render(aid=%d) error\n", p_article->aid);
+		close(fd);
+		return -4;
+	}
+	cache.data_len = header_len + (size_t)render_len;
 
 	cache.line_total = header_line_cnt +
 					   split_data_lines(content_f, SCREEN_COLS + 1, cache.line_offsets + header_line_cnt, MAX_SPLIT_FILE_LINES - header_line_cnt, 1, NULL);
@@ -244,6 +252,7 @@ int article_cache_load(ARTICLE_CACHE *p_cache, const char *cache_dir, const ARTI
 	if (fstat(fd, &sb) < 0)
 	{
 		log_error("fstat(fd) error (%d)\n", errno);
+		close(fd);
 		return -2;
 	}
 
@@ -253,18 +262,21 @@ int article_cache_load(ARTICLE_CACHE *p_cache, const char *cache_dir, const ARTI
 	if (p_mmap == MAP_FAILED)
 	{
 		log_error("mmap(%s) error (%d)\n", data_file, errno);
+		close(fd);
 		return -2;
 	}
 
 	if (close(fd) == -1)
 	{
 		log_error("close(%s) error (%d)\n", data_file, errno);
+		munmap(p_mmap, mmap_len);
 		return -2;
 	}
 
 	if (((ARTICLE_CACHE *)p_mmap)->mmap_len != mmap_len)
 	{
 		log_error("Inconsistent mmap len of article (cid=%d), %ld != %ld\n", p_article->cid, p_cache->mmap_len, mmap_len);
+		munmap(p_mmap, mmap_len);
 		return -3;
 	}
 
