@@ -43,4 +43,4 @@ Makefile.in
 /src/test_ssh_server
 /src/test_article_view_log
 /src/test_memory_pool
-
+/src/test_user_priv
