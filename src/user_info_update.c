@@ -39,7 +39,7 @@ int user_intro_edit(int uid)
 	char intro[BBS_user_intro_max_len + 1];
 	char intro_f[BBS_user_intro_max_len * 2 + 1];
 	long len_intro = 0L;
-	long line_offsets[BBS_user_intro_max_line + 1];
+	long line_offsets[BBS_user_intro_max_line + 2];
 	long lines = 0L;
 
 	db = db_open();
@@ -141,6 +141,11 @@ int user_intro_edit(int uid)
 		}
 
 		break;
+	}
+
+	if (SYS_server_exit) // Do not save data on shutdown
+	{
+		goto cleanup;
 	}
 
 	db = db_open();
