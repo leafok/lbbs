@@ -14,6 +14,7 @@
 #include "login.h"
 #include "money.h"
 #include "screen.h"
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -104,7 +105,7 @@ static int load_chicken()
 		fp = fopen(fname, "r");
 		if (fp == NULL)
 		{
-			log_error("Error!!cannot open file '%s'!", fname);
+			log_error("Error!!cannot open file '%s'!\n", fname);
 			return -1;
 		}
 	}
@@ -120,14 +121,13 @@ static int load_chicken()
 	}
 	fclose(fp);
 
-	if (day < (ptime.tm_mon + 1))
+	// The record keeps no birth year, so a negative span can only mean this year's
+	// birthday has not come round yet: the chicken was born in the previous year.
+	age = (ptime.tm_mon + 1 - mon) * 31 +
+		  (ptime.tm_mday - day);
+	if (age < 0)
 	{
-		age = ptime.tm_mday;
-		age = age + 31 - mon;
-	}
-	else
-	{
-		age = ptime.tm_mday - mon;
+		age += 12 * 31;
 	}
 
 	return 0;
@@ -136,10 +136,25 @@ static int load_chicken()
 int save_chicken()
 {
 	FILE *fp;
+	long len;
 
 	fp = fopen(fname, "r+");
+	if (fp == NULL)
+	{
+		log_error("Error!!cannot open file '%s'!\n", fname);
+		return -1;
+	}
+
 	fprintf(fp, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %s ",
 			weight, mon, day, satis, age, oo, happy, clean, tiredstrong, play, winn, losee, food, zfood, chicken_name);
+	fflush(fp);
+
+	// "r+" keeps the tail of a longer record, so a shorter name must cut it away
+	len = ftell(fp);
+	if (len >= 0 && ftruncate(fileno(fp), (off_t)len) < 0)
+	{
+		log_error("ftruncate(%s) error: %s\n", fname, strerror(errno));
+	}
 	fclose(fp);
 
 	return 0;
@@ -169,6 +184,7 @@ static int create_a_egg()
 			}
 			else if (ret > 0)
 			{
+				name_tmp[0] = '\0'; // Never offer the masked text back as the next attempt
 				continue;
 			}
 			strncpy(chicken_name, name_tmp, sizeof(chicken_name) - 1);
