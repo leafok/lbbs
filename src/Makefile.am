@@ -1,6 +1,6 @@
 bin_PROGRAMS = bbsd
 EXTRA_PROGRAMS = test_trie_dict test_file_loader test_section_list test_lml test_ssh_server test_article_favor test_article_view_log \
-			   test_memory_pool test_bbs test_bwf test_user_priv
+			   test_memory_pool test_bbs test_bwf test_user_priv test_editor
 
 bbsd_SOURCES = ${srcdir}/../include/*.h article_cache.c article_del.c article_favor.c article_favor_display.c article_op.c \
 			   article_post.c article_view_log.c bbs.c bbs_cmd.c bbs_main.c bwf.c common.c data_file_mgr.c database.c \
@@ -22,6 +22,7 @@ test_memory_pool_SOURCES = log.c memory_pool.c test_memory_pool.c
 test_bbs_SOURCES = bbs.c log.c test_bbs.c user_priv.c
 test_bwf_SOURCES = bwf.c log.c test_bwf.c
 test_user_priv_SOURCES = log.c test_user_priv.c user_priv.c
+test_editor_SOURCES = editor.c log.c memory_pool.c str_process.c test_editor.c
 
 lib_LTLIBRARIES = libbbs.la
 
