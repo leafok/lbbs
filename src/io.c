@@ -65,6 +65,11 @@ char stdio_charset[CHARSET_MAX_LEN + 1] = "UTF-8";
 int screen_rows = SCREEN_ROWS;
 int screen_cols = SCREEN_COLS;
 
+// The byte that followed ESC in an ESC x pair that starts no known terminal
+// sequence, delivered to the caller as KEY_ESC. KEY_ESC means ESC ESC
+// (an escaped ESC) and 0 means a plain ESC, as in Firebird BBS.
+int KEY_ESC_arg = 0;
+
 static volatile sig_atomic_t screen_resize_pending = 0;
 static int screen_size_too_small = 0;
 static int screen_client_rows = SCREEN_ROWS;
@@ -983,7 +988,9 @@ int igetch(int timeout)
 			}
 			else
 			{
-				out = KEY_CSI;
+				// ESC ESC: the escaped ESC itself
+				KEY_ESC_arg = KEY_ESC;
+				out = KEY_ESC;
 				in_esc = 0;
 				break;
 			}
@@ -1379,6 +1386,14 @@ int igetch(int timeout)
 				}
 			}
 
+			if (in_ascii && i == 1 && !key_seq_viable(tmp, i))
+			{
+				// ESC x starts no known sequence: report the escaped key
+				KEY_ESC_arg = c;
+				in_ascii = 0;
+				out = KEY_ESC;
+				break;
+			}
 			if (c == 'm')
 			{
 				in_ascii = 0;
@@ -1399,6 +1414,7 @@ int igetch(int timeout)
 	// For ESC key
 	if (out == 0 && in_esc)
 	{
+		KEY_ESC_arg = 0;
 		out = KEY_ESC;
 	}
 

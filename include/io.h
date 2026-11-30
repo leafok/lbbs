@@ -32,7 +32,6 @@ enum io_key_t
     KEY_DOWN = 0x0102,
     KEY_RIGHT = 0x0103,
     KEY_LEFT = 0x0104,
-    KEY_CSI = 0x011b, // ESC ESC
     KEY_HOME = 0x0201,
     KEY_INS = 0x0202,
     KEY_DEL = 0x0203,
@@ -140,6 +139,10 @@ extern int iflush(void);
 extern int igetch(int timeout);
 extern int igetch_t(int sec);
 extern void igetch_reset(void);
+
+// Set when igetch() returns KEY_ESC for an ESC x pair: the byte x that followed
+// ESC. KEY_ESC itself for ESC ESC, 0 for a plain ESC.
+extern int KEY_ESC_arg;
 
 extern int io_buf_conv(iconv_t cd, char *p_buf, int *p_buf_len, int *p_buf_offset, char *p_conv, size_t conv_size, int *p_conv_len);
 extern int io_conv_init(const char *charset);

@@ -864,9 +864,6 @@ static int editor_display_key_handler(int *p_key, EDITOR_CTX *p_ctx)
 				 "| 退出[\033[32mCtrl-W\033[33m] | [\033[32m%s\033[33m]",
 				 (UTF8_fixed_width ? "定宽" : "变宽"));
 		break;
-	case KEY_CSI:
-		*p_key = KEY_ESC;
-		break;
 	}
 
 	return 0;
