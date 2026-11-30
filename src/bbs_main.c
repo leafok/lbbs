@@ -369,6 +369,9 @@ int bbs_main(void)
 
 	set_input_echo(0);
 
+	// Apply the initial terminal size reported before the session loop started
+	(void)io_screen_take_resize();
+
 	// Wait until the client reports a usable terminal size
 	if (screen_wait_min_size() < 0)
 	{

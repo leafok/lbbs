@@ -250,28 +250,41 @@ static void test_screen_size(void)
 
 	io_screen_take_resize();
 
-	check_int(io_screen_set_size(40, 100), 1, "io_screen_set_size(40, 100) changes the size");
-	check_int(screen_rows, 40, "screen_rows follows a reported height");
-	check_int(screen_cols, 100, "screen_cols follows a reported width");
+	// A reported size stays pending until taken, so a reader mid-iteration never
+	// sees a new grid
+	check_int(io_screen_set_size(40, 100), 1, "io_screen_set_size(40, 100) reports a change");
+	check_int(screen_rows, rows_before, "a reported height is not applied before the take");
+	check_int(screen_cols, cols_before, "a reported width is not applied before the take");
+	check_int(io_screen_take_resize(), 1, "taking the change raises one resize event");
+	check_int(screen_rows, 40, "screen_rows follows a taken height");
+	check_int(screen_cols, 100, "screen_cols follows a taken width");
 	check_int(io_screen_too_small(), 0, "a 100x40 window is usable");
-	check_int(io_screen_take_resize(), 1, "a size change raises one resize event");
 	check_int(io_screen_take_resize(), 0, "the resize event is consumed once");
 
 	check_int(io_screen_set_size(10, 60), 1, "io_screen_set_size(10, 60) reports the change");
+	check_int(screen_rows, 40, "a short window does not change the grid before the take");
+	io_screen_take_resize();
 	check_int(screen_rows, SCREEN_ROWS_MIN, "a short window is clamped to the minimum height");
 	check_int(screen_cols, SCREEN_COLS_MIN, "a narrow window is clamped to the minimum width");
 	check_int(io_screen_too_small(), 1, "the client size below the minimum is remembered");
-	io_screen_take_resize();
 
 	check_int(io_screen_set_size(300, 300), 1, "io_screen_set_size(300, 300) reports the change");
+	io_screen_take_resize();
 	check_int(screen_rows, SCREEN_ROWS_MAX, "an oversized height is clamped");
 	check_int(screen_cols, SCREEN_COLS_MAX, "an oversized width is clamped");
 	check_int(io_screen_too_small(), 0, "a large window is usable");
-	io_screen_take_resize();
 
 	check_int(io_screen_set_size(0, 0), 0, "an unreported zero size is ignored");
 	check_int(screen_rows, SCREEN_ROWS_MAX, "an ignored size leaves the height alone");
 	check_int(screen_cols, SCREEN_COLS_MAX, "an ignored size leaves the width alone");
+
+	// A report that returns to the size in effect cancels the pending change
+	check_int(io_screen_set_size(rows_before, cols_before), 1, "a new size is recorded");
+	check_int(screen_rows, SCREEN_ROWS_MAX, "the recorded size is not applied before the take");
+	check_int(io_screen_set_size(SCREEN_ROWS_MAX, SCREEN_COLS_MAX), 0,
+			  "returning to the size in effect reports no change");
+	check_int(io_screen_take_resize(), 0, "a cancelled change raises no event");
+	check_int(screen_rows, SCREEN_ROWS_MAX, "a cancelled change leaves the grid alone");
 
 	io_screen_set_size(rows_before, cols_before);
 	io_screen_take_resize();
@@ -337,9 +350,10 @@ static void test_telnet_filter(void)
 		unsigned char report[] = {0xff, 0xfa, 0x1f, 0x00, 0x78, 0x00, 0x28, 0xff, 0xf0};
 
 		check_int(io_telnet_input_filter(report, (int)sizeof(report)), 0, "an SB NAWS report yields no keystrokes");
-		check_int(screen_cols, 120, "SB NAWS sets the width");
-		check_int(screen_rows, 40, "SB NAWS sets the height");
+		check_int(screen_cols, cols_before, "SB NAWS does not apply the width before the take");
 		check_int(io_screen_take_resize(), 1, "SB NAWS raises a resize event");
+		check_int(screen_cols, 120, "taking the SB NAWS applies the width");
+		check_int(screen_rows, 40, "taking the SB NAWS applies the height");
 	}
 
 	// A doubled 0xff inside SB NAWS and a report split across chunks: width 255, height 24
@@ -351,9 +365,9 @@ static void test_telnet_filter(void)
 		len = io_telnet_input_filter(tail, (int)sizeof(tail));
 		check_int(len, 1, "the tail of a split SB NAWS is not passed as data");
 		check_true(tail[0] == 'q', "data after a split SB NAWS is kept");
+		check_int(io_screen_take_resize(), 1, "the split SB NAWS raises a resize event");
 		check_int(screen_cols, SCREEN_COLS_MAX, "a doubled 0xff in SB NAWS decodes to width 255 before clamping");
 		check_int(screen_rows, 24, "the height of the split SB NAWS is decoded");
-		check_int(io_screen_take_resize(), 1, "the split SB NAWS raises a resize event");
 	}
 
 	// SB TERMINAL-TYPE (option 24) is not NAWS: discarded, no resize

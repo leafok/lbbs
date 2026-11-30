@@ -69,6 +69,9 @@ static volatile sig_atomic_t screen_resize_pending = 0;
 static int screen_size_too_small = 0;
 static int screen_client_rows = SCREEN_ROWS;
 static int screen_client_cols = SCREEN_COLS;
+static int screen_pending_rows = SCREEN_ROWS;
+static int screen_pending_cols = SCREEN_COLS;
+static int screen_pending_too_small = 0;
 
 void io_screen_get_client_size(int *rows, int *cols)
 {
@@ -76,6 +79,10 @@ void io_screen_get_client_size(int *rows, int *cols)
 	*cols = screen_client_cols;
 }
 
+// A window change may be dispatched by libssh in the middle of a read, while the
+// reader still holds page positions computed for the old grid. Only record it
+// here; io_screen_take_resize() applies it right before the reader sees KEY_RESIZE,
+// so the screen grid never changes behind a reader's back
 int io_screen_set_size(int rows, int cols)
 {
 	int new_rows;
@@ -99,15 +106,16 @@ int io_screen_set_size(int rows, int cols)
 	changed = 0;
 	if (new_rows != screen_rows || new_cols != screen_cols || too_small != screen_size_too_small)
 	{
-		screen_rows = new_rows;
-		screen_cols = new_cols;
-		screen_size_too_small = too_small;
+		screen_pending_rows = new_rows;
+		screen_pending_cols = new_cols;
+		screen_pending_too_small = too_small;
+		screen_resize_pending = 1;
 		changed = 1;
 	}
-
-	if (changed)
+	else
 	{
-		screen_resize_pending = 1;
+		// The client returned to the size currently in effect
+		screen_resize_pending = 0;
 	}
 
 	return changed;
@@ -115,13 +123,26 @@ int io_screen_set_size(int rows, int cols)
 
 int io_screen_take_resize(void)
 {
-	if (screen_resize_pending)
+	int changed;
+
+	if (!screen_resize_pending)
 	{
-		screen_resize_pending = 0;
-		return 1;
+		return 0;
 	}
 
-	return 0;
+	screen_resize_pending = 0;
+
+	changed = 0;
+	if (screen_pending_rows != screen_rows || screen_pending_cols != screen_cols ||
+		screen_pending_too_small != screen_size_too_small)
+	{
+		screen_rows = screen_pending_rows;
+		screen_cols = screen_pending_cols;
+		screen_size_too_small = screen_pending_too_small;
+		changed = 1;
+	}
+
+	return changed;
 }
 
 int io_screen_too_small(void)
@@ -1412,6 +1433,13 @@ int igetch(int timeout)
 	if (out == KEY_BACKSPACE)
 	{
 		out = BACKSPACE;
+	}
+
+	// A window change processed during the read applies now, so a reader that gets
+	// no key still learns about it before drawing again
+	if ((out == 0 || out == KEY_TIMEOUT) && io_screen_take_resize())
+	{
+		out = KEY_RESIZE;
 	}
 
 	// for debug

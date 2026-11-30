@@ -110,6 +110,8 @@ enum io_screen_limit_t
 
 // Working terminal size of this session. Values below the minimum or above the
 // maximum are clamped, and io_screen_too_small() reports the unclamped client size.
+// The size changes only inside io_screen_take_resize(), right before igetch()
+// reports KEY_RESIZE, so a reader never observes a new grid mid-iteration.
 extern int screen_rows;
 extern int screen_cols;
 
