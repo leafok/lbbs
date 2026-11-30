@@ -17,6 +17,33 @@
 #include <stdio.h>
 #include <unistd.h>
 
+// Checking every node in the pool is O(chunk_count), which is far too costly per
+// free; verify one stored item at each phase boundary instead
+static int check_item_node(HASH_DICT *p_dict)
+{
+	HASH_ITEM *p_item;
+
+	for (unsigned int i = 0; i < p_dict->bucket_count; i++)
+	{
+		for (unsigned int j = 0; j < HASH_DICT_BUCKET_SIZE; j++)
+		{
+			p_item = p_dict->buckets[i][j];
+			if (p_item != NULL)
+			{
+				if (memory_pool_check_node(p_dict->p_item_pool, p_item) != 0)
+				{
+					printf("memory_pool_check_node(item) error\n");
+					return -1;
+				}
+
+				return 0;
+			}
+		}
+	}
+
+	return 0;
+}
+
 int main(int argc, char *argv[])
 {
 	HASH_DICT *p_dict;
@@ -70,6 +97,11 @@ int main(int argc, char *argv[])
 			printf("hash_dict_set(%" PRIu64 ") error\n", key);
 			break;
 		}
+	}
+
+	if (check_item_node(p_dict) != 0)
+	{
+		return -3;
 	}
 
 	ret = (int)hash_dict_item_count(p_dict);
@@ -133,6 +165,11 @@ int main(int argc, char *argv[])
 		{
 			printf("hash_dict_del(%" PRIu64 ") error\n", key);
 			break;
+		}
+
+		if (i == (unsigned int)(dict_item_count / 2) && check_item_node(p_dict) != 0)
+		{
+			return -3;
 		}
 	}
 
