@@ -2,6 +2,15 @@
 
 The Chinese version of this changelog is available at [ChangeLog.zh_CN.md](ChangeLog.zh_CN.md).
 
+## 2026-11-30 v1.9
+
+### Major Features Added
+
+1. The terminal screen follows the client window size in both telnet and SSH mode.
+2. Article display uses the largest pre-defined width that fits the current screen width.
+3. Editor and lists reload their data after a screen resize.
+4. BBSNET forwards client screen size changes to the remote site.
+
 ## 2026-11-23 v1.8
 
 Fix some bugs

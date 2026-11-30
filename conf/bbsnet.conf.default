@@ -1,3 +1,4 @@
+#SSH列参数含义: Y - 仅允许SSH登陆时使用; y - 始终允许; N - 不允许
 #单位     站名      位置              端口  SSH 编码
 
 LBBS      Testing    localhost       2322    Y   UTF-8
