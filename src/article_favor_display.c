@@ -29,6 +29,7 @@ enum select_cmd_t
 	EXIT_LIST = 0,
 	LOCATE_ARTICLE,
 	CHANGE_PAGE,
+	REDRAW_SCREEN,
 	SHOW_HELP,
 	SWITCH_NAME,
 	UNSET_FAVOR,
@@ -263,6 +264,8 @@ static enum select_cmd_t article_favor_select(int total_page, int item_count, in
 			break;
 		case 'h':
 			return SHOW_HELP;
+		case KEY_RESIZE:
+			return REDRAW_SCREEN;
 		default:
 			break;
 		}
@@ -375,6 +378,13 @@ int article_favor_display(ARTICLE_FAVOR *p_favor)
 			{
 				selected_index = article_count - 1;
 			}
+			break;
+		case REDRAW_SCREEN:
+			if (screen_wait_min_size() < 0)
+			{
+				return 0;
+			}
+			article_favor_draw_screen(display_sname);
 			break;
 		case LOCATE_ARTICLE:
 			if (section_list_display(snames[selected_index], p_articles[selected_index]->aid) < 0)

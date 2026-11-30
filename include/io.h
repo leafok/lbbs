@@ -25,6 +25,7 @@ enum io_key_t
     // Expand key
     KEY_NULL = 0xffff,
     KEY_TIMEOUT = 0xfffe,
+    KEY_RESIZE = 0xfffd,
     KEY_CONTROL = 0xff,
     KEY_BACKSPACE = 0x7f,
     KEY_UP = 0x0101,
@@ -99,8 +100,33 @@ enum io_iconv_t
     CHARSET_MAX_LEN = 20,
 };
 
+enum io_screen_limit_t
+{
+    SCREEN_ROWS_MIN = 24,
+    SCREEN_COLS_MIN = 80,
+    SCREEN_ROWS_MAX = 200,
+    SCREEN_COLS_MAX = 240,
+};
+
+// Working terminal size of this session. Values below the minimum or above the
+// maximum are clamped, and io_screen_too_small() reports the unclamped client size.
+extern int screen_rows;
+extern int screen_cols;
+
 extern const char BBS_default_charset[CHARSET_MAX_LEN + 1];
 extern char stdio_charset[CHARSET_MAX_LEN + 1];
+
+extern int io_screen_set_size(int rows, int cols);
+extern int io_screen_take_resize(void);
+extern int io_screen_too_small(void);
+
+// Last terminal size reported by the client, without clamping. Relaying
+// sessions forward this so a remote end can apply its own minimum size.
+extern void io_screen_get_client_size(int *rows, int *cols);
+
+// Strip telnet commands from a raw input chunk in place, returning the number of bytes kept.
+// An SB NAWS subnegotiation updates the screen size through io_screen_set_size().
+extern int io_telnet_input_filter(unsigned char *buf, int len);
 
 extern int io_init(void);
 extern void io_cleanup(void);

@@ -36,6 +36,7 @@ extern void clrtoeol(void);
 extern void clrline(int line_begin, int line_end);
 extern void clrtobot(int line_begin);
 extern void clearscr(void);
+extern int screen_wait_min_size(void);
 
 extern int press_any_key(void);
 extern int press_any_key_ex(const char *msg, int sec);
@@ -51,6 +52,13 @@ extern int get_data(int row, int col, char *prompt, char *buffer, int buffer_len
 //            2 : Exit at EOF without prompt
 extern int display_data(const void *p_data, long display_line_total, const long *p_line_offsets, int eof_exit,
                         display_data_key_handler key_handler, const char *help_filename);
+
+// Like display_data(), but also reports the top line: on entry *p_line_start is the line
+// shown first, and KEY_RESIZE returns after storing the line that was on top so that a
+// caller can re-split its data at the new width and resume from the same place.
+extern int display_data_ex(const void *p_data, long display_line_total, const long *p_line_offsets, int eof_exit,
+                           display_data_key_handler key_handler, const char *help_filename, long *p_line_start);
+
 extern int display_file(const char *filename, int eof_exit);
 
 extern int display_file_key_handler(int *p_key, DISPLAY_CTX *p_ctx);

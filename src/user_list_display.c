@@ -30,6 +30,7 @@ enum select_cmd_t
 	EXIT_LIST = 0,
 	VIEW_USER,
 	CHANGE_PAGE,
+	REDRAW_SCREEN,
 	REFRESH_LIST,
 	SHOW_HELP,
 	SEARCH_USER,
@@ -316,6 +317,8 @@ static enum select_cmd_t user_list_select(int total_page, int item_count, int *p
 			return REFRESH_LIST;
 		case 'h':
 			return SHOW_HELP;
+		case KEY_RESIZE:
+			return REDRAW_SCREEN;
 		default:
 			break;
 		}
@@ -452,6 +455,13 @@ int user_list_display(int online_user)
 				selected_index = user_count - 1;
 			}
 			break;
+		case REDRAW_SCREEN:
+			if (screen_wait_min_size() < 0)
+			{
+				return 0;
+			}
+			user_list_draw_screen(online_user);
+			break;
 		case VIEW_USER:
 			user_info_display(online_user ? &(online_users[selected_index].user_info) : &(users[selected_index]));
 			user_list_draw_screen(online_user);
@@ -495,7 +505,7 @@ int user_list_search(void)
 
 	while (!SYS_server_exit)
 	{
-		clrline(3, SCREEN_ROWS);
+		clrline(3, screen_rows);
 		get_data(2, 1, "查找谁: ", username, sizeof(username), BBS_username_max_len);
 
 		if (username[0] == '\0')
@@ -524,7 +534,7 @@ int user_list_search(void)
 			continue;
 		}
 
-		clrline(3, SCREEN_ROWS);
+		clrline(3, screen_rows);
 
 		ret = query_user_info_by_username(username, max_user_cnt, uid_list, username_list);
 
@@ -540,7 +550,7 @@ int user_list_search(void)
 				moveto(4 + i / users_per_line, 3 + i % users_per_line * (BBS_username_max_len + 3));
 				prints("%s", username_list[i]);
 			}
-			moveto(SCREEN_ROWS, 1);
+			moveto(screen_rows, 1);
 			if (ret > users_per_line * max_user_lines)
 			{
 				prints("还有更多...");
@@ -572,7 +582,7 @@ int user_list_search(void)
 			}
 		}
 
-		clrline(3, SCREEN_ROWS);
+		clrline(3, screen_rows);
 		if (ret == 0)
 		{
 			moveto(3, 1);

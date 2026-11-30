@@ -18,8 +18,9 @@
 #include <string.h>
 #include <unistd.h>
 
-// Only io_buf_conv() is exercised here. The rest of io.c is terminal plumbing
-// (prints/outc/iflush/igetch) and needs a TTY to observe.
+// io_buf_conv(), io_screen_set_size() and the telnet input filter are pure buffer
+// and state handling. The rest of io.c is terminal plumbing (prints/outc/iflush/igetch)
+// and needs a TTY to observe.
 static int check_count = 0;
 static int failed_count = 0;
 
@@ -240,6 +241,44 @@ static void test_control_pair(void)
 	section_report(5);
 }
 
+static void test_screen_size(void)
+{
+	int rows_before = screen_rows;
+	int cols_before = screen_cols;
+
+	printf("Testing #7 ...\n");
+
+	io_screen_take_resize();
+
+	check_int(io_screen_set_size(40, 100), 1, "io_screen_set_size(40, 100) changes the size");
+	check_int(screen_rows, 40, "screen_rows follows a reported height");
+	check_int(screen_cols, 100, "screen_cols follows a reported width");
+	check_int(io_screen_too_small(), 0, "a 100x40 window is usable");
+	check_int(io_screen_take_resize(), 1, "a size change raises one resize event");
+	check_int(io_screen_take_resize(), 0, "the resize event is consumed once");
+
+	check_int(io_screen_set_size(10, 60), 1, "io_screen_set_size(10, 60) reports the change");
+	check_int(screen_rows, SCREEN_ROWS_MIN, "a short window is clamped to the minimum height");
+	check_int(screen_cols, SCREEN_COLS_MIN, "a narrow window is clamped to the minimum width");
+	check_int(io_screen_too_small(), 1, "the client size below the minimum is remembered");
+	io_screen_take_resize();
+
+	check_int(io_screen_set_size(300, 300), 1, "io_screen_set_size(300, 300) reports the change");
+	check_int(screen_rows, SCREEN_ROWS_MAX, "an oversized height is clamped");
+	check_int(screen_cols, SCREEN_COLS_MAX, "an oversized width is clamped");
+	check_int(io_screen_too_small(), 0, "a large window is usable");
+	io_screen_take_resize();
+
+	check_int(io_screen_set_size(0, 0), 0, "an unreported zero size is ignored");
+	check_int(screen_rows, SCREEN_ROWS_MAX, "an ignored size leaves the height alone");
+	check_int(screen_cols, SCREEN_COLS_MAX, "an ignored size leaves the width alone");
+
+	io_screen_set_size(rows_before, cols_before);
+	io_screen_take_resize();
+
+	section_report(7);
+}
+
 static void test_conv_init_cleanup(void)
 {
 	printf("Testing #6 ...\n");
@@ -251,6 +290,86 @@ static void test_conv_init_cleanup(void)
 	check_int(io_conv_cleanup(), 0, "io_conv_cleanup() is idempotent");
 
 	section_report(6);
+}
+
+static void test_telnet_filter(void)
+{
+	unsigned char buf[16];
+	int rows_before = screen_rows;
+	int cols_before = screen_cols;
+	int len;
+
+	printf("Testing #8 ...\n");
+
+	io_screen_take_resize();
+
+	memcpy(buf, "ab", 2);
+	len = io_telnet_input_filter(buf, 2);
+	check_int(len, 2, "plain bytes pass through the telnet filter");
+	check_true(buf[0] == 'a' && buf[1] == 'b', "plain bytes are unchanged");
+
+	buf[0] = 0xff;
+	buf[1] = 0xff;
+	buf[2] = 'x';
+	len = io_telnet_input_filter(buf, 3);
+	check_int(len, 2, "IAC IAC collapses to one literal 0xff");
+	check_true(buf[0] == 0xff && buf[1] == 'x', "the literal 0xff is kept and the following byte follows it");
+
+	buf[0] = 0xff; // IAC WILL NAWS
+	buf[1] = 0xfb;
+	buf[2] = 0x1f;
+	buf[3] = 'k';
+	len = io_telnet_input_filter(buf, 4);
+	check_int(len, 1, "a WILL NAWS command is stripped");
+	check_true(buf[0] == 'k', "the byte after the stripped command is kept");
+
+	buf[0] = 0xff;
+	check_int(io_telnet_input_filter(buf, 1), 0, "a lone IAC yields no data");
+	buf[0] = 0xfd; // IAC DO ECHO
+	buf[1] = 0x01;
+	buf[2] = 'z';
+	len = io_telnet_input_filter(buf, 3);
+	check_int(len, 1, "a command split across chunks is still stripped");
+	check_true(buf[0] == 'z', "data after a split command is kept");
+
+	// SB NAWS 120 columns x 40 rows
+	{
+		unsigned char report[] = {0xff, 0xfa, 0x1f, 0x00, 0x78, 0x00, 0x28, 0xff, 0xf0};
+
+		check_int(io_telnet_input_filter(report, (int)sizeof(report)), 0, "an SB NAWS report yields no keystrokes");
+		check_int(screen_cols, 120, "SB NAWS sets the width");
+		check_int(screen_rows, 40, "SB NAWS sets the height");
+		check_int(io_screen_take_resize(), 1, "SB NAWS raises a resize event");
+	}
+
+	// A doubled 0xff inside SB NAWS and a report split across chunks: width 255, height 24
+	{
+		unsigned char head[] = {0xff, 0xfa, 0x1f, 0x00, 0xff, 0xff, 0x00, 0x18};
+		unsigned char tail[] = {0xff, 0xf0, 'q'};
+
+		check_int(io_telnet_input_filter(head, (int)sizeof(head)), 0, "the head of a split SB NAWS yields no data");
+		len = io_telnet_input_filter(tail, (int)sizeof(tail));
+		check_int(len, 1, "the tail of a split SB NAWS is not passed as data");
+		check_true(tail[0] == 'q', "data after a split SB NAWS is kept");
+		check_int(screen_cols, SCREEN_COLS_MAX, "a doubled 0xff in SB NAWS decodes to width 255 before clamping");
+		check_int(screen_rows, 24, "the height of the split SB NAWS is decoded");
+		check_int(io_screen_take_resize(), 1, "the split SB NAWS raises a resize event");
+	}
+
+	// SB TERMINAL-TYPE (option 24) is not NAWS: discarded, no resize
+	{
+		unsigned char report[] = {0xff, 0xfa, 0x18, 0x01, 'x', 0xff, 0xf0, 'r'};
+
+		len = io_telnet_input_filter(report, (int)sizeof(report));
+		check_int(len, 1, "a non-NAWS subnegotiation is discarded");
+		check_true(report[0] == 'r', "data after a non-NAWS subnegotiation is kept");
+		check_int(io_screen_take_resize(), 0, "a non-NAWS subnegotiation raises no resize");
+	}
+
+	io_screen_set_size(rows_before, cols_before);
+	io_screen_take_resize();
+
+	section_report(8);
 }
 
 int main(void)
@@ -272,6 +391,8 @@ int main(void)
 	test_incomplete_tail();
 	test_control_pair();
 	test_conv_init_cleanup();
+	test_screen_size();
+	test_telnet_filter();
 
 	if (failed_count > 0)
 	{

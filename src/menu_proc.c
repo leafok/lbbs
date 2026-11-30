@@ -35,6 +35,7 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/param.h>
 #include <sys/types.h>
 
 int list_section(void *param)
@@ -220,6 +221,11 @@ int view_ex_article(void *param)
 	ARTICLE_CACHE cache;
 	ARTICLE *p_article;
 	int32_t aid = atoi(param);
+	long line_top = 0;
+	long line_top_total = 1;
+	long line_start;
+	int width;
+	int ret;
 
 	p_article = article_block_find_by_aid(aid);
 	if (p_article == NULL)
@@ -228,24 +234,43 @@ int view_ex_article(void *param)
 		return NOREDRAW;
 	}
 
-	if (article_cache_load(&cache, VAR_ARTICLE_CACHE_DIR, p_article) < 0)
-	{
-		log_error("article_cache_load(aid=%d, cid=%d) error", p_article->aid, p_article->cid);
-		return NOREDRAW;
-	}
-
 	if (user_online_update("VIEW_ARTICLE") < 0)
 	{
 		log_error("user_online_update(VIEW_ARTICLE) error");
 	}
 
-	display_data(cache.p_data, cache.line_total, cache.line_offsets, 0,
-				   display_ex_article_key_handler, DATA_READ_HELP);
-
-	if (article_cache_unload(&cache) < 0)
+	do
 	{
-		log_error("article_cache_unload(aid=%d, cid=%d) error", p_article->aid, p_article->cid);
-	}
+		width = article_cache_width_select(screen_cols);
+		if (article_cache_load_width(&cache, VAR_ARTICLE_CACHE_DIR, p_article, width) < 0)
+		{
+			log_error("article_cache_load(aid=%d, cid=%d, cols=%d) error",
+					  p_article->aid, p_article->cid, width);
+			return NOREDRAW;
+		}
+
+		// The width buckets are rendered apart, so keep the relative position of the top line
+		line_start = 0;
+		if (line_top > 0)
+		{
+			line_start = line_top * cache.line_total / line_top_total;
+			line_start = MIN(line_start, MAX(0, cache.line_total - 1));
+		}
+
+		ret = display_data_ex(cache.p_data, cache.line_total, cache.line_offsets, 0,
+							  display_ex_article_key_handler, DATA_READ_HELP, &line_start);
+
+		if (ret == KEY_RESIZE)
+		{
+			line_top = line_start;
+			line_top_total = MAX(1, cache.line_total);
+		}
+
+		if (article_cache_unload(&cache) < 0)
+		{
+			log_error("article_cache_unload(aid=%d, cid=%d) error", p_article->aid, p_article->cid);
+		}
+	} while (ret == KEY_RESIZE && !SYS_server_exit);
 
 	// Update article_view_log
 	if (article_view_log_set_viewed(p_article->aid, &BBS_article_view_log) < 0)
@@ -322,6 +347,17 @@ int show_top10_menu(void *param)
 					break;
 				}
 				continue;
+			case KEY_RESIZE:
+				if (screen_wait_min_size() < 0)
+				{
+					loop = 0;
+					break;
+				}
+				clearscr();
+				show_top("", BBS_name, "");
+				show_bottom("");
+				display_menu(&top10_menu);
+				break;
 			case CR:
 			default:
 				switch (menu_control(&top10_menu, ch))

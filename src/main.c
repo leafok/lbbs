@@ -10,6 +10,7 @@
 #include "config.h"
 #endif
 
+#include "article_cache.h"
 #include "bbs.h"
 #include "bwf.h"
 #include "common.h"
@@ -280,6 +281,19 @@ int main(int argc, char *argv[])
 	{
 		log_error("mkdir(%s) error (%d)", VAR_ARTICLE_CACHE_DIR, errno);
 		goto cleanup;
+	}
+
+	// Check per-width article cache dirs
+	for (i = 0; i < ARTICLE_CACHE_WIDTH_COUNT; i++)
+	{
+		snprintf(file_path_temp, sizeof(file_path_temp), "%s/%d", VAR_ARTICLE_CACHE_DIR, ARTICLE_CACHE_WIDTHS[i]);
+
+		ret = mkdir(file_path_temp, 0750);
+		if (ret == -1 && errno != EEXIST)
+		{
+			log_error("mkdir(%s) error (%d)", file_path_temp, errno);
+			goto cleanup;
+		}
 	}
 
 	// Check section aid location dir

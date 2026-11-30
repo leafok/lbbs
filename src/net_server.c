@@ -167,6 +167,8 @@ static int pty_request(ssh_session session, ssh_channel channel, const char *ter
 	cdata->winsize->ws_xpixel = (unsigned short int)px;
 	cdata->winsize->ws_ypixel = (unsigned short int)py;
 
+	io_screen_set_size(rows, cols);
+
 	rc = openpty(&cdata->pty_master, &cdata->pty_slave, NULL, NULL, cdata->winsize);
 	if (rc != 0)
 	{
@@ -189,6 +191,8 @@ static int pty_resize(ssh_session session, ssh_channel channel, int cols, int ro
 	cdata->winsize->ws_col = (unsigned short int)cols;
 	cdata->winsize->ws_xpixel = (unsigned short int)px;
 	cdata->winsize->ws_ypixel = (unsigned short int)py;
+
+	io_screen_set_size(rows, cols);
 
 	if (cdata->pty_master != -1)
 	{
@@ -402,6 +406,7 @@ static int fork_server(void)
 
 		event = ssh_event_new();
 		ssh_event_add_session(event, SSH_session);
+		SSH_event = event;
 
 		for (i = 0; i < SSH_AUTH_MAX_DURATION && !SYS_server_exit && !cb_data.error && SSH_channel == NULL; i += 100)
 		{
@@ -459,6 +464,16 @@ static int fork_server(void)
 	{
 		log_error("Redirect STDOUT to client socket error: %d", errno);
 		goto cleanup;
+	}
+
+	if (!SSH_v2)
+	{
+		// Ask the client to report its window size and every later change (RFC 1073)
+		static const unsigned char telnet_do_naws[] = {0xff, 0xfd, 0x1f};
+		if (write(STDOUT_FILENO, telnet_do_naws, sizeof(telnet_do_naws)) != (ssize_t)sizeof(telnet_do_naws))
+		{
+			log_error("write(telnet DO NAWS) error (%d)", errno);
+		}
 	}
 
 	if (io_init() < 0)

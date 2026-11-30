@@ -165,25 +165,28 @@ int user_info_display(USER_INFO *p_user_info)
 	user_level = get_user_level(p_user_info->exp);
 	user_level_name = get_user_level_name(user_level);
 
-	intro_len = lml_render(p_user_info->intro, intro_f, sizeof(intro_f), SCREEN_COLS, 0);
+	do
+	{
+		intro_len = lml_render(p_user_info->intro, intro_f, sizeof(intro_f), screen_cols, 0);
 
-	snprintf(user_info_f, sizeof(user_info_f),
-			 "\n%s (%s) 上站 [%d] 发文 [%d]\n"
-			 "上次在 [%s] 从 [%s] 访问本站 经验值 [%d]\n"
-			 "离线于 [%s] 生命 [%d] 等级 [%s(%d)] 星座 [%s]\n"
-			 "%s\033[1m%s\033[m"
-			 "%s\n%s\n",
-			 p_user_info->username, p_user_info->nickname, p_user_info->visit_count, article_cnt,
-			 str_last_login_dt, (session_cnt > 0 ? login_ip : "未知"), p_user_info->exp,
-			 (session_cnt > 0 ? "在线或因断线不详" : str_last_logout_dt), life, user_level_name, user_level + 1, astro_str,
-			 (session_cnt > 0 ? "目前在线，状态如下: \n" : ""), (session_cnt > 0 ? action_str : ""),
-			 (intro_len > 0 ? "\033[0;36m个人说明档如下: \033[m" : "\033[0;36m没有个人说明档\033[m"),
-			 intro_f);
+		snprintf(user_info_f, sizeof(user_info_f),
+				 "\n%s (%s) 上站 [%d] 发文 [%d]\n"
+				 "上次在 [%s] 从 [%s] 访问本站 经验值 [%d]\n"
+				 "离线于 [%s] 生命 [%d] 等级 [%s(%d)] 星座 [%s]\n"
+				 "%s\033[1m%s\033[m"
+				 "%s\n%s\n",
+				 p_user_info->username, p_user_info->nickname, p_user_info->visit_count, article_cnt,
+				 str_last_login_dt, (session_cnt > 0 ? login_ip : "未知"), p_user_info->exp,
+				 (session_cnt > 0 ? "在线或因断线不详" : str_last_logout_dt), life, user_level_name, user_level + 1, astro_str,
+				 (session_cnt > 0 ? "目前在线，状态如下: \n" : ""), (session_cnt > 0 ? action_str : ""),
+				 (intro_len > 0 ? "\033[0;36m个人说明档如下: \033[m" : "\033[0;36m没有个人说明档\033[m"),
+				 intro_f);
 
-	lines = split_data_lines(user_info_f, SCREEN_COLS + 1, line_offsets, MIN(SCREEN_ROWS - 1, USER_INFO_MAX_LINE), 1, NULL);
+		lines = split_data_lines(user_info_f, screen_cols + 1, line_offsets, MIN(screen_rows - 1, USER_INFO_MAX_LINE), 1, NULL);
 
-	clearscr();
-	display_data(user_info_f, lines, line_offsets, 1, display_user_info_key_handler, DATA_READ_HELP);
+		clearscr();
+		ret = display_data(user_info_f, lines, line_offsets, 1, display_user_info_key_handler, DATA_READ_HELP);
+	} while (ret == KEY_RESIZE && !SYS_server_exit);
 
 	return 0;
 }

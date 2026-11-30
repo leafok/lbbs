@@ -23,6 +23,7 @@ struct editor_data_t
 	long display_line_lengths[MAX_EDITOR_DATA_LINES]; // string length of display line
 	int display_line_widths[MAX_EDITOR_DATA_LINES];	  // display width of display line
 	long display_line_total;
+	int cols;	// width the display lines were split at
 };
 typedef struct editor_data_t EDITOR_DATA;
 
@@ -41,6 +42,10 @@ extern void editor_memory_pool_cleanup(void);
 extern EDITOR_DATA *editor_data_load(const char *p_data);
 extern long editor_data_save(const EDITOR_DATA *p_editor_data, char *p_data, size_t buf_len);
 extern void editor_data_cleanup(EDITOR_DATA *p_editor_data);
+
+// Re-split the same text at another width, in place. On failure the text is kept at the
+// previous width and -1 is returned; -2 means the text could not be re-loaded at all.
+extern int editor_data_reload(EDITOR_DATA *p_editor_data, int cols);
 
 extern int editor_display(EDITOR_DATA *p_editor_data);
 

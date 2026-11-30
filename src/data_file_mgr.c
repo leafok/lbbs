@@ -25,6 +25,7 @@
 #include <stdlib.h>
 #include <unistd.h>
 #include <sys/mman.h>
+#include <sys/param.h>
 #include <sys/stat.h>
 
 enum _data_file_mgr_constant_t
@@ -79,7 +80,7 @@ int data_file_mgr(void *param)
 		prints("%2d. %s", i + 1, data_file_list[i].name);
 	}
 
-	get_data(SCREEN_ROWS, 1, "请输入需要编辑的文件编号: ", buf, sizeof(buf), 2);
+	get_data(screen_rows, 1, "请输入需要编辑的文件编号: ", buf, sizeof(buf), 2);
 	i = atoi(buf) - 1;
 	if (i < 0 || i >= data_file_cnt)
 	{
@@ -172,8 +173,34 @@ int data_file_mgr(void *param)
 				log_error("editor_data_save() error");
 				goto cleanup;
 			}
-			line_total = split_data_lines(p_data_new, SCREEN_COLS, line_offsets, MAX_SPLIT_FILE_LINES, 1, NULL);
-			display_data(p_data_new, line_total, line_offsets, 1, display_file_key_handler, DATA_READ_HELP);
+			{
+				long line_start = 0;
+				long line_start_offset = 0;
+				int ret_display;
+
+				do
+				{
+					line_total = split_data_lines(p_data_new, screen_cols, line_offsets, MAX_SPLIT_FILE_LINES, 1, NULL);
+
+					// Resume at the line that held the byte the previous view started on
+					if (line_start_offset > 0)
+					{
+						for (line_start = 0; line_start + 1 < line_total && line_offsets[line_start + 1] <= line_start_offset; line_start++)
+						{
+						}
+						line_start_offset = 0;
+					}
+					line_start = MIN(line_start, MAX(0, line_total - 1));
+
+					ret_display = display_data_ex(p_data_new, line_total, line_offsets, 1,
+												  display_file_key_handler, DATA_READ_HELP, &line_start);
+
+					if (ret_display == KEY_RESIZE)
+					{
+						line_start_offset = line_offsets[line_start];
+					}
+				} while (ret_display == KEY_RESIZE && !SYS_server_exit);
+			}
 			previewed = 1;
 			continue;
 		case 'S':

@@ -73,6 +73,10 @@ volatile int SYS_server_exit = 0;
 time_t BBS_last_access_tm = 0;
 const char DATA_EDITOR_HELP[] = "data/editor_help.txt";
 
+// The editor reads the working size; these tests pin it to the classic 80x24.
+int screen_rows = SCREEN_ROWS;
+int screen_cols = SCREEN_COLS;
+
 static int moveto_count;
 static int moveto_row;
 static int moveto_col;
@@ -103,6 +107,23 @@ void clrline(int line_begin, int line_end)
 	(void)line_end;
 
 	clrline_count++;
+}
+
+static int clearscr_count;
+
+void clearscr(void)
+{
+	clearscr_count++;
+}
+
+static int wait_min_size_count;
+static int wait_min_size_result;
+
+int screen_wait_min_size(void)
+{
+	wait_min_size_count++;
+
+	return wait_min_size_result;
 }
 
 int prints(const char *format, ...)
@@ -218,6 +239,8 @@ static void reset_screen_log(void)
 	memset(printed_last, 0, sizeof(printed_last));
 	clrline_count = 0;
 	clrtoeol_count = 0;
+	clearscr_count = 0;
+	wait_min_size_count = 0;
 	iflush_count = 0;
 	display_file_count = 0;
 	memset(display_file_name, 0, sizeof(display_file_name));
@@ -2832,6 +2855,112 @@ static void test_last_line_reserve_wide(void)
 	printf("Completed testing #14: %d of %d checks passed\n", check_count - failed_count, check_count);
 }
 
+static void test_resize_reflow(void)
+{
+	char text[MAX_EDITOR_DATA_LINE_LENGTH * 4];
+	EDITOR_DATA *p_ed;
+	long cjk_len;
+	int ret;
+	int i;
+
+	printf("Testing #15 ...\n");
+
+	// Re-splitting keeps the text itself: 100 characters are two display lines at 80
+	// columns (80 + 20) and one at 100
+	fill_chars(text, 100, 'x');
+
+	p_ed = editor_data_load(text);
+	check_int(p_ed->cols, 80, "a loaded document knows the width it was split at");
+	check_int(dl_total(p_ed), 2, "the 100 character line wraps once at 80 columns");
+	check_int(dl_len(p_ed, 0), 80, "the head of the 100 character line");
+
+	check_int(editor_data_reload(p_ed, 100), 0, "editor_data_reload(100) succeeds");
+	check_int(p_ed->cols, 100, "the document follows the new width");
+	check_int(dl_total(p_ed), 1, "the whole 100 character line fits at 100 columns");
+	check_int(dl_len(p_ed, 0), 100, "the wide split keeps the 100 characters whole");
+	check_str(save_joined(p_ed, "the text after widening"), text, "the text after widening");
+	check_model(p_ed, "widened to 100");
+
+	check_int(editor_data_reload(p_ed, 80), 0, "editor_data_reload(80) succeeds");
+	check_int(dl_len(p_ed, 0), 80, "the narrow split breaks the line back at 80 columns");
+	check_str(save_joined(p_ed, "the text after narrowing"), text, "the text after narrowing");
+	check_model(p_ed, "narrowed to 80");
+
+	check_int(editor_data_reload(p_ed, 50), 0, "a width below the minimum is ignored");
+	check_int(p_ed->cols, 80, "the ignored width leaves the split alone");
+	check_int(editor_data_reload(p_ed, 300), 0, "a width above the maximum is ignored");
+	check_int(editor_data_reload(p_ed, 80), 0, "reloading at the same width is a no-op");
+	editor_data_cleanup(p_ed);
+
+	// Wide characters are measured in display columns, so the same 60 characters take 120
+	// columns: two lines at 80, one line at 160 and at 240
+	use_fixed_width(1);
+
+	cjk_len = 0;
+	for (i = 0; i < 60; i++)
+	{
+		memcpy(text + cjk_len, "\xe6\xb5\x8b", 3);
+		cjk_len += 3;
+	}
+	text[cjk_len] = '\0';
+
+	p_ed = editor_data_load(text);
+	check_int(dl_total(p_ed), 2, "120 display columns wrap into two lines at 80");
+	check_int(dl_len(p_ed, 0), 120, "the head of the wide wrap is 40 characters");
+	check_int(dl_len(p_ed, 1), 60, "the tail of the wide wrap is 20 characters");
+
+	check_int(editor_data_reload(p_ed, 160), 0, "editor_data_reload(160) succeeds for wide text");
+	check_int(dl_total(p_ed), 1, "120 display columns fit one line at 160");
+	check_int(dl_len(p_ed, 0), 180, "the whole wide text is one display line");
+	check_str(save_joined(p_ed, "the wide text after widening"), text, "the wide text after widening");
+	check_model(p_ed, "wide text widened to 160");
+
+	check_int(editor_data_reload(p_ed, 240), 0, "editor_data_reload(240) succeeds");
+	check_int(dl_total(p_ed), 1, "the wide text still fits at 240");
+
+	check_int(editor_data_reload(p_ed, 80), 0, "editor_data_reload(80) succeeds");
+	check_int(dl_len(p_ed, 0), 120, "the wide text wraps back at 40 characters");
+	check_str(save_joined(p_ed, "the wide text after narrowing"), text, "the wide text after narrowing");
+	check_model(p_ed, "wide text narrowed to 80");
+	editor_data_cleanup(p_ed);
+
+	restore_fixed_width();
+
+	// A live session that is told the width changed comes back on the same byte of text
+	p_ed = editor_data_load("one\ntwo\nthree");
+	reset_keys();
+	reset_screen_log();
+	push_key(KEY_END);
+	screen_cols = 100;
+	push_key(KEY_RESIZE);
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "editor_display() exits after a resize");
+	check_int(p_ed->cols, 100, "the editor follows the resize to 100 columns");
+	check_int(wait_min_size_count, 1, "the editor asks for a usable terminal size after the resize");
+	check_int(clearscr_count, 1, "the editor clears the old screen after the resize");
+	check_int(moveto_row, 3, "the cursor stays on the line it was on");
+	check_int(moveto_col, 6, "the cursor stays behind the same text");
+	check_str(save_joined(p_ed, "the text after the resize"), "one\ntwo\nthree", "the resize keeps the text");
+	check_model(p_ed, "after a live resize");
+	editor_data_cleanup(p_ed);
+
+	// A resize the display layer will not accept (client too narrow, or gone) ends the session
+	p_ed = editor_data_load("one\ntwo");
+	reset_keys();
+	reset_screen_log();
+	wait_min_size_result = -1;
+	push_key(KEY_RESIZE);
+	ret = editor_display(p_ed);
+	wait_min_size_result = 0;
+	check_int(ret, KEY_NULL, "editor_display() exits when no usable size can be reached");
+	check_int(wait_min_size_count, 1, "the editor asks for a usable terminal size before redrawing");
+	editor_data_cleanup(p_ed);
+	screen_cols = SCREEN_COLS;
+
+	printf("Completed testing #15: %d of %d checks passed\n", check_count - failed_count, check_count);
+}
+
 int main(void)
 {
 	if (log_begin("~test_editor.log", "~test_editor_error.log") < 0)
@@ -2862,6 +2991,7 @@ int main(void)
 	test_display_navigation();
 	test_data_line_blocks();
 	test_last_line_reserve_wide();
+	test_resize_reflow();
 
 	// Every document of the suite is closed above, so this releases the pools themselves and
 	// LeakSanitizer only has the log files left to complain about

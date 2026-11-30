@@ -62,9 +62,9 @@ const char VAR_SECTION_LIST_SHM[] = "var/section_list_shm.~";
 const char VAR_TRIE_DICT_SHM[] = "var/trie_dict_shm.~";
 const char VAR_USER_LIST_SHM[] = "var/user_list_shm.~";
 
-const char VAR_ARTICLE_CACHE_DIR[] = "var/articles/";
-const char VAR_GEN_EX_MENU_DIR[] = "var/gen_ex/";
-const char VAR_SECTION_AID_LOC_DIR[] = "var/section_aid_loc/";
+const char VAR_ARTICLE_CACHE_DIR[] = "var/articles";
+const char VAR_GEN_EX_MENU_DIR[] = "var/gen_ex";
+const char VAR_SECTION_AID_LOC_DIR[] = "var/section_aid_loc";
 
 // File loader
 const char *data_files_load_startup[] = {
@@ -91,6 +91,7 @@ int port_client;
 int SSH_v2 = 0;
 ssh_session SSH_session;
 ssh_channel SSH_channel;
+ssh_event SSH_event;
 
 // Global declaration for system
 volatile int SYS_server_exit = 0;

@@ -97,8 +97,8 @@ enum _test_article_cache_constant_t
 };
 
 static const char CACHE_DIR[] = "~test_article_cache";
-static const char CACHE_DIR_PATH[] = "~test_article_cache/";
-static const char MISSING_DIR_PATH[] = "~test_article_cache_nowhere/";
+static const char CACHE_DIR_PATH[] = "~test_article_cache";
+static const char MISSING_DIR_PATH[] = "~test_article_cache_nowhere";
 static const char TRIE_SHM_FILE[] = "~test_article_cache_trie.dat";
 static const char TEST_SUB_IP[] = "1.2.3.4";
 
@@ -136,6 +136,9 @@ static long region_lines[REGION_COUNT];
 
 static char cache_file[FILE_PATH_LEN];
 
+// The width the suite is checking: the classic 80 unless a case states another bucket
+static int expect_cols = SCREEN_COLS;
+
 static void make_article(ARTICLE *p_a, int cid, int aid, const char *username, const char *nickname, const char *title)
 {
 	memset(p_a, 0, sizeof(*p_a));
@@ -161,7 +164,8 @@ static void make_section(void)
 
 static const char *cache_path_of(const ARTICLE *p_a)
 {
-	snprintf(cache_file, sizeof(cache_file), "%s%d", CACHE_DIR_PATH, p_a->cid);
+	// Caches live in a subdirectory named after the width
+	snprintf(cache_file, sizeof(cache_file), "%s/%d/%d", CACHE_DIR_PATH, expect_cols, p_a->cid);
 
 	return cache_file;
 }
@@ -278,7 +282,7 @@ static void build_footer(int aid, const char *sub_ip)
 }
 
 // The body of the cache is what the render makes of the article text
-static int build_body(const char *content)
+static int build_body(const char *content, int cols)
 {
 	size_t buf_len = strlen(content) * 4 + META_BUF_LEN;
 	int rendered;
@@ -291,7 +295,7 @@ static int build_body(const char *content)
 		return -1;
 	}
 
-	rendered = lml_render(content, exp_body, (int)buf_len, SCREEN_COLS, 0);
+	rendered = lml_render(content, exp_body, (int)buf_len, cols, 0);
 	if (rendered < 0)
 	{
 		check_true(0, "lml_render() of the expected body");
@@ -579,15 +583,15 @@ static void check_index(long header_len, long body_len, long footer_len)
 
 		if (region == REGION_HEADER)
 		{
-			max_cols = HEADER_MAX_COLS;
+			max_cols = expect_cols;
 		}
 		else if (region == REGION_BODY)
 		{
-			max_cols = BODY_MAX_COLS;
+			max_cols = expect_cols + 1;
 		}
 		else
 		{
-			max_cols = FOOTER_MAX_COLS;
+			max_cols = expect_cols;
 		}
 
 		if (end < at || end > data_len)
@@ -647,7 +651,7 @@ static void verify_cache(const ARTICLE *p_a, const char *content, const char *su
 	build_header(p_a);
 	build_footer(p_a->aid, sub_ip);
 
-	if (build_body(content) < 0)
+	if (build_body(content, expect_cols) < 0)
 	{
 		return;
 	}
@@ -664,9 +668,9 @@ static void verify_cache(const ARTICLE *p_a, const char *content, const char *su
 	lengths[REGION_BODY] = body_len;
 	lengths[REGION_FOOTER] = footer_len;
 
-	max_cols[REGION_HEADER] = HEADER_MAX_COLS;
-	max_cols[REGION_BODY] = BODY_MAX_COLS;
-	max_cols[REGION_FOOTER] = FOOTER_MAX_COLS;
+	max_cols[REGION_HEADER] = expect_cols;
+	max_cols[REGION_BODY] = expect_cols + 1;
+	max_cols[REGION_FOOTER] = expect_cols;
 
 	for (i = 0; i < REGION_COUNT; i++)
 	{
@@ -713,8 +717,8 @@ static void verify_cache(const ARTICLE *p_a, const char *content, const char *su
 	region_lines[REGION_BODY] = lines[REGION_BODY];
 	region_lines[REGION_FOOTER] = lines[REGION_FOOTER];
 
-	ret = article_cache_generate(CACHE_DIR_PATH, p_a, &section, content, sub_ip, 1);
-	check_int(ret, 0, "article_cache_generate()");
+	ret = article_cache_generate_width(CACHE_DIR_PATH, p_a, &section, content, sub_ip, 1, expect_cols);
+	check_int(ret, 0, "article_cache_generate_width()");
 
 	if (ret != 0)
 	{
@@ -966,10 +970,10 @@ static void test_file_names_and_overwrite(void)
 	ret = article_cache_generate(CACHE_DIR_PATH, &article, &section, "body\n", "1.2.3.4", 1);
 	check_int(ret, 0, "article_cache_generate() an article to name");
 
-	snprintf(path, sizeof(path), "%s%d", CACHE_DIR_PATH, article.cid);
+	snprintf(path, sizeof(path), "%s/%d/%d", CACHE_DIR_PATH, ARTICLE_CACHE_WIDTH_DEFAULT, article.cid);
 	check_true(file_size(path) > 0, "the cache of an article is named by its content id");
 
-	snprintf(path, sizeof(path), "%s%d", CACHE_DIR_PATH, article.aid);
+	snprintf(path, sizeof(path), "%s/%d/%d", CACHE_DIR_PATH, ARTICLE_CACHE_WIDTH_DEFAULT, article.aid);
 	check_int(file_size(path), -1, "no cache is named by the article number");
 
 	article.cid = 5002;
@@ -977,7 +981,7 @@ static void test_file_names_and_overwrite(void)
 	ret = article_cache_generate(CACHE_DIR_PATH, &article, &section, "body\n", "1.2.3.4", 1);
 	check_int(ret, 0, "article_cache_generate() the same article under another content id");
 
-	snprintf(path, sizeof(path), "%s%d", CACHE_DIR_PATH, article.cid);
+	snprintf(path, sizeof(path), "%s/%d/%d", CACHE_DIR_PATH, ARTICLE_CACHE_WIDTH_DEFAULT, article.cid);
 	check_true(file_size(path) > 0, "another content id is another file");
 
 	// An existing cache is only rewritten when the caller asks for it
@@ -1144,7 +1148,15 @@ static void write_broken_cache(int cid, const char *bytes, long len)
 	char path[FILE_PATH_LEN];
 	FILE *fp;
 
-	snprintf(path, sizeof(path), "%s%d", CACHE_DIR_PATH, cid);
+	snprintf(path, sizeof(path), "%s/%d", CACHE_DIR_PATH, ARTICLE_CACHE_WIDTH_DEFAULT);
+	if (mkdir(path, 0755) < 0 && errno != EEXIST)
+	{
+		check_true(0, "the directory of a cache file to corrupt");
+
+		return;
+	}
+
+	snprintf(path, sizeof(path), "%s/%d/%d", CACHE_DIR_PATH, ARTICLE_CACHE_WIDTH_DEFAULT, cid);
 
 	fp = fopen(path, "wb");
 	if (fp == NULL)
@@ -1205,7 +1217,7 @@ static void test_unreadable_caches(void)
 	// A cache cut short keeps the header of the whole document, which no longer describes it
 	check_document("a document to truncate", &article, "First line\nSecond line\n", TEST_SUB_IP, NULL, 0);
 
-	snprintf(path, sizeof(path), "%s%d", CACHE_DIR_PATH, article.cid);
+	snprintf(path, sizeof(path), "%s/%d/%d", CACHE_DIR_PATH, ARTICLE_CACHE_WIDTH_DEFAULT, article.cid);
 
 	whole = file_size(path);
 	check_true(whole > 0, "the document to truncate");
@@ -1342,11 +1354,127 @@ static void test_after_cleanup(void)
 	printf("Completed testing #11: %d of %d checks passed\n", check_count - failed_count, check_count);
 }
 
+static void test_width_buckets(void)
+{
+	// Terminal widths and the bucket each one picks: the largest bucket that fits
+	static const int select_cases[][2] = {
+		{-3, 80}, {0, 80}, {79, 80}, {80, 80}, {99, 80},
+		{100, 100}, {119, 100}, {120, 120}, {159, 120},
+		{160, 160}, {199, 160}, {200, 200}, {239, 200},
+		{240, 240}, {400, 240},
+	};
+	static char content[320];
+	ARTICLE article;
+	char path[FILE_PATH_LEN];
+	char label[96];
+	long line_total[ARTICLE_CACHE_WIDTH_COUNT];
+	int i;
+	int ret;
+
+	printf("Testing #12 ...");
+
+	make_section();
+	make_article(&article, 11001, 21, "tester", "Tester", "Buckets");
+
+	for (i = 0; i < (int)(sizeof(select_cases) / sizeof(select_cases[0])); i++)
+	{
+		snprintf(label, sizeof(label), "the bucket of %d columns", select_cases[i][0]);
+		check_int(article_cache_width_select(select_cases[i][0]), select_cases[i][1], label);
+	}
+
+	// A width that is no bucket has no cache of its own
+	ret = article_cache_generate_width(CACHE_DIR_PATH, &article, &section, "body\n",
+			TEST_SUB_IP, 1, 90);
+	check_int(ret, -1, "article_cache_generate_width() at a width that is no bucket");
+
+	snprintf(path, sizeof(path), "%s/%d/%d", CACHE_DIR_PATH, 90, article.cid);
+	check_int(file_size(path), -1, "a refused width leaves no cache file");
+
+	// The first file that cannot be written stops the run and is reported
+	ret = article_cache_generate_all(MISSING_DIR_PATH, &article, &section, "body\n", TEST_SUB_IP, 1);
+	check_int(ret, -2, "article_cache_generate_all() into a directory that is not there");
+
+	// A text long enough that every bucket wraps it at a width of its own
+	for (i = 0; i < 300; i++)
+	{
+		content[i] = (char)('0' + i % 10);
+	}
+
+	content[300] = '\n';
+	content[301] = '\0';
+
+	ret = article_cache_generate_all(CACHE_DIR_PATH, &article, &section, content, TEST_SUB_IP, 1);
+	check_int(ret, 0, "article_cache_generate_all()");
+
+	snprintf(path, sizeof(path), "%s/%d/%d", CACHE_DIR_PATH, ARTICLE_CACHE_WIDTH_DEFAULT, article.cid);
+	check_true(file_size(path) > 0, "the classic bucket lives in the directory of its width");
+
+	for (i = 1; i < ARTICLE_CACHE_WIDTH_COUNT; i++)
+	{
+		snprintf(path, sizeof(path), "%s/%d/%d", CACHE_DIR_PATH, ARTICLE_CACHE_WIDTHS[i], article.cid);
+		snprintf(label, sizeof(label), "the cache of the %d column bucket", ARTICLE_CACHE_WIDTHS[i]);
+		check_true(file_size(path) > 0, label);
+	}
+
+	snprintf(path, sizeof(path), "%s/%d", CACHE_DIR_PATH, article.cid);
+	check_int(file_size(path), -1, "no cache file is left directly in the cache directory");
+
+	// Every bucket is a document of its own: rendered, split and indexed at its width
+	for (i = 0; i < ARTICLE_CACHE_WIDTH_COUNT; i++)
+	{
+		expect_cols = ARTICLE_CACHE_WIDTHS[i];
+
+		snprintf(label, sizeof(label), "the %d column bucket", expect_cols);
+		check_document(label, &article, content, TEST_SUB_IP, NULL, 0);
+
+		line_total[i] = (disk_data != NULL) ? disk.line_total : -1;
+	}
+
+	// The wider the bucket, the fewer lines the same text takes, and the ends differ
+	for (i = 1; i < ARTICLE_CACHE_WIDTH_COUNT; i++)
+	{
+		check_true(line_total[i] >= 0 && line_total[i - 1] >= 0 &&
+				line_total[i] <= line_total[i - 1],
+				"a wider bucket does not split the text into more lines");
+	}
+
+	check_true(line_total[0] > 0 && line_total[ARTICLE_CACHE_WIDTH_COUNT - 1] < line_total[0],
+			"the widest bucket splits the text into fewer lines than the classic one");
+
+	// A wider bucket that is not there yet falls back to the classic file
+	memset(&loaded, 0, sizeof(loaded));
+	ret = article_cache_load_width(&loaded, CACHE_DIR_PATH, &article, 90);
+	check_int(ret, -1, "article_cache_load_width() at a width that is no bucket");
+
+	expect_cols = ARTICLE_CACHE_WIDTHS[ARTICLE_CACHE_WIDTH_COUNT - 1];
+	snprintf(path, sizeof(path), "%s/%d/%d", CACHE_DIR_PATH, expect_cols, article.cid);
+	unlink(path);
+
+	check_int(file_size(path), -1, "the removed file of the widest bucket");
+
+	memset(&loaded, 0, sizeof(loaded));
+	ret = article_cache_load_width(&loaded, CACHE_DIR_PATH, &article, expect_cols);
+	check_int(ret, 0, "article_cache_load_width() without the file of its bucket");
+
+	if (ret == 0)
+	{
+		check_int(loaded.line_total, line_total[0], "the fallback loads the classic bucket");
+		check_int(article_cache_unload(&loaded), 0, "the fallback mapping is released");
+	}
+
+	expect_cols = SCREEN_COLS;
+
+	printf("Completed testing #12: %d of %d checks passed\n", check_count - failed_count, check_count);
+}
+
 static void remove_cache_dir(void)
 {
 	DIR *dp;
+	DIR *sub_dp;
 	struct dirent *de;
+	struct dirent *sub_de;
 	char path[FILE_PATH_LEN];
+	char sub_path[FILE_PATH_LEN * 2];
 
 	dp = opendir(CACHE_DIR);
 	if (dp == NULL)
@@ -1362,7 +1490,28 @@ static void remove_cache_dir(void)
 		}
 
 		snprintf(path, sizeof(path), "%s/%s", CACHE_DIR, de->d_name);
-		unlink(path);
+
+		sub_dp = opendir(path);
+		if (sub_dp != NULL)
+		{
+			while ((sub_de = readdir(sub_dp)) != NULL)
+			{
+				if (sub_de->d_name[0] == '.')
+				{
+					continue;
+				}
+
+				snprintf(sub_path, sizeof(sub_path), "%s/%s", path, sub_de->d_name);
+				unlink(sub_path);
+			}
+
+			closedir(sub_dp);
+			rmdir(path);
+		}
+		else
+		{
+			unlink(path);
+		}
 	}
 
 	closedir(dp);
@@ -1428,6 +1577,7 @@ int main(void)
 	test_unreadable_caches();
 	test_index_limit();
 	test_after_cleanup();
+	test_width_buckets();
 
 	lml_cleanup();
 	trie_dict_cleanup();

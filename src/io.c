@@ -15,6 +15,7 @@
 #include "log.h"
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -35,10 +36,203 @@
 enum _io_constant_t
 {
 	OUTPUT_BUF_SIZE = 8192,
+
+	TELNET_IAC = 255,
+	TELNET_DONT = 254,
+	TELNET_DO = 253,
+	TELNET_WONT = 252,
+	TELNET_WILL = 251,
+	TELNET_SB = 250,
+	TELNET_SE = 240,
+	TELNET_OPT_NAWS = 31,
+
+	TELNET_SB_DATA_MAX = 32,
+};
+
+enum _telnet_state_t
+{
+	TELNET_STATE_DATA = 0,
+	TELNET_STATE_IAC,
+	TELNET_STATE_OPTION,
+	TELNET_STATE_SB_OPTION,
+	TELNET_STATE_SB_DATA,
+	TELNET_STATE_SB_IAC,
 };
 
 const char BBS_default_charset[CHARSET_MAX_LEN + 1] = "UTF-8";
 char stdio_charset[CHARSET_MAX_LEN + 1] = "UTF-8";
+
+int screen_rows = SCREEN_ROWS;
+int screen_cols = SCREEN_COLS;
+
+static volatile sig_atomic_t screen_resize_pending = 0;
+static int screen_size_too_small = 0;
+static int screen_client_rows = SCREEN_ROWS;
+static int screen_client_cols = SCREEN_COLS;
+
+void io_screen_get_client_size(int *rows, int *cols)
+{
+	*rows = screen_client_rows;
+	*cols = screen_client_cols;
+}
+
+int io_screen_set_size(int rows, int cols)
+{
+	int new_rows;
+	int new_cols;
+	int too_small;
+	int changed;
+
+	if (rows <= 0 || cols <= 0) // A size the client has not reported yet
+	{
+		return 0;
+	}
+
+	screen_client_rows = rows;
+	screen_client_cols = cols;
+
+	too_small = (rows < SCREEN_ROWS_MIN || cols < SCREEN_COLS_MIN);
+
+	new_rows = (rows < SCREEN_ROWS_MIN ? SCREEN_ROWS_MIN : (rows > SCREEN_ROWS_MAX ? SCREEN_ROWS_MAX : rows));
+	new_cols = (cols < SCREEN_COLS_MIN ? SCREEN_COLS_MIN : (cols > SCREEN_COLS_MAX ? SCREEN_COLS_MAX : cols));
+
+	changed = 0;
+	if (new_rows != screen_rows || new_cols != screen_cols || too_small != screen_size_too_small)
+	{
+		screen_rows = new_rows;
+		screen_cols = new_cols;
+		screen_size_too_small = too_small;
+		changed = 1;
+	}
+
+	if (changed)
+	{
+		screen_resize_pending = 1;
+	}
+
+	return changed;
+}
+
+int io_screen_take_resize(void)
+{
+	if (screen_resize_pending)
+	{
+		screen_resize_pending = 0;
+		return 1;
+	}
+
+	return 0;
+}
+
+int io_screen_too_small(void)
+{
+	return screen_size_too_small;
+}
+
+static int telnet_state = TELNET_STATE_DATA;
+static int telnet_option_cmd = 0;
+static int telnet_sb_option = 0;
+static int telnet_sb_len = 0;
+static unsigned char telnet_sb_data[TELNET_SB_DATA_MAX];
+
+int io_telnet_input_filter(unsigned char *buf, int len)
+{
+	int out_len = 0;
+	unsigned char ch;
+
+	for (int i = 0; i < len; i++)
+	{
+		ch = buf[i]; // Filtering in place is safe: the write index never passes the read index
+
+		switch (telnet_state)
+		{
+		case TELNET_STATE_DATA:
+			if (ch == TELNET_IAC)
+			{
+				telnet_state = TELNET_STATE_IAC;
+			}
+			else
+			{
+				buf[out_len++] = ch;
+			}
+			break;
+		case TELNET_STATE_IAC:
+			switch (ch)
+			{
+			case TELNET_IAC: // Escaped 0xff is a literal data byte
+				buf[out_len++] = ch;
+				telnet_state = TELNET_STATE_DATA;
+				break;
+			case TELNET_WILL:
+			case TELNET_WONT:
+			case TELNET_DO:
+			case TELNET_DONT:
+				telnet_option_cmd = ch;
+				telnet_state = TELNET_STATE_OPTION;
+				break;
+			case TELNET_SB:
+				telnet_sb_len = 0;
+				telnet_state = TELNET_STATE_SB_OPTION;
+				break;
+			default: // Any other two-byte command
+				telnet_state = TELNET_STATE_DATA;
+				break;
+			}
+			break;
+		case TELNET_STATE_OPTION:
+			if (ch == TELNET_OPT_NAWS && (telnet_option_cmd == TELNET_WILL || telnet_option_cmd == TELNET_WONT))
+			{
+				log_debug("Telnet client %s NAWS", telnet_option_cmd == TELNET_WILL ? "accepted" : "refused");
+			}
+			telnet_state = TELNET_STATE_DATA;
+			break;
+		case TELNET_STATE_SB_OPTION:
+			telnet_sb_option = ch;
+			telnet_sb_len = 0;
+			telnet_state = TELNET_STATE_SB_DATA;
+			break;
+		case TELNET_STATE_SB_DATA:
+			if (ch == TELNET_IAC)
+			{
+				telnet_state = TELNET_STATE_SB_IAC;
+			}
+			else if (telnet_sb_len < TELNET_SB_DATA_MAX)
+			{
+				telnet_sb_data[telnet_sb_len++] = ch;
+			}
+			break;
+		case TELNET_STATE_SB_IAC:
+			if (ch == TELNET_SE)
+			{
+				if (telnet_sb_option == TELNET_OPT_NAWS && telnet_sb_len >= 4)
+				{
+					// Width first, both 16-bit big-endian (RFC 1073)
+					io_screen_set_size((telnet_sb_data[2] << 8) | telnet_sb_data[3],
+									   (telnet_sb_data[0] << 8) | telnet_sb_data[1]);
+				}
+				telnet_state = TELNET_STATE_DATA;
+			}
+			else if (ch == TELNET_IAC) // Escaped 0xff inside the subnegotiation
+			{
+				if (telnet_sb_len < TELNET_SB_DATA_MAX)
+				{
+					telnet_sb_data[telnet_sb_len++] = ch;
+				}
+				telnet_state = TELNET_STATE_SB_DATA;
+			}
+			else // Malformed payload, skip until IAC SE
+			{
+				telnet_state = TELNET_STATE_SB_DATA;
+			}
+			break;
+		default:
+			telnet_state = TELNET_STATE_DATA;
+			break;
+		}
+	}
+
+	return out_len;
+}
 
 #ifdef HAVE_SYS_EPOLL_H
 // epoll for STDIO
@@ -448,6 +642,22 @@ int igetch(int timeout)
 	int in_control = 0;
 	int i = 0;
 
+	if (io_screen_take_resize())
+	{
+		return KEY_RESIZE;
+	}
+
+	// Window-change requests are channel requests, so they are only seen while the
+	// SSH event loop runs. Poll it without blocking before reading channel data.
+	if (SSH_v2 && SSH_event != NULL && ssh_event_dopoll(SSH_event, 0) == SSH_ERROR)
+	{
+		log_debug("ssh_event_dopoll() error: %s", ssh_get_error(SSH_session));
+	}
+	if (io_screen_take_resize())
+	{
+		return KEY_RESIZE;
+	}
+
 	if (stdin_conv_offset >= stdin_conv_len)
 	{
 		stdin_conv_len = 0;
@@ -551,6 +761,12 @@ int igetch(int timeout)
 					else
 					{
 						ret = (int)read(STDIN_FILENO, stdin_buf + stdin_buf_len, sizeof(stdin_buf) - (size_t)stdin_buf_len);
+						if (ret > 0)
+						{
+							// Telnet commands stay out of the key stream; a NAWS report arrives as a resize
+							stdin_buf_len += io_telnet_input_filter((unsigned char *)stdin_buf + stdin_buf_len, ret);
+							continue;
+						}
 					}
 					if (ret < 0)
 					{
@@ -1109,10 +1325,22 @@ int igetch_t(int sec)
 void igetch_reset(void)
 {
 	int ch;
+	int resize_seen = 0;
+
 	do
 	{
 		ch = igetch(100);
+		if (ch == KEY_RESIZE)
+		{
+			resize_seen = 1;
+		}
 	} while (ch != KEY_NULL && ch != KEY_TIMEOUT);
+
+	if (resize_seen)
+	{
+		// A resize arriving during the flush must still reach the next reader
+		screen_resize_pending = 1;
+	}
 }
 
 int io_buf_conv(iconv_t cd, char *p_buf, int *p_buf_len, int *p_buf_offset, char *p_conv, size_t conv_size, int *p_conv_len)

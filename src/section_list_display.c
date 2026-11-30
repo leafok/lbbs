@@ -49,6 +49,7 @@ enum select_cmd_t
 	EXIT_SECTION = 0,
 	VIEW_ARTICLE,
 	CHANGE_PAGE,
+	REDRAW_SCREEN,
 	SHOW_HELP,
 	CHANGE_NAME_DISPLAY,
 	POST_ARTICLE,
@@ -465,6 +466,8 @@ static enum select_cmd_t section_list_select(int total_page, int item_count, int
 			return VIEW_EX_DIR;
 		case 'H':
 			return SHOW_TOP10;
+		case KEY_RESIZE:
+			return REDRAW_SCREEN;
 		default:
 			break;
 		}
@@ -606,6 +609,10 @@ int section_list_display(const char *sname, int32_t aid)
 	ARTICLE_CACHE cache;
 	int ret;
 	int loop;
+	long line_top;
+	long line_top_total;
+	long line_start;
+	int width;
 	int direction;
 	ARTICLE article_new;
 	int page_id_cur;
@@ -766,14 +773,29 @@ int section_list_display(const char *sname, int32_t aid)
 				selected_index = article_count - 1;
 			}
 			break;
+		case REDRAW_SCREEN:
+			if (screen_wait_min_size() < 0)
+			{
+				return 0;
+			}
+			if (section_list_draw_screen(sname, stitle, master_list, display_nickname) < 0)
+			{
+				log_error("section_list_draw_screen() error");
+				return -2;
+			}
+			break;
 		case VIEW_ARTICLE:
+			line_top = 0;
+			line_top_total = 1;
 			do
 			{
 				loop = 0;
 
-				if (article_cache_load(&cache, VAR_ARTICLE_CACHE_DIR, p_articles[selected_index]) < 0)
+				width = article_cache_width_select(screen_cols);
+				if (article_cache_load_width(&cache, VAR_ARTICLE_CACHE_DIR, p_articles[selected_index], width) < 0)
 				{
-					log_error("article_cache_load(aid=%d, cid=%d) error", p_articles[selected_index]->aid, p_articles[selected_index]->cid);
+					log_error("article_cache_load(aid=%d, cid=%d, cols=%d) error",
+							  p_articles[selected_index]->aid, p_articles[selected_index]->cid, width);
 					break;
 				}
 
@@ -782,8 +804,27 @@ int section_list_display(const char *sname, int32_t aid)
 					log_error("user_online_update(VIEW_ARTICLE) error");
 				}
 
-				ret = display_data(cache.p_data, cache.line_total, cache.line_offsets, 0,
-								   display_article_key_handler, DATA_READ_HELP);
+				// The width buckets are rendered apart, so the line count differs; keep the
+				// relative position of the top line instead of the line index
+				line_start = 0;
+				if (line_top > 0)
+				{
+					line_start = line_top * cache.line_total / line_top_total;
+					line_start = MIN(line_start, MAX(0, cache.line_total - 1));
+				}
+
+				ret = display_data_ex(cache.p_data, cache.line_total, cache.line_offsets, 0,
+									  display_article_key_handler, DATA_READ_HELP, &line_start);
+
+				if (ret == KEY_RESIZE)
+				{
+					line_top = line_start;
+					line_top_total = MAX(1, cache.line_total);
+				}
+				else
+				{
+					line_top = 0;
+				}
 
 				if (article_cache_unload(&cache) < 0)
 				{
@@ -860,6 +901,9 @@ int section_list_display(const char *sname, int32_t aid)
 						selected_index++;
 						loop = 1;
 					}
+					break;
+				case KEY_RESIZE:
+					loop = 1;
 					break;
 				case KEY_PGUP:
 				case KEY_PGDN:
@@ -1201,9 +1245,9 @@ int section_list_display(const char *sname, int32_t aid)
 			username[sizeof(username) - 1] = '\0';
 			uid = 0;
 
-			moveto(SCREEN_ROWS, 1);
+			moveto(screen_rows, 1);
 			clrtoeol();
-			get_data(SCREEN_ROWS, 1,
+			get_data(screen_rows, 1,
 					 (direction == 1 ? "↓搜寻作者: " : "↑搜寻作者: "),
 					 username, sizeof(username), BBS_username_max_len);
 
@@ -1290,9 +1334,9 @@ int section_list_display(const char *sname, int32_t aid)
 		case SCAN_ARTICLE_FORWARD_BY_TITLE:
 			direction = (ret == SCAN_ARTICLE_FORWARD_BY_TITLE ? 1 : -1);
 
-			moveto(SCREEN_ROWS, 1);
+			moveto(screen_rows, 1);
 			clrtoeol();
-			get_data(SCREEN_ROWS, 1,
+			get_data(screen_rows, 1,
 					 (direction == 1 ? "↓搜寻标题: " : "↑搜寻标题: "),
 					 title, sizeof(title), TITLE_SEARCH_MAX_LEN);
 

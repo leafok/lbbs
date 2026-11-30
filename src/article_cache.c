@@ -43,7 +43,40 @@ static const int BBS_article_footer_color_count = 7;
 
 static char *content_f; // static buffer in large size
 
-inline static int article_cache_path(char *file_path, size_t buf_len, const char *cache_dir, const ARTICLE *p_article)
+const int ARTICLE_CACHE_WIDTHS[ARTICLE_CACHE_WIDTH_COUNT] = {80, 100, 120, 160, 200, 240};
+
+int article_cache_width_select(int cols)
+{
+	int width = ARTICLE_CACHE_WIDTH_DEFAULT;
+	int i;
+
+	for (i = 0; i < ARTICLE_CACHE_WIDTH_COUNT; i++)
+	{
+		if (cols >= ARTICLE_CACHE_WIDTHS[i])
+		{
+			width = ARTICLE_CACHE_WIDTHS[i];
+		}
+	}
+
+	return width;
+}
+
+static int article_cache_width_valid(int cols)
+{
+	int i;
+
+	for (i = 0; i < ARTICLE_CACHE_WIDTH_COUNT; i++)
+	{
+		if (cols == ARTICLE_CACHE_WIDTHS[i])
+		{
+			return 1;
+		}
+	}
+
+	return 0;
+}
+
+inline static int article_cache_path(char *file_path, size_t buf_len, const char *cache_dir, const ARTICLE *p_article, int cols)
 {
 	if (file_path == NULL || cache_dir == NULL || p_article == NULL)
 	{
@@ -51,13 +84,42 @@ inline static int article_cache_path(char *file_path, size_t buf_len, const char
 		return -1;
 	}
 
-	snprintf(file_path, buf_len, "%s%d", cache_dir, p_article->cid);
+	// Caches are split into per-width subdirectories to keep each directory small
+	snprintf(file_path, buf_len, "%s/%d/%d", cache_dir, cols, p_article->cid);
+
+	return 0;
+}
+
+static int article_cache_mkdir(const char *cache_dir, int cols)
+{
+	char dir_path[FILE_PATH_LEN];
+
+	if (cache_dir == NULL)
+	{
+		log_error("NULL pointer error");
+		return -1;
+	}
+
+	snprintf(dir_path, sizeof(dir_path), "%s/%d", cache_dir, cols);
+
+	if (mkdir(dir_path, 0750) == -1 && errno != EEXIST)
+	{
+		log_error("mkdir(%s) error (%d)", dir_path, errno);
+		return -2;
+	}
 
 	return 0;
 }
 
 int article_cache_generate(const char *cache_dir, const ARTICLE *p_article, const SECTION_LIST *p_section,
 						   const char *content, const char *sub_ip, int overwrite)
+{
+	return article_cache_generate_width(cache_dir, p_article, p_section, content, sub_ip, overwrite,
+										ARTICLE_CACHE_WIDTH_DEFAULT);
+}
+
+int article_cache_generate_width(const char *cache_dir, const ARTICLE *p_article, const SECTION_LIST *p_section,
+								 const char *content, const char *sub_ip, int overwrite, int cols)
 {
 	char data_file[FILE_PATH_LEN];
 	int fd;
@@ -81,16 +143,27 @@ int article_cache_generate(const char *cache_dir, const ARTICLE *p_article, cons
 		return -1;
 	}
 
+	if (!article_cache_width_valid(cols))
+	{
+		log_error("Invalid article cache width %d", cols);
+		return -1;
+	}
+
 	if (content_f == NULL && (content_f = malloc(ARTICLE_CONTENT_MAX_LEN)) == NULL)
 	{
 		log_error("malloc(content_f) error: OOM");
 		return -1;
 	}
 
-	if (article_cache_path(data_file, sizeof(data_file), cache_dir, p_article) < 0)
+	if (article_cache_path(data_file, sizeof(data_file), cache_dir, p_article, cols) < 0)
 	{
 		log_error("article_cache_path(dir=%s, cid=%d) error", cache_dir, p_article->cid);
 		return -1;
+	}
+
+	if (article_cache_mkdir(cache_dir, cols) < 0)
+	{
+		return -2;
 	}
 
 	if (!overwrite)
@@ -125,7 +198,7 @@ int article_cache_generate(const char *cache_dir, const ARTICLE *p_article, cons
 	header_len = strnlen(header, sizeof(header));
 	footer_len = strnlen(footer, sizeof(footer));
 
-	header_line_cnt = split_data_lines(header, SCREEN_COLS, cache.line_offsets,
+	header_line_cnt = split_data_lines(header, cols, cache.line_offsets,
 									   MAX_SPLIT_FILE_LINES, 1, NULL);
 
 	if (header_len != cache.line_offsets[header_line_cnt])
@@ -137,7 +210,7 @@ int article_cache_generate(const char *cache_dir, const ARTICLE *p_article, cons
 	}
 
 	// Apply LML render to content body
-	render_len = lml_render(content, content_f, ARTICLE_CONTENT_MAX_LEN, SCREEN_COLS, 0);
+	render_len = lml_render(content, content_f, ARTICLE_CONTENT_MAX_LEN, cols, 0);
 	if (render_len < 0)
 	{
 		log_error("lml_render(aid=%d) error", p_article->aid);
@@ -147,7 +220,7 @@ int article_cache_generate(const char *cache_dir, const ARTICLE *p_article, cons
 	body_len = (size_t)render_len;
 	cache.data_len = header_len + body_len;
 
-	body_line_cnt = split_data_lines(content_f, SCREEN_COLS + 1, &(cache.line_offsets[header_line_cnt]),
+	body_line_cnt = split_data_lines(content_f, cols + 1, &(cache.line_offsets[header_line_cnt]),
 									 MAX_SPLIT_FILE_LINES - header_line_cnt, 1, NULL);
 	cache.line_total = header_line_cnt + body_line_cnt;
 
@@ -164,7 +237,7 @@ int article_cache_generate(const char *cache_dir, const ARTICLE *p_article, cons
 		cache.line_offsets[i] += (long)header_len;
 	}
 
-	footer_line_cnt = split_data_lines(footer, SCREEN_COLS, &(cache.line_offsets[cache.line_total]),
+	footer_line_cnt = split_data_lines(footer, cols, &(cache.line_offsets[cache.line_total]),
 									   MAX_SPLIT_FILE_LINES - cache.line_total, 1, NULL);
 
 	if (footer_len != cache.line_offsets[cache.line_total + footer_line_cnt])
@@ -218,6 +291,26 @@ int article_cache_generate(const char *cache_dir, const ARTICLE *p_article, cons
 	return 0;
 }
 
+int article_cache_generate_all(const char *cache_dir, const ARTICLE *p_article, const SECTION_LIST *p_section,
+							   const char *content, const char *sub_ip, int overwrite)
+{
+	int ret;
+	int i;
+
+	for (i = 0; i < ARTICLE_CACHE_WIDTH_COUNT; i++)
+	{
+		ret = article_cache_generate_width(cache_dir, p_article, p_section, content, sub_ip, overwrite,
+										   ARTICLE_CACHE_WIDTHS[i]);
+		if (ret < 0)
+		{
+			log_error("article_cache_generate_width(cols=%d) error: %d", ARTICLE_CACHE_WIDTHS[i], ret);
+			return ret;
+		}
+	}
+
+	return 0;
+}
+
 void article_cache_cleanup(void)
 {
 	if (content_f)
@@ -227,25 +320,12 @@ void article_cache_cleanup(void)
 	}
 }
 
-int article_cache_load(ARTICLE_CACHE *p_cache, const char *cache_dir, const ARTICLE *p_article)
+static int article_cache_load_file(ARTICLE_CACHE *p_cache, const ARTICLE *p_article, const char *data_file)
 {
-	char data_file[FILE_PATH_LEN];
 	int fd;
 	struct stat sb;
 	void *p_mmap;
 	size_t mmap_len;
-
-	if (p_cache == NULL || cache_dir == NULL || p_article == NULL)
-	{
-		log_error("NULL pointer error");
-		return -1;
-	}
-
-	if (article_cache_path(data_file, sizeof(data_file), cache_dir, p_article) < 0)
-	{
-		log_error("article_cache_path(dir=%s, cid=%d) error", cache_dir, p_article->cid);
-		return -1;
-	}
 
 	if ((fd = open(data_file, O_RDONLY)) == -1)
 	{
@@ -292,6 +372,57 @@ int article_cache_load(ARTICLE_CACHE *p_cache, const char *cache_dir, const ARTI
 	p_cache->p_data = (char *)p_mmap + (p_cache->mmap_len - p_cache->data_len);
 
 	return 0;
+}
+
+int article_cache_load(ARTICLE_CACHE *p_cache, const char *cache_dir, const ARTICLE *p_article)
+{
+	return article_cache_load_width(p_cache, cache_dir, p_article, ARTICLE_CACHE_WIDTH_DEFAULT);
+}
+
+int article_cache_load_width(ARTICLE_CACHE *p_cache, const char *cache_dir, const ARTICLE *p_article, int cols)
+{
+	char data_file[FILE_PATH_LEN];
+	int ret;
+
+	if (p_cache == NULL || cache_dir == NULL || p_article == NULL)
+	{
+		log_error("NULL pointer error");
+		return -1;
+	}
+
+	if (!article_cache_width_valid(cols))
+	{
+		log_error("Invalid article cache width %d", cols);
+		return -1;
+	}
+
+	if (article_cache_path(data_file, sizeof(data_file), cache_dir, p_article, cols) < 0)
+	{
+		log_error("article_cache_path(dir=%s, cid=%d) error", cache_dir, p_article->cid);
+		return -1;
+	}
+
+	ret = article_cache_load_file(p_cache, p_article, data_file);
+
+	// A cache written before the wider buckets existed has only the classic file; show that
+	// instead of failing until the article is loaded again and fills the other widths in
+	if (ret == -2 && cols != ARTICLE_CACHE_WIDTH_DEFAULT)
+	{
+		if (article_cache_path(data_file, sizeof(data_file), cache_dir, p_article, ARTICLE_CACHE_WIDTH_DEFAULT) < 0)
+		{
+			return -1;
+		}
+
+		ret = article_cache_load_file(p_cache, p_article, data_file);
+
+		if (ret == 0)
+		{
+			log_error("Cache of cid=%d for %d columns missing, falling back to %d columns",
+					  p_article->cid, cols, ARTICLE_CACHE_WIDTH_DEFAULT);
+		}
+	}
+
+	return ret;
 }
 
 int article_cache_unload(ARTICLE_CACHE *p_cache)

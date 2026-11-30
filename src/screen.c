@@ -91,6 +91,28 @@ void clearscr(void)
 	moveto(1, 1);
 }
 
+int screen_wait_min_size(void)
+{
+	int ch;
+
+	while (!SYS_server_exit && io_screen_too_small())
+	{
+		clearscr();
+		moveto(1, 0);
+		prints("\033[1;33m终端窗口过小\033[m\r\n"
+			   "请调整到至少 80x24，调整后按任意键继续...");
+		iflush();
+
+		ch = igetch_t(60);
+		if (ch == KEY_NULL)
+		{
+			return -1;
+		}
+	}
+
+	return (SYS_server_exit ? -1 : 0);
+}
+
 inline int press_any_key(void)
 {
 	return press_any_key_ex("                           \033[1;33m按任意键继续...\033[m", 60);
@@ -98,7 +120,7 @@ inline int press_any_key(void)
 
 int press_any_key_ex(const char *msg, int sec)
 {
-	moveto(SCREEN_ROWS, 0);
+	moveto(screen_rows, 0);
 	clrtoeol();
 
 	prints("%s", msg);
@@ -356,6 +378,23 @@ int get_data(int row, int col, char *prompt, char *buffer, int buf_size, int max
 			buffer[0] = '\0';
 			len = 0;
 			break;
+		}
+		else if (ch == KEY_RESIZE)
+		{
+			// A narrower client would wrap this input line at its old column
+			if (screen_wait_min_size() < 0)
+			{
+				return -1;
+			}
+
+			col_cur = col + str_length(prompt, 1) + display_len;
+			moveto(row, col);
+			prints("%s", prompt);
+			prints("%s", buffer);
+			prints("%*s", max_display_len - display_len, "");
+			moveto(row, col_cur);
+			iflush();
+			continue;
 		}
 		else if (ch == BACKSPACE)
 		{
@@ -629,22 +668,44 @@ int get_data(int row, int col, char *prompt, char *buffer, int buf_size, int max
 int display_data(const void *p_data, long display_line_total, const long *p_line_offsets, int eof_exit,
 				 display_data_key_handler key_handler, const char *help_filename)
 {
+	return display_data_ex(p_data, display_line_total, p_line_offsets, eof_exit,
+						   key_handler, help_filename, NULL);
+}
+
+int display_data_ex(const void *p_data, long display_line_total, const long *p_line_offsets, int eof_exit,
+					display_data_key_handler key_handler, const char *help_filename, long *p_line_start)
+{
 	static int show_help = 1;
 	char buffer[LINE_BUFFER_LEN];
 	DISPLAY_CTX ctx;
 	int ch = 0;
 	int input_ok;
 	const int screen_begin_row = 1;
-	const int screen_row_total = SCREEN_ROWS - screen_begin_row;
-	int output_current_row = screen_begin_row;
-	int output_end_row = SCREEN_ROWS - 1;
+	int screen_row_total;
+	int output_current_row;
+	int output_end_row;
 	long int line_current = 0;
 	long int len;
 	long int percentile;
 	int loop;
 	int eol, display_len;
 
-	clrline(output_current_row, SCREEN_ROWS);
+	// A narrower client would wrap every pre-split line, the bottom bar included
+	if (screen_wait_min_size() < 0)
+	{
+		return KEY_NULL;
+	}
+
+	screen_row_total = screen_rows - screen_begin_row;
+	output_current_row = screen_begin_row;
+	output_end_row = screen_rows - 1;
+
+	if (p_line_start != NULL && *p_line_start > 0)
+	{
+		line_current = MIN(*p_line_start, display_line_total);
+	}
+
+	clrline(output_current_row, screen_rows);
 
 	// update msg_ext with extended key handler
 	if (key_handler(&ch, &ctx) != 0)
@@ -695,15 +756,15 @@ int display_data(const void *p_data, long display_line_total, const long *p_line
 					 percentile,
 					 ctx.msg);
 
-			len = split_line(buffer, SCREEN_COLS, &eol, &display_len, 1);
-			for (; display_len < SCREEN_COLS; display_len++)
+			len = split_line(buffer, screen_cols, &eol, &display_len, 1);
+			for (; display_len < screen_cols; display_len++)
 			{
 				buffer[len++] = ' ';
 			}
 			buffer[len] = '\0';
 			strncat(buffer, "\033[m", sizeof(buffer) - 1 - strnlen(buffer, sizeof(buffer)));
 
-			moveto(SCREEN_ROWS, 0);
+			moveto(screen_rows, 0);
 			prints("%s", buffer);
 			iflush();
 
@@ -745,8 +806,8 @@ int display_data(const void *p_data, long display_line_total, const long *p_line
 					}
 					line_current = 0;
 					output_current_row = screen_begin_row;
-					output_end_row = SCREEN_ROWS - 1;
-					clrline(output_current_row, SCREEN_ROWS);
+					output_end_row = screen_rows - 1;
+					clrline(output_current_row, screen_rows);
 					break;
 				case KEY_END:
 					if (display_line_total < screen_row_total)
@@ -755,8 +816,8 @@ int display_data(const void *p_data, long display_line_total, const long *p_line
 					}
 					line_current = display_line_total - screen_row_total;
 					output_current_row = screen_begin_row;
-					output_end_row = SCREEN_ROWS - 1;
-					clrline(output_current_row, SCREEN_ROWS);
+					output_end_row = screen_rows - 1;
+					clrline(output_current_row, screen_rows);
 					break;
 				case KEY_UP:
 					if (line_current - output_current_row < 0) // Reach begin
@@ -767,7 +828,7 @@ int display_data(const void *p_data, long display_line_total, const long *p_line
 					output_current_row = screen_begin_row;
 					// screen_end_line = screen_begin_line;
 					// prints("\033[T"); // Scroll down 1 line
-					output_end_row = SCREEN_ROWS - 1; // Legacy Fterm only works with this line
+					output_end_row = screen_rows - 1; // Legacy Fterm only works with this line
 					break;
 				case CR:
 				case KEY_DOWN:
@@ -777,8 +838,8 @@ int display_data(const void *p_data, long display_line_total, const long *p_line
 					}
 					line_current += (screen_row_total - (output_current_row - screen_begin_row));
 					output_current_row = screen_row_total;
-					output_end_row = SCREEN_ROWS - 1;
-					moveto(SCREEN_ROWS, 0);
+					output_end_row = screen_rows - 1;
+					moveto(screen_rows, 0);
 					clrtoeol();
 					// prints("\033[S"); // Scroll up 1 line
 					prints("\n"); // Legacy Cterm only works with this line
@@ -794,8 +855,8 @@ int display_data(const void *p_data, long display_line_total, const long *p_line
 						line_current = 0;
 					}
 					output_current_row = screen_begin_row;
-					output_end_row = SCREEN_ROWS - 1;
-					clrline(output_current_row, SCREEN_ROWS);
+					output_end_row = screen_rows - 1;
+					clrline(output_current_row, screen_rows);
 					break;
 				case KEY_SPACE:
 				case KEY_PGDN:
@@ -809,13 +870,30 @@ int display_data(const void *p_data, long display_line_total, const long *p_line
 						line_current = display_line_total - screen_row_total;
 					}
 					output_current_row = screen_begin_row;
-					output_end_row = SCREEN_ROWS - 1;
-					clrline(output_current_row, SCREEN_ROWS);
+					output_end_row = screen_rows - 1;
+					clrline(output_current_row, screen_rows);
 					break;
 				case KEY_ESC:
 				case KEY_LEFT:
 					loop = 0;
 					break;
+				case KEY_RESIZE:
+					// A narrower client would wrap every pre-split line, the bottom bar included
+					if (screen_wait_min_size() < 0)
+					{
+						ch = KEY_NULL;
+						goto cleanup;
+					}
+
+					if (p_line_start != NULL)
+					{
+						*p_line_start = line_current - (output_current_row - screen_begin_row);
+						if (*p_line_start < 0)
+						{
+							*p_line_start = 0;
+						}
+					}
+					goto cleanup;
 				case 'h':
 					if (!show_help) // Not reentrant
 					{
@@ -829,8 +907,8 @@ int display_data(const void *p_data, long display_line_total, const long *p_line
 					// Refresh after display help information
 					line_current -= (output_current_row - screen_begin_row);
 					output_current_row = screen_begin_row;
-					output_end_row = SCREEN_ROWS - 1;
-					clrline(output_current_row, SCREEN_ROWS);
+					output_end_row = screen_rows - 1;
+					clrline(output_current_row, screen_rows);
 					break;
 				case 0: // Refresh bottom line
 					break;
@@ -894,6 +972,7 @@ int display_file(const char *filename, int eof_exit)
 	long line_total;
 	const void *p_data;
 	const long *p_line_offsets;
+	long line_start = 0;
 
 	if ((p_shm = get_file_shm_readonly(filename, &data_len, &line_total, &p_data, &p_line_offsets)) == NULL)
 	{
@@ -906,7 +985,13 @@ int display_file(const char *filename, int eof_exit)
 		log_error("user_online_update(VIEW_FILE) error");
 	}
 
-	ret = display_data(p_data, line_total, p_line_offsets, eof_exit, display_file_key_handler, DATA_READ_HELP);
+	// The shared file data is split at the classic width; a resize only needs the pager
+	// redrawn, so the same lines are displayed again from the line that was on top
+	do
+	{
+		ret = display_data_ex(p_data, line_total, p_line_offsets, eof_exit,
+							  display_file_key_handler, DATA_READ_HELP, &line_start);
+	} while (ret == KEY_RESIZE && !SYS_server_exit);
 
 	if (detach_file_shm(p_shm) < 0)
 	{
@@ -924,6 +1009,7 @@ int show_top(const char *str_left, const char *str_middle, const char *str_right
 	int str_left_len;
 	int str_middle_len;
 	int str_right_len;
+	int left_width;
 	int eol;
 	int len;
 
@@ -942,11 +1028,15 @@ int show_top(const char *str_left, const char *str_middle, const char *str_right
 	len = split_line(str_right, STR_TOP_RIGHT_MAX_LEN / 2, &eol, &str_right_len, 1);
 	str_right_f[len] = '\0';
 
+	// At 80 columns the left half keeps its classic 44 columns and the right half the rest;
+	// wider terminals scale the split so the date on the right stays near the edge
+	left_width = 44 * screen_cols / 80;
+
 	moveto(1, 0);
 	clrtoeol();
 	prints("\033[1;44;33m%s\033[37m%*s%s\033[33m%*s%s\033[m",
-		   str_left_f, 44 - str_left_len - str_middle_len, "",
-		   str_middle_f, 36 - str_right_len, "", str_right_f);
+		   str_left_f, MAX(0, left_width - str_left_len - str_middle_len), "",
+		   str_middle_f, MAX(0, screen_cols - left_width - str_right_len), "", str_right_f);
 
 	return 0;
 }
@@ -973,7 +1063,7 @@ int show_bottom(const char *msg)
 	{
 		strncpy(msg_f, msg, sizeof(msg_f) - 1);
 		msg_f[sizeof(msg_f) - 1] = '\0';
-		len = split_line(msg_f, 23, &eol, &len_msg, 1);
+		len = split_line(msg_f, MAX(1, 23 * screen_cols / 80), &eol, &len_msg, 1);
 		msg_f[len] = '\0';
 	}
 
@@ -995,10 +1085,11 @@ int show_bottom(const char *msg)
 	}
 	len_str_tm_online = str_length(str_tm_online, 1);
 
-	moveto(SCREEN_ROWS, 0);
+	// The fixed decorations take 15 display columns: 时间[ ] 用户[ ][ ]
+	moveto(screen_rows, 0);
 	clrtoeol();
 	prints("\033[1;44;33m时间[\033[36m%s\033[33m]%s%*s \033[33m用户[\033[36m%s\033[33m][%s\033[33m]\033[m",
-		   str_time, msg_f, 65 - len_str_time - len_msg - len_username - len_str_tm_online,
+		   str_time, msg_f, MAX(0, (screen_cols - 15) - len_str_time - len_msg - len_username - len_str_tm_online),
 		   "", BBS_username, str_tm_online);
 
 	return 0;

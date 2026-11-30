@@ -85,6 +85,7 @@ extern int port_client;
 extern int SSH_v2;
 extern ssh_session SSH_session;
 extern ssh_channel SSH_channel;
+extern ssh_event SSH_event;
 
 // Signal handler
 extern void sig_hup_handler(int);

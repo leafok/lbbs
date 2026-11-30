@@ -59,6 +59,24 @@ enum _bbs_net_constant_t
 	REMOTE_CONNECT_TIMEOUT = 10, // seconds
 	SSH_CONNECT_TIMEOUT = 5,	 // seconds
 	PROGRESS_BAR_LEN = 30,
+
+	TELNET_IAC = 255,
+	TELNET_DONT = 254,
+	TELNET_DO = 253,
+	TELNET_WONT = 252,
+	TELNET_WILL = 251,
+	TELNET_SB = 250,
+	TELNET_SE = 240,
+	TELNET_OPT_NAWS = 31,
+};
+
+enum _bbsnet_telnet_state_t
+{
+	BBSNET_TELNET_DATA = 0,
+	BBSNET_TELNET_IAC,
+	BBSNET_TELNET_OPTION,
+	BBSNET_TELNET_SB,
+	BBSNET_TELNET_SB_IAC,
 };
 
 struct _bbsnet_conf
@@ -329,6 +347,97 @@ static int connect_timeout(struct timespec *p_ts_begin, struct timespec *p_ts_no
 	return 0;
 }
 
+// Drop telnet commands from the server output so charset conversion only sees text.
+// Sets *p_naws when the server asks for NAWS.
+static int bbsnet_remote_filter(unsigned char *buf, int len, int *p_state, int *p_cmd, int *p_naws)
+{
+	int out_len = 0;
+	unsigned char ch;
+
+	for (int i = 0; i < len; i++)
+	{
+		ch = buf[i]; // Filtering in place is safe: the write index never passes the read index
+
+		switch (*p_state)
+		{
+		case BBSNET_TELNET_DATA:
+			if (ch == TELNET_IAC)
+			{
+				*p_state = BBSNET_TELNET_IAC;
+			}
+			else
+			{
+				buf[out_len++] = ch;
+			}
+			break;
+		case BBSNET_TELNET_IAC:
+			if (ch == TELNET_WILL || ch == TELNET_WONT || ch == TELNET_DO || ch == TELNET_DONT)
+			{
+				*p_cmd = ch;
+				*p_state = BBSNET_TELNET_OPTION;
+			}
+			else if (ch == TELNET_SB)
+			{
+				*p_state = BBSNET_TELNET_SB;
+			}
+			else // Escaped 0xff or another two-byte command, neither is text
+			{
+				*p_state = BBSNET_TELNET_DATA;
+			}
+			break;
+		case BBSNET_TELNET_OPTION:
+			if (*p_cmd == TELNET_DO && ch == TELNET_OPT_NAWS)
+			{
+				*p_naws = 1;
+			}
+			*p_state = BBSNET_TELNET_DATA;
+			break;
+		case BBSNET_TELNET_SB:
+			if (ch == TELNET_IAC)
+			{
+				*p_state = BBSNET_TELNET_SB_IAC;
+			}
+			break;
+		case BBSNET_TELNET_SB_IAC:
+			*p_state = (ch == TELNET_SE ? BBSNET_TELNET_DATA : BBSNET_TELNET_SB);
+			break;
+		default:
+			*p_state = BBSNET_TELNET_DATA;
+			break;
+		}
+	}
+
+	return out_len;
+}
+
+static void bbsnet_naws_payload(unsigned char *buf, int rows, int cols)
+{
+	buf[0] = (unsigned char)((cols >> 8) & 0xff);
+	buf[1] = (unsigned char)(cols & 0xff);
+	buf[2] = (unsigned char)((rows >> 8) & 0xff);
+	buf[3] = (unsigned char)(rows & 0xff);
+}
+
+// Answer the server's DO NAWS (WILL NAWS) together with the local window size
+static int bbsnet_answer_naws(int sock, int rows, int cols)
+{
+	unsigned char buf[12] = {0xff, 0xfb, 0x1f, 0xff, 0xfa, 0x1f, 0, 0, 0, 0, 0xff, 0xf0};
+
+	bbsnet_naws_payload(buf + 6, rows, cols);
+
+	return (write(sock, buf, sizeof(buf)) == (ssize_t)sizeof(buf) ? 0 : -1);
+}
+
+// Report a new window size after NAWS has been agreed
+static int bbsnet_report_naws(int sock, int rows, int cols)
+{
+	unsigned char buf[9] = {0xff, 0xfa, 0x1f, 0, 0, 0, 0, 0xff, 0xf0};
+
+	bbsnet_naws_payload(buf + 3, rows, cols);
+
+	return (write(sock, buf, sizeof(buf)) == (ssize_t)sizeof(buf) ? 0 : -1);
+}
+
 static int bbsnet_connect(int n)
 {
 	int sock = -1;
@@ -386,6 +495,15 @@ static int bbsnet_connect(int n)
 	ssh_channel outbound_channel = NULL;
 	int ssh_process_config = 0;
 	int ssh_log_level = SSH_LOG_NOLOG;
+	int telnet_state = BBSNET_TELNET_DATA;
+	int telnet_cmd = 0;
+	int remote_naws_req = 0;
+	int remote_naws = 0;
+	int size_changed = 0;
+	int client_rows;
+	int client_cols;
+
+	io_screen_get_client_size(&client_rows, &client_cols);
 
 	if (user_online_update("BBS_NET") < 0)
 	{
@@ -860,7 +978,7 @@ static int bbsnet_connect(int n)
 		while (!SYS_server_exit &&
 			   !connect_timeout(&ts_begin, &ts_now, REMOTE_CONNECT_TIMEOUT * 1000, &progress_last, PROGRESS_BAR_LEN))
 		{
-			ret = ssh_channel_request_pty(outbound_channel);
+			ret = ssh_channel_request_pty_size(outbound_channel, "xterm", client_cols, client_rows);
 			if (ret == SSH_OK)
 			{
 				ssh_connected = 1;
@@ -973,6 +1091,58 @@ static int bbsnet_connect(int n)
 			log_debug("Outbound channel is closed");
 			loop = 0;
 			break;
+		}
+
+		if (SSH_v2)
+		{
+			// Local window changes arrive as channel requests, dispatched only while
+			// the SSH event loop runs; buffered channel data is read through the flag
+			if (SSH_event != NULL && ssh_event_dopoll(SSH_event, 0) == SSH_ERROR)
+			{
+				log_debug("ssh_event_dopoll() error: %s", ssh_get_error(SSH_session));
+			}
+			if (ssh_channel_poll(SSH_channel, 0) > 0)
+			{
+				stdin_read_wait = 1;
+			}
+		}
+
+		if (io_screen_take_resize())
+		{
+			size_changed = 1;
+		}
+		io_screen_get_client_size(&client_rows, &client_cols);
+
+		if (!bbsnet_conf[n].use_ssh)
+		{
+			if (remote_naws_req && !remote_naws)
+			{
+				if (bbsnet_answer_naws(sock, client_rows, client_cols) == 0)
+				{
+					remote_naws = 1;
+					size_changed = 0;
+				}
+			}
+			else if (remote_naws && size_changed)
+			{
+				if (bbsnet_report_naws(sock, client_rows, client_cols) == 0)
+				{
+					size_changed = 0;
+				}
+			}
+		}
+		else if (size_changed)
+		{
+			if (ssh_channel_change_pty_size(outbound_channel, client_cols, client_rows) == SSH_OK)
+			{
+				// The window-change request is only queued into the session output
+				// buffer; pump the session so it leaves even with no other traffic
+				if (ssh_channel_poll(outbound_channel, 0) == SSH_ERROR)
+				{
+					log_debug("ssh_channel_poll() error: %s", ssh_get_error(outbound_session));
+				}
+				size_changed = 0;
+			}
 		}
 
 #ifdef HAVE_SYS_EPOLL_H
@@ -1105,6 +1275,21 @@ static int bbsnet_connect(int n)
 				else
 				{
 					ret = (int)read(STDIN_FILENO, input_buf + input_buf_len, sizeof(input_buf) - (size_t)input_buf_len);
+					if (ret > 0)
+					{
+						// Telnet commands of the client stay out of the charset conversion
+						input_buf_len += io_telnet_input_filter((unsigned char *)input_buf + input_buf_len, ret);
+
+						BBS_last_access_tm = time(NULL);
+
+						// Refresh current action while user input
+						if (user_online_update("BBS_NET") < 0)
+						{
+							log_error("user_online_update(BBS_NET) error");
+						}
+
+						continue;
+					}
 				}
 				if (ret < 0)
 				{
@@ -1259,6 +1444,13 @@ static int bbsnet_connect(int n)
 				else
 				{
 					ret = (int)read(sock, output_buf + output_buf_len, sizeof(output_buf) - (size_t)output_buf_len);
+					if (ret > 0)
+					{
+						// Telnet commands of the server stay out of the charset conversion
+						output_buf_len += bbsnet_remote_filter((unsigned char *)output_buf + output_buf_len, ret,
+															  &telnet_state, &telnet_cmd, &remote_naws_req);
+						continue;
+					}
 				}
 				if (ret < 0)
 				{
@@ -1512,6 +1704,15 @@ int bbs_net(void)
 				goto cleanup;
 			}
 			continue;
+		case KEY_RESIZE:
+			if (screen_wait_min_size() < 0)
+			{
+				goto cleanup;
+			}
+			bbsnet_refresh();
+			display_menu(&bbsnet_menu);
+			bbsnet_selchange();
+			break;
 		case KEY_ESC:
 		case Ctrl('C'): // user cancel
 			goto cleanup;

@@ -205,6 +205,21 @@ int bbs_center(void)
 				break;
 			}
 			continue;
+		case KEY_RESIZE:
+			if (screen_wait_min_size() < 0)
+			{
+				loop = 0;
+				break;
+			}
+
+			t_last_action = time(NULL);
+			clearscr();
+			show_top("", BBS_name, "");
+			show_active_board();
+			show_bottom("");
+			display_menu(&bbs_menu);
+			iflush();
+			break;
 		case CR:
 		default:
 			switch (menu_control(&bbs_menu, ch))
@@ -353,6 +368,12 @@ int bbs_main(void)
 	}
 
 	set_input_echo(0);
+
+	// Wait until the client reports a usable terminal size
+	if (screen_wait_min_size() < 0)
+	{
+		goto cleanup;
+	}
 
 	// Set user charset
 	if (bbs_charset_select() < 0)

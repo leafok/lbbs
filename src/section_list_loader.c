@@ -330,9 +330,9 @@ int append_articles_from_db(int32_t start_aid, int global_lock, int article_coun
 
 		article_count++;
 
-		if (article_cache_generate(VAR_ARTICLE_CACHE_DIR, &article, p_section, row[i++], sub_ip, 0) < 0)
+		if (article_cache_generate_all(VAR_ARTICLE_CACHE_DIR, &article, p_section, row[i++], sub_ip, 0) < 0)
 		{
-			log_error("article_cache_generate(aid=%d, cid=%d) error", article.aid, article.cid);
+			log_error("article_cache_generate_all(aid=%d, cid=%d) error", article.aid, article.cid);
 			ret = -4;
 			break;
 		}
@@ -547,9 +547,9 @@ int apply_article_op_log_from_db(int op_count_limit)
 				sub_ip[sizeof(sub_ip) - 1] = '\0';
 				ip_mask(sub_ip, 1, '*');
 
-				if (article_cache_generate(VAR_ARTICLE_CACHE_DIR, p_article, p_section, row2[2], sub_ip, 0) < 0)
+				if (article_cache_generate_all(VAR_ARTICLE_CACHE_DIR, p_article, p_section, row2[2], sub_ip, 0) < 0)
 				{
-					log_error("article_cache_generate(aid=%d, cid=%d) error", p_article->aid, p_article->cid);
+					log_error("article_cache_generate_all(aid=%d, cid=%d) error", p_article->aid, p_article->cid);
 					ret = -4;
 				}
 			}
