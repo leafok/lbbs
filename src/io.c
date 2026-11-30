@@ -427,6 +427,71 @@ int iflush(void)
 	return ret;
 }
 
+enum io_key_seq_t
+{
+	KEY_SEQ_LEN_MAX = 8,
+	KEY_SEQ_WAIT_MS = 1000,
+};
+
+// A key sequence can arrive split over multiple reads (client, network, relay or
+// SSH buffering), so a trailing incomplete sequence is kept briefly and continued
+// when the remaining bytes arrive instead of being discarded
+static struct
+{
+	unsigned char buf[LINE_BUFFER_LEN];
+	int len;
+	int in_ascii;
+	int in_control;
+	int pending;
+	long long tm_ms;
+} key_seq;
+
+static long long io_tm_ms(void)
+{
+	struct timespec ts;
+
+	if (clock_gettime(CLOCK_MONOTONIC, &ts) == -1)
+	{
+		return 0;
+	}
+
+	return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static void key_seq_clear(void)
+{
+	memset(&key_seq, 0, sizeof(key_seq));
+}
+
+// Whether the buffered bytes can still become a known key sequence
+static int key_seq_viable(const unsigned char *p_seq, int len)
+{
+	if (len < 1)
+	{
+		return 0;
+	}
+
+	if (p_seq[0] == 'O')
+	{
+		return (len == 1); // Only ESC O <A-D> is a known form
+	}
+	else if (p_seq[0] != '[')
+	{
+		return 0;
+	}
+
+	for (int j = 1; j < len; j++)
+	{
+		if ((p_seq[j] < '0' || p_seq[j] > '9') && p_seq[j] != ';')
+		{
+			// A terminator that completed no known sequence
+			return 0;
+		}
+	}
+
+	return (len < KEY_SEQ_LEN_MAX);
+}
+
 int igetch(int timeout)
 {
 	static int stdin_read_wait = 0;
@@ -447,11 +512,29 @@ int igetch(int timeout)
 	int in_ascii = 0;
 	int in_control = 0;
 	int i = 0;
+	int read_attempted = 0;
+
+	if (key_seq.pending)
+	{
+		if (io_tm_ms() - key_seq.tm_ms > KEY_SEQ_WAIT_MS)
+		{
+			// The continuation never arrived
+			key_seq_clear();
+		}
+		else
+		{
+			memcpy(tmp, key_seq.buf, (size_t)key_seq.len);
+			i = key_seq.len;
+			in_ascii = key_seq.in_ascii;
+			in_control = key_seq.in_control;
+		}
+	}
 
 	if (stdin_conv_offset >= stdin_conv_len)
 	{
 		stdin_conv_len = 0;
 		stdin_conv_offset = 0;
+		read_attempted = 1;
 
 		for (loop = 1; loop && stdin_buf_len < sizeof(stdin_buf) && stdin_conv_offset >= stdin_conv_len && !SYS_server_exit;)
 		{
@@ -1063,6 +1146,12 @@ int igetch(int timeout)
 			{
 				in_ascii = 0;
 			}
+			if (in_ascii && !key_seq_viable(tmp, i))
+			{
+				// These bytes match no known key and no future byte can extend them
+				in_ascii = 0;
+				i = 0;
+			}
 			continue;
 		}
 
@@ -1074,6 +1163,33 @@ int igetch(int timeout)
 	if (out == 0 && in_esc)
 	{
 		out = KEY_ESC;
+	}
+
+	if (out == 0 || out == KEY_NULL)
+	{
+		if (in_control || (in_ascii && i > 0 && key_seq_viable(tmp, i)))
+		{
+			// Keep the incomplete sequence for its continuation bytes
+			memcpy(key_seq.buf, tmp, (size_t)i);
+			key_seq.len = i;
+			key_seq.in_ascii = in_ascii;
+			key_seq.in_control = in_control;
+			key_seq.tm_ms = io_tm_ms();
+			key_seq.pending = 1;
+			out = KEY_TIMEOUT;
+		}
+		else
+		{
+			key_seq_clear();
+			if (out == KEY_NULL && !read_attempted)
+			{
+				out = 0; // Leftover input that parsed to nothing is not a disconnect
+			}
+		}
+	}
+	else if (out != KEY_TIMEOUT)
+	{
+		key_seq_clear(); // A complete key consumed the pending bytes
 	}
 
 	// KEY_BACKSPACE -> BACKSPACE
@@ -1109,10 +1225,16 @@ int igetch_t(int sec)
 void igetch_reset(void)
 {
 	int ch;
+
+	// Flush also discards a sequence left incomplete by earlier input
+	key_seq_clear();
+
 	do
 	{
 		ch = igetch(100);
 	} while (ch != KEY_NULL && ch != KEY_TIMEOUT);
+
+	key_seq_clear();
 }
 
 int io_buf_conv(iconv_t cd, char *p_buf, int *p_buf_len, int *p_buf_offset, char *p_conv, size_t conv_size, int *p_conv_len)
