@@ -186,7 +186,7 @@ static int load_bbsnet_conf(const char *file_config)
 			log_error("Error use_ssh in BBSNET config line %d", fin_line);
 			continue;
 		}
-		bbsnet_conf[menu_item_id].use_ssh = (toupper(p[0]) == 'Y');
+		bbsnet_conf[menu_item_id].use_ssh = (p[0] == 'Y' ? 2 : (p[0] == 'y' ? 1 : 0));
 
 		p = strtok_r(NULL, MENU_CONF_DELIM, &saveptr);
 		if (p == NULL || strlen(p) > sizeof(bbsnet_conf[menu_item_id].charset) - 1)
@@ -396,7 +396,7 @@ static int bbsnet_connect(int n)
 	{
 		clearscr();
 
-		if (!SSH_v2)
+		if (!SSH_v2 && bbsnet_conf[n].use_ssh == 2)
 		{
 			moveto(1, 1);
 			prints("只有在以SSH方式登陆本站时，才能使用SSH站点穿梭。");
@@ -973,6 +973,17 @@ static int bbsnet_connect(int n)
 			log_debug("Outbound channel is closed");
 			loop = 0;
 			break;
+		}
+
+		if (bbsnet_conf[n].use_ssh && !sock_read_wait)
+		{
+			// Pumping the session for other calls (e.g. ssh_channel_write) may already
+			// pull channel data out of the socket buffer, leaving no epoll edge to
+			// re-arm sock_read_wait; poll the channel buffer as well
+			if (ssh_channel_poll(outbound_channel, 0) > 0)
+			{
+				sock_read_wait = 1;
+			}
 		}
 
 #ifdef HAVE_SYS_EPOLL_H
