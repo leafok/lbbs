@@ -17,6 +17,7 @@ extern const char CTRL_SEQ_CLR_LINE[];
 enum display_constant_t
 {
    MSG_EXT_MAX_LEN = 400,
+   SCREEN_LIST_ROWS_MAX = SCREEN_ROWS_MAX - 4,
 };
 
 struct display_ctx_t
@@ -37,6 +38,7 @@ extern void clrline(int line_begin, int line_end);
 extern void clrtobot(int line_begin);
 extern void clearscr(void);
 extern int screen_wait_min_size(void);
+extern int screen_list_rows(void);
 
 extern int press_any_key(void);
 extern int press_any_key_ex(const char *msg, int sec);

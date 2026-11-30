@@ -25,6 +25,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/param.h>
 #include <unistd.h>
 
 int section_list_loader_pid;
@@ -869,17 +870,27 @@ int section_list_loader_launch(void)
 	return 0;
 }
 
-int query_section_articles(SECTION_LIST *p_section, int page_id, const ARTICLE *p_articles[],
+// Page layout: pages of page_size consecutive visible articles, followed by the
+// ontop article copies. BBS_article_limit_per_page is just the historical size
+// of the loader-built page groups used to index into the article list.
+int query_section_articles(SECTION_LIST *p_section, int page_id, int page_size, const ARTICLE *p_articles[],
 						   int *p_article_count, int *p_page_count, int *p_ontop_start_offset)
 {
 	ARTICLE *p_article;
-	ARTICLE *p_next_page_first_article;
 	int ret = 0;
+	int32_t start_index;
+	int32_t visible_count;
+	int32_t total_count;
+	int normal_count;
+	int page_item_count;
+	int skip;
+	int steps;
 	int i;
 
-	if (p_section == NULL || p_articles == NULL || p_article_count == NULL || p_page_count == NULL || p_ontop_start_offset == NULL)
+	if (p_section == NULL || p_articles == NULL || p_article_count == NULL || p_page_count == NULL ||
+		p_ontop_start_offset == NULL || page_size <= 0)
 	{
-		log_error("NULL pointer error");
+		log_error("Invalid parameter error");
 		return -1;
 	}
 
@@ -890,11 +901,16 @@ int query_section_articles(SECTION_LIST *p_section, int page_id, const ARTICLE *
 		return -2;
 	}
 
-	*p_page_count = section_list_page_count_with_ontop(p_section);
-	*p_article_count = 0;
-	*p_ontop_start_offset = BBS_article_limit_per_page;
+	visible_count = p_section->visible_article_count;
+	total_count = visible_count + p_section->ontop_article_count;
 
-	if (p_section->visible_article_count == 0)
+	*p_page_count = (int)((total_count + page_size - 1) / page_size);
+	*p_article_count = 0;
+	*p_ontop_start_offset = page_size;
+
+	start_index = (int32_t)page_id * page_size;
+
+	if (total_count == 0)
 	{
 		// empty section
 	}
@@ -905,15 +921,23 @@ int query_section_articles(SECTION_LIST *p_section, int page_id, const ARTICLE *
 	}
 	else
 	{
-		ret = page_id;
+		page_item_count = (int)MIN((int32_t)page_size, total_count - start_index);
+		normal_count = (int)MIN((int32_t)page_item_count, MAX((int32_t)0, visible_count - start_index));
 
-		if (page_id <= p_section->page_count - 1)
+		if (normal_count > 0)
 		{
-			p_article = p_section->p_page_first_article[page_id];
-			p_next_page_first_article =
-				(page_id == p_section->page_count - 1 ? p_section->p_article_head : p_section->p_page_first_article[page_id + 1]);
+			p_article = p_section->p_page_first_article[start_index / BBS_article_limit_per_page];
+			for (skip = (int)(start_index % BBS_article_limit_per_page), steps = p_section->article_count;
+				 skip > 0 && steps > 0; steps--)
+			{
+				if (p_article->visible)
+				{
+					skip--;
+				}
+				p_article = p_article->p_next;
+			}
 
-			do
+			while (*p_article_count < normal_count && steps > 0)
 			{
 				if (p_article->visible)
 				{
@@ -921,27 +945,24 @@ int query_section_articles(SECTION_LIST *p_section, int page_id, const ARTICLE *
 					(*p_article_count)++;
 				}
 				p_article = p_article->p_next;
-			} while (p_article != p_next_page_first_article && (*p_article_count) <= BBS_article_limit_per_page);
+				steps--;
+			}
 
-			if (*p_article_count != (page_id < p_section->page_count - 1 ? BBS_article_limit_per_page : p_section->last_page_visible_article_count))
+			if (*p_article_count != normal_count)
 			{
-				log_error("Inconsistent visible article count %d detected in section %d page %d", *p_article_count, p_section->sid, page_id);
+				log_error("Inconsistent visible article count %d detected in section %d page %d",
+						  *p_article_count, p_section->sid, page_id);
 			}
 		}
 
 		*p_ontop_start_offset = *p_article_count;
 
 		// Append ontop articles
-		if (page_id >= p_section->page_count - 1)
+		i = (int)MAX((int32_t)0, start_index - visible_count);
+		while (*p_article_count < page_item_count && i < p_section->ontop_article_count)
 		{
-			i = (page_id == p_section->page_count - 1
-					 ? 0
-					 : (page_id - p_section->page_count + 1) * BBS_article_limit_per_page - p_section->last_page_visible_article_count);
-			while (*p_article_count < BBS_article_limit_per_page && i < p_section->ontop_article_count)
-			{
-				p_articles[*p_article_count] = p_section->p_ontop_articles[i++];
-				(*p_article_count)++;
-			}
+			p_articles[*p_article_count] = p_section->p_ontop_articles[i++];
+			(*p_article_count)++;
 		}
 	}
 

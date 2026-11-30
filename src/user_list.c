@@ -1031,13 +1031,14 @@ int user_list_reset_lock(void)
 }
 #endif
 
-int query_user_list(int page_id, USER_INFO *p_users, int *p_user_count, int *p_page_count)
+int query_user_list(int page_id, int page_size, USER_INFO *p_users, int *p_user_count, int *p_page_count)
 {
 	int ret = 0;
+	int user_count;
 
-	if (p_users == NULL || p_user_count == NULL || p_page_count == NULL)
+	if (p_users == NULL || p_user_count == NULL || p_page_count == NULL || page_size <= 0)
 	{
-		log_error("NULL pointer error");
+		log_error("Invalid parameter error");
 		return -1;
 	}
 
@@ -1051,15 +1052,16 @@ int query_user_list(int page_id, USER_INFO *p_users, int *p_user_count, int *p_p
 		return -2;
 	}
 
-	if (p_user_list_pool->user_list[p_user_list_pool->user_list_index_current].user_count == 0)
+	user_count = p_user_list_pool->user_list[p_user_list_pool->user_list_index_current].user_count;
+
+	if (user_count == 0)
 	{
 		// empty list
 		ret = 0;
 		goto cleanup;
 	}
 
-	*p_page_count = (p_user_list_pool->user_list[p_user_list_pool->user_list_index_current].user_count + BBS_user_limit_per_page - 1) /
-					BBS_user_limit_per_page;
+	*p_page_count = (user_count + page_size - 1) / page_size;
 
 	if (page_id < 0 || page_id >= *p_page_count)
 	{
@@ -1068,12 +1070,10 @@ int query_user_list(int page_id, USER_INFO *p_users, int *p_user_count, int *p_p
 		goto cleanup;
 	}
 
-	*p_user_count = MIN(BBS_user_limit_per_page,
-						p_user_list_pool->user_list[p_user_list_pool->user_list_index_current].user_count -
-							page_id * BBS_user_limit_per_page);
+	*p_user_count = MIN(page_size, user_count - page_id * page_size);
 
 	memcpy(p_users,
-		   p_user_list_pool->user_list[p_user_list_pool->user_list_index_current].users + page_id * BBS_user_limit_per_page,
+		   p_user_list_pool->user_list[p_user_list_pool->user_list_index_current].users + page_id * page_size,
 		   sizeof(USER_INFO) * (size_t)(*p_user_count));
 
 cleanup:
@@ -1087,13 +1087,14 @@ cleanup:
 	return ret;
 }
 
-int query_user_online_list(int page_id, USER_ONLINE_INFO *p_online_users, int *p_user_count, int *p_page_count)
+int query_user_online_list(int page_id, int page_size, USER_ONLINE_INFO *p_online_users, int *p_user_count, int *p_page_count)
 {
 	int ret = 0;
+	int user_count;
 
-	if (p_online_users == NULL || p_user_count == NULL || p_page_count == NULL)
+	if (p_online_users == NULL || p_user_count == NULL || p_page_count == NULL || page_size <= 0)
 	{
-		log_error("NULL pointer error");
+		log_error("Invalid parameter error");
 		return -1;
 	}
 
@@ -1107,14 +1108,16 @@ int query_user_online_list(int page_id, USER_ONLINE_INFO *p_online_users, int *p
 		return -2;
 	}
 
-	if (p_user_list_pool->user_online_list[p_user_list_pool->user_online_list_index_current].user_count == 0)
+	user_count = p_user_list_pool->user_online_list[p_user_list_pool->user_online_list_index_current].user_count;
+
+	if (user_count == 0)
 	{
 		// empty list
 		ret = 0;
 		goto cleanup;
 	}
 
-	*p_page_count = (p_user_list_pool->user_online_list[p_user_list_pool->user_online_list_index_current].user_count + BBS_user_limit_per_page - 1) / BBS_user_limit_per_page;
+	*p_page_count = (user_count + page_size - 1) / page_size;
 
 	if (page_id < 0 || page_id >= *p_page_count)
 	{
@@ -1123,12 +1126,10 @@ int query_user_online_list(int page_id, USER_ONLINE_INFO *p_online_users, int *p
 		goto cleanup;
 	}
 
-	*p_user_count = MIN(BBS_user_limit_per_page,
-						p_user_list_pool->user_online_list[p_user_list_pool->user_online_list_index_current].user_count -
-							page_id * BBS_user_limit_per_page);
+	*p_user_count = MIN(page_size, user_count - page_id * page_size);
 
 	memcpy(p_online_users,
-		   p_user_list_pool->user_online_list[p_user_list_pool->user_online_list_index_current].users + page_id * BBS_user_limit_per_page,
+		   p_user_list_pool->user_online_list[p_user_list_pool->user_online_list_index_current].users + page_id * page_size,
 		   sizeof(USER_ONLINE_INFO) * (size_t)(*p_user_count));
 
 cleanup:

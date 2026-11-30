@@ -141,7 +141,6 @@ extern int section_list_set_article_visible(SECTION_LIST *p_section, int32_t aid
 extern int section_list_set_article_excerption(SECTION_LIST *p_section, int32_t aid, int8_t excerption);
 
 extern int section_list_update_article_ontop(SECTION_LIST *p_section, ARTICLE *p_article);
-extern int section_list_page_count_with_ontop(SECTION_LIST *p_section);
 extern int section_list_page_article_count_with_ontop(SECTION_LIST *p_section, int32_t page_id);
 
 // *p_page, *p_offset will be set as page / offset of the article with aid in *p_section (including both visible and invisible articles)

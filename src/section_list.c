@@ -1154,28 +1154,6 @@ int section_list_update_article_ontop(SECTION_LIST *p_section, ARTICLE *p_articl
 	return 0;
 }
 
-int section_list_page_count_with_ontop(SECTION_LIST *p_section)
-{
-	int page_count;
-
-	if (p_section == NULL)
-	{
-		log_error("NULL pointer error");
-		return -1;
-	}
-
-	page_count = p_section->page_count - 1 +
-				 (p_section->last_page_visible_article_count + p_section->ontop_article_count + BBS_article_limit_per_page - 1) /
-					 BBS_article_limit_per_page;
-
-	if (page_count < 0)
-	{
-		page_count = 0;
-	}
-
-	return page_count;
-}
-
 int section_list_page_article_count_with_ontop(SECTION_LIST *p_section, int32_t page_id)
 {
 	if (p_section == NULL)

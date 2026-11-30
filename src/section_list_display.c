@@ -73,7 +73,55 @@ enum select_cmd_t
 	SEARCH_USER,
 };
 
-static int section_list_draw_items(int page_id, const ARTICLE *p_articles[], int article_count, int display_nickname, int ontop_start_offset)
+// Query one screen-sized page: page rows are recomputed from the current window height
+static int section_list_query_view(SECTION_LIST *p_section, int page_id,
+								   const ARTICLE *p_articles[], int ontop_flags[],
+								   int *p_article_count, int *p_page_count)
+{
+	int ret;
+	int offset;
+	int i;
+
+	ret = query_section_articles(p_section, page_id, screen_list_rows(), p_articles,
+								 p_article_count, p_page_count, &offset);
+	if (ret < 0)
+	{
+		return ret;
+	}
+
+	for (i = 0; i < *p_article_count; i++)
+	{
+		ontop_flags[i] = (i >= offset);
+	}
+
+	return 0;
+}
+
+// Convert a 20-per-page location to the current screen-sized page grid
+static int section_list_locate(SECTION_LIST *p_section, const ARTICLE *p_article_cur, int direction, int step,
+							   int *p_page_id, int *p_selected_index)
+{
+	int page20;
+	int offset20;
+	int article_count;
+	int page_size = screen_list_rows();
+	int ret;
+
+	ret = locate_article_in_section(p_section, p_article_cur, direction, step,
+									&page20, &offset20, &article_count);
+	if (ret <= 0)
+	{
+		return ret;
+	}
+
+	*p_page_id = (page20 * BBS_article_limit_per_page + offset20) / page_size;
+	*p_selected_index = (page20 * BBS_article_limit_per_page + offset20) % page_size;
+
+	return 1;
+}
+
+static int section_list_draw_items(const ARTICLE *p_articles[], int article_count, int display_nickname,
+								   const int ontop_flags[])
 {
 	char str_time[LINE_BUFFER_LEN];
 	struct tm tm_sub;
@@ -90,7 +138,7 @@ static int section_list_draw_items(int page_id, const ARTICLE *p_articles[], int
 
 	time(&tm_now);
 
-	clrline(4, 23);
+	clrline(4, screen_rows - 1);
 
 	for (i = 0; i < article_count; i++)
 	{
@@ -175,7 +223,7 @@ static int section_list_draw_items(int page_id, const ARTICLE *p_articles[], int
 		}
 
 		moveto(4 + i, 1);
-		if (i >= ontop_start_offset)
+		if (ontop_flags[i])
 		{
 			prints("   \033[1;33m[提示]\033[m%c%c %s%*s %s %s%s\033[m",
 				   (is_favor ? '@' : ' '),
@@ -361,7 +409,7 @@ static enum select_cmd_t section_list_select(int total_page, int item_count, int
 				if (*p_page_id > 0)
 				{
 					(*p_page_id)--;
-					*p_selected_index = BBS_article_limit_per_page - 1;
+					*p_selected_index = screen_list_rows() - 1;
 				}
 				else if (ch == KEY_UP || ch == 'k') // Rotate to the tail of section list
 				{
@@ -600,10 +648,11 @@ int section_list_display(const char *sname, int32_t aid)
 	char stitle[BBS_section_title_max_len + 1];
 	char master_list[(BBS_username_max_len + 1) * 3 + 1];
 	char page_info_str[LINE_BUFFER_LEN];
-	const ARTICLE *p_articles[BBS_article_limit_per_page];
+	const ARTICLE *p_articles[SCREEN_LIST_ROWS_MAX];
+	int ontop_flags[SCREEN_LIST_ROWS_MAX];
 	int article_count;
 	int page_count;
-	int ontop_start_offset;
+	int page_size = screen_list_rows();
 	int page_id = 0;
 	int selected_index = 0;
 	ARTICLE_CACHE cache;
@@ -616,6 +665,7 @@ int section_list_display(const char *sname, int32_t aid)
 	int direction;
 	ARTICLE article_new;
 	int page_id_cur;
+	int pos;
 	const ARTICLE *p_article_locate;
 	USER_INFO user_info;
 	char user_intro[BBS_user_intro_max_len + 1];
@@ -667,8 +717,8 @@ int section_list_display(const char *sname, int32_t aid)
 			return -3;
 		}
 
-		ret = locate_article_in_section(p_section, p_article_locate, 0, 0,
-										&page_id, &selected_index, &article_count);
+		ret = section_list_locate(p_section, p_article_locate, 0, 0,
+										&page_id, &selected_index);
 		if (ret < 0)
 		{
 			log_error("locate_article_in_section(sid=%d, aid=%d, direction=0, step=0) error",
@@ -683,7 +733,7 @@ int section_list_display(const char *sname, int32_t aid)
 		return -2;
 	}
 
-	ret = query_section_articles(p_section, page_id, p_articles, &article_count, &page_count, &ontop_start_offset);
+	ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
 	if (ret < 0)
 	{
 		log_error("query_section_articles(sid=%d, page_id=%d) error", p_section->sid, page_id);
@@ -707,7 +757,35 @@ int section_list_display(const char *sname, int32_t aid)
 
 	while (!SYS_server_exit)
 	{
-		ret = section_list_draw_items(page_id, p_articles, article_count, display_nickname, ontop_start_offset);
+		// The window may have changed while a sub-screen (pager, editor, user info)
+		// owned the display; re-derive the page grid around the selected article
+		if (screen_list_rows() != page_size)
+		{
+			if (screen_wait_min_size() < 0)
+			{
+				return 0;
+			}
+			pos = page_id * page_size + selected_index;
+			page_id = pos / screen_list_rows();
+			selected_index = pos % screen_list_rows();
+			page_size = screen_list_rows();
+			ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
+			if (ret < 0)
+			{
+				log_error("query_section_articles(sid=%d, page_id=%d) error", p_section->sid, page_id);
+				return -3;
+			}
+			if (article_count == 0) // empty section
+			{
+				selected_index = 0;
+			}
+			else if (selected_index >= article_count)
+			{
+				selected_index = article_count - 1;
+			}
+		}
+
+		ret = section_list_draw_items(p_articles, article_count, display_nickname, ontop_flags);
 		if (ret < 0)
 		{
 			log_error("section_list_draw_items(sid=%d, page_id=%d) error", p_section->sid, page_id);
@@ -734,7 +812,7 @@ int section_list_display(const char *sname, int32_t aid)
 			// Update current aid location
 			if (selected_index < article_count && p_articles[selected_index] != NULL)
 			{
-				if (selected_index >= ontop_start_offset)
+				if (ontop_flags[selected_index])
 				{
 					ret = last_article_in_section(p_section, &p_article_locate);
 					if (ret < 0)
@@ -758,7 +836,7 @@ int section_list_display(const char *sname, int32_t aid)
 			}
 			return 0;
 		case CHANGE_PAGE:
-			ret = query_section_articles(p_section, page_id, p_articles, &article_count, &page_count, &ontop_start_offset);
+			ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
 			if (ret < 0)
 			{
 				log_error("query_section_articles(sid=%d, page_id=%d) error", p_section->sid, page_id);
@@ -782,6 +860,25 @@ int section_list_display(const char *sname, int32_t aid)
 			{
 				log_error("section_list_draw_screen() error");
 				return -2;
+			}
+			// Keep the selected article at the same position in the new window-sized page grid
+			pos = page_id * page_size + selected_index;
+			page_id = pos / screen_list_rows();
+			selected_index = pos % screen_list_rows();
+			page_size = screen_list_rows();
+			ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
+			if (ret < 0)
+			{
+				log_error("query_section_articles(sid=%d, page_id=%d) error", p_section->sid, page_id);
+				return -3;
+			}
+			if (article_count == 0) // empty section
+			{
+				selected_index = 0;
+			}
+			else if (selected_index >= article_count)
+			{
+				selected_index = article_count - 1;
 			}
 			break;
 		case VIEW_ARTICLE:
@@ -846,23 +943,16 @@ int section_list_display(const char *sname, int32_t aid)
 						if (page_id > 0)
 						{
 							page_id--;
-							selected_index = BBS_article_limit_per_page - 1;
 
-							ret = query_section_articles(p_section, page_id, p_articles, &article_count, &page_count, &ontop_start_offset);
+							ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
 							if (ret < 0)
 							{
 								log_error("query_section_articles(sid=%d, page_id=%d) error", p_section->sid, page_id);
 								return -3;
 							}
 
-							if (article_count != BBS_article_limit_per_page) // page is not full
-							{
-								selected_index = MAX(0, article_count - 1);
-							}
-							else
-							{
-								loop = 1;
-							}
+							selected_index = MAX(0, article_count - 1);
+							loop = (article_count > 0);
 						}
 					}
 					else
@@ -879,7 +969,7 @@ int section_list_display(const char *sname, int32_t aid)
 							page_id++;
 							selected_index = 0;
 
-							ret = query_section_articles(p_section, page_id, p_articles, &article_count, &page_count, &ontop_start_offset);
+							ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
 							if (ret < 0)
 							{
 								log_error("query_section_articles(sid=%d, page_id=%d) error", p_section->sid, page_id);
@@ -908,8 +998,8 @@ int section_list_display(const char *sname, int32_t aid)
 				case KEY_PGUP:
 				case KEY_PGDN:
 					direction = (ret == KEY_PGUP ? -1 : 1);
-					ret = locate_article_in_section(p_section, p_articles[selected_index], direction, 1,
-													&page_id, &selected_index, &article_count);
+					ret = section_list_locate(p_section, p_articles[selected_index], direction, 1,
+													&page_id, &selected_index);
 					if (ret < 0)
 					{
 						log_error("locate_article_in_section(sid=%d, aid=%d, direction=%d, step=1) error",
@@ -918,7 +1008,7 @@ int section_list_display(const char *sname, int32_t aid)
 					}
 					else if (ret > 0) // found
 					{
-						ret = query_section_articles(p_section, page_id, p_articles, &article_count, &page_count, &ontop_start_offset);
+						ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
 						if (ret < 0)
 						{
 							log_error("query_section_articles(sid=%d, page_id=%d) error", p_section->sid, page_id);
@@ -939,7 +1029,7 @@ int section_list_display(const char *sname, int32_t aid)
 					}
 					else if (ret > 0) // Article replied
 					{
-						ret = query_section_articles(p_section, page_id, p_articles, &article_count, &page_count, &ontop_start_offset);
+						ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
 						if (ret < 0)
 						{
 							log_error("query_section_articles(sid=%d, page_id=%d) error", p_section->sid, page_id);
@@ -952,8 +1042,8 @@ int section_list_display(const char *sname, int32_t aid)
 				case '\\': // Last topic article
 					page_id_cur = page_id;
 					direction = (ret == '=' ? -1 : 1);
-					ret = locate_article_in_section(p_section, p_articles[selected_index], direction, BBS_article_limit_per_section,
-													&page_id, &selected_index, &article_count);
+					ret = section_list_locate(p_section, p_articles[selected_index], direction, BBS_article_limit_per_section,
+													&page_id, &selected_index);
 					if (ret < 0)
 					{
 						log_error("locate_article_in_section(sid=%d, aid=%d, direction=%d, step=%d) error",
@@ -964,7 +1054,7 @@ int section_list_display(const char *sname, int32_t aid)
 					{
 						if (page_id != page_id_cur) // page changed
 						{
-							ret = query_section_articles(p_section, page_id, p_articles, &article_count, &page_count, &ontop_start_offset);
+							ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
 							if (ret < 0)
 							{
 								log_error("query_section_articles(sid=%d, page_id=%d) error", p_section->sid, page_id);
@@ -1006,7 +1096,7 @@ int section_list_display(const char *sname, int32_t aid)
 			}
 			else if (ret > 0) // New article posted
 			{
-				ret = query_section_articles(p_section, page_id, p_articles, &article_count, &page_count, &ontop_start_offset);
+				ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
 				if (ret < 0)
 				{
 					log_error("query_section_articles(sid=%d, page_id=%d) error: %d", p_section->sid, page_id, ret);
@@ -1037,7 +1127,7 @@ int section_list_display(const char *sname, int32_t aid)
 			}
 			else if (ret > 0) // Article modified
 			{
-				ret = query_section_articles(p_section, page_id, p_articles, &article_count, &page_count, &ontop_start_offset);
+				ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
 				if (ret < 0)
 				{
 					log_error("query_section_articles(sid=%d, page_id=%d) error", p_section->sid, page_id);
@@ -1064,7 +1154,7 @@ int section_list_display(const char *sname, int32_t aid)
 			{
 				do
 				{
-					ret = query_section_articles(p_section, page_id, p_articles, &article_count, &page_count, &ontop_start_offset);
+					ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
 					if (ret >= 0 && selected_index > article_count - 1)
 					{
 						selected_index = article_count - 1;
@@ -1073,7 +1163,7 @@ int section_list_display(const char *sname, int32_t aid)
 					else if (ret < 0 && page_id > 0)
 					{
 						page_id--;
-						selected_index = BBS_article_limit_per_page - 1;
+						selected_index = screen_list_rows() - 1;
 					}
 					else if (ret < 0 && page_id <= 0)
 					{
@@ -1159,8 +1249,8 @@ int section_list_display(const char *sname, int32_t aid)
 		case LAST_TOPIC_ARTICLE:
 			page_id_cur = page_id;
 			direction = (ret == FIRST_TOPIC_ARTICLE ? -1 : 1);
-			ret = locate_article_in_section(p_section, p_articles[selected_index], direction, BBS_article_limit_per_section,
-											&page_id, &selected_index, &article_count);
+			ret = section_list_locate(p_section, p_articles[selected_index], direction, BBS_article_limit_per_section,
+											&page_id, &selected_index);
 			if (ret < 0)
 			{
 				log_error("locate_article_in_section(sid=%d, aid=%d, direction=%d, step=%d) error",
@@ -1169,7 +1259,7 @@ int section_list_display(const char *sname, int32_t aid)
 			}
 			else if (ret > 0 && page_id != page_id_cur) // found and page changed
 			{
-				ret = query_section_articles(p_section, page_id, p_articles, &article_count, &page_count, &ontop_start_offset);
+				ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
 				if (ret < 0)
 				{
 					log_error("query_section_articles(sid=%d, page_id=%d) error", p_section->sid, page_id);
@@ -1189,8 +1279,8 @@ int section_list_display(const char *sname, int32_t aid)
 			{
 				break;
 			}
-			ret = locate_article_in_section(p_section, p_article_locate, 0, 0,
-											&page_id, &selected_index, &article_count);
+			ret = section_list_locate(p_section, p_article_locate, 0, 0,
+											&page_id, &selected_index);
 			if (ret < 0)
 			{
 				log_error("locate_article_in_section(sid=%d, aid=%d, direction=0, step=0) error",
@@ -1199,7 +1289,7 @@ int section_list_display(const char *sname, int32_t aid)
 			}
 			else if (ret > 0 && page_id != page_id_cur) // found and page changed
 			{
-				ret = query_section_articles(p_section, page_id, p_articles, &article_count, &page_count, &ontop_start_offset);
+				ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
 				if (ret < 0)
 				{
 					log_error("query_section_articles(sid=%d, page_id=%d) error", p_section->sid, page_id);
@@ -1220,8 +1310,8 @@ int section_list_display(const char *sname, int32_t aid)
 				break;
 			}
 			page_id_cur = page_id;
-			ret = locate_article_in_section(p_section, p_article_locate, 0, 0,
-											&page_id, &selected_index, &article_count);
+			ret = section_list_locate(p_section, p_article_locate, 0, 0,
+											&page_id, &selected_index);
 			if (ret < 0)
 			{
 				log_error("locate_article_in_section(sid=%d, aid=%d, direction=0, step=0) error",
@@ -1230,7 +1320,7 @@ int section_list_display(const char *sname, int32_t aid)
 			}
 			else if (ret > 0 && page_id != page_id_cur) // found and page changed
 			{
-				ret = query_section_articles(p_section, page_id, p_articles, &article_count, &page_count, &ontop_start_offset);
+				ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
 				if (ret < 0)
 				{
 					log_error("query_section_articles(sid=%d, page_id=%d) error", p_section->sid, page_id);
@@ -1312,8 +1402,8 @@ int section_list_display(const char *sname, int32_t aid)
 			}
 
 			page_id_cur = page_id;
-			ret = locate_article_in_section(p_section, p_article_locate, 0, 0,
-											&page_id, &selected_index, &article_count);
+			ret = section_list_locate(p_section, p_article_locate, 0, 0,
+											&page_id, &selected_index);
 			if (ret < 0)
 			{
 				log_error("locate_article_in_section(sid=%d, aid=%d, direction=0, step=0) error",
@@ -1322,7 +1412,7 @@ int section_list_display(const char *sname, int32_t aid)
 			}
 			else if (ret > 0 && page_id != page_id_cur) // found and page changed
 			{
-				ret = query_section_articles(p_section, page_id, p_articles, &article_count, &page_count, &ontop_start_offset);
+				ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
 				if (ret < 0)
 				{
 					log_error("query_section_articles(sid=%d, page_id=%d) error", p_section->sid, page_id);
@@ -1359,8 +1449,8 @@ int section_list_display(const char *sname, int32_t aid)
 			}
 
 			page_id_cur = page_id;
-			ret = locate_article_in_section(p_section, p_article_locate, 0, 0,
-											&page_id, &selected_index, &article_count);
+			ret = section_list_locate(p_section, p_article_locate, 0, 0,
+											&page_id, &selected_index);
 			if (ret < 0)
 			{
 				log_error("locate_article_in_section(sid=%d, aid=%d, direction=0, step=0) error",
@@ -1369,7 +1459,7 @@ int section_list_display(const char *sname, int32_t aid)
 			}
 			else if (ret > 0 && page_id != page_id_cur) // found and page changed
 			{
-				ret = query_section_articles(p_section, page_id, p_articles, &article_count, &page_count, &ontop_start_offset);
+				ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
 				if (ret < 0)
 				{
 					log_error("query_section_articles(sid=%d, page_id=%d) error", p_section->sid, page_id);

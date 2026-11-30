@@ -219,7 +219,7 @@ static void test_query_section_articles_empty(void)
 	int page_count = 0;
 	int ontop_start_offset = 0;
 
-	int ret = query_section_articles(p_section, 0, p_articles, &article_count, &page_count, &ontop_start_offset);
+	int ret = query_section_articles(p_section, 0, BBS_article_limit_per_page, p_articles, &article_count, &page_count, &ontop_start_offset);
 
 	check_int(ret, 0, "query_section_articles() on empty section returns 0");
 	check_int(article_count, 0, "empty section has 0 articles");
@@ -248,7 +248,7 @@ static void test_query_section_articles_basic(void)
 	int page_count = 0;
 	int ontop_start_offset = 0;
 
-	int ret = query_section_articles(p_section, 0, p_articles, &article_count, &page_count, &ontop_start_offset);
+	int ret = query_section_articles(p_section, 0, BBS_article_limit_per_page, p_articles, &article_count, &page_count, &ontop_start_offset);
 
 	check_int(ret, 0, "query_section_articles() on basic section returns 0");
 	check_int(article_count, 5, "5 visible articles returned");
@@ -275,7 +275,7 @@ static void test_query_section_articles_with_invisible(void)
 	int page_count = 0;
 	int ontop_start_offset = 0;
 
-	query_section_articles(p_section, 0, p_articles, &article_count, &page_count, &ontop_start_offset);
+	query_section_articles(p_section, 0, BBS_article_limit_per_page, p_articles, &article_count, &page_count, &ontop_start_offset);
 
 	check_int(article_count, 2, "only 2 visible articles returned");
 	check_true(p_articles[0]->aid == 100, "first visible is aid=100");
@@ -299,7 +299,7 @@ static void test_query_section_articles_with_ontop(void)
 	int page_count = 0;
 	int ontop_start_offset = 0;
 
-	query_section_articles(p_section, 0, p_articles, &article_count, &page_count, &ontop_start_offset);
+	query_section_articles(p_section, 0, BBS_article_limit_per_page, p_articles, &article_count, &page_count, &ontop_start_offset);
 
 	check_int(article_count, 4, "all 4 articles returned (3 from normal list + 1 ontop appended)");
 	check_int(ontop_start_offset, 3, "ontop_start_offset is 3 (after normal articles)");
@@ -440,7 +440,8 @@ static void test_null_pointer_checks(void)
 	int page_count = 0;
 	int ontop_start_offset = 0;
 
-	ret = query_section_articles(NULL, 0, p_articles, &article_count, &page_count, &ontop_start_offset);
+	ret = query_section_articles(NULL, 0, BBS_article_limit_per_page, p_articles,
+								 &article_count, &page_count, &ontop_start_offset);
 	check_int(ret, -1, "query_section_articles() with NULL section returns -1");
 
 	SECTION_LIST *p_section = create_test_section(1000, "Null");
@@ -467,6 +468,66 @@ static void test_null_pointer_checks(void)
 	section_report(10);
 }
 
+static void test_query_section_articles_dynamic_page_size(void)
+{
+	printf("Testing #11 ...\n");
+
+	SECTION_LIST *p_section = create_test_section(1100, "Dynamic");
+
+	for (int i = 0; i < 10; i++)
+	{
+		char title[64];
+		snprintf(title, sizeof(title), "Article %d", i);
+		append_article(p_section, 900 + i, 100 + i, "user", title, 1, 0);
+	}
+	append_article(p_section, 910, 110, "user", "Invisible", 0, 0);
+	append_article(p_section, 920, 120, "user", "Ontop 1", 1, 1);
+	append_article(p_section, 921, 121, "user", "Ontop 2", 1, 1);
+
+	// 12 visible articles (incl. the two ontop ones) + 2 ontop copies = 14 items
+	const ARTICLE *p_articles[BBS_article_limit_per_page];
+	int article_count = 0;
+	int page_count = 0;
+	int ontop_start_offset = 0;
+
+	int ret = query_section_articles(p_section, 0, 5, p_articles, &article_count, &page_count, &ontop_start_offset);
+	check_int(ret, 0, "page_size=5: first page query returns 0");
+	check_int(article_count, 5, "page_size=5: first page has 5 items");
+	check_int(page_count, 3, "page_size=5: 14 items span 3 pages");
+	check_int(ontop_start_offset, 5, "page_size=5: no ontop copy on first page");
+	check_true(p_articles[0]->aid == 900, "page_size=5: page 0 starts with aid=900");
+	check_true(p_articles[4]->aid == 904, "page_size=5: page 0 ends with aid=904");
+
+	ret = query_section_articles(p_section, 1, 5, p_articles, &article_count, &page_count, &ontop_start_offset);
+	check_int(ret, 0, "page_size=5: second page query returns 0");
+	check_int(article_count, 5, "page_size=5: second page has 5 items");
+	check_int(ontop_start_offset, 5, "page_size=5: no ontop copy on second page");
+	check_true(p_articles[0]->aid == 905, "page_size=5: page 1 starts with aid=905");
+	check_true(p_articles[4]->aid == 909, "page_size=5: page 1 ends with aid=909");
+
+	ret = query_section_articles(p_section, 2, 5, p_articles, &article_count, &page_count, &ontop_start_offset);
+	check_int(ret, 0, "page_size=5: third page query returns 0");
+	check_int(article_count, 4, "page_size=5: third page has 4 items");
+	check_int(ontop_start_offset, 2, "page_size=5: last page ontop copies start at offset 2");
+	check_true(p_articles[0]->aid == 920, "page_size=5: page 2 starts with aid=920 (normal position)");
+	check_true(p_articles[2]->aid == 920, "page_size=5: page 2 has aid=920 ontop copy at offset 2");
+	check_true(p_articles[3]->aid == 921, "page_size=5: page 2 ends with aid=921 ontop copy");
+
+	ret = query_section_articles(p_section, 3, 5, p_articles, &article_count, &page_count, &ontop_start_offset);
+	check_int(ret, -3, "page_size=5: page_id beyond page_count returns -3");
+
+	ret = query_section_articles(p_section, 0, 0, p_articles, &article_count, &page_count, &ontop_start_offset);
+	check_int(ret, -1, "page_size=0 returns -1");
+
+	ret = query_section_articles(p_section, 0, 20, p_articles, &article_count, &page_count, &ontop_start_offset);
+	check_int(ret, 0, "page_size=20: single page query returns 0");
+	check_int(article_count, 14, "page_size=20: single page holds all 14 items");
+	check_int(page_count, 1, "page_size=20: 1 page total");
+	check_int(ontop_start_offset, 12, "page_size=20: ontop copies start after 12 visible articles");
+
+	section_report(11);
+}
+
 int main(void)
 {
 	if (log_begin("~test_sll.log", "~test_sll_error.log") < 0)
@@ -490,6 +551,7 @@ int main(void)
 	test_scan_article_by_title();
 	test_scan_unread_article();
 	test_null_pointer_checks();
+	test_query_section_articles_dynamic_page_size();
 
 	cleanup_shm();
 

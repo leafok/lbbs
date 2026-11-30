@@ -447,16 +447,17 @@ int article_favor_set(int32_t aid, ARTICLE_FAVOR *p_favor, int state)
 	return 1; // Set complete
 }
 
-int query_favor_articles(ARTICLE_FAVOR *p_favor, int page_id, const ARTICLE **p_articles,
+int query_favor_articles(ARTICLE_FAVOR *p_favor, int page_id, int page_size, const ARTICLE **p_articles,
 						 char p_snames[][BBS_section_name_max_len + 1], int *p_article_count, int *p_page_count)
 {
 	SECTION_LIST *p_section;
 	int32_t aid;
+	int offset;
 	int i;
 
-	if (p_favor == NULL || p_articles == NULL || p_article_count == NULL || p_page_count == NULL)
+	if (p_favor == NULL || p_articles == NULL || p_article_count == NULL || p_page_count == NULL || page_size <= 0)
 	{
-		log_error("NULL pointer error");
+		log_error("Invalid parameter error");
 		return -1;
 	}
 
@@ -471,7 +472,7 @@ int query_favor_articles(ARTICLE_FAVOR *p_favor, int page_id, const ARTICLE **p_
 		return -2;
 	}
 
-	*p_page_count = (p_favor->aid_base_cnt + BBS_article_limit_per_page - 1) / BBS_article_limit_per_page;
+	*p_page_count = (p_favor->aid_base_cnt + page_size - 1) / page_size;
 	*p_article_count = 0;
 
 	if (p_favor->aid_base_cnt == 0)
@@ -486,12 +487,13 @@ int query_favor_articles(ARTICLE_FAVOR *p_favor, int page_id, const ARTICLE **p_
 		return -1;
 	}
 
+	offset = page_id * page_size;
+
 	for (i = 0;
-		 i < BBS_article_limit_per_page &&
-		 page_id * BBS_article_limit_per_page + i < p_favor->aid_base_cnt;
+		 i < page_size && offset + i < p_favor->aid_base_cnt;
 		 i++)
 	{
-		aid = p_favor->aid_base[page_id * BBS_article_limit_per_page + i];
+		aid = p_favor->aid_base[offset + i];
 		p_articles[i] = article_block_find_by_aid(aid);
 		if (p_articles[i] == NULL)
 		{

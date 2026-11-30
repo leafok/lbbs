@@ -91,6 +91,12 @@ void clearscr(void)
 	moveto(1, 1);
 }
 
+int screen_list_rows(void)
+{
+	// Rows below the 3 header lines and above the bottom message line
+	return screen_rows - 4;
+}
+
 int screen_wait_min_size(void)
 {
 	int ch;

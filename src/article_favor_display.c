@@ -57,7 +57,16 @@ static int article_favor_draw_screen(int display_sname)
 	return 0;
 }
 
-static int article_favor_draw_items(int page_id, const ARTICLE *p_articles[], char p_snames[][BBS_section_name_max_len + 1],
+// Query one screen-sized page: page rows are recomputed from the current window height
+static int article_favor_query_page(ARTICLE_FAVOR *p_favor, int page_id,
+									const ARTICLE *p_articles[], char p_snames[][BBS_section_name_max_len + 1],
+									int *p_article_count, int *p_page_count)
+{
+	return query_favor_articles(p_favor, page_id, screen_list_rows(), p_articles, p_snames,
+								p_article_count, p_page_count);
+}
+
+static int article_favor_draw_items(const ARTICLE *p_articles[], char p_snames[][BBS_section_name_max_len + 1],
 									int article_count, int display_sname)
 {
 	char str_time[LINE_BUFFER_LEN];
@@ -73,7 +82,7 @@ static int article_favor_draw_items(int page_id, const ARTICLE *p_articles[], ch
 
 	time(&tm_now);
 
-	clrline(4, 23);
+	clrline(4, screen_rows - 1);
 
 	for (i = 0; i < article_count; i++)
 	{
@@ -211,7 +220,7 @@ static enum select_cmd_t article_favor_select(int total_page, int item_count, in
 				if (*p_page_id > 0)
 				{
 					(*p_page_id)--;
-					*p_selected_index = BBS_article_limit_per_page - 1;
+					*p_selected_index = screen_list_rows() - 1;
 				}
 				else if (ch == KEY_UP || ch == 'k') // Rotate to the tail of list
 				{
@@ -301,12 +310,14 @@ int article_favor_display(ARTICLE_FAVOR *p_favor)
 	static int display_sname = 0;
 
 	char page_info_str[LINE_BUFFER_LEN];
-	char snames[BBS_article_limit_per_page][BBS_section_name_max_len + 1];
-	const ARTICLE *p_articles[BBS_article_limit_per_page];
+	char snames[SCREEN_LIST_ROWS_MAX][BBS_section_name_max_len + 1];
+	const ARTICLE *p_articles[SCREEN_LIST_ROWS_MAX];
 	int article_count;
 	int page_count;
+	int page_size = screen_list_rows();
 	int page_id = 0;
 	int selected_index = 0;
+	int pos;
 	int ret;
 
 	if (p_favor == NULL)
@@ -317,7 +328,7 @@ int article_favor_display(ARTICLE_FAVOR *p_favor)
 
 	article_favor_draw_screen(display_sname);
 
-	ret = query_favor_articles(p_favor, page_id, p_articles, snames, &article_count, &page_count);
+	ret = article_favor_query_page(p_favor, page_id, p_articles, snames, &article_count, &page_count);
 	if (ret < 0)
 	{
 		log_error("query_favor_articles(page_id=%d) error", page_id);
@@ -331,7 +342,35 @@ int article_favor_display(ARTICLE_FAVOR *p_favor)
 
 	while (!SYS_server_exit)
 	{
-		ret = article_favor_draw_items(page_id, p_articles, snames, article_count, display_sname);
+		// The window may have changed while a sub-screen (pager, article list)
+		// owned the display; re-derive the page grid around the selected article
+		if (screen_list_rows() != page_size)
+		{
+			if (screen_wait_min_size() < 0)
+			{
+				return 0;
+			}
+			pos = page_id * page_size + selected_index;
+			page_id = pos / screen_list_rows();
+			selected_index = pos % screen_list_rows();
+			page_size = screen_list_rows();
+			ret = article_favor_query_page(p_favor, page_id, p_articles, snames, &article_count, &page_count);
+			if (ret < 0)
+			{
+				log_error("query_favor_articles(page_id=%d) error", page_id);
+				return -2;
+			}
+			if (article_count == 0) // empty list
+			{
+				selected_index = 0;
+			}
+			else if (selected_index >= article_count)
+			{
+				selected_index = article_count - 1;
+			}
+		}
+
+		ret = article_favor_draw_items(p_articles, snames, article_count, display_sname);
 		if (ret < 0)
 		{
 			log_error("article_favor_draw_items(page_id=%d) error", page_id);
@@ -363,7 +402,7 @@ int article_favor_display(ARTICLE_FAVOR *p_favor)
 			}
 			// continue to refresh list
 		case CHANGE_PAGE:
-			ret = query_favor_articles(p_favor, page_id, p_articles, snames, &article_count, &page_count);
+			ret = article_favor_query_page(p_favor, page_id, p_articles, snames, &article_count, &page_count);
 			if (ret < 0)
 			{
 				log_error("query_favor_articles(page_id=%d) error", page_id);
@@ -385,6 +424,25 @@ int article_favor_display(ARTICLE_FAVOR *p_favor)
 				return 0;
 			}
 			article_favor_draw_screen(display_sname);
+			// Keep the selected article at the same position in the new window-sized page grid
+			pos = page_id * page_size + selected_index;
+			page_id = pos / screen_list_rows();
+			selected_index = pos % screen_list_rows();
+			page_size = screen_list_rows();
+			ret = article_favor_query_page(p_favor, page_id, p_articles, snames, &article_count, &page_count);
+			if (ret < 0)
+			{
+				log_error("query_favor_articles(page_id=%d) error", page_id);
+				return -2;
+			}
+			if (article_count == 0) // empty list
+			{
+				selected_index = 0;
+			}
+			else if (selected_index >= article_count)
+			{
+				selected_index = article_count - 1;
+			}
 			break;
 		case LOCATE_ARTICLE:
 			if (section_list_display(snames[selected_index], p_articles[selected_index]->aid) < 0)

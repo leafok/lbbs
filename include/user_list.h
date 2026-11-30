@@ -87,8 +87,8 @@ extern int detach_user_list_pool_shm(void);
 
 extern int user_list_pool_reload(int online_user);
 
-extern int query_user_list(int page_id, USER_INFO *p_users, int *p_user_count, int *p_page_count);
-extern int query_user_online_list(int page_id, USER_ONLINE_INFO *p_online_users, int *p_user_count, int *p_page_count);
+extern int query_user_list(int page_id, int page_size, USER_INFO *p_users, int *p_user_count, int *p_page_count);
+extern int query_user_online_list(int page_id, int page_size, USER_ONLINE_INFO *p_online_users, int *p_user_count, int *p_page_count);
 
 extern int get_user_list_count(int *p_user_cnt);
 extern int get_user_online_list_count(int *p_user_cnt, int *p_guest_cnt);

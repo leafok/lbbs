@@ -72,21 +72,21 @@ int main(int argc, char *argv[])
 	printf("Testing #1 ...\n");
 
 	// Test NULL pointer handling
-	ret = query_user_list(0, NULL, &user_count, &page_count);
+	ret = query_user_list(0, BBS_user_limit_per_page, NULL, &user_count, &page_count);
 	if (ret != -1)
 	{
 		printf("query_user_list() with NULL p_users should return -1, got %d\n", ret);
 		return -3;
 	}
 
-	ret = query_user_list(0, users, NULL, &page_count);
+	ret = query_user_list(0, BBS_user_limit_per_page, users, NULL, &page_count);
 	if (ret != -1)
 	{
 		printf("query_user_list() with NULL p_user_count should return -1, got %d\n", ret);
 		return -3;
 	}
 
-	ret = query_user_list(0, users, &user_count, NULL);
+	ret = query_user_list(0, BBS_user_limit_per_page, users, &user_count, NULL);
 	if (ret != -1)
 	{
 		printf("query_user_list() with NULL p_page_count should return -1, got %d\n", ret);
@@ -107,7 +107,7 @@ int main(int argc, char *argv[])
 		return -3;
 	}
 
-	ret = query_user_online_list(0, NULL, &user_count, &page_count);
+	ret = query_user_online_list(0, BBS_user_limit_per_page, NULL, &user_count, &page_count);
 	if (ret != -1)
 	{
 		printf("query_user_online_list() with NULL p_online_users should return -1, got %d\n", ret);
@@ -124,7 +124,7 @@ int main(int argc, char *argv[])
 	printf("Testing #2 ...\n");
 
 	// Test empty list queries
-	ret = query_user_list(0, users, &user_count, &page_count);
+	ret = query_user_list(0, BBS_user_limit_per_page, users, &user_count, &page_count);
 	if (ret != 0)
 	{
 		printf("query_user_list() on empty list should return 0, got %d\n", ret);
@@ -157,7 +157,7 @@ int main(int argc, char *argv[])
 		return -4;
 	}
 
-	ret = query_user_online_list(0, online_users, &user_count, &page_count);
+	ret = query_user_online_list(0, BBS_user_limit_per_page, online_users, &user_count, &page_count);
 	if (ret != 0)
 	{
 		printf("query_user_online_list() on empty list should return 0, got %d\n", ret);
@@ -167,14 +167,14 @@ int main(int argc, char *argv[])
 	printf("Testing #3 ...\n");
 
 	// Test invalid page_id on empty list - returns 0 because empty list check happens first
-	ret = query_user_list(-1, users, &user_count, &page_count);
+	ret = query_user_list(-1, BBS_user_limit_per_page, users, &user_count, &page_count);
 	if (ret != 0)
 	{
 		printf("query_user_list() with negative page_id on empty list should return 0, got %d\n", ret);
 		return -5;
 	}
 
-	ret = query_user_list(100, users, &user_count, &page_count);
+	ret = query_user_list(100, BBS_user_limit_per_page, users, &user_count, &page_count);
 	if (ret != 0)
 	{
 		printf("query_user_list() with out-of-range page_id on empty list should return 0, got %d\n", ret);

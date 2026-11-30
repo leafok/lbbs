@@ -58,7 +58,7 @@ static int user_list_draw_screen(int online_user)
 	return 0;
 }
 
-static int user_list_draw_items(int page_id, USER_INFO *p_users, int user_count)
+static int user_list_draw_items(USER_INFO *p_users, int user_count)
 {
 	char str_time_login[LINE_BUFFER_LEN];
 	time_t tm_now;
@@ -66,7 +66,7 @@ static int user_list_draw_items(int page_id, USER_INFO *p_users, int user_count)
 	struct tm *p_tm;
 	int i;
 
-	clrline(4, 23);
+	clrline(4, screen_rows - 1);
 
 	time(&tm_now);
 
@@ -116,7 +116,7 @@ static int user_list_draw_items(int page_id, USER_INFO *p_users, int user_count)
 	return 0;
 }
 
-static int user_online_list_draw_items(int page_id, USER_ONLINE_INFO *p_users, int user_count)
+static int user_online_list_draw_items(USER_ONLINE_INFO *p_users, int user_count)
 {
 	char str_time_login[LINE_BUFFER_LEN];
 	char str_time_idle[LINE_BUFFER_LEN];
@@ -126,7 +126,7 @@ static int user_online_list_draw_items(int page_id, USER_ONLINE_INFO *p_users, i
 	struct tm *p_tm;
 	int i;
 
-	clrline(4, 23);
+	clrline(4, screen_rows - 1);
 
 	time(&tm_now);
 
@@ -199,6 +199,15 @@ static int user_online_list_draw_items(int page_id, USER_ONLINE_INFO *p_users, i
 	return 0;
 }
 
+// Query one screen-sized page: page rows are recomputed from the current window height
+static int user_list_query_page(int online_user, int page_id, USER_INFO users[], USER_ONLINE_INFO online_users[],
+								int *p_user_count, int *p_page_count)
+{
+	return (online_user
+				? query_user_online_list(page_id, screen_list_rows(), online_users, p_user_count, p_page_count)
+				: query_user_list(page_id, screen_list_rows(), users, p_user_count, p_page_count));
+}
+
 static enum select_cmd_t user_list_select(int total_page, int item_count, int *p_page_id, int *p_selected_index)
 {
 	int old_page_id = *p_page_id;
@@ -260,7 +269,7 @@ static enum select_cmd_t user_list_select(int total_page, int item_count, int *p
 				if (*p_page_id > 0)
 				{
 					(*p_page_id)--;
-					*p_selected_index = BBS_user_limit_per_page - 1;
+					*p_selected_index = screen_list_rows() - 1;
 				}
 				else if (ch == KEY_UP || ch == 'k') // Rotate to the tail of list
 				{
@@ -352,33 +361,24 @@ static enum select_cmd_t user_list_select(int total_page, int item_count, int *p
 int user_list_display(int online_user)
 {
 	char page_info_str[LINE_BUFFER_LEN];
-	USER_INFO users[BBS_user_limit_per_page];
-	USER_ONLINE_INFO online_users[BBS_user_limit_per_page];
+	USER_INFO users[SCREEN_LIST_ROWS_MAX];
+	USER_ONLINE_INFO online_users[SCREEN_LIST_ROWS_MAX];
 	int user_count = 0;
 	int page_count = 0;
+	int page_size = screen_list_rows();
 	int page_id = 0;
 	int selected_index = 0;
+	int pos;
 	int ret = 0;
 
 	user_list_draw_screen(online_user);
 
-	if (online_user)
+	ret = user_list_query_page(online_user, page_id, users, online_users, &user_count, &page_count);
+	if (ret < 0)
 	{
-		ret = query_user_online_list(page_id, online_users, &user_count, &page_count);
-		if (ret < 0)
-		{
-			log_error("query_user_online_list(page_id=%d) error", page_id);
-			return -2;
-		}
-	}
-	else
-	{
-		ret = query_user_list(page_id, users, &user_count, &page_count);
-		if (ret < 0)
-		{
-			log_error("query_user_list(page_id=%d) error", page_id);
-			return -2;
-		}
+		log_error("query_%s(page_id=%d) error",
+				  (online_user ? "user_online_list" : "user_list"), page_id);
+		return -2;
 	}
 
 	if (user_count == 0) // empty list
@@ -388,9 +388,38 @@ int user_list_display(int online_user)
 
 	while (!SYS_server_exit)
 	{
+		// The window may have changed while a sub-screen (user info, help, search)
+		// owned the display; re-derive the page grid around the selected user
+		if (screen_list_rows() != page_size)
+		{
+			if (screen_wait_min_size() < 0)
+			{
+				return 0;
+			}
+			pos = page_id * page_size + selected_index;
+			page_id = pos / screen_list_rows();
+			selected_index = pos % screen_list_rows();
+			page_size = screen_list_rows();
+			ret = user_list_query_page(online_user, page_id, users, online_users, &user_count, &page_count);
+			if (ret < 0)
+			{
+				log_error("query_%s(page_id=%d) error",
+						  (online_user ? "user_online_list" : "user_list"), page_id);
+				return -2;
+			}
+			if (user_count == 0) // empty list
+			{
+				selected_index = 0;
+			}
+			else if (selected_index >= user_count)
+			{
+				selected_index = user_count - 1;
+			}
+		}
+
 		if (online_user)
 		{
-			ret = user_online_list_draw_items(page_id, online_users, user_count);
+			ret = user_online_list_draw_items(online_users, user_count);
 			if (ret < 0)
 			{
 				log_error("user_online_list_draw_items(page_id=%d) error", page_id);
@@ -399,7 +428,7 @@ int user_list_display(int online_user)
 		}
 		else
 		{
-			ret = user_list_draw_items(page_id, users, user_count);
+			ret = user_list_draw_items(users, user_count);
 			if (ret < 0)
 			{
 				log_error("user_list_draw_items(page_id=%d) error", page_id);
@@ -427,23 +456,12 @@ int user_list_display(int online_user)
 			return 0;
 		case REFRESH_LIST:
 		case CHANGE_PAGE:
-			if (online_user)
+			ret = user_list_query_page(online_user, page_id, users, online_users, &user_count, &page_count);
+			if (ret < 0)
 			{
-				ret = query_user_online_list(page_id, online_users, &user_count, &page_count);
-				if (ret < 0)
-				{
-					log_error("query_user_online_list(page_id=%d) error", page_id);
-					return -2;
-				}
-			}
-			else
-			{
-				ret = query_user_list(page_id, users, &user_count, &page_count);
-				if (ret < 0)
-				{
-					log_error("query_user_list(page_id=%d) error", page_id);
-					return -2;
-				}
+				log_error("query_%s(page_id=%d) error",
+						  (online_user ? "user_online_list" : "user_list"), page_id);
+				return -2;
 			}
 
 			if (user_count == 0) // empty list
@@ -461,6 +479,26 @@ int user_list_display(int online_user)
 				return 0;
 			}
 			user_list_draw_screen(online_user);
+			// Keep the selected user at the same position in the new window-sized page grid
+			pos = page_id * page_size + selected_index;
+			page_id = pos / screen_list_rows();
+			selected_index = pos % screen_list_rows();
+			page_size = screen_list_rows();
+			ret = user_list_query_page(online_user, page_id, users, online_users, &user_count, &page_count);
+			if (ret < 0)
+			{
+				log_error("query_%s(page_id=%d) error",
+						  (online_user ? "user_online_list" : "user_list"), page_id);
+				return -2;
+			}
+			if (user_count == 0) // empty list
+			{
+				selected_index = 0;
+			}
+			else if (selected_index >= user_count)
+			{
+				selected_index = user_count - 1;
+			}
 			break;
 		case VIEW_USER:
 			user_info_display(online_user ? &(online_users[selected_index].user_info) : &(users[selected_index]));
