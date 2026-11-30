@@ -59,6 +59,7 @@ enum _bbs_net_constant_t
 	REMOTE_CONNECT_TIMEOUT = 10, // seconds
 	SSH_CONNECT_TIMEOUT = 5,	 // seconds
 	PROGRESS_BAR_LEN = 30,
+	RESIZE_DEBOUNCE_MS = 500, // coalesce rapid client window size changes
 
 	TELNET_IAC = 255,
 	TELNET_DONT = 254,
@@ -438,6 +439,18 @@ static int bbsnet_report_naws(int sock, int rows, int cols)
 	return (write(sock, buf, sizeof(buf)) == (ssize_t)sizeof(buf) ? 0 : -1);
 }
 
+static long long bbsnet_monotonic_ms(void)
+{
+	struct timespec ts;
+
+	if (clock_gettime(CLOCK_MONOTONIC, &ts) == -1)
+	{
+		return 0; // fail open: a 0 timestamp makes the debounce elapse immediately
+	}
+
+	return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
 static int bbsnet_connect(int n)
 {
 	int sock = -1;
@@ -500,6 +513,7 @@ static int bbsnet_connect(int n)
 	int remote_naws_req = 0;
 	int remote_naws = 0;
 	int size_changed = 0;
+	long long resize_tm = 0;
 	int client_rows;
 	int client_cols;
 
@@ -1120,7 +1134,11 @@ static int bbsnet_connect(int n)
 
 		if (io_screen_take_resize())
 		{
+			// Debounce: refresh the timer on every change so that a burst of size
+			// changes (e.g. while the client window is being dragged) forwards only
+			// the final size, once it has been stable for RESIZE_DEBOUNCE_MS
 			size_changed = 1;
+			resize_tm = bbsnet_monotonic_ms();
 		}
 		io_screen_get_client_size(&client_rows, &client_cols);
 
@@ -1134,7 +1152,8 @@ static int bbsnet_connect(int n)
 					size_changed = 0;
 				}
 			}
-			else if (remote_naws && size_changed)
+			else if (remote_naws && size_changed &&
+					 bbsnet_monotonic_ms() - resize_tm >= RESIZE_DEBOUNCE_MS)
 			{
 				if (bbsnet_report_naws(sock, client_rows, client_cols) == 0)
 				{
@@ -1142,7 +1161,8 @@ static int bbsnet_connect(int n)
 				}
 			}
 		}
-		else if (size_changed)
+		else if (size_changed &&
+				 bbsnet_monotonic_ms() - resize_tm >= RESIZE_DEBOUNCE_MS)
 		{
 			if (ssh_channel_change_pty_size(outbound_channel, client_cols, client_rows) == SSH_OK)
 			{
