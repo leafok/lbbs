@@ -198,7 +198,11 @@ static void test_str_length(void)
 	check_int(str_length("\033[1;31mred\033[m", 1), 3, "str_length: color skipped");
 	check_int(str_length("\033[1;31mred\033[m", 0), 13, "str_length: color counted");
 	check_int(str_length("\033[2J\033[10Hhome", 1), 4, "str_length: other CSI skipped");
+	check_int(str_length("abc\033[2Jdef", 1), 6, "str_length: other CSI skipped mid-text");
+	check_int(str_length("\033[?25l", 1), 0, "str_length: private CSI skipped");
 	check_int(str_length("\033[", 1), 0, "str_length: unterminated CSI");
+	check_int(str_length("abc\033[", 1), 3, "str_length: unterminated CSI at end");
+	check_int(str_length("abc\033[12;3", 1), 3, "str_length: unterminated CSI with params");
 	check_int(str_length("\033A", 1), 2, "str_length: ESC not followed by [");
 
 	// UTF-8, fixed width mode
@@ -264,6 +268,14 @@ static void test_split_line(void)
 	check_split_one("cjk at the edge", "中中", 3, 1, 3, 0, 2);
 	check_split_one("cjk exact", "中中", 4, 1, 6, 0, 4);
 	check_split_one("cjk and color", "\033[1;33m中\033[mx", 4, 1, 14, 0, 3);
+
+	// ANSI CSI sequences that do not end with 'm' are skipped without eating the text
+	// behind them, and an incomplete one at the end does not run past the NUL
+	check_split_one("erase display", "abc\033[2Jdef", 80, 1, 10, 0, 6);
+	check_split_one("cursor position", "abc\033[10Hdef", 80, 1, 11, 0, 6);
+	check_split_one("private sequence", "a\033[?25lb", 80, 1, 8, 0, 2);
+	check_split_one("unterminated sequence", "abc\033[", 80, 1, 5, 0, 3);
+	check_split_one("unterminated with params", "abc\033[12;3", 80, 1, 9, 0, 3);
 }
 
 static void check_str_filter(const char *tag, const char *text, int skip_ctrl_seq, int expected_len,
@@ -298,6 +310,14 @@ static void test_str_filter(void)
 	check_str_filter("str_filter: color kept", "\033[1;31mred\033[m", 0, 13, "\033[1;31mred\033[m");
 	check_str_filter("str_filter: empty", "", 1, 0, "");
 	check_str_filter("str_filter: mixed", "a\rb\033[0mc\7d", 1, 4, "abcd");
+
+	// ANSI CSI sequences that do not end with 'm' are removed without eating the text
+	// behind them, and an incomplete one at the end does not run past the NUL
+	check_str_filter("str_filter: erase display", "abc\033[2Jdef", 1, 6, "abcdef");
+	check_str_filter("str_filter: cursor position", "a\033[1;1Hb", 1, 2, "ab");
+	check_str_filter("str_filter: private sequence", "a\033[?25lb", 1, 2, "ab");
+	check_str_filter("str_filter: unterminated", "abc\033[", 1, 3, "abc");
+	check_str_filter("str_filter: unterminated with params", "abc\033[12;3", 1, 3, "abc");
 
 	len = str_length("\033[1;31mred\033[m", 0);
 	check_int(len, 13, "str_length: color kept counts every byte");
