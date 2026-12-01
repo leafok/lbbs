@@ -97,6 +97,30 @@ static int section_list_query_view(SECTION_LIST *p_section, int page_id,
 	return 0;
 }
 
+// A sub-screen (editor, pager, user info) may have absorbed a window resize while it
+// owned the display; re-derive the page grid around the selected article
+static int section_list_resync_grid(int *p_page_id, int *p_selected_index, int *p_page_size)
+{
+	int pos;
+
+	if (screen_list_rows() == *p_page_size)
+	{
+		return 0;
+	}
+
+	if (screen_wait_min_size() < 0)
+	{
+		return -1;
+	}
+
+	pos = *p_page_id * *p_page_size + *p_selected_index;
+	*p_page_id = pos / screen_list_rows();
+	*p_selected_index = pos % screen_list_rows();
+	*p_page_size = screen_list_rows();
+
+	return 1;
+}
+
 // Convert a 20-per-page location to the current screen-sized page grid
 static int section_list_locate(SECTION_LIST *p_section, const ARTICLE *p_article_cur, int direction, int step,
 							   int *p_page_id, int *p_selected_index)
@@ -665,7 +689,6 @@ int section_list_display(const char *sname, int32_t aid)
 	int direction;
 	ARTICLE article_new;
 	int page_id_cur;
-	int pos;
 	const ARTICLE *p_article_locate;
 	USER_INFO user_info;
 	char user_intro[BBS_user_intro_max_len + 1];
@@ -759,16 +782,13 @@ int section_list_display(const char *sname, int32_t aid)
 	{
 		// The window may have changed while a sub-screen (pager, editor, user info)
 		// owned the display; re-derive the page grid around the selected article
-		if (screen_list_rows() != page_size)
+		ret = section_list_resync_grid(&page_id, &selected_index, &page_size);
+		if (ret < 0)
 		{
-			if (screen_wait_min_size() < 0)
-			{
-				return 0;
-			}
-			pos = page_id * page_size + selected_index;
-			page_id = pos / screen_list_rows();
-			selected_index = pos % screen_list_rows();
-			page_size = screen_list_rows();
+			return 0;
+		}
+		else if (ret > 0)
+		{
 			ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
 			if (ret < 0)
 			{
@@ -862,23 +882,27 @@ int section_list_display(const char *sname, int32_t aid)
 				return -2;
 			}
 			// Keep the selected article at the same position in the new window-sized page grid
-			pos = page_id * page_size + selected_index;
-			page_id = pos / screen_list_rows();
-			selected_index = pos % screen_list_rows();
-			page_size = screen_list_rows();
-			ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
+			ret = section_list_resync_grid(&page_id, &selected_index, &page_size);
 			if (ret < 0)
 			{
-				log_error("query_section_articles(sid=%d, page_id=%d) error", p_section->sid, page_id);
-				return -3;
+				return 0;
 			}
-			if (article_count == 0) // empty section
+			else if (ret > 0)
 			{
-				selected_index = 0;
-			}
-			else if (selected_index >= article_count)
-			{
-				selected_index = article_count - 1;
+				ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
+				if (ret < 0)
+				{
+					log_error("query_section_articles(sid=%d, page_id=%d) error", p_section->sid, page_id);
+					return -3;
+				}
+				if (article_count == 0) // empty section
+				{
+					selected_index = 0;
+				}
+				else if (selected_index >= article_count)
+				{
+					selected_index = article_count - 1;
+				}
 			}
 			break;
 		case VIEW_ARTICLE:
@@ -887,6 +911,31 @@ int section_list_display(const char *sname, int32_t aid)
 			do
 			{
 				loop = 0;
+
+				// The article pager may have absorbed a window resize; re-derive the
+				// page grid before the next article navigation
+				ret = section_list_resync_grid(&page_id, &selected_index, &page_size);
+				if (ret < 0)
+				{
+					return 0;
+				}
+				else if (ret > 0)
+				{
+					ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
+					if (ret < 0)
+					{
+						log_error("query_section_articles(sid=%d, page_id=%d) error", p_section->sid, page_id);
+						return -3;
+					}
+					if (article_count == 0) // empty section
+					{
+						selected_index = 0;
+					}
+					else if (selected_index >= article_count)
+					{
+						selected_index = article_count - 1;
+					}
+				}
 
 				width = article_cache_width_select(screen_cols);
 				if (article_cache_load_width(&cache, VAR_ARTICLE_CACHE_DIR, p_articles[selected_index], width) < 0)
@@ -1029,11 +1078,25 @@ int section_list_display(const char *sname, int32_t aid)
 					}
 					else if (ret > 0) // Article replied
 					{
+						// The editor may have absorbed a window resize; re-derive the
+						// page grid before querying the page the list returns to
+						if (section_list_resync_grid(&page_id, &selected_index, &page_size) < 0)
+						{
+							return 0;
+						}
 						ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
 						if (ret < 0)
 						{
 							log_error("query_section_articles(sid=%d, page_id=%d) error", p_section->sid, page_id);
 							return -3;
+						}
+						if (article_count == 0) // empty section
+						{
+							selected_index = 0;
+						}
+						else if (selected_index >= article_count)
+						{
+							selected_index = article_count - 1;
 						}
 					}
 					loop = 1;
@@ -1096,11 +1159,25 @@ int section_list_display(const char *sname, int32_t aid)
 			}
 			else if (ret > 0) // New article posted
 			{
+				// The editor may have absorbed a window resize; re-derive the
+				// page grid before querying the page the list returns to
+				if (section_list_resync_grid(&page_id, &selected_index, &page_size) < 0)
+				{
+					return 0;
+				}
 				ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
 				if (ret < 0)
 				{
 					log_error("query_section_articles(sid=%d, page_id=%d) error: %d", p_section->sid, page_id, ret);
 					return -3;
+				}
+				if (article_count == 0) // empty section
+				{
+					selected_index = 0;
+				}
+				else if (selected_index >= article_count)
+				{
+					selected_index = article_count - 1;
 				}
 			}
 			if (section_list_draw_screen(sname, stitle, master_list, display_nickname) < 0)
@@ -1127,11 +1204,25 @@ int section_list_display(const char *sname, int32_t aid)
 			}
 			else if (ret > 0) // Article modified
 			{
+				// The editor may have absorbed a window resize; re-derive the
+				// page grid before querying the page the list returns to
+				if (section_list_resync_grid(&page_id, &selected_index, &page_size) < 0)
+				{
+					return 0;
+				}
 				ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
 				if (ret < 0)
 				{
 					log_error("query_section_articles(sid=%d, page_id=%d) error", p_section->sid, page_id);
 					return -3;
+				}
+				if (article_count == 0) // empty section
+				{
+					selected_index = 0;
+				}
+				else if (selected_index >= article_count)
+				{
+					selected_index = article_count - 1;
 				}
 			}
 			if (section_list_draw_screen(sname, stitle, master_list, display_nickname) < 0)
@@ -1410,13 +1501,19 @@ int section_list_display(const char *sname, int32_t aid)
 						  p_section->sid, p_article_locate->aid);
 				return -3;
 			}
-			else if (ret > 0 && page_id != page_id_cur) // found and page changed
+			else if (ret > 0) // found
 			{
-				ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
-				if (ret < 0)
+				// The search prompt may have absorbed a window resize, in which case
+				// the location above is already in the new grid
+				if (page_id != page_id_cur || screen_list_rows() != page_size) // page changed or the window did
 				{
-					log_error("query_section_articles(sid=%d, page_id=%d) error", p_section->sid, page_id);
-					return -3;
+					page_size = screen_list_rows();
+					ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
+					if (ret < 0)
+					{
+						log_error("query_section_articles(sid=%d, page_id=%d) error", p_section->sid, page_id);
+						return -3;
+					}
 				}
 			}
 			break;
@@ -1457,13 +1554,19 @@ int section_list_display(const char *sname, int32_t aid)
 						  p_section->sid, p_article_locate->aid);
 				return -3;
 			}
-			else if (ret > 0 && page_id != page_id_cur) // found and page changed
+			else if (ret > 0) // found
 			{
-				ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
-				if (ret < 0)
+				// The search prompt may have absorbed a window resize, in which case
+				// the location above is already in the new grid
+				if (page_id != page_id_cur || screen_list_rows() != page_size) // page changed or the window did
 				{
-					log_error("query_section_articles(sid=%d, page_id=%d) error", p_section->sid, page_id);
-					return -3;
+					page_size = screen_list_rows();
+					ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
+					if (ret < 0)
+					{
+						log_error("query_section_articles(sid=%d, page_id=%d) error", p_section->sid, page_id);
+						return -3;
+					}
 				}
 			}
 			break;
