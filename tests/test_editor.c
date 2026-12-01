@@ -73,6 +73,9 @@ volatile int SYS_server_exit = 0;
 time_t BBS_last_access_tm = 0;
 const char DATA_EDITOR_HELP[] = "data/editor_help.txt";
 
+// src/io.c owns this global; editor.c reads it for the escaped byte of an ESC pair
+int KEY_ESC_arg = 0;
+
 // The editor reads the working size; these tests pin it to the classic 80x24.
 int screen_rows = SCREEN_ROWS;
 int screen_cols = SCREEN_COLS;
@@ -82,6 +85,11 @@ static int moveto_row;
 static int moveto_col;
 static int prints_count;
 static char printed_last[2 * LINE_BUFFER_LEN];
+static int prompt_fg_count;
+static int prompt_bg_count;
+static int prompt_bad_count;
+static int prompt_row;
+static int prompt_restored;
 static int clrline_count;
 static int clrtoeol_count;
 static int iflush_count;
@@ -136,6 +144,31 @@ int prints(const char *format, ...)
 
 	prints_count++;
 
+	// The colour questions and their refusal take the message part of the status bar until
+	// the question is over, so they are counted as they pass instead of being read back from
+	// printed_last at the end; the row they were printed on tells the status bar apart from
+	// the text, and prompt_restored catches the standard hints coming back afterwards
+	if (strstr(printed_last, "前景颜色?") != NULL)
+	{
+		prompt_fg_count++;
+		prompt_row = moveto_row;
+	}
+	if (strstr(printed_last, "背景颜色?") != NULL)
+	{
+		prompt_bg_count++;
+		prompt_row = moveto_row;
+	}
+	if (strstr(printed_last, "选项错误") != NULL)
+	{
+		prompt_bad_count++;
+		prompt_row = moveto_row;
+	}
+	if ((prompt_fg_count + prompt_bg_count + prompt_bad_count) > 0 &&
+		strstr(printed_last, "Ctrl-W") != NULL)
+	{
+		prompt_restored = 1; // The standard hints are back on the status bar
+	}
+
 	return 0;
 }
 
@@ -173,6 +206,7 @@ int user_online_update(const char *action)
 #define KEY_QUEUE_SIZE 512
 
 static int key_queue[KEY_QUEUE_SIZE];
+static int key_queue_arg[KEY_QUEUE_SIZE];
 static int key_queue_len;
 static int key_queue_pos;
 
@@ -182,7 +216,10 @@ static void reset_keys(void)
 	key_queue_pos = 0;
 }
 
-static void push_key(int key)
+// The input layer hands an ESC pair over in one of two shapes: one KEY_ESC with the escaped
+// byte in KEY_ESC_arg, scripted with push_esc(), or a lone KEY_ESC answered with 0 followed by
+// the escaped byte in a later read, scripted with push_esc(0) and a plain push_key()
+static void push_key_arg(int key, int arg)
 {
 	check_count++;
 
@@ -194,7 +231,19 @@ static void push_key(int key)
 		return;
 	}
 
-	key_queue[key_queue_len++] = key;
+	key_queue[key_queue_len] = key;
+	key_queue_arg[key_queue_len] = arg;
+	key_queue_len++;
+}
+
+static void push_key(int key)
+{
+	push_key_arg(key, 0);
+}
+
+static void push_esc(int arg)
+{
+	push_key_arg(KEY_ESC, arg);
 }
 
 // Type a printable string, one keystroke per character
@@ -208,12 +257,25 @@ static void push_keys(const char *str)
 
 static int next_key(void)
 {
+	int key;
+
 	if (key_queue_pos >= key_queue_len)
 	{
 		return KEY_NULL;
 	}
 
-	return key_queue[key_queue_pos++];
+	key = key_queue[key_queue_pos];
+
+	// A plain key leaves KEY_ESC_arg alone, as the input layer does; only an ESC byte
+	// rewrites it, with 0 for an ESC that was read alone
+	if (key == KEY_ESC)
+	{
+		KEY_ESC_arg = key_queue_arg[key_queue_pos];
+	}
+
+	key_queue_pos++;
+
+	return key;
 }
 
 int igetch(int timeout)
@@ -237,6 +299,11 @@ static void reset_screen_log(void)
 	moveto_col = -1;
 	prints_count = 0;
 	memset(printed_last, 0, sizeof(printed_last));
+	prompt_fg_count = 0;
+	prompt_bg_count = 0;
+	prompt_bad_count = 0;
+	prompt_row = -1;
+	prompt_restored = 0;
 	clrline_count = 0;
 	clrtoeol_count = 0;
 	clearscr_count = 0;
@@ -2961,6 +3028,242 @@ static void test_resize_reflow(void)
 	printf("Completed testing #15: %d of %d checks passed\n", check_count - failed_count, check_count);
 }
 
+// ESC commands of the Firebird BBS editor: ESC F / ESC B ask for a foreground or background
+// colour and insert the ANSI sequence of the chosen digit, ESC R inserts the default colour,
+// ESC ESC inserts a literal ESC byte. The questions take the message part of the status bar,
+// and the standard hints come back once the question is over. Both shapes the input layer can
+// hand an ESC pair over in are scripted: one round (KEY_ESC with KEY_ESC_arg) and split (lone
+// KEY_ESC, then the byte).
+static void test_display_esc(void)
+{
+	EDITOR_DATA *p_ed;
+	int ret;
+
+	printf("Testing #16 ...\n");
+
+	// ESC F then 5 inserts the foreground sequence and the text behind it
+	p_ed = editor_data_load("");
+	reset_keys();
+	reset_screen_log();
+	push_esc('F');
+	push_key('5');
+	push_keys("Hi");
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "editor_display() exits after ESC F 5");
+	check_str(save_joined(p_ed, "the text after ESC F 5"), "\033[35mHi",
+			"ESC F 5 inserts the foreground colour sequence");
+	check_int(dl_len(p_ed, 0), 7, "the colour sequence is stored byte by byte");
+	check_int(dl_width(p_ed, 0), 7, "every byte of the colour sequence is one column");
+	check_int(prompt_fg_count, 1, "ESC F asks for the foreground colour");
+	check_int(prompt_row, SCREEN_ROWS, "the question takes the message part of the status bar");
+	check_int(prompt_restored, 1, "the standard hints come back after the question is answered");
+	check_int(prompt_bad_count, 0, "ESC F 5 is a valid colour digit");
+	check_model(p_ed, "after ESC F 5");
+	editor_data_cleanup(p_ed);
+
+	// ESC b takes the same digits for the background (the lowercase form of the command)
+	p_ed = editor_data_load("");
+	reset_keys();
+	reset_screen_log();
+	push_esc('b');
+	push_key('4');
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "editor_display() exits after ESC b 4");
+	check_str(save_joined(p_ed, "the text after ESC b 4"), "\033[44m",
+			"ESC b 4 inserts the background colour sequence");
+	check_int(prompt_bg_count, 1, "ESC b asks for the background colour");
+	check_model(p_ed, "after ESC b 4");
+	editor_data_cleanup(p_ed);
+
+	// ESC R restores the default colour without asking anything
+	p_ed = editor_data_load("");
+	reset_keys();
+	reset_screen_log();
+	push_esc('R');
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "editor_display() exits after ESC R");
+	check_str(save_joined(p_ed, "the text after ESC R"), "\033[0m",
+			"ESC R inserts the default colour sequence");
+	check_int(prompt_fg_count + prompt_bg_count + prompt_bad_count, 0, "ESC R asks nothing");
+	editor_data_cleanup(p_ed);
+
+	// A digit outside 0-7 is refused; the refusal stays in the status bar until a key dismisses
+	// it, and that dismissing key is thrown away
+	p_ed = editor_data_load("");
+	reset_keys();
+	reset_screen_log();
+	push_esc('F');
+	push_key('9');
+	push_keys("AHi"); // A dismisses the refusal, Hi is typed behind it
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "editor_display() exits after ESC F 9");
+	check_str(save_joined(p_ed, "the text after an out of range colour"), "Hi",
+			"an out of range colour inserts nothing, and its dismissal key is thrown away");
+	check_int(prompt_bad_count, 1, "an out of range colour is refused");
+	check_int(prompt_row, SCREEN_ROWS, "the refusal is shown in the message part of the status bar");
+	check_int(prompt_restored, 1, "the standard hints come back after the refusal is dismissed");
+	editor_data_cleanup(p_ed);
+
+	// ESC ESC inserts an ESC byte of its own, and typing goes on behind it
+	p_ed = editor_data_load("ab");
+	reset_keys();
+	reset_screen_log();
+	push_key(Ctrl('E'));
+	push_esc(KEY_ESC);
+	push_key('X');
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "editor_display() exits after ESC ESC");
+	check_str(save_joined(p_ed, "the text after ESC ESC"), "ab\033X", "ESC ESC inserts a literal ESC byte");
+	check_int(prompt_fg_count + prompt_bg_count + prompt_bad_count, 0, "ESC ESC asks nothing");
+	check_model(p_ed, "after ESC ESC");
+	editor_data_cleanup(p_ed);
+
+	// The same commands when the escaped key arrives in a later read
+	p_ed = editor_data_load("");
+	reset_keys();
+	reset_screen_log();
+	push_esc(0);
+	push_key('F');
+	push_key('5');
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "editor_display() exits after a split ESC F 5");
+	check_str(save_joined(p_ed, "the text after a split ESC F 5"), "\033[35m",
+			"a split ESC F 5 inserts the same sequence");
+	check_int(prompt_fg_count, 1, "a split ESC F asks for the foreground colour");
+	editor_data_cleanup(p_ed);
+
+	p_ed = editor_data_load("ab");
+	reset_keys();
+	reset_screen_log();
+	push_key(Ctrl('E'));
+	push_esc(0);
+	push_esc(0);
+	push_key('X');
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "editor_display() exits after a split ESC ESC");
+	check_str(save_joined(p_ed, "the text after a split ESC ESC"), "ab\033X",
+			"a split ESC ESC inserts a literal ESC byte");
+	editor_data_cleanup(p_ed);
+
+	// An ESC key of no command is swallowed, not inserted
+	p_ed = editor_data_load("");
+	reset_keys();
+	reset_screen_log();
+	push_esc('Q');
+	push_keys("Z");
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "editor_display() exits after ESC Q");
+	check_str(save_joined(p_ed, "the text after ESC Q"), "Z", "an unknown ESC command inserts nothing");
+	editor_data_cleanup(p_ed);
+
+	// ESC cancels a pending colour selection, and the key after it is an ESC command itself
+	p_ed = editor_data_load("");
+	reset_keys();
+	reset_screen_log();
+	push_esc('F');
+	push_esc(0);
+	push_key('5');
+	push_key('x');
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "editor_display() exits after a cancelled colour selection");
+	check_str(save_joined(p_ed, "the text after a cancelled colour selection"), "x",
+			"ESC cancels the selection, so the digit is no colour argument");
+	check_int(prompt_fg_count, 1, "the cancelled selection asked once");
+	check_int(prompt_bad_count, 0, "the digit behind the cancel is no colour argument");
+	check_int(prompt_restored, 1, "the standard hints come back after the selection is cancelled");
+	editor_data_cleanup(p_ed);
+
+	// The same cancel when the input layer hands the ESC pair over in one round: the escaped
+	// key that came with the cancel is swallowed, but the keys after it are plain input again
+	p_ed = editor_data_load("");
+	reset_keys();
+	reset_screen_log();
+	push_esc('F');
+	push_esc('x');
+	push_keys("y");
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "editor_display() exits after a one-round cancel");
+	check_str(save_joined(p_ed, "the text after a one-round cancel"), "y",
+			"the key after a one-round cancel is typed, not held as an escaped key");
+	check_int(prompt_fg_count, 1, "the one-round cancel asked once");
+	check_int(prompt_bad_count, 0, "the one-round cancel leaves no refusal behind");
+	check_int(prompt_restored, 1, "the standard hints come back after a one-round cancel");
+	editor_data_cleanup(p_ed);
+
+	// A resize between the command and its digit keeps the selection pending
+	p_ed = editor_data_load("one");
+	reset_keys();
+	reset_screen_log();
+	push_esc('B');
+	screen_cols = 100;
+	push_key(KEY_RESIZE);
+	push_key('2');
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	screen_cols = SCREEN_COLS;
+	check_int(ret, Ctrl('W'), "editor_display() exits after a resized ESC B 2");
+	check_str(save_joined(p_ed, "the text after a resized ESC B 2"), "\033[42mone",
+			"the pending colour survives a resize");
+	check_int(prompt_bg_count, 2, "the resize redraws the pending background colour question");
+	editor_data_cleanup(p_ed);
+
+	// A resize while the refusal is shown repaints it, and the key after it still dismisses
+	p_ed = editor_data_load("one");
+	reset_keys();
+	reset_screen_log();
+	push_esc('F');
+	push_key('9');
+	screen_cols = 100;
+	push_key(KEY_RESIZE);
+	push_key('A');
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	screen_cols = SCREEN_COLS;
+	check_int(ret, Ctrl('W'), "editor_display() exits after a resized refusal");
+	check_str(save_joined(p_ed, "the text after a resized refusal"), "one",
+			"a resized refusal inserts nothing");
+	check_int(prompt_bad_count, 2, "the resize redraws the refusal");
+	check_int(prompt_restored, 1, "the standard hints come back after the resized refusal is dismissed");
+	editor_data_cleanup(p_ed);
+
+	// A timeout between the command and its digit drops the selection and leaves the editor
+	p_ed = editor_data_load("");
+	reset_keys();
+	reset_screen_log();
+	push_esc('F');
+	push_key(KEY_TIMEOUT);
+	ret = editor_display(p_ed);
+	check_int(ret, KEY_TIMEOUT, "editor_display() returns on a timeout during a colour selection");
+	check_str(save_joined(p_ed, "the text after a timed out colour selection"), "",
+			"a timed out colour selection inserts nothing");
+	check_int(prompt_fg_count, 1, "the colour question came before the timeout");
+	editor_data_cleanup(p_ed);
+
+	// ESC and then an idle timeout: nothing is inserted and the timeout still ends the editor
+	p_ed = editor_data_load("");
+	reset_keys();
+	reset_screen_log();
+	push_esc(0);
+	push_key(KEY_TIMEOUT);
+	ret = editor_display(p_ed);
+	check_int(ret, KEY_TIMEOUT, "editor_display() returns on a timeout after a lone ESC");
+	check_str(save_joined(p_ed, "the text after ESC and a timeout"), "",
+			"ESC and a timeout insert nothing");
+	editor_data_cleanup(p_ed);
+
+	printf("Completed testing #16: %d of %d checks passed\n", check_count - failed_count, check_count);
+}
+
 int main(void)
 {
 	if (log_begin("~test_editor.log", "~test_editor_error.log") < 0)
@@ -2992,6 +3295,7 @@ int main(void)
 	test_data_line_blocks();
 	test_last_line_reserve_wide();
 	test_resize_reflow();
+	test_display_esc();
 
 	// Every document of the suite is closed above, so this releases the pools themselves and
 	// LeakSanitizer only has the log files left to complain about

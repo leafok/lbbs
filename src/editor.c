@@ -27,6 +27,27 @@ enum _editor_constant_t
 {
 	EDITOR_MEM_POOL_LINE_PER_CHUNK = 1000,
 	EDITOR_MEM_POOL_CHUNK_LIMIT = (MAX_EDITOR_DATA_LINES / EDITOR_MEM_POOL_LINE_PER_CHUNK + 1),
+
+	// Room for the ANSI sequence of an ESC colour command, the longest being ESC[3?m / ESC[4?m
+	EDITOR_ESC_SEQ_LEN = 8,
+};
+
+// ESC commands of the Firebird BBS editor that this editor handles. F / B ask for the colour
+// of the text to follow, R restores the default colour, and E is the refusal of a bad answer
+enum _editor_esc_t
+{
+	EDITOR_ESC_NONE = 0,
+	EDITOR_ESC_FG = 'F',
+	EDITOR_ESC_BG = 'B',
+	EDITOR_ESC_ERR = 'E',
+};
+
+// What the editor loop is to do with a key after the ESC handling has seen it
+enum _editor_esc_action_t
+{
+	EDITOR_ESC_CONTINUE = 0, // The key is no ESC input: handle it as a normal key
+	EDITOR_ESC_BREAK,		 // A question or its refusal changed: redraw the status bar
+	EDITOR_ESC_SWALLOW,		 // The key belongs to no ESC command: throw it away
 };
 
 static const char EDITOR_ESC_DISPLAY_STR[] = "\033[32m*\033[m";
@@ -855,14 +876,41 @@ int editor_data_delete(EDITOR_DATA *p_editor_data, long *p_display_line, long *p
 	return str_len;
 }
 
+// The standard hints of the status bar message part, put back as soon as an ESC command has
+// no pending question any more
+static void editor_msg_reset(EDITOR_CTX *p_ctx)
+{
+	snprintf(p_ctx->msg, sizeof(p_ctx->msg),
+			 "| 退出[\033[32mCtrl-W\033[33m] | [\033[32m%s\033[33m]",
+			 (UTF8_fixed_width ? "定宽" : "变宽"));
+}
+
+// The colour question of an ESC command, and the refusal of a bad answer, take the message
+// part of the status bar until the question is over
+static void editor_msg_ask(EDITOR_CTX *p_ctx, int kind)
+{
+	switch (kind)
+	{
+	case EDITOR_ESC_FG:
+		snprintf(p_ctx->msg, sizeof(p_ctx->msg),
+				 "| \033[32m前景颜色?\033[33m 0黑 1红 2绿 3黄 4深蓝 5粉红 6浅蓝 7白");
+		break;
+	case EDITOR_ESC_BG:
+		snprintf(p_ctx->msg, sizeof(p_ctx->msg),
+				 "| \033[32m背景颜色?\033[33m 0黑 1红 2绿 3黄 4深蓝 5粉红 6浅蓝 7白");
+		break;
+	default: // EDITOR_ESC_ERR
+		snprintf(p_ctx->msg, sizeof(p_ctx->msg), "| \033[31m选项错误\033[33m");
+		break;
+	}
+}
+
 static int editor_display_key_handler(int *p_key, EDITOR_CTX *p_ctx)
 {
 	switch (*p_key)
 	{
 	case 0: // Set msg
-		snprintf(p_ctx->msg, sizeof(p_ctx->msg),
-				 "| 退出[\033[32mCtrl-W\033[33m] | [\033[32m%s\033[33m]",
-				 (UTF8_fixed_width ? "定宽" : "变宽"));
+		editor_msg_reset(p_ctx);
 		break;
 	}
 
@@ -904,6 +952,240 @@ static int editor_col_at_byte(const char *p_line, long byte_pos, int width)
 	return (offset >= byte_pos ? lo + 1 : width + 1);
 }
 
+// Bytes inserted by an ESC command (an ANSI colour sequence) are fed through the
+// normal insert path one at a time, so the cursor and line bookkeeping stays the
+// same as typing the bytes of the sequence by hand
+static unsigned char editor_ins_buf[EDITOR_ESC_SEQ_LEN];
+static int editor_ins_len = 0;
+static int editor_ins_pos = 0;
+
+static void editor_ins_put(const char *p_seq, int len)
+{
+	if (len > (int)sizeof(editor_ins_buf))
+	{
+		len = (int)sizeof(editor_ins_buf);
+	}
+
+	memcpy(editor_ins_buf, p_seq, (size_t)len);
+	editor_ins_len = len;
+	editor_ins_pos = 0;
+}
+
+static int editor_igetch(int timeout)
+{
+	int ch;
+
+	if (editor_ins_pos < editor_ins_len)
+	{
+		ch = editor_ins_buf[editor_ins_pos++];
+		if (ch == KEY_ESC) // Mark the ESC to be inserted literally
+		{
+			KEY_ESC_arg = KEY_ESC;
+		}
+		return ch;
+	}
+
+	return igetch(timeout);
+}
+
+static int editor_igetch_t(int sec)
+{
+	if (editor_ins_pos < editor_ins_len)
+	{
+		return editor_igetch(0);
+	}
+
+	return igetch_t(sec);
+}
+
+static void editor_draw_status(EDITOR_DATA *p_editor_data, const EDITOR_CTX *p_ctx, int key_insert,
+			       long row_pos, long col_pos, char *p_buffer, size_t buf_size)
+{
+	int len;
+	int eol, display_len;
+
+	snprintf(p_buffer, buf_size,
+			 "\033[1;44;33m[\033[32m%ld\033[33m;\033[32m%ld\033[33m] "
+			 "第\033[32m%ld\033[33m/\033[32m%ld\033[33m行 [\033[32m%s\033[33m] "
+			 "%s",
+			 row_pos, col_pos,
+			 p_ctx->line_cursor, p_editor_data->display_line_total,
+			 key_insert ? "插入" : "替换",
+			 p_ctx->msg);
+
+	len = split_line(p_buffer, screen_cols, &eol, &display_len, 1);
+	for (; display_len < screen_cols; display_len++)
+	{
+		p_buffer[len++] = ' ';
+	}
+	p_buffer[len] = '\0';
+	strncat(p_buffer, "\033[m", buf_size - 1 - strnlen(p_buffer, buf_size));
+
+	moveto(screen_rows, 0);
+	prints("%s", p_buffer);
+	moveto((int)row_pos, (int)col_pos);
+	iflush();
+}
+
+// ESC <key> shortcuts as defined by the Firebird BBS editor: F / B select a foreground or
+// background colour for the following text, R restores the default colour
+static int editor_esc_command(int key)
+{
+	switch (key)
+	{
+	case 'F':
+	case 'f':
+		return EDITOR_ESC_FG;
+	case 'B':
+	case 'b':
+		return EDITOR_ESC_BG;
+	case 'R':
+	case 'r':
+		editor_ins_put("\033[0m", 4);
+		return EDITOR_ESC_NONE;
+	default:
+		// The remaining Firebird BBS editor ESC keys (block, clipboard, signature,
+		// search, ...) have no counterpart in this editor
+		return EDITOR_ESC_NONE;
+	}
+}
+
+// Queue the ANSI sequence of the chosen colour; anything outside 0-7 is refused
+static int editor_esc_answer(int key, int esc_cmd)
+{
+	char seq[EDITOR_ESC_SEQ_LEN];
+
+	if (key < '0' || key > '7')
+	{
+		return 0;
+	}
+
+	snprintf(seq, sizeof(seq), "\033[%c%cm", (esc_cmd == EDITOR_ESC_FG ? '3' : '4'), key);
+	editor_ins_put(seq, (int)strlen(seq));
+
+	return 1;
+}
+
+// Take the escaped key of a plain ESC as an ESC command. A colour command asks its question on
+// the status bar and waits for its digit; any other key is a command of no effect here (ESC R
+// has queued its sequence already), so the escaped key itself is thrown away
+static int editor_esc_start(EDITOR_CTX *p_ctx, int key, int *p_esc_cmd)
+{
+	*p_esc_cmd = editor_esc_command(key);
+
+	if (*p_esc_cmd == EDITOR_ESC_NONE)
+	{
+		return EDITOR_ESC_SWALLOW;
+	}
+
+	editor_msg_ask(p_ctx, *p_esc_cmd);
+
+	return EDITOR_ESC_BREAK;
+}
+
+// One key of the editor's own ESC sequences. A colour question holds its 0-7 answer, a refusal
+// holds the key that dismisses it, and a plain ESC holds the escaped key, which either comes in
+// a later read or is in KEY_ESC_arg already when the input layer read the two bytes together
+static int editor_esc_key_handler(EDITOR_CTX *p_ctx, int ch, int *p_in_esc, int *p_esc_cmd,
+				  int *p_esc_err)
+{
+	int key;
+
+	if (*p_esc_err) // The refused answer is dismissed by the next key, which is thrown away
+	{
+		if (ch == KEY_NULL || ch == KEY_TIMEOUT || ch == KEY_RESIZE)
+		{
+			return EDITOR_ESC_CONTINUE; // A resize repaints the refusal, a timeout leaves
+		}
+
+		*p_esc_err = 0;
+		editor_msg_reset(p_ctx);
+
+		return EDITOR_ESC_BREAK;
+	}
+
+	if (*p_in_esc) // A plain ESC was received: this key is the escaped key
+	{
+		*p_in_esc = 0;
+
+		if (ch == KEY_ESC) // ESC ESC, when the input layer split the two bytes of it
+		{
+			if (KEY_ESC_arg == 0 || KEY_ESC_arg == KEY_ESC)
+			{
+				KEY_ESC_arg = KEY_ESC; // Insert the ESC byte literally
+				return EDITOR_ESC_CONTINUE;
+			}
+			key = KEY_ESC_arg;
+		}
+		else if (ch == KEY_NULL || ch == KEY_TIMEOUT || ch == KEY_RESIZE)
+		{
+			return EDITOR_ESC_CONTINUE; // The escaped key never came
+		}
+		else
+		{
+			key = ch;
+		}
+
+		return editor_esc_start(p_ctx, key, p_esc_cmd);
+	}
+
+	if (ch == KEY_ESC)
+	{
+		if (*p_esc_cmd) // ESC cancels the pending colour question
+		{
+			*p_esc_cmd = EDITOR_ESC_NONE;
+			editor_msg_reset(p_ctx);
+			// A lone ESC still has its escaped key to come; one that carries an escaped key
+			// in the same round has had that key swallowed by the cancel
+			*p_in_esc = (KEY_ESC_arg == 0);
+			return EDITOR_ESC_BREAK;
+		}
+
+		if (KEY_ESC_arg == 0) // ESC pressed alone: read the escaped key next round
+		{
+			*p_in_esc = 1;
+			return EDITOR_ESC_CONTINUE;
+		}
+
+		if (KEY_ESC_arg == KEY_ESC) // ESC ESC: insert the ESC byte literally
+		{
+			return EDITOR_ESC_CONTINUE;
+		}
+
+		return editor_esc_start(p_ctx, KEY_ESC_arg, p_esc_cmd); // Escaped key in one round
+	}
+
+	if (*p_esc_cmd) // Answer of the colour question
+	{
+		if (ch == KEY_RESIZE) // Keep the question pending, the resize repaints it
+		{
+			return EDITOR_ESC_CONTINUE;
+		}
+
+		if (ch == KEY_NULL || ch == KEY_TIMEOUT) // No repaint: the editor leaves on the timeout
+		{
+			*p_esc_cmd = EDITOR_ESC_NONE;
+			return EDITOR_ESC_CONTINUE;
+		}
+
+		*p_esc_err = (editor_esc_answer(ch, *p_esc_cmd) == 0);
+		*p_esc_cmd = EDITOR_ESC_NONE;
+
+		if (*p_esc_err) // The refusal stays until the next key dismisses it
+		{
+			editor_msg_ask(p_ctx, EDITOR_ESC_ERR);
+		}
+		else
+		{
+			editor_msg_reset(p_ctx);
+		}
+
+		return EDITOR_ESC_BREAK;
+	}
+
+	return EDITOR_ESC_CONTINUE;
+}
+
 int editor_display(EDITOR_DATA *p_editor_data)
 {
 	static int show_help = 1;
@@ -935,6 +1217,13 @@ int editor_display(EDITOR_DATA *p_editor_data)
 	int del_line;
 	int exclude_lf;
 	int tab_width = 0;
+	int in_esc = 0;
+	int esc_cmd = EDITOR_ESC_NONE;
+	int esc_err = 0;
+	int esc_action;
+
+	editor_ins_len = 0;
+	editor_ins_pos = 0;
 
 	clrline(output_current_row, screen_rows);
 
@@ -950,37 +1239,29 @@ int editor_display(EDITOR_DATA *p_editor_data)
 		{
 			ctx.line_cursor = line_current - output_current_row + row_pos + 1;
 
-			snprintf(buffer, sizeof(buffer),
-					 "\033[1;44;33m[\033[32m%ld\033[33m;\033[32m%ld\033[33m] "
-					 "第\033[32m%ld\033[33m/\033[32m%ld\033[33m行 [\033[32m%s\033[33m] "
-					 "%s",
-					 row_pos, col_pos,
-					 ctx.line_cursor, p_editor_data->display_line_total,
-					 key_insert ? "插入" : "替换",
-					 ctx.msg);
-
-			len = split_line(buffer, screen_cols, &eol, &display_len, 1);
-			for (; display_len < screen_cols; display_len++)
-			{
-				buffer[len++] = ' ';
-			}
-			buffer[len] = '\0';
-			strncat(buffer, "\033[m", sizeof(buffer) - 1 - strnlen(buffer, sizeof(buffer)));
-
-			moveto(screen_rows, 0);
-			prints("%s", buffer);
-
-			moveto((int)row_pos, (int)col_pos);
-			iflush();
+			editor_draw_status(p_editor_data, &ctx, key_insert, row_pos, col_pos, buffer, sizeof(buffer));
 
 			tab_width = 0;
 			str_len = 0;
-			ch = igetch_t(BBS_max_user_idle_time);
+			ch = editor_igetch_t(BBS_max_user_idle_time);
 			while (!SYS_server_exit)
 			{
 				if (ch != KEY_NULL && ch != KEY_TIMEOUT)
 				{
 					BBS_last_access_tm = time(NULL);
+				}
+
+				// Editor dedicated ESC sequence; a question or its refusal lives in the message
+				// part of the status bar, so every change of it breaks out to redraw the bar
+				esc_action = editor_esc_key_handler(&ctx, ch, &in_esc, &esc_cmd, &esc_err);
+				if (esc_action == EDITOR_ESC_BREAK)
+				{
+					break; // Redraw the status bar with the question or its refusal
+				}
+				if (esc_action == EDITOR_ESC_SWALLOW) // A key of no ESC command is thrown away
+				{
+					ch = editor_igetch_t(BBS_max_user_idle_time);
+					continue;
 				}
 
 				// extended key handler
@@ -1022,8 +1303,8 @@ int editor_display(EDITOR_DATA *p_editor_data)
 					input_str[str_len] = '\0';
 				}
 
-				if ((ch >= 32 && ch < 127) || str_len >= 2 || // Printable character or multi-byte character
-					ch == CR || ch == KEY_ESC)				  // Special character
+				if ((ch >= 32 && ch < 127) || str_len >= 2 ||			   // Printable character or multi-byte character
+					ch == CR || (ch == KEY_ESC && KEY_ESC_arg == KEY_ESC)) // Special character
 				{
 					// Refresh current action while user input
 					if (user_online_update(NULL) < 0)
@@ -1117,7 +1398,7 @@ int editor_display(EDITOR_DATA *p_editor_data)
 					}
 					else
 					{
-						ch = igetch(0);
+						ch = editor_igetch(0);
 						if (ch == KEY_NULL || ch == KEY_TIMEOUT) // Output if no futher input
 						{
 							break;
@@ -1211,7 +1492,7 @@ int editor_display(EDITOR_DATA *p_editor_data)
 						break;
 					}
 
-					ch = igetch(0);
+					ch = editor_igetch(0);
 					if (ch == KEY_NULL || ch == KEY_TIMEOUT) // Output if no futher input
 					{
 						break;
@@ -1551,7 +1832,7 @@ int editor_display(EDITOR_DATA *p_editor_data)
 					break;
 				}
 
-				ch = igetch_t(BBS_max_user_idle_time);
+				ch = editor_igetch_t(BBS_max_user_idle_time);
 			}
 
 			continue;

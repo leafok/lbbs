@@ -21,5 +21,9 @@ End                 定位到文本末尾
 PgUp                上翻一页
 PgDn                下翻一页
 
+ESC ESC             插入 ESC 控制字符
+ESC F, ESC B        插入前景/背景颜色 (0-7)
+ESC R               插入默认颜色
+
 F1, Ctrl-Q          显示帮助信息
 F5                  刷新屏幕
