@@ -920,7 +920,7 @@ int editor_display(EDITOR_DATA *p_editor_data)
 	char c;
 	int input_ok;
 	const int screen_begin_row = 1;
-	const int screen_row_total = screen_rows - screen_begin_row;
+	int screen_row_total = screen_rows - screen_begin_row;
 	int output_current_row = screen_begin_row;
 	int output_end_row = screen_rows - 1;
 	long int line_current = 0;
@@ -1476,6 +1476,9 @@ int editor_display(EDITOR_DATA *p_editor_data)
 						goto cleanup;
 					}
 
+					// The navigation below reads the new grid from now on
+					screen_row_total = screen_rows - screen_begin_row;
+
 					// Remember where the cursor is as a byte of text, so it can be found back
 					// after the lines are re-split at the new width
 					line_abs = line_current - output_current_row + row_pos;
@@ -1516,6 +1519,11 @@ int editor_display(EDITOR_DATA *p_editor_data)
 					output_current_row = screen_begin_row;
 					output_end_row = screen_rows - 1;
 					row_pos = i - line_current + screen_begin_row;
+					if (row_pos > screen_row_total) // The row the cursor had is below the new grid
+					{
+						line_current += row_pos - screen_row_total;
+						row_pos = screen_row_total;
+					}
 					clearscr();
 					break;
 				}
@@ -1530,10 +1538,16 @@ int editor_display(EDITOR_DATA *p_editor_data)
 					display_file(DATA_EDITOR_HELP, 1);
 					show_help = 1;
 				case KEY_F5:
-					// Refresh after display help information
+					// Refresh after display help information, which may have absorbed a resize
+					screen_row_total = screen_rows - screen_begin_row;
 					line_current -= (output_current_row - screen_begin_row);
 					output_current_row = screen_begin_row;
 					output_end_row = screen_rows - 1;
+					if (row_pos > screen_row_total) // The row the cursor had is below the new grid
+					{
+						line_current += row_pos - screen_row_total;
+						row_pos = screen_row_total;
+					}
 					clrline(output_current_row, screen_rows);
 					break;
 				case 0: // Refresh bottom line
