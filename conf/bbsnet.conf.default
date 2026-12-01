@@ -1,5 +1,9 @@
-#SSH列参数含义: Y - 仅允许SSH登陆时使用; y - 始终允许; N - 不允许
 #单位     站名      位置              端口  SSH 编码
+#
+# SSH 列 (N/Y/S):
+#   N = 以 Telnet 连接
+#   Y = 以 SSH 连接（以 Telnet 或 SSH 方式登陆本站均可使用）
+#   S = 以 SSH 连接，且仅当以 SSH 方式登陆本站时可用（仅识别大写 S）
 
 LBBS      Testing    localhost       2322    Y   UTF-8
 清华大学  水木社区  bbs.newsmth.net   22    Y   GBK

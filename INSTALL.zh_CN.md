@@ -100,6 +100,12 @@ cp utils/conf/db_conn.conf.php.default utils/conf/db_conn.conf.php
 ### bbsnet.conf & badwords.conf
 根据您的 BBS 策略进行审查和自定义。
 
+`bbsnet.conf` 每行描述一个站点：`单位 站名 位置 端口 SSH 编码`。其中 `SSH` 列决定连接方式：
+
+- `N`：以 Telnet 连接
+- `Y`：以 SSH 连接，以 Telnet 或 SSH 方式登陆本站均可使用
+- `S`：以 SSH 连接，且仅当以 SSH 方式登陆本站时可用（仅识别大写 S）
+
 ## 7. 复制 MySQL CA 证书
 
 将 MySQL 服务器的 CA 证书文件复制到 `$LBBS_HOME_DIR/conf/ca_cert.pem`。

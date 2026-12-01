@@ -80,13 +80,23 @@ enum _bbsnet_telnet_state_t
 	BBSNET_TELNET_SB_IAC,
 };
 
+// How a station is reached, taken from the tunnel flag of conf/bbsnet.conf:
+// N = Telnet, Y = SSH, S = SSH but only when the local login itself is SSH
+// ('S' is uppercase only, so a stray 's' in an older config still means Telnet)
+enum _bbs_net_tunnel_t
+{
+	BBSNET_TUNNEL_TELNET = 0,
+	BBSNET_TUNNEL_SSH = 1,
+	BBSNET_TUNNEL_SSH_LOCAL_ONLY = 2,
+};
+
 struct _bbsnet_conf
 {
 	char org_name[ORG_NAME_MAX_LEN + 1];
 	char site_name[SITE_NAME_MAX_LEN + 1];
 	char host_name[HOSTNAME_MAX_LEN + 1];
 	char port[PORT_STR_MAX_LEN + 1];
-	int8_t use_ssh;
+	int8_t tunnel;
 	char charset[CHARSET_MAX_LEN + 1];
 } bbsnet_conf[MAXSTATION];
 
@@ -202,10 +212,28 @@ static int load_bbsnet_conf(const char *file_config)
 		p = strtok_r(NULL, MENU_CONF_DELIM, &saveptr);
 		if (p == NULL || strlen(p) != 1)
 		{
-			log_error("Error use_ssh in BBSNET config line %d", fin_line);
+			log_error("Error tunnel (N/Y/S) in BBSNET config line %d", fin_line);
 			continue;
 		}
-		bbsnet_conf[menu_item_id].use_ssh = (p[0] == 'Y' ? 2 : (p[0] == 'y' ? 1 : 0));
+		switch (p[0])
+		{
+		case 'N':
+		case 'n':
+			bbsnet_conf[menu_item_id].tunnel = BBSNET_TUNNEL_TELNET;
+			break;
+		case 'Y':
+		case 'y':
+			bbsnet_conf[menu_item_id].tunnel = BBSNET_TUNNEL_SSH;
+			break;
+		case 'S': // Uppercase only, so a stray 's' in an old config stays Telnet
+			bbsnet_conf[menu_item_id].tunnel = BBSNET_TUNNEL_SSH_LOCAL_ONLY;
+			break;
+		default:
+			// Older configs may hold any other character, which always meant Telnet
+			log_error("Invalid tunnel flag '%c' in BBSNET config line %d, Telnet is used", p[0], fin_line);
+			bbsnet_conf[menu_item_id].tunnel = BBSNET_TUNNEL_TELNET;
+			break;
+		}
 
 		p = strtok_r(NULL, MENU_CONF_DELIM, &saveptr);
 		if (p == NULL || strlen(p) > sizeof(bbsnet_conf[menu_item_id].charset) - 1)
@@ -524,11 +552,11 @@ static int bbsnet_connect(int n)
 		log_error("user_online_update(BBS_NET) error");
 	}
 
-	if (bbsnet_conf[n].use_ssh)
+	if (bbsnet_conf[n].tunnel != BBSNET_TUNNEL_TELNET)
 	{
 		clearscr();
 
-		if (!SSH_v2 && bbsnet_conf[n].use_ssh == 2)
+		if (!SSH_v2 && bbsnet_conf[n].tunnel == BBSNET_TUNNEL_SSH_LOCAL_ONLY)
 		{
 			moveto(1, 1);
 			prints("只有在以SSH方式登陆本站时，才能使用SSH站点穿梭。");
@@ -537,9 +565,8 @@ static int bbsnet_connect(int n)
 		}
 
 		moveto(1, 1);
-		prints("\033[1;32m正在准备往 %s (%s:%s) 的%s连接... \033[m\r\n",
-			   bbsnet_conf[n].site_name, bbsnet_conf[n].host_name, bbsnet_conf[n].port,
-			   (bbsnet_conf[n].use_ssh ? "SSH" : "Telnet"));
+		prints("\033[1;32m正在准备往 %s (%s:%s) 的SSH连接... \033[m\r\n",
+			   bbsnet_conf[n].site_name, bbsnet_conf[n].host_name, bbsnet_conf[n].port);
 		prints("请输入用户名: ");
 		iflush();
 		if (str_input(remote_user, sizeof(remote_user), DOECHO) < 0)
@@ -569,7 +596,7 @@ static int bbsnet_connect(int n)
 	moveto(1, 1);
 	prints("\033[1;32m正在测试往 %s (%s:%s) 的%s连接，请稍候... \033[m\r\n",
 		   bbsnet_conf[n].site_name, bbsnet_conf[n].host_name, bbsnet_conf[n].port,
-		   (bbsnet_conf[n].use_ssh ? "SSH" : "Telnet"));
+		   (bbsnet_conf[n].tunnel != BBSNET_TUNNEL_TELNET ? "SSH" : "Telnet"));
 	prints("\033[1;32m连接进行中，按\033[1;33mCtrl+C\033[1;32m中断。\033[m\r\n");
 	progress_bar(0, PROGRESS_BAR_LEN);
 
@@ -841,7 +868,7 @@ static int bbsnet_connect(int n)
 	}
 	local_port = ntohs(sin.sin_port);
 
-	if (bbsnet_conf[n].use_ssh)
+	if (bbsnet_conf[n].tunnel != BBSNET_TUNNEL_TELNET)
 	{
 		outbound_session = ssh_new();
 		if (outbound_session == NULL)
@@ -1100,7 +1127,7 @@ static int bbsnet_connect(int n)
 			break;
 		}
 
-		if (bbsnet_conf[n].use_ssh && ssh_channel_is_closed(outbound_channel))
+		if (bbsnet_conf[n].tunnel != BBSNET_TUNNEL_TELNET && ssh_channel_is_closed(outbound_channel))
 		{
 			log_debug("Outbound channel is closed");
 			loop = 0;
@@ -1121,11 +1148,11 @@ static int bbsnet_connect(int n)
 			}
 		}
 
-		if (bbsnet_conf[n].use_ssh && !sock_read_wait)
+		if (bbsnet_conf[n].tunnel != BBSNET_TUNNEL_TELNET && !sock_read_wait)
 		{
 			// Pumping the session for other calls (e.g. ssh_channel_write) may already
-			// pull channel data out of the socket buffer, leaving no epoll edge to
-			// re-arm sock_read_wait; poll the channel buffer as well
+			// pull channel data out of the socket buffer, so epoll on the socket would
+			// no longer report it; poll the channel buffer as well
 			if (ssh_channel_poll(outbound_channel, 0) > 0)
 			{
 				sock_read_wait = 1;
@@ -1142,7 +1169,7 @@ static int bbsnet_connect(int n)
 		}
 		io_screen_get_client_size(&client_rows, &client_cols);
 
-		if (!bbsnet_conf[n].use_ssh)
+		if (bbsnet_conf[n].tunnel != BBSNET_TUNNEL_TELNET)
 		{
 			if (remote_naws_req && !remote_naws)
 			{
@@ -1393,7 +1420,7 @@ static int bbsnet_connect(int n)
 
 			while (input_conv_offset < input_conv_len && !SYS_server_exit)
 			{
-				if (bbsnet_conf[n].use_ssh)
+				if (bbsnet_conf[n].tunnel != BBSNET_TUNNEL_TELNET)
 				{
 					ret = ssh_channel_write(outbound_channel, input_conv + input_conv_offset, (uint32_t)(input_conv_len - input_conv_offset));
 					if (ret == SSH_ERROR)
@@ -1450,7 +1477,7 @@ static int bbsnet_connect(int n)
 		{
 			while (output_buf_len < sizeof(output_buf) && !SYS_server_exit)
 			{
-				if (bbsnet_conf[n].use_ssh)
+				if (bbsnet_conf[n].tunnel != BBSNET_TUNNEL_TELNET)
 				{
 					ret = ssh_channel_read_nonblocking(outbound_channel, output_buf + output_buf_len,
 													   (uint32_t)(sizeof(output_buf) - (size_t)output_buf_len), 0);
@@ -1611,7 +1638,7 @@ cleanup:
 	}
 #endif
 
-	if (bbsnet_conf[n].use_ssh)
+	if (bbsnet_conf[n].tunnel != BBSNET_TUNNEL_TELNET)
 	{
 		if (outbound_channel != NULL)
 		{
@@ -1683,7 +1710,7 @@ static int bbsnet_selchange(void)
 	prints("|\033[1m单位: \033[1;33m%s\033[m%*s  站名: \033[1;33m%s\033[m%*s  类型: \033[1;33m%s\033[m",
 		   bbsnet_conf[i].org_name, 20 - str_length(bbsnet_conf[i].org_name, 1), "",
 		   bbsnet_conf[i].site_name, 20 - str_length(bbsnet_conf[i].site_name, 1), "",
-		   (bbsnet_conf[i].use_ssh ? "SSH" : "Telnet"));
+		   (bbsnet_conf[i].tunnel != BBSNET_TUNNEL_TELNET ? "SSH" : "Telnet"));
 	moveto(20, 80);
 	prints("|");
 	moveto(21, 1);
