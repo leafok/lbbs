@@ -19,8 +19,8 @@
 #include <unistd.h>
 
 // io_buf_conv(), io_screen_set_size() and the telnet input filter are pure buffer
-// and state handling. The rest of io.c is terminal plumbing (prints/outc/iflush/igetch)
-// and needs a TTY to observe.
+// and state handling. igetch() reads its input stream, so its cases feed STDIN_FILENO
+// from a pipe; the rest of io.c (prints/outc/iflush) needs a TTY to observe.
 static int check_count = 0;
 static int failed_count = 0;
 
@@ -386,6 +386,231 @@ static void test_telnet_filter(void)
 	section_report(8);
 }
 
+// igetch() reads STDIN_FILENO through epoll/poll, so a pipe can stand in for a
+// terminal. A fresh pipe per case keeps the parser state inside io.c clean.
+static int igetch_pipe_open(int *p_fd_write)
+{
+	int pfd[2];
+
+	if (pipe(pfd) < 0)
+	{
+		printf("FAILED: pipe() error (%d)\n", errno);
+		return -1;
+	}
+
+	if (dup2(pfd[0], STDIN_FILENO) < 0)
+	{
+		printf("FAILED: dup2() error (%d)\n", errno);
+		close(pfd[0]);
+		close(pfd[1]);
+		return -1;
+	}
+	close(pfd[0]);
+
+	// igetch() only uses the STDIN half of io_init(), which succeeds as long as STDIN
+	// is a pipe. The STDOUT half cannot be set up when stdout is a regular file (e.g.
+	// under `make check`), so its failure must not stop the case from running
+	(void)io_init();
+
+	if (io_conv_init("UTF-8") < 0)
+	{
+		printf("FAILED: io_conv_init() error\n");
+		close(pfd[1]);
+		return -1;
+	}
+
+	*p_fd_write = pfd[1];
+
+	return 0;
+}
+
+static void igetch_pipe_write(int fd, const char *p_buf, size_t len)
+{
+	if (write(fd, p_buf, len) != (ssize_t)len)
+	{
+		printf("FAILED: write() error (%d)\n", errno);
+	}
+}
+
+static void igetch_pipe_teardown(void)
+{
+	igetch_reset(); // Drain whatever the case did not consume
+	io_conv_cleanup();
+	io_cleanup();
+}
+
+static void test_igetch_keys(void)
+{
+	int fd;
+
+	printf("Testing #9 ...\n");
+
+	if (igetch_pipe_open(&fd) < 0)
+	{
+		section_report(9);
+
+		return;
+	}
+
+	igetch_pipe_write(fd, "A", 1);
+	check_int(igetch(100), 'A', "a plain character is returned as is");
+
+	igetch_pipe_write(fd, "\033[A", 3);
+	check_int(igetch(100), KEY_UP, "ESC [ A is decoded from a single read");
+
+	igetch_pipe_write(fd, "\033[2~", 4);
+	check_int(igetch(100), KEY_INS, "ESC [ 2 ~ is decoded from a single read");
+
+	igetch_pipe_write(fd, "\033\033", 2);
+	check_int(igetch(100), KEY_CSI, "ESC ESC is decoded as KEY_CSI");
+
+	igetch_pipe_write(fd, "\033", 1);
+	check_int(igetch(100), KEY_ESC, "a lone ESC is still returned as KEY_ESC");
+
+	close(fd);
+	igetch_pipe_teardown();
+
+	section_report(9);
+}
+
+static void test_igetch_split_sequence(void)
+{
+	int fd;
+
+	printf("Testing #10 ...\n");
+
+	if (igetch_pipe_open(&fd) < 0)
+	{
+		section_report(10);
+
+		return;
+	}
+
+	igetch_pipe_write(fd, "\033[", 2);
+	check_int(igetch(100), KEY_TIMEOUT, "an incomplete sequence is held instead of dropped");
+	igetch_pipe_write(fd, "B", 1);
+	check_int(igetch(100), KEY_DOWN, "the continuation completes ESC [ B");
+
+	igetch_pipe_write(fd, "\033[1;", 4);
+	check_int(igetch(100), KEY_TIMEOUT, "an incomplete parameter list is held");
+	igetch_pipe_write(fd, "5A", 2);
+	check_int(igetch(100), KEY_CTRL_UP, "the continuation completes ESC [ 1 ; 5 A");
+
+	// A control pair is KEY_CONTROL (0xff) followed by two bytes, so it can be split too.
+	// The lead byte reaches igetch() only as an escaped IAC IAC pair through the telnet
+	// filter; a lone 0xff would start a telnet command and be stripped
+	igetch_pipe_write(fd, "\xff\xff", 2);
+	check_int(igetch(100), KEY_TIMEOUT, "an incomplete control pair is held");
+	igetch_pipe_write(fd, "x", 1);
+	check_int(igetch(100), KEY_TIMEOUT, "the control pair is still incomplete after one byte");
+	igetch_pipe_write(fd, "y", 1);
+	check_int(igetch(100), 0x7879, "the continuation completes the control pair");
+
+	close(fd);
+	igetch_pipe_teardown();
+
+	section_report(10);
+}
+
+static void test_igetch_unknown_sequence(void)
+{
+	int fd;
+	int ch;
+
+	printf("Testing #11 ...\n");
+
+	if (igetch_pipe_open(&fd) < 0)
+	{
+		section_report(11);
+
+		return;
+	}
+
+	// SGR mouse report, whose payload must be dropped rather than replayed as keys
+	igetch_pipe_write(fd, "\033[<0;10;5M", 11);
+	check_int(igetch(100), 0, "an unknown control sequence yields no key");
+	check_int(igetch(100), KEY_TIMEOUT, "the payload of an unknown sequence is not replayed");
+
+	// X10 mouse report: ESC [ M plus exactly three payload bytes, one of them a letter
+	igetch_pipe_write(fd, "\033[M\x28\x35\x41", 6);
+	check_int(igetch(100), 0, "an X10 mouse report yields no key");
+	check_int(igetch(100), KEY_TIMEOUT, "the payload of an X10 mouse report is not replayed");
+
+	// Bracketed paste markers are dropped, but the pasted text in between survives
+	igetch_pipe_write(fd, "\033[200~abc\033[201~", 15);
+	check_int(igetch(100), 'a', "the text after a paste-start marker is kept");
+	check_int(igetch(100), 'b', "the second pasted character is kept");
+	check_int(igetch(100), 'c', "the last pasted character is kept");
+	ch = igetch(100);
+	check_true(ch == 0 || ch == KEY_NULL || ch == KEY_TIMEOUT, "the paste-end marker yields no key");
+
+	close(fd);
+	igetch_pipe_teardown();
+
+	section_report(11);
+}
+
+static void test_igetch_sequence_expiry(void)
+{
+	int fd;
+
+	printf("Testing #12 ...\n");
+
+	if (igetch_pipe_open(&fd) < 0)
+	{
+		section_report(12);
+
+		return;
+	}
+
+	igetch_pipe_write(fd, "\033[", 2);
+	check_int(igetch(100), KEY_TIMEOUT, "an incomplete sequence is held");
+
+	// KEY_SEQ_WAIT_MS in io.c is 100 ms, so wait well past it before typing the next key
+	usleep(300 * 1000);
+
+	igetch_pipe_write(fd, "A", 1);
+	check_int(igetch(100), 'A', "a key typed after the wait window is not merged into ESC [ A");
+
+	// igetch_reset() discards a held sequence as well
+	igetch_pipe_write(fd, "\033[", 2);
+	check_int(igetch(100), KEY_TIMEOUT, "an incomplete sequence is held again");
+	igetch_reset();
+	igetch_pipe_write(fd, "B", 1);
+	check_int(igetch(100), 'B', "igetch_reset() drops the held sequence");
+
+	close(fd);
+	igetch_pipe_teardown();
+
+	section_report(12);
+}
+
+static void test_igetch_eof(void)
+{
+	int fd;
+
+	printf("Testing #13 ...\n");
+
+	if (igetch_pipe_open(&fd) < 0)
+	{
+		section_report(13);
+
+		return;
+	}
+
+	igetch_pipe_write(fd, "\033[", 2);
+	check_int(igetch(100), KEY_TIMEOUT, "an incomplete sequence is held");
+
+	// A held sequence must not hide a disconnect, which is reported as KEY_NULL
+	close(fd);
+	check_int(igetch(100), KEY_NULL, "EOF is reported even while a sequence is held");
+	check_int(igetch(100), KEY_NULL, "EOF keeps being reported afterwards");
+
+	igetch_pipe_teardown();
+
+	section_report(13);
+}
+
 int main(void)
 {
 	if (log_begin("~test_io.log", "~test_io_error.log") < 0)
@@ -407,6 +632,11 @@ int main(void)
 	test_conv_init_cleanup();
 	test_screen_size();
 	test_telnet_filter();
+	test_igetch_keys();
+	test_igetch_split_sequence();
+	test_igetch_unknown_sequence();
+	test_igetch_sequence_expiry();
+	test_igetch_eof();
 
 	if (failed_count > 0)
 	{
