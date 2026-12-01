@@ -227,7 +227,7 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 					goto cleanup;
 				}
 				p = q;
-				while (isalnum((int)*q) || *q == '_' || *q == '-')
+				while (isalnum((unsigned char)*q) || *q == '_' || *q == '-')
 				{
 					q++;
 				}
@@ -315,7 +315,7 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 						else
 						{
 							q = p;
-							while (isalnum((int)*q) || *q == '_' || *q == '-')
+							while (isalnum((unsigned char)*q) || *q == '_' || *q == '-')
 							{
 								q++;
 							}
@@ -345,7 +345,7 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 							goto cleanup;
 						}
 						p = q;
-						while (isdigit((int)*q))
+						while (isdigit((unsigned char)*q))
 						{
 							q++;
 						}
@@ -366,7 +366,7 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 							goto cleanup;
 						}
 						p = q;
-						while (isdigit((int)*q))
+						while (isdigit((unsigned char)*q))
 						{
 							q++;
 						}
@@ -387,7 +387,7 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 							goto cleanup;
 						}
 						p = q;
-						while (isdigit((int)*q))
+						while (isdigit((unsigned char)*q))
 						{
 							q++;
 						}
@@ -408,7 +408,7 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 							goto cleanup;
 						}
 						p = q;
-						while (isdigit((int)*q))
+						while (isdigit((unsigned char)*q))
 						{
 							q++;
 						}
@@ -522,7 +522,7 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 							goto cleanup;
 						}
 						p = q;
-						while (isdigit((int)*q))
+						while (isdigit((unsigned char)*q))
 						{
 							q++;
 						}
@@ -543,7 +543,7 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 							goto cleanup;
 						}
 						p = q;
-						while (isdigit((int)*q))
+						while (isdigit((unsigned char)*q))
 						{
 							q++;
 						}
@@ -617,7 +617,7 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 							goto cleanup;
 						}
 						p = q;
-						while (isdigit((int)*q))
+						while (isdigit((unsigned char)*q))
 						{
 							q++;
 						}
@@ -638,7 +638,7 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 							goto cleanup;
 						}
 						p = q;
-						while (isdigit((int)*q))
+						while (isdigit((unsigned char)*q))
 						{
 							q++;
 						}
@@ -659,7 +659,7 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 							goto cleanup;
 						}
 						p = q;
-						while (isalnum((int)*q) || *q == '_' || *q == '-')
+						while (isalnum((unsigned char)*q) || *q == '_' || *q == '-')
 						{
 							q++;
 						}
@@ -692,7 +692,7 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 							goto cleanup;
 						}
 						p = q;
-						while (isdigit((int)*q))
+						while (isdigit((unsigned char)*q))
 						{
 							q++;
 						}
@@ -713,7 +713,7 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 							goto cleanup;
 						}
 						p = q;
-						while (isdigit((int)*q))
+						while (isdigit((unsigned char)*q))
 						{
 							q++;
 						}
@@ -734,7 +734,7 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 							goto cleanup;
 						}
 						p = q;
-						while (isdigit((int)*q))
+						while (isdigit((unsigned char)*q))
 						{
 							q++;
 						}
@@ -784,7 +784,7 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 				p_screen = get_menu_screen_by_id(p_menu_set, screen_id);
 
 				q = p;
-				while (isalnum((int)*q) || *q == '_' || *q == '-')
+				while (isalnum((unsigned char)*q) || *q == '_' || *q == '-')
 				{
 					q++;
 				}
