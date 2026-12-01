@@ -23,7 +23,7 @@ Short, specific pointers to help an AI coding agent be productive in this repo.
 
 **Config & runtime files**
 - **Configs**: `conf/` contains runtime config (e.g., `conf/bbsd.conf`, `conf/bbsnet.conf`). Config constants are centralized in [src/common.c](src/common.c#L1-L40) as `CONF_*`.
-- **b b snet format**: each line is `ORG SITE HOST PORT USE_SSH(Y/N) CHARSET` (see how it's parsed in [src/bbs_net.c](src/bbs_net.c#L88-L118)).
+- **b b snet format**: each line is `ORG SITE HOST PORT TUNNEL(N/Y/S) CHARSET`, where the tunnel flag selects Telnet (`N`), SSH (`Y`) or SSH that is only allowed for locally SSH-connected users (`S`) (see how it's parsed in [src/bbs_net.c](src/bbs_net.c#L88-L118)).
 - **SSH keys**: host keys live in `conf/` (see `SSH_HOST_*` constants in [src/common.c](src/common.c#L1-L40)).
 - **Data & runtime**: static text files in `data/`; generated runtime files and caches in `var/`; logs in `log/`.
 

@@ -100,6 +100,13 @@ Set the database connection parameters:
 ### bbsnet.conf & badwords.conf
 Review and customize as needed for your BBS policies.
 
+`bbsnet.conf` holds one line per station: `ORG SITE HOST PORT SSH CHARSET`. The `SSH`
+column selects how the station is reached:
+
+- `N`: Telnet
+- `Y`: SSH tunnel, usable from a Telnet or an SSH login
+- `S`: SSH tunnel, usable only when the local login itself is SSH (uppercase only)
+
 ## 7. Copy MySQL CA Certificate
 
 Copy the MySQL server's CA certificate file to `$LBBS_HOME_DIR/conf/ca_cert.pem`.
