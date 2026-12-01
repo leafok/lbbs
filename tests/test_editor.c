@@ -82,6 +82,8 @@ static int moveto_row;
 static int moveto_col;
 static int prints_count;
 static char printed_last[2 * LINE_BUFFER_LEN];
+static char printed_all[64 * 1024];
+static size_t printed_all_len;
 static int clrline_count;
 static int clrtoeol_count;
 static int iflush_count;
@@ -129,10 +131,18 @@ int screen_wait_min_size(void)
 int prints(const char *format, ...)
 {
 	va_list ap;
+	int len;
 
 	va_start(ap, format);
 	vsnprintf(printed_last, sizeof(printed_last), format, ap);
 	va_end(ap);
+
+	len = (int)strlen(printed_last);
+	if (printed_all_len + (size_t)len < sizeof(printed_all))
+	{
+		memcpy(printed_all + printed_all_len, printed_last, (size_t)len);
+		printed_all_len += (size_t)len;
+	}
 
 	prints_count++;
 
@@ -261,6 +271,8 @@ static void reset_screen_log(void)
 	moveto_col = -1;
 	prints_count = 0;
 	memset(printed_last, 0, sizeof(printed_last));
+	printed_all[0] = '\0';
+	printed_all_len = 0;
 	clrline_count = 0;
 	clrtoeol_count = 0;
 	clearscr_count = 0;
@@ -3033,6 +3045,54 @@ static void test_resize_reflow(void)
 	printf("Completed testing #15: %d of %d checks passed\n", check_count - failed_count, check_count);
 }
 
+// A wide client window has room for far more literal ESC bytes on a display line than the
+// renderer's buffer can hold once every ESC has become a coloured '*', so the line has to be
+// printed in chunks instead of being expanded into that buffer as a whole
+static void test_display_wide_esc(void)
+{
+	static const char esc_display[] = "\033[32m*\033[m";
+	const char *haystack;
+	EDITOR_DATA *p_ed;
+	char text[SCREEN_COLS_MAX + 2];
+	int ret;
+	int esc_count;
+	int saved_cols = screen_cols;
+
+	printf("Testing #16 ...\n");
+
+	memset(text, '\033', (size_t)SCREEN_COLS_MAX);
+	text[SCREEN_COLS_MAX] = '\n';
+	text[SCREEN_COLS_MAX + 1] = '\0';
+
+	screen_cols = SCREEN_COLS_MAX;
+	p_ed = editor_data_load(text);
+	check_true(p_ed != NULL, "editor_data_load() for the wide ESC line");
+
+	reset_keys();
+	reset_screen_log();
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "editor_display() leaves a wide line of ESC bytes");
+
+	esc_count = 0;
+	for (haystack = printed_all; (haystack = strstr(haystack, esc_display)) != NULL;
+		 haystack += sizeof(esc_display) - 1)
+	{
+		esc_count++;
+	}
+	check_int(esc_count, SCREEN_COLS_MAX, "every ESC of the wide line is drawn as a '*'");
+	check_true(printed_all_len >= (size_t)SCREEN_COLS_MAX * (sizeof(esc_display) - 1),
+			   "the whole wide line reaches the terminal");
+	// The expanded line goes to prints() as whole chunks, not once per ESC: a run of this
+	// size needs only a handful of calls, far below one per ESC byte
+	check_true(prints_count <= SCREEN_COLS_MAX / 8, "the wide line is not printed once per ESC");
+
+	editor_data_cleanup(p_ed);
+	screen_cols = saved_cols;
+
+	printf("Completed testing #16: %d of %d checks passed\n", check_count - failed_count, check_count);
+}
+
 int main(void)
 {
 	if (log_begin("~test_editor.log", "~test_editor_error.log") < 0)
@@ -3064,6 +3124,7 @@ int main(void)
 	test_data_line_blocks();
 	test_last_line_reserve_wide();
 	test_resize_reflow();
+	test_display_wide_esc();
 
 	// Every document of the suite is closed above, so this releases the pools themselves and
 	// LeakSanitizer only has the log files left to complain about
