@@ -2,6 +2,12 @@
 
 The Chinese version of this changelog is available at [ChangeLog.zh_CN.md](ChangeLog.zh_CN.md).
 
+## 2026-12-01 v1.10
+
+### Major Features Added
+
+1. Editor add ANSI color assistant with ESC F/B/R hotkeys
+
 ## 2026-11-30 v1.9
 
 ### Major Features Added
