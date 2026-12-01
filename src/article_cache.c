@@ -329,7 +329,16 @@ static int article_cache_load_file(ARTICLE_CACHE *p_cache, const ARTICLE *p_arti
 
 	if ((fd = open(data_file, O_RDONLY)) == -1)
 	{
-		log_error("open(%s) error (%d)", data_file, errno);
+		// A cache that is not generated yet is a normal miss, not an error: a wider bucket
+		// is probed before it exists and the loader fills it in later
+		if (errno == ENOENT)
+		{
+			log_debug("open(%s) error (%d)", data_file, errno);
+		}
+		else
+		{
+			log_error("open(%s) error (%d)", data_file, errno);
+		}
 		return -2;
 	}
 
@@ -404,8 +413,7 @@ int article_cache_load_width(ARTICLE_CACHE *p_cache, const char *cache_dir, cons
 
 	ret = article_cache_load_file(p_cache, p_article, data_file);
 
-	// A cache written before the wider buckets existed has only the classic file; show that
-	// instead of failing until the article is loaded again and fills the other widths in
+	// A wider bucket that is not generated yet falls back to the classic bucket
 	if (ret == -2 && cols != ARTICLE_CACHE_WIDTH_DEFAULT)
 	{
 		if (article_cache_path(data_file, sizeof(data_file), cache_dir, p_article, ARTICLE_CACHE_WIDTH_DEFAULT) < 0)
@@ -417,7 +425,7 @@ int article_cache_load_width(ARTICLE_CACHE *p_cache, const char *cache_dir, cons
 
 		if (ret == 0)
 		{
-			log_error("Cache of cid=%d for %d columns missing, falling back to %d columns",
+			log_debug("Cache of cid=%d for %d columns missing, falling back to %d columns",
 					  p_article->cid, cols, ARTICLE_CACHE_WIDTH_DEFAULT);
 		}
 	}
