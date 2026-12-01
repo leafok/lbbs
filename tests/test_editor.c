@@ -217,26 +217,27 @@ int user_online_update(const char *action)
 
 static int key_queue[KEY_QUEUE_SIZE];
 static int key_queue_arg[KEY_QUEUE_SIZE];
+static int key_queue_rows[KEY_QUEUE_SIZE];
+static int key_queue_cols[KEY_QUEUE_SIZE];
 static int key_queue_len;
 static int key_queue_pos;
-
-// io.c applies a pending client size inside igetch(), right before it returns the
-// KEY_RESIZE that announces it. The stub applies a queued size when the key is taken,
-// so keys pushed before the resize still run on the old grid
-static int queued_resize_rows;
-static int queued_resize_cols;
 
 static void reset_keys(void)
 {
 	key_queue_len = 0;
 	key_queue_pos = 0;
-	queued_resize_rows = 0;
 }
 
+// io.c applies a pending client size inside igetch(), right before it returns the
+// KEY_RESIZE that announces it. The stub applies the size queued with the key when the
+// key is taken, so keys pushed before the resize still run on the old grid
 static void queue_resize(int rows, int cols)
 {
-	queued_resize_rows = rows;
-	queued_resize_cols = cols;
+	if (key_queue_len > 0 && key_queue[key_queue_len - 1] == KEY_RESIZE)
+	{
+		key_queue_rows[key_queue_len - 1] = rows;
+		key_queue_cols[key_queue_len - 1] = cols;
+	}
 }
 
 // The input layer hands an ESC pair over in one of two shapes: one KEY_ESC with the escaped
@@ -256,6 +257,8 @@ static void push_key_arg(int key, int arg)
 
 	key_queue[key_queue_len] = key;
 	key_queue_arg[key_queue_len] = arg;
+	key_queue_rows[key_queue_len] = 0;
+	key_queue_cols[key_queue_len] = 0;
 	key_queue_len++;
 }
 
@@ -298,11 +301,10 @@ static int next_key(void)
 
 	key_queue_pos++;
 
-	if (key == KEY_RESIZE && queued_resize_rows > 0)
+	if (key == KEY_RESIZE && key_queue_rows[key_queue_pos - 1] > 0)
 	{
-		screen_rows = queued_resize_rows;
-		screen_cols = queued_resize_cols;
-		queued_resize_rows = 0;
+		screen_rows = key_queue_rows[key_queue_pos - 1];
+		screen_cols = key_queue_cols[key_queue_pos - 1];
 	}
 
 	return key;
@@ -3089,6 +3091,35 @@ static void test_resize_reflow(void)
 	check_int(moveto_row, SCREEN_ROWS, "a Down after a grow steps onto a newly visible row");
 	check_str(save_joined(p_ed, "the text after a grow"), text, "a grow keeps the text");
 	check_model(p_ed, "after a grow");
+	editor_data_cleanup(p_ed);
+	screen_rows = SCREEN_ROWS;
+
+	// Shrinking with the cursor on the last line and growing back leaves no blank rows:
+	// the view scrolls up so the last line sits on the new bottom row, a Down is refused
+	// there instead of stepping onto a line past the text, and a Left reads the last data
+	// line (a cursor step past the text made the editor read a NULL line and crash)
+	text[2 * 49 + 1] = '\0'; // The same 50 lines, the last one without a closing line feed
+	screen_rows = 40;
+	p_ed = editor_data_load(text);
+	check_true(p_ed != NULL, "editor_data_load() for the end-of-text run");
+
+	reset_keys();
+	reset_screen_log();
+	push_key(KEY_END);
+	push_key(KEY_RESIZE);
+	queue_resize(SCREEN_ROWS, SCREEN_COLS);
+	push_key(KEY_RESIZE);
+	queue_resize(40, SCREEN_COLS);
+	push_key(KEY_DOWN);
+	push_key(KEY_LEFT);
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "editor_display() exits after a grow at the text end");
+	check_int(moveto_row, 40 - 1, "the last line sits on the new bottom row after the grow");
+	check_int(moveto_col, 1, "Left on the last line starts from its first column");
+	check_str(save_joined(p_ed, "the text after a grow at the end"), text,
+		  "a grow at the text end keeps the text");
+	check_model(p_ed, "after a grow at the text end");
 	editor_data_cleanup(p_ed);
 	screen_rows = SCREEN_ROWS;
 

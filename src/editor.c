@@ -1794,6 +1794,10 @@ int editor_display(EDITOR_DATA *p_editor_data)
 												 p_editor_data->display_line_widths[i]);
 
 					line_current = MAX(0, i - (row_pos - screen_begin_row));
+					// Keep no blank rows under the text: the view is scrolled up as far
+					// as the end of the text allows, and a text shorter than the grid is
+					// anchored at the top, so Down never steps onto a line past the text
+					line_current = MIN(line_current, MAX(0, p_editor_data->display_line_total - screen_row_total));
 					output_current_row = screen_begin_row;
 					output_end_row = screen_rows - 1;
 					row_pos = i - line_current + screen_begin_row;
@@ -1819,6 +1823,12 @@ int editor_display(EDITOR_DATA *p_editor_data)
 					// Refresh after display help information, which may have absorbed a resize
 					screen_row_total = screen_rows - screen_begin_row;
 					line_current -= (output_current_row - screen_begin_row);
+					// Keep no blank rows under the text, as a resize does: the view is
+					// scrolled up as far as the end of the text allows and the cursor
+					// stays on its text line
+					offset_in = line_current + (row_pos - screen_begin_row);
+					line_current = MIN(line_current, MAX(0, p_editor_data->display_line_total - screen_row_total));
+					row_pos = offset_in - line_current + screen_begin_row;
 					output_current_row = screen_begin_row;
 					output_end_row = screen_rows - 1;
 					if (row_pos > screen_row_total) // The row the cursor had is below the new grid
