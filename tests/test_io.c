@@ -612,6 +612,48 @@ static void test_igetch_eof(void)
 	section_report(13);
 }
 
+// The discard of an unknown sequence's payload must survive a split over reads, otherwise
+// the payload of a fragmented mouse report leaks out on the read that follows it
+static void test_igetch_split_unknown(void)
+{
+	int fd;
+
+	printf("Testing #14 ...\n");
+
+	if (igetch_pipe_open(&fd) < 0)
+	{
+		section_report(14);
+
+		return;
+	}
+
+	// X10 mouse report split after ESC [ M: the three payload bytes arrive in a later read
+	igetch_pipe_write(fd, "\033[M", 3);
+	check_int(igetch(100), 0, "an incomplete X10 report yields no key");
+	igetch_pipe_write(fd, "\x28\x35\x41", 3);
+	check_int(igetch(100), 0, "the X10 payload split from its marker is dropped");
+	check_int(igetch(100), KEY_TIMEOUT, "no X10 payload byte leaks as a key");
+
+	// SGR mouse report split after ESC [ <: the parameter bytes and the final M are dropped
+	igetch_pipe_write(fd, "\033[<0;10;5", 9);
+	check_int(igetch(100), 0, "an incomplete SGR report yields no key");
+	igetch_pipe_write(fd, "M", 1);
+	check_int(igetch(100), 0, "the SGR body split from its marker is dropped");
+	check_int(igetch(100), KEY_TIMEOUT, "the SGR body does not leak as keys");
+
+	// A key typed after the wait window must not be swallowed by a truncated report
+	igetch_pipe_write(fd, "\033[M", 3);
+	check_int(igetch(100), 0, "an incomplete X10 report yields no key");
+	usleep(300 * 1000); // well past KEY_SEQ_WAIT_MS in io.c
+	igetch_pipe_write(fd, "z", 1);
+	check_int(igetch(100), 'z', "a key after an expired discard is not swallowed");
+
+	close(fd);
+	igetch_pipe_teardown();
+
+	section_report(14);
+}
+
 int main(void)
 {
 	if (log_begin("~test_io.log", "~test_io_error.log") < 0)
@@ -638,6 +680,7 @@ int main(void)
 	test_igetch_unknown_sequence();
 	test_igetch_sequence_expiry();
 	test_igetch_eof();
+	test_igetch_split_unknown();
 
 	if (failed_count > 0)
 	{
