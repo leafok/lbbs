@@ -1432,6 +1432,14 @@ int section_list_display(const char *sname, int32_t aid)
 					 (direction == 1 ? "↓搜寻作者: " : "↑搜寻作者: "),
 					 username, sizeof(username), BBS_username_max_len);
 
+			// The prompt may have absorbed a window resize, whose too-small notice
+			// overwrote the heading; repaint it, as after any other sub-screen
+			if (section_list_draw_screen(sname, stitle, master_list, display_nickname) < 0)
+			{
+				log_error("section_list_draw_screen() error");
+				return -2;
+			}
+
 			if (username[0] == '\0')
 			{
 				break;
@@ -1526,6 +1534,14 @@ int section_list_display(const char *sname, int32_t aid)
 			get_data(screen_rows, 1,
 					 (direction == 1 ? "↓搜寻标题: " : "↑搜寻标题: "),
 					 title, sizeof(title), TITLE_SEARCH_MAX_LEN);
+
+			// The prompt may have absorbed a window resize, whose too-small notice
+			// overwrote the heading; repaint it, as after any other sub-screen
+			if (section_list_draw_screen(sname, stitle, master_list, display_nickname) < 0)
+			{
+				log_error("section_list_draw_screen() error");
+				return -2;
+			}
 
 			if (title[0] == '\0')
 			{
