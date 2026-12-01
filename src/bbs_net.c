@@ -1169,7 +1169,9 @@ static int bbsnet_connect(int n)
 		}
 		io_screen_get_client_size(&client_rows, &client_cols);
 
-		if (bbsnet_conf[n].tunnel != BBSNET_TUNNEL_TELNET)
+		// A Telnet station asks for NAWS through its own telnet commands; an SSH
+		// station takes the window-change channel request instead
+		if (bbsnet_conf[n].tunnel == BBSNET_TUNNEL_TELNET)
 		{
 			if (remote_naws_req && !remote_naws)
 			{
@@ -1188,9 +1190,10 @@ static int bbsnet_connect(int n)
 				}
 			}
 		}
-		else if (size_changed &&
+		else if (outbound_channel != NULL && size_changed &&
 				 bbsnet_monotonic_ms() - resize_tm >= RESIZE_DEBOUNCE_MS)
 		{
+			// The null check keeps a wrong tunnel decision from crashing inside libssh
 			if (ssh_channel_change_pty_size(outbound_channel, client_cols, client_rows) == SSH_OK)
 			{
 				// The window-change request is only queued into the session output
