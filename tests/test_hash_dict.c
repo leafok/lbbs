@@ -18,17 +18,19 @@
 #include <unistd.h>
 
 // Checking every node in the pool is O(chunk_count), which is far too costly per
-// free; verify one stored item at each phase boundary instead
+// free; verify a few stored items at each phase boundary instead. The first occupied
+// bucket is small, so walking its chain stays cheap while still covering more than a
+// single node
 static int check_item_node(HASH_DICT *p_dict)
 {
 	HASH_ITEM *p_item;
+	int checked = 0;
 
 	for (unsigned int i = 0; i < p_dict->bucket_count; i++)
 	{
 		for (unsigned int j = 0; j < HASH_DICT_BUCKET_SIZE; j++)
 		{
-			p_item = p_dict->buckets[i][j];
-			if (p_item != NULL)
+			for (p_item = p_dict->buckets[i][j]; p_item != NULL; p_item = p_item->p_next)
 			{
 				if (memory_pool_check_node(p_dict->p_item_pool, p_item) != 0)
 				{
@@ -36,7 +38,10 @@ static int check_item_node(HASH_DICT *p_dict)
 					return -1;
 				}
 
-				return 0;
+				if (++checked >= 4)
+				{
+					return 0;
+				}
 			}
 		}
 	}
