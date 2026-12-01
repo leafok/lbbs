@@ -85,6 +85,8 @@ static int moveto_row;
 static int moveto_col;
 static int prints_count;
 static char printed_last[2 * LINE_BUFFER_LEN];
+static char printed_all[64 * 1024];
+static size_t printed_all_len;
 static int prompt_fg_count;
 static int prompt_bg_count;
 static int prompt_bad_count;
@@ -137,10 +139,18 @@ int screen_wait_min_size(void)
 int prints(const char *format, ...)
 {
 	va_list ap;
+	int len;
 
 	va_start(ap, format);
 	vsnprintf(printed_last, sizeof(printed_last), format, ap);
 	va_end(ap);
+
+	len = (int)strlen(printed_last);
+	if (printed_all_len + (size_t)len < sizeof(printed_all))
+	{
+		memcpy(printed_all + printed_all_len, printed_last, (size_t)len);
+		printed_all_len += (size_t)len;
+	}
 
 	prints_count++;
 
@@ -319,6 +329,8 @@ static void reset_screen_log(void)
 	moveto_col = -1;
 	prints_count = 0;
 	memset(printed_last, 0, sizeof(printed_last));
+	printed_all[0] = '\0';
+	printed_all_len = 0;
 	prompt_fg_count = 0;
 	prompt_bg_count = 0;
 	prompt_bad_count = 0;
@@ -3332,6 +3344,113 @@ static void test_display_esc(void)
 	printf("Completed testing #16: %d of %d checks passed\n", check_count - failed_count, check_count);
 }
 
+// A wide client window has room for far more literal ESC bytes on a display line than the
+// renderer's buffer can hold once every ESC has become a coloured '*', so the line has to be
+// printed in chunks instead of being expanded into that buffer as a whole
+static void test_display_wide_esc(void)
+{
+	static const char esc_display[] = "\033[32m*\033[m";
+	const char *haystack;
+	EDITOR_DATA *p_ed;
+	char text[SCREEN_COLS_MAX + 2];
+	int ret;
+	int esc_count;
+	int saved_cols = screen_cols;
+
+	printf("Testing #17 ...\n");
+
+	memset(text, '\033', (size_t)SCREEN_COLS_MAX);
+	text[SCREEN_COLS_MAX] = '\n';
+	text[SCREEN_COLS_MAX + 1] = '\0';
+
+	screen_cols = SCREEN_COLS_MAX;
+	p_ed = editor_data_load(text);
+	check_true(p_ed != NULL, "editor_data_load() for the wide ESC line");
+
+	reset_keys();
+	reset_screen_log();
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "editor_display() leaves a wide line of ESC bytes");
+
+	esc_count = 0;
+	for (haystack = printed_all; (haystack = strstr(haystack, esc_display)) != NULL;
+		 haystack += sizeof(esc_display) - 1)
+	{
+		esc_count++;
+	}
+	check_int(esc_count, SCREEN_COLS_MAX, "every ESC of the wide line is drawn as a '*'");
+	check_true(printed_all_len >= (size_t)SCREEN_COLS_MAX * (sizeof(esc_display) - 1),
+			   "the whole wide line reaches the terminal");
+	// The expanded line goes to prints() as whole chunks, not once per ESC: a run of this
+	// size needs only a handful of calls, far below one per ESC byte
+	check_true(prints_count <= SCREEN_COLS_MAX / 8, "the wide line is not printed once per ESC");
+
+	editor_data_cleanup(p_ed);
+	screen_cols = saved_cols;
+
+	printf("Completed testing #17: %d of %d checks passed\n", check_count - failed_count, check_count);
+}
+
+// CR, BEL and zero-width characters cost no display column, so a line made only of them used
+// to grow past the editor data line block; split_line() now bounds such a line by its bytes
+static void test_load_zero_width(void)
+{
+	const int char_count = 2000;
+	char *text;
+	EDITOR_DATA *p_ed;
+	int i;
+
+	printf("Testing #18 ...\n");
+
+	use_fixed_width(0);
+
+	text = malloc((size_t)char_count * 3 + 1);
+	check_true(text != NULL, "malloc() for the zero-width line");
+
+	if (text != NULL)
+	{
+		// U+200B ZERO WIDTH SPACE: three bytes and no column each
+		for (i = 0; i < char_count; i++)
+		{
+			memcpy(text + i * 3, "\xe2\x80\x8b", 3);
+		}
+		text[char_count * 3] = '\0';
+
+		p_ed = editor_data_load(text);
+		check_true(p_ed != NULL, "editor_data_load() accepts a line of zero-width characters");
+		check_model(p_ed, "a line of zero-width characters");
+		check_str(save_joined(p_ed, "the zero-width line round trip"), text,
+				  "a long line of zero-width characters is kept whole");
+
+		editor_data_cleanup(p_ed);
+		free(text);
+	}
+
+	// A control character that costs no column must be bounded the same way
+	text = malloc((size_t)char_count * 3 + 1);
+	check_true(text != NULL, "malloc() for the BEL line");
+
+	if (text != NULL)
+	{
+		memset(text, '\7', (size_t)char_count * 3);
+		text[char_count * 3] = '\0';
+
+		p_ed = editor_data_load(text);
+		check_true(p_ed != NULL, "editor_data_load() accepts a line of BEL characters");
+		check_model(p_ed, "a line of BEL characters");
+		check_str(save_joined(p_ed, "the BEL line round trip"), text,
+				  "a long line of BEL characters is kept whole");
+
+		editor_data_cleanup(p_ed);
+		free(text);
+	}
+
+	restore_fixed_width();
+
+	printf("Completed testing #18: %d of %d checks passed\n", check_count - failed_count, check_count);
+}
+
 int main(void)
 {
 	if (log_begin("~test_editor.log", "~test_editor_error.log") < 0)
@@ -3364,6 +3483,8 @@ int main(void)
 	test_last_line_reserve_wide();
 	test_resize_reflow();
 	test_display_esc();
+	test_display_wide_esc();
+	test_load_zero_width();
 
 	// Every document of the suite is closed above, so this releases the pools themselves and
 	// LeakSanitizer only has the log files left to complain about

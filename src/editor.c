@@ -1853,38 +1853,51 @@ int editor_display(EDITOR_DATA *p_editor_data)
 		}
 
 		len = p_editor_data->display_line_lengths[line_current];
-		if (len >= sizeof(buffer))
-		{
-			log_error("Buffer overflow: len=%ld line=%ld ", len, line_current);
-			len = sizeof(buffer) - 1;
-		}
-		else if (len < 0)
+		if (len < 0)
 		{
 			log_error("Incorrect line offsets: len=%ld line=%ld ", len, line_current);
 			len = 0;
 		}
 
-		// memcpy(buffer, p_editor_data->p_display_lines[line_current], (size_t)len);
-		// Replace '\033' with '*'
+		// Replace each '\033' with a coloured '*'. The expanded line can be many times
+		// longer than the data line (up to 11 bytes per ESC on a wide screen), so the
+		// buffer is flushed only when the next piece would no longer fit; a line that
+		// fits is still handed to prints() as a single string.
+		moveto(output_current_row, 0);
+		clrtoeol();
+
 		p_str = p_editor_data->p_display_lines[line_current];
-		for (i = 0, j = 0; i < len; i++)
+		for (i = 0, j = 0; (long)i < len; i++)
 		{
 			if (p_str[i] == '\033')
 			{
+				if (j + (int)(sizeof(EDITOR_ESC_DISPLAY_STR) - 1) > (int)sizeof(buffer) - 1)
+				{
+					buffer[j] = '\0';
+					prints("%s", buffer);
+					j = 0;
+				}
+
 				memcpy(buffer + j, EDITOR_ESC_DISPLAY_STR, sizeof(EDITOR_ESC_DISPLAY_STR) - 1);
 				j += (int)(sizeof(EDITOR_ESC_DISPLAY_STR) - 1);
 			}
 			else
 			{
-				buffer[j] = p_str[i];
-				j++;
+				if (j >= (int)sizeof(buffer) - 1) // Flush only when the buffer is full
+				{
+					buffer[j] = '\0';
+					prints("%s", buffer);
+					j = 0;
+				}
+
+				buffer[j++] = p_str[i];
 			}
 		}
-		buffer[j] = '\0';
-
-		moveto(output_current_row, 0);
-		clrtoeol();
-		prints("%s", buffer);
+		if (j > 0)
+		{
+			buffer[j] = '\0';
+			prints("%s", buffer);
+		}
 		line_current++;
 		output_current_row++;
 	}
