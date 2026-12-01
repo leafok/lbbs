@@ -14,6 +14,7 @@
 #include "log.h"
 #include "str_process.h"
 #include <ctype.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -42,14 +43,14 @@ int str_length(const char *str, int skip_ctrl_seq)
 
 		if (skip_ctrl_seq && c == '\033' && str[i + 1] == '[') // Skip control sequence
 		{
-			for (i = i + 2; isdigit((int)str[i]) || str[i] == ';' || str[i] == '?'; i++)
+			for (i = i + 2; isdigit((unsigned char)str[i]) || str[i] == ';' || str[i] == '?'; i++)
 				;
 
 			if (str[i] == 'm') // valid
 			{
 				// skip
 			}
-			else if (isalpha((int)str[i]))
+			else if (isalpha((unsigned char)str[i]))
 			{
 				// unsupported ANSI CSI command
 			}
@@ -111,6 +112,11 @@ int split_line(const char *buffer, int max_display_len, int *p_eol, int *p_displ
 	char input_str[5];
 	wchar_t wcs[2];
 	int wc_len;
+	// CR, BEL and zero-width characters cost no display column, so on their own they
+	// would let a line grow without bound and overflow the fixed block a caller stores
+	// it in (the editor data line, for one). Four bytes per column is the widest a
+	// UTF-8 character can be, so this many bytes still fit a buffer sized for the width.
+	int max_line_bytes = (max_display_len > (INT_MAX - 4) / 4 ? INT_MAX : max_display_len * 4 + 4);
 
 	for (i = 0; buffer[i] != '\0'; i++)
 	{
@@ -118,16 +124,37 @@ int split_line(const char *buffer, int max_display_len, int *p_eol, int *p_displ
 
 		if (c == '\r' || c == '\7') // skip
 		{
+			if (i >= max_line_bytes)
+			{
+				break;
+			}
 			continue;
 		}
 
 		if (skip_ctrl_seq && c == '\033' && buffer[i + 1] == '[') // Skip control sequence
 		{
-			i += 2;
-			while (buffer[i] != '\0' && buffer[i] != 'm')
+			int k = i + 2;
+
+			// Parameters are digits, ';' and '?'; a final byte closes the sequence. Only
+			// such a sequence may be skipped, so that text behind an ESC [ is not eaten
+			while (buffer[k] != '\0' &&
+				   (isdigit((unsigned char)buffer[k]) || buffer[k] == ';' || buffer[k] == '?'))
 			{
-				i++;
+				k++;
 			}
+
+			if (buffer[k] == 'm' || isalpha((unsigned char)buffer[k])) // Complete sequence
+			{
+				i = k; // The whole sequence costs no display width
+			}
+			else
+			{
+				// Not a sequence after all: drop the scanned prefix only, so the byte
+				// that ended the scan is measured normally and the NUL is not stepped
+				// over (which would read past the end of the string)
+				i = k - 1;
+			}
+
 			continue;
 		}
 
@@ -159,6 +186,11 @@ int split_line(const char *buffer, int max_display_len, int *p_eol, int *p_displ
 			}
 
 			if (*p_display_len + wc_len > max_display_len)
+			{
+				break;
+			}
+
+			if (wc_len <= 0 && i + str_len > max_line_bytes) // A character of no width cannot bound the line by itself
 			{
 				break;
 			}
@@ -235,11 +267,28 @@ int str_filter(char *buffer, int skip_ctrl_seq)
 
 		if (skip_ctrl_seq && buffer[i] == '\033' && buffer[i + 1] == '[') // Skip control sequence
 		{
-			i += 2;
-			while (buffer[i] != '\0' && buffer[i] != 'm')
+			int k = i + 2;
+
+			// Parameters are digits, ';' and '?'; a final byte closes the sequence. Only
+			// such a sequence may be dropped, so that text behind an ESC [ is not eaten
+			while (buffer[k] != '\0' &&
+				   (isdigit((unsigned char)buffer[k]) || buffer[k] == ';' || buffer[k] == '?'))
 			{
-				i++;
+				k++;
 			}
+
+			if (buffer[k] == 'm' || isalpha((unsigned char)buffer[k])) // Complete sequence
+			{
+				i = k; // Drop the whole sequence
+			}
+			else
+			{
+				// Not a sequence after all: drop the scanned prefix only, so the byte
+				// that ended the scan stays in the text and the NUL is not stepped
+				// over (which would copy past the end of the string)
+				i = k - 1;
+			}
+
 			continue;
 		}
 
