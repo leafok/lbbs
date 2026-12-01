@@ -506,7 +506,7 @@ int user_list_search(void)
 		// Verify format
 		for (i = 0, ok = 1; ok && username[i] != '\0'; i++)
 		{
-			if (!(isalpha((int)username[i]) || (i > 0 && (isdigit((int)username[i]) || username[i] == '_'))))
+			if (!(isalpha((unsigned char)username[i]) || (i > 0 && (isdigit((unsigned char)username[i]) || username[i] == '_'))))
 			{
 				ok = 0;
 			}
