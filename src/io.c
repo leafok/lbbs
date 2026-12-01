@@ -644,16 +644,18 @@ int iflush(void)
 
 enum io_key_seq_t
 {
-	KEY_SEQ_LEN_MAX = 8,
-	KEY_SEQ_WAIT_MS = 1000,
+	KEY_SEQ_LEN_MAX = 8,  // The longest supported sequence (ESC [ 1 ; 5 A) is 6 bytes
+	KEY_SEQ_WAIT_MS = 100, // Short, so a stray prefix cannot swallow the following keys
 };
 
 // A key sequence can arrive split over multiple reads (client, network, relay or
 // SSH buffering), so a trailing incomplete sequence is kept briefly and continued
-// when the remaining bytes arrive instead of being discarded
+// when the remaining bytes arrive instead of being discarded.
+// in_esc is not kept: a sequence is only saved once at least one byte followed the
+// leading ESC, which always clears in_esc, so restoring it is never required
 static struct
 {
-	unsigned char buf[LINE_BUFFER_LEN];
+	unsigned char buf[KEY_SEQ_LEN_MAX]; // len < KEY_SEQ_LEN_MAX is guaranteed by key_seq_viable()
 	int len;
 	int in_ascii;
 	int in_control;
@@ -661,13 +663,15 @@ static struct
 	long long tm_ms;
 } key_seq;
 
+// Return -1 if the clock is unavailable, which expires a pending sequence at once
 static long long io_tm_ms(void)
 {
 	struct timespec ts;
 
 	if (clock_gettime(CLOCK_MONOTONIC, &ts) == -1)
 	{
-		return 0;
+		log_error("clock_gettime() error (%d)", errno);
+		return -1;
 	}
 
 	return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
@@ -675,7 +679,12 @@ static long long io_tm_ms(void)
 
 static void key_seq_clear(void)
 {
-	memset(&key_seq, 0, sizeof(key_seq));
+	// buf is only meaningful while len > 0, so it does not need to be wiped here
+	key_seq.len = 0;
+	key_seq.in_ascii = 0;
+	key_seq.in_control = 0;
+	key_seq.pending = 0;
+	key_seq.tm_ms = 0;
 }
 
 // Whether the buffered bytes can still become a known key sequence
@@ -707,6 +716,12 @@ static int key_seq_viable(const unsigned char *p_seq, int len)
 	return (len < KEY_SEQ_LEN_MAX);
 }
 
+// Final byte of a control sequence (0x40 - 0x7e), which also closes an unknown one
+inline static int key_seq_is_final_byte(unsigned char c)
+{
+	return (c >= 0x40 && c <= 0x7e);
+}
+
 int igetch(int timeout)
 {
 	static int stdin_read_wait = 0;
@@ -726,12 +741,19 @@ int igetch(int timeout)
 	int in_esc = 0;
 	int in_ascii = 0;
 	int in_control = 0;
+	// in_discard/discard_left swallow the tail of a sequence that matches no known key;
+	// they only live for this read, which is enough since such sequences are short
+	int in_discard = 0;
+	int discard_left = 0;
+	int in_eof = 0; // Set once the input stream reached EOF or failed to read
 	int i = 0;
 	int read_attempted = 0;
 
 	if (key_seq.pending)
 	{
-		if (io_tm_ms() - key_seq.tm_ms > KEY_SEQ_WAIT_MS)
+		long long now_ms = io_tm_ms();
+
+		if (now_ms < 0 || now_ms - key_seq.tm_ms > KEY_SEQ_WAIT_MS)
 		{
 			// The continuation never arrived
 			key_seq_clear();
@@ -774,6 +796,14 @@ int igetch(int timeout)
 				log_debug("SSH channel is closed");
 				loop = 0;
 				break;
+			}
+
+			if (SSH_v2 && !stdin_read_wait && ssh_channel_poll(SSH_channel, 0) > 0)
+			{
+				// Pumping the session (e.g. ssh_channel_write in iflush) may already
+				// pull channel data out of the socket buffer, which epoll on STDIN_FILENO
+				// would no longer report; poll the channel buffer as well
+				stdin_read_wait = 1;
 			}
 
 			if (!stdin_read_wait)
@@ -820,6 +850,7 @@ int igetch(int timeout)
 #else
 						log_debug("STDIN error events (%d)", pfds[i].revents);
 #endif
+						in_eof = 1;
 						loop = 0;
 						break;
 					}
@@ -851,6 +882,7 @@ int igetch(int timeout)
 						else if (ret == SSH_EOF)
 						{
 							stdin_read_wait = 0;
+							in_eof = 1;
 							loop = 0;
 							break;
 						}
@@ -888,6 +920,7 @@ int igetch(int timeout)
 						else
 						{
 							log_debug("read(STDIN) error (%d)", errno);
+							in_eof = 1;
 							loop = 0;
 							break;
 						}
@@ -895,6 +928,7 @@ int igetch(int timeout)
 					else if (ret == 0) // broken pipe
 					{
 						stdin_read_wait = 0;
+						in_eof = 1;
 						loop = 0;
 						break;
 					}
@@ -948,6 +982,30 @@ int igetch(int timeout)
 		if (c == LF)
 		{
 			c = CR;
+		}
+
+		if (discard_left > 0)
+		{
+			// X10 mouse report: ESC [ M followed by exactly three payload bytes,
+			// which must not be interpreted as keys or as the start of a sequence
+			discard_left--;
+			continue;
+		}
+
+		if (in_discard)
+		{
+			if (c == KEY_ESC)
+			{
+				in_discard = 0; // A new sequence starts here, handle it below
+			}
+			else
+			{
+				if (key_seq_is_final_byte(c))
+				{
+					in_discard = 0; // Final byte of the unrecognized control sequence
+				}
+				continue;
+			}
 		}
 
 		if (c == KEY_CONTROL)
@@ -1385,7 +1443,17 @@ int igetch(int timeout)
 			}
 			if (in_ascii && !key_seq_viable(tmp, i))
 			{
-				// These bytes match no known key and no future byte can extend them
+				// These bytes match no known key and no future byte can extend them:
+				// drop the rest of the sequence instead of replaying it as key strokes
+				if (i == 2 && tmp[0] == '[' && tmp[1] == 'M')
+				{
+					discard_left = 3; // X10 mouse report: ESC [ M <button> <x> <y>
+				}
+				else if (!key_seq_is_final_byte(c))
+				{
+					// No final byte seen yet, so keep dropping the rest of the sequence
+					in_discard = 1;
+				}
 				in_ascii = 0;
 				i = 0;
 			}
@@ -1402,7 +1470,9 @@ int igetch(int timeout)
 		out = KEY_ESC;
 	}
 
-	if (out == 0 || out == KEY_NULL)
+	// An incomplete sequence is only worth keeping while the input is still open and
+	// nothing has been decoded yet; EOF must be reported as a disconnect
+	if (out == 0 || (out == KEY_NULL && !in_eof))
 	{
 		if (in_control || (in_ascii && i > 0 && key_seq_viable(tmp, i)))
 		{
@@ -1411,7 +1481,10 @@ int igetch(int timeout)
 			key_seq.len = i;
 			key_seq.in_ascii = in_ascii;
 			key_seq.in_control = in_control;
-			key_seq.tm_ms = io_tm_ms();
+			if (!key_seq.pending)
+			{
+				key_seq.tm_ms = io_tm_ms(); // Keep the original deadline on a continuation
+			}
 			key_seq.pending = 1;
 			out = KEY_TIMEOUT;
 		}
