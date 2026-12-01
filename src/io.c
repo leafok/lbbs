@@ -687,6 +687,27 @@ static void key_seq_clear(void)
 	key_seq.tm_ms = 0;
 }
 
+// A discard that is still running when a read ends is carried to the next read, so an
+// unknown control sequence split over reads (e.g. an X10 / SGR mouse report whose payload
+// arrives after ESC [ M or ESC [ <) keeps its payload dropped instead of replaying it as
+// keys. The same short deadline as a pending sequence bounds it, so a truncated report
+// cannot swallow the keys that follow it
+static struct
+{
+	int active;
+	int discard_left;
+	int in_discard;
+	long long tm_ms;
+} key_seq_discard;
+
+static void key_seq_discard_clear(void)
+{
+	key_seq_discard.active = 0;
+	key_seq_discard.discard_left = 0;
+	key_seq_discard.in_discard = 0;
+	key_seq_discard.tm_ms = 0;
+}
+
 // Whether the buffered bytes can still become a known key sequence
 static int key_seq_viable(const unsigned char *p_seq, int len)
 {
@@ -742,9 +763,10 @@ int igetch(int timeout)
 	int in_ascii = 0;
 	int in_control = 0;
 	// in_discard/discard_left swallow the tail of a sequence that matches no known key;
-	// they only live for this read, which is enough since such sequences are short
+	// a discard still in progress when the read ends is carried over via key_seq_discard
 	int in_discard = 0;
 	int discard_left = 0;
+	int discard_started = 0; // A discard began in this read and needs its own deadline
 	int in_eof = 0; // Set once the input stream reached EOF or failed to read
 	int i = 0;
 	int read_attempted = 0;
@@ -764,6 +786,22 @@ int igetch(int timeout)
 			i = key_seq.len;
 			in_ascii = key_seq.in_ascii;
 			in_control = key_seq.in_control;
+		}
+	}
+
+	// Resume dropping the tail of an unknown sequence split over reads
+	if (key_seq_discard.active)
+	{
+		long long now_ms = io_tm_ms();
+
+		if (now_ms < 0 || now_ms - key_seq_discard.tm_ms > KEY_SEQ_WAIT_MS)
+		{
+			key_seq_discard_clear();
+		}
+		else
+		{
+			discard_left = key_seq_discard.discard_left;
+			in_discard = key_seq_discard.in_discard;
 		}
 	}
 
@@ -1448,11 +1486,13 @@ int igetch(int timeout)
 				if (i == 2 && tmp[0] == '[' && tmp[1] == 'M')
 				{
 					discard_left = 3; // X10 mouse report: ESC [ M <button> <x> <y>
+					discard_started = 1;
 				}
 				else if (!key_seq_is_final_byte(c))
 				{
 					// No final byte seen yet, so keep dropping the rest of the sequence
 					in_discard = 1;
+					discard_started = 1;
 				}
 				in_ascii = 0;
 				i = 0;
@@ -1502,6 +1542,23 @@ int igetch(int timeout)
 		key_seq_clear(); // A complete key consumed the pending bytes
 	}
 
+	// Carry a discard that is still in progress to the next read, so the rest of a split
+	// unknown sequence keeps being dropped; a finished one (or one cut by EOF) is forgotten
+	if (!in_eof && (discard_left > 0 || in_discard))
+	{
+		if (!key_seq_discard.active || discard_started)
+		{
+			key_seq_discard.active = 1;
+			key_seq_discard.tm_ms = io_tm_ms(); // A discard that began here starts its own deadline
+		}
+		key_seq_discard.discard_left = discard_left;
+		key_seq_discard.in_discard = in_discard;
+	}
+	else if (key_seq_discard.active)
+	{
+		key_seq_discard_clear();
+	}
+
 	// KEY_BACKSPACE -> BACKSPACE
 	if (out == KEY_BACKSPACE)
 	{
@@ -1546,6 +1603,7 @@ void igetch_reset(void)
 
 	// Flush also discards a sequence left incomplete by earlier input
 	key_seq_clear();
+	key_seq_discard_clear();
 
 	do
 	{
@@ -1557,6 +1615,7 @@ void igetch_reset(void)
 	} while (ch != KEY_NULL && ch != KEY_TIMEOUT);
 
 	key_seq_clear();
+	key_seq_discard_clear();
 
 	if (resize_seen)
 	{
