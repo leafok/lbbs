@@ -210,10 +210,23 @@ static int key_queue_arg[KEY_QUEUE_SIZE];
 static int key_queue_len;
 static int key_queue_pos;
 
+// io.c applies a pending client size inside igetch(), right before it returns the
+// KEY_RESIZE that announces it. The stub applies a queued size when the key is taken,
+// so keys pushed before the resize still run on the old grid
+static int queued_resize_rows;
+static int queued_resize_cols;
+
 static void reset_keys(void)
 {
 	key_queue_len = 0;
 	key_queue_pos = 0;
+	queued_resize_rows = 0;
+}
+
+static void queue_resize(int rows, int cols)
+{
+	queued_resize_rows = rows;
+	queued_resize_cols = cols;
 }
 
 // The input layer hands an ESC pair over in one of two shapes: one KEY_ESC with the escaped
@@ -274,6 +287,13 @@ static int next_key(void)
 	}
 
 	key_queue_pos++;
+
+	if (key == KEY_RESIZE && queued_resize_rows > 0)
+	{
+		screen_rows = queued_resize_rows;
+		screen_cols = queued_resize_cols;
+		queued_resize_rows = 0;
+	}
 
 	return key;
 }
@@ -3011,6 +3031,54 @@ static void test_resize_reflow(void)
 	check_str(save_joined(p_ed, "the text after the resize"), "one\ntwo\nthree", "the resize keeps the text");
 	check_model(p_ed, "after a live resize");
 	editor_data_cleanup(p_ed);
+
+	// A shrink that leaves the cursor row off the new grid scrolls the view so that the
+	// line under the cursor stays visible on the last row
+	screen_cols = SCREEN_COLS;
+
+	for (i = 0; i < 50; i++)
+	{
+		text[2 * i] = 'x';
+		text[2 * i + 1] = '\n';
+	}
+	text[100] = '\0';
+
+	p_ed = editor_data_load(text);
+	check_true(p_ed != NULL, "editor_data_load() for the shrink run");
+
+	screen_rows = 40;
+	reset_keys();
+	reset_screen_log();
+	push_key(Ctrl('B'));
+	push_key(KEY_RESIZE);
+	queue_resize(SCREEN_ROWS, SCREEN_COLS);
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "editor_display() exits after a shrink");
+	check_int(moveto_row, SCREEN_ROWS - 1, "the cursor line of a shrink is on the last visible row");
+	check_int(moveto_col, 1, "the cursor column survives the shrink");
+	check_str(save_joined(p_ed, "the text after a shrink"), text, "a shrink keeps the text");
+	check_model(p_ed, "after a shrink");
+	editor_data_cleanup(p_ed);
+
+	// A grow is navigated on the new grid: a Down steps onto the row the old grid lacked
+	p_ed = editor_data_load(text);
+	check_true(p_ed != NULL, "editor_data_load() for the grow run");
+
+	reset_keys();
+	reset_screen_log();
+	push_key(Ctrl('B'));
+	push_key(KEY_RESIZE);
+	queue_resize(40, SCREEN_COLS);
+	push_key(KEY_DOWN);
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "editor_display() exits after a grow");
+	check_int(moveto_row, SCREEN_ROWS, "a Down after a grow steps onto a newly visible row");
+	check_str(save_joined(p_ed, "the text after a grow"), text, "a grow keeps the text");
+	check_model(p_ed, "after a grow");
+	editor_data_cleanup(p_ed);
+	screen_rows = SCREEN_ROWS;
 
 	// A resize the display layer will not accept (client too narrow, or gone) ends the session
 	p_ed = editor_data_load("one\ntwo");

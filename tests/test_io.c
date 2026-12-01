@@ -462,7 +462,8 @@ static void test_igetch_keys(void)
 	check_int(igetch(100), KEY_INS, "ESC [ 2 ~ is decoded from a single read");
 
 	igetch_pipe_write(fd, "\033\033", 2);
-	check_int(igetch(100), KEY_CSI, "ESC ESC is decoded as KEY_CSI");
+	check_int(igetch(100), KEY_ESC, "ESC ESC is decoded as KEY_ESC");
+	check_int(KEY_ESC_arg, KEY_ESC, "ESC ESC is carried in KEY_ESC_arg");
 
 	igetch_pipe_write(fd, "\033", 1);
 	check_int(igetch(100), KEY_ESC, "a lone ESC is still returned as KEY_ESC");
