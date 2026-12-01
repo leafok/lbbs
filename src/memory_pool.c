@@ -147,6 +147,12 @@ void memory_pool_free(MEMORY_POOL *p_pool, void *p_node)
 		return;
 	}
 
+	// Validating pool membership is O(chunk_count), which is far too costly to run on
+	// every free; enable it explicitly when chasing a bad pointer / double free
+#ifdef _DEBUG_POOL_CHECK
+	memory_pool_check_node(p_pool, p_node);
+#endif
+
 	memcpy(p_node, &(p_pool->p_free), sizeof(p_pool->p_free));
 	p_pool->p_free = p_node;
 

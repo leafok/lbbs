@@ -31,7 +31,9 @@ extern void memory_pool_cleanup(MEMORY_POOL *p_pool);
 extern void *memory_pool_alloc(MEMORY_POOL *p_pool);
 extern void memory_pool_free(MEMORY_POOL *p_pool, void *p_node);
 
-// For debug only
+// For debug only: verify that p_node is a valid node of p_pool.
+// It walks every chunk, so it is meant for tests and for the opt-in _DEBUG_POOL_CHECK
+// build flag rather than for the regular paths
 extern int memory_pool_check_node(MEMORY_POOL *p_pool, void *p_node);
 
 #endif //_MEMORY_POOL_H_
