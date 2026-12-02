@@ -53,10 +53,7 @@ jobs:
     - name: configure
       run: ./configure
 
-    - name: Run make
-      run: make
-
-    - name: Run check
+    - name: Run make check
       run: make check
 
     # everything must land inside DESTDIR, run from there, and come back out on uninstall

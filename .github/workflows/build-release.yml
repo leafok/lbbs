@@ -94,10 +94,7 @@ jobs:
     - name: configure
       run: ./configure --prefix="${INSTALL_PREFIX}" ${{ matrix.configure_flags }}
 
-    - name: Run make
-      run: make
-
-    - name: Run check
+    - name: Run make check
       run: make check
 
     # the runner context cannot be used in a job level env, so pass the staging dir on to the steps below
