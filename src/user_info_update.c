@@ -152,7 +152,7 @@ int user_intro_edit(int uid)
 	}
 
 	// Secure SQL parameters
-	mysql_real_escape_string(db, intro_f, intro, (unsigned long)len_intro);
+	db_escape_string(db, intro_f, sizeof(intro_f), intro, (size_t)len_intro);
 
 	// Update user intro
 	snprintf(sql_intro, sizeof(sql_intro),
