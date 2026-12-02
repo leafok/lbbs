@@ -593,6 +593,7 @@ int user_online_update(const char *action)
 {
 	MYSQL *db = NULL;
 	char sql[SQL_BUFFER_LEN];
+	char action_f[BBS_current_action_max_len * 2 + 1];
 
 	if ((action == NULL || strcmp(BBS_current_action, action) == 0) &&
 		time(NULL) - BBS_current_action_tm < BBS_current_action_refresh_interval) // No change
@@ -615,10 +616,15 @@ int user_online_update(const char *action)
 		return -1;
 	}
 
+	// The action is a section name for most of the callers, text a user picks when the section
+	// is created, so it cannot be placed between the string quotes as it stands
+	mysql_real_escape_string(db, action_f, BBS_current_action,
+							 (unsigned long)strnlen(BBS_current_action, sizeof(BBS_current_action)));
+
 	snprintf(sql, sizeof(sql),
 			 "UPDATE user_online SET current_action = '%s', last_tm = NOW() "
 			 "WHERE SID = 'Telnet_Process_%d'",
-			 BBS_current_action, getpid());
+			 action_f, getpid());
 	if (mysql_query(db, sql) != 0)
 	{
 		log_error("Update user_online error: %s", mysql_error(db));
