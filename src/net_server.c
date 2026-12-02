@@ -188,7 +188,15 @@ static int fork_server(void)
 			goto cleanup;
 		}
 
-		if (ssh_handle_key_exchange(SSH_session))
+		/* ssh_bind_set_blocking() only covers the listening socket, so the accepted session is
+		   still blocking here: the exchange would then hold the child in ssh_handle_key_exchange()
+		   for up to SSH_OPTIONS_TIMEOUT with no SYS_server_exit checkpoint to return on. The first
+		   call starts the exchange and the event loop below carries it on, in the same 0.1 second
+		   shards as the authentication. */
+		ssh_set_blocking(SSH_session, 0);
+
+		ret = ssh_handle_key_exchange(SSH_session);
+		if (ret == SSH_ERROR)
 		{
 			log_error("ssh_handle_key_exchange() error: %s\n", ssh_get_error(SSH_session));
 			goto cleanup;
@@ -196,6 +204,8 @@ static int fork_server(void)
 		ssh_set_auth_methods(SSH_session, SSH_AUTH_METHOD_PASSWORD);
 
 		event = ssh_event_new();
+		// Only now, with the exchange started: a session added to the event before its first
+		// ssh_handle_key_exchange() makes the first ssh_event_dopoll() fail
 		ssh_event_add_session(event, SSH_session);
 
 		for (i = 0; i < SSH_AUTH_MAX_DURATION && !SYS_server_exit && !cb_data.error && SSH_channel == NULL; i += 100)
