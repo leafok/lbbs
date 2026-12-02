@@ -165,7 +165,7 @@ int user_intro_edit(int uid)
 	}
 
 	// Secure SQL parameters
-	mysql_real_escape_string(db, intro_f, intro, (unsigned long)len_intro);
+	db_escape_string(db, intro_f, sizeof(intro_f), intro, (size_t)len_intro);
 
 	// Update user intro
 	snprintf(sql_intro, sizeof(sql_intro),
@@ -340,7 +340,7 @@ int user_sign_edit(int uid)
 	}
 
 	// Secure SQL parameters
-	mysql_real_escape_string(db, sign_f, sign, (unsigned long)len_sign);
+	db_escape_string(db, sign_f, sizeof(sign_f), sign, (size_t)len_sign);
 
 	// Update user sign
 	snprintf(sql_sign, sizeof(sql_sign),
