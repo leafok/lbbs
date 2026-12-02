@@ -1,0 +1,740 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/*
+ * test_bbs_net
+ *   - tester for the relay helpers of the site hopper
+ *
+ * Copyright (C) 2004-2026  Leaflet <leaflet@leafok.com>
+ */
+
+#ifdef HAVE_CONFIG_H
+#include "config.h"
+#endif
+
+#include "bbs.h"
+#include "bbs_net.h"
+#include "common.h"
+#include "io.h"
+#include "log.h"
+#include "login.h"
+#include "menu.h"
+#include "screen.h"
+#include "str_process.h"
+#include <errno.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+#include <sys/socket.h>
+
+// The menu lookups in menu.h are declared inline without emitting a copy, and src/menu.c
+// normally supplies the out-of-line one. This test does not link menu.c, so the copies the
+// relay's config loader calls live here, the same way they do in that module.
+extern inline MENU *get_menu(MENU_SET *p_menu_set, const char *menu_name);
+extern inline MENU *get_menu_by_id(MENU_SET *p_menu_set, MENU_ID menu_id);
+extern inline MENU_ITEM *get_menu_item_by_id(MENU_SET *p_menu_set, MENU_ITEM_ID menu_item_id);
+extern inline MENU_SCREEN *get_menu_screen_by_id(MENU_SET *p_menu_set, MENU_SCREEN_ID menu_screen_id);
+
+// The helpers under test are static, so the module is taken in as source instead of linked.
+// Everything the exercised paths reach past these helpers leaves the process, and none of that
+// happens here: the definitions below answer them without connecting anywhere, without touching
+// a terminal and without a database. The only real system calls left are the clock and the
+// socketpair that carries the NAWS frames.
+#include <bbs_net.c>
+
+static int check_count = 0;
+static int failed_count = 0;
+
+static void check_int(long actual, long expected, const char *what)
+{
+	check_count++;
+
+	if (actual != expected)
+	{
+		failed_count++;
+		printf("FAILED: %s = %ld, expected %ld\n", what, actual, expected);
+	}
+}
+
+static void check_str(const char *actual, const char *expected, const char *what)
+{
+	check_count++;
+
+	if (strcmp(actual, expected) != 0)
+	{
+		failed_count++;
+		printf("FAILED: %s = [%.40s], expected [%.40s]\n", what, actual, expected);
+	}
+}
+
+static void check_bytes(const unsigned char *actual, const unsigned char *expected,
+						size_t len, const char *what)
+{
+	check_count++;
+
+	if (memcmp(actual, expected, len) != 0)
+	{
+		failed_count++;
+		printf("FAILED: %s differs over %zu bytes\n", what, len);
+	}
+}
+
+// What the relay would paint, one entry per prints(), stamped with the cursor from the last
+// moveto(). The relay only ever draws the bar through these two calls, so nothing else needs a
+// definition to observe.
+#define RECORD_MAX 32
+#define RECORD_LEN (LINE_BUFFER_LEN + 16)
+
+static int record_count;
+static int moveto_count;
+static int iflush_count;
+static int cursor_row;
+static int cursor_col;
+static int record_row[RECORD_MAX];
+static int record_col[RECORD_MAX];
+static char record[RECORD_MAX][RECORD_LEN];
+
+static void record_reset(void)
+{
+	record_count = 0;
+	moveto_count = 0;
+	iflush_count = 0;
+	cursor_row = 0;
+	cursor_col = 0;
+}
+
+void moveto(int row, int col)
+{
+	moveto_count++;
+	cursor_row = row;
+	cursor_col = col;
+}
+
+int prints(const char *format, ...)
+{
+	va_list ap;
+	int len;
+
+	if (record_count >= RECORD_MAX)
+	{
+		return 0;
+	}
+
+	va_start(ap, format);
+	len = vsnprintf(record[record_count], RECORD_LEN, format, ap);
+	va_end(ap);
+	record_row[record_count] = cursor_row;
+	record_col[record_count] = cursor_col;
+	record_count++;
+
+	return len;
+}
+
+void clearscr(void)
+{
+}
+
+void clrtoeol(void)
+{
+}
+
+int iflush(void)
+{
+	iflush_count++;
+
+	return 0;
+}
+
+int screen_wait_min_size(void)
+{
+	return 0;
+}
+
+int press_any_key(void)
+{
+	return 0;
+}
+
+int igetch(int timeout)
+{
+	(void)timeout;
+
+	return -1;
+}
+
+int str_input(char *buffer, int buffer_length, enum io_echo_t echo_mode)
+{
+	(void)buffer_length;
+	(void)echo_mode;
+
+	buffer[0] = '\0';
+
+	return -1;
+}
+
+int io_screen_take_resize(void)
+{
+	return 0;
+}
+
+void io_screen_get_client_size(int *rows, int *cols)
+{
+	*rows = SCREEN_ROWS;
+	*cols = SCREEN_COLS;
+}
+
+int io_telnet_input_filter(unsigned char *buf, int len)
+{
+	(void)buf;
+
+	return len;
+}
+
+// The relay hands the filtered text to this for charset conversion; a plain copy is enough here
+// because these tests are about which bytes survive the telnet filter, not about conversion
+int io_buf_conv(iconv_t cd, char *p_buf, int *p_buf_len, int *p_buf_offset,
+				char *p_conv, size_t conv_size, int *p_conv_len)
+{
+	size_t len;
+
+	(void)cd;
+	(void)p_buf_offset;
+
+	len = (size_t)*p_buf_len < conv_size - 1 ? (size_t)*p_buf_len : conv_size - 1;
+	memcpy(p_conv, p_buf, len);
+	*p_conv_len = (int)len;
+	*p_buf_len = 0;
+
+	return 0;
+}
+
+int user_online_update(const char *action)
+{
+	(void)action;
+
+	return 1;
+}
+
+int display_menu(MENU_SET *p_menu_set)
+{
+	(void)p_menu_set;
+
+	return 0;
+}
+
+int menu_control(MENU_SET *p_menu_set, int key)
+{
+	(void)p_menu_set;
+	(void)key;
+
+	return 0;
+}
+
+// Globals the module expects from src/bbs.c, src/common.c, src/io.c and src/screen.c
+volatile int SYS_server_exit = 0;
+int SSH_v2 = 0;
+ssh_channel SSH_channel = NULL;
+ssh_event SSH_event = NULL;
+char BBS_address[BBS_address_max_len + 1] = "fenglin.test";
+char BBS_username[BBS_username_max_len + 1] = "tester";
+char stdio_charset[CHARSET_MAX_LEN + 1] = "UTF-8";
+time_t BBS_last_access_tm = 0;
+const char CONF_BBSNET[] = "conf/bbsnet.conf";
+const char SSH_KNOWN_HOSTS_FILE[] = "~test_bbs_net_known_hosts";
+
+// Feed a stream through the remote filter in chunks of at most one call each, collecting the
+// text the way the relay would forward it. The filter works in place on the buffer it is given,
+// so each chunk needs its own copy of the source bytes.
+static int run_filter(const unsigned char *src, int len, int chunk, unsigned char *dst, int dst_size,
+					  int *p_state, int *p_cmd, int *p_naws)
+{
+	int out_len = 0;
+	int i = 0;
+
+	while (i < len)
+	{
+		unsigned char part[LINE_BUFFER_LEN];
+		int take = len - i < chunk ? len - i : chunk;
+		int keep;
+
+		if (take > (int)sizeof(part) || out_len + take > dst_size)
+		{
+			return -1;
+		}
+
+		memcpy(part, src + i, (size_t)take);
+		keep = bbsnet_remote_filter(part, take, p_state, p_cmd, p_naws);
+		memcpy(dst + out_len, part, (size_t)keep);
+		out_len += keep;
+		i += take;
+	}
+
+	return out_len;
+}
+
+static void test_remote_filter_text(void)
+{
+	unsigned char buf[] = "hello\r\n";
+	int state = BBSNET_TELNET_DATA;
+	int cmd = 0;
+	int naws = 0;
+	int out_len;
+
+	printf("Testing #1: text without commands ...\n");
+
+	out_len = bbsnet_remote_filter(buf, (int)sizeof(buf) - 1, &state, &cmd, &naws);
+
+	check_int(out_len, 7, "passthrough length");
+	check_str((char *)buf, "hello\r\n", "passthrough text");
+	check_int(state, BBSNET_TELNET_DATA, "state after text");
+	check_int(cmd, 0, "command after text");
+	check_int(naws, 0, "naws after text");
+}
+
+static void test_remote_filter_commands(void)
+{
+	unsigned char will[] = {0xff, TELNET_WILL, 0x01};
+	unsigned char dont[] = {0xff, TELNET_DONT, TELNET_OPT_NAWS};
+	unsigned char do_naws[] = {0xff, TELNET_DO, TELNET_OPT_NAWS};
+	unsigned char sb_naws[] = {0xff, TELNET_SB, TELNET_OPT_NAWS, 0x00, 0x50, 0x00, 0x18,
+							   0xff, TELNET_SE};
+	unsigned char escaped[] = {'a', 0xff, 0xff, 'b'};
+	int state;
+	int cmd;
+	int naws;
+	int out_len;
+
+	printf("Testing #2: telnet commands are dropped ...\n");
+
+	state = BBSNET_TELNET_DATA;
+	cmd = 0;
+	naws = 0;
+	out_len = bbsnet_remote_filter(will, (int)sizeof(will), &state, &cmd, &naws);
+	check_int(out_len, 0, "WILL ECHO length");
+	check_int(cmd, TELNET_WILL, "WILL ECHO command");
+	check_int(naws, 0, "WILL must not claim a resize request");
+	check_int(state, BBSNET_TELNET_DATA, "WILL ECHO state");
+
+	state = BBSNET_TELNET_DATA;
+	naws = 0;
+	out_len = bbsnet_remote_filter(dont, (int)sizeof(dont), &state, &cmd, &naws);
+	check_int(out_len, 0, "DONT NAWS length");
+	check_int(naws, 0, "DONT NAWS must not claim a resize request");
+
+	state = BBSNET_TELNET_DATA;
+	naws = 0;
+	out_len = bbsnet_remote_filter(do_naws, (int)sizeof(do_naws), &state, &cmd, &naws);
+	check_int(out_len, 0, "DO NAWS length");
+	check_int(naws, 1, "DO NAWS detected");
+
+	// The whole negotiation, option byte and payload included, is not text either
+	state = BBSNET_TELNET_DATA;
+	naws = 0;
+	out_len = bbsnet_remote_filter(sb_naws, (int)sizeof(sb_naws), &state, &cmd, &naws);
+	check_int(out_len, 0, "subnegotiation length");
+	check_int(state, BBSNET_TELNET_DATA, "subnegotiation ended at SE");
+
+	// 0xff 0xff is one literal 0xff in the stream, not a command: the relay must forward the
+	// byte it escaped and forget the escape
+	state = BBSNET_TELNET_DATA;
+	out_len = bbsnet_remote_filter(escaped, (int)sizeof(escaped), &state, &cmd, &naws);
+	escaped[out_len] = '\0';
+	check_int(out_len, 2, "escaped 0xff length");
+	check_str((char *)escaped, "ab", "escaped 0xff leaves the text around it");
+	check_int(state, BBSNET_TELNET_DATA, "escaped 0xff state");
+}
+
+static void test_remote_filter_chunked(void)
+{
+	static const unsigned char raw[] = {'h', 0xff, TELNET_DO, TELNET_OPT_NAWS, 'i',
+										0xff, TELNET_SB, TELNET_OPT_NAWS, 0x00, 0x14, 0x00, 0x0c,
+										0xff, TELNET_SE, '!'};
+	unsigned char once[sizeof(raw)];
+	unsigned char stream[sizeof(raw) + 1];
+	int state = BBSNET_TELNET_DATA;
+	int cmd = 0;
+	int naws = 0;
+	int part_state = BBSNET_TELNET_DATA;
+	int part_cmd = 0;
+	int part_naws = 0;
+	int out_len;
+	int part_len;
+
+	printf("Testing #3: the filter survives a split stream ...\n");
+
+	// The command bytes arrive in the middle of text, which is what a read boundary looks like
+	memcpy(once, raw, sizeof(raw));
+	out_len = bbsnet_remote_filter(once, (int)sizeof(raw), &state, &cmd, &naws);
+	once[out_len] = '\0';
+	part_len = run_filter(raw, (int)sizeof(raw), 1, stream, (int)sizeof(stream),
+						  &part_state, &part_cmd, &part_naws);
+
+	check_int(part_len, out_len, "byte-at-a-time length");
+	check_int(part_state, state, "byte-at-a-time state");
+	check_int(part_naws, naws, "byte-at-a-time naws");
+	stream[part_len] = '\0';
+	check_bytes(stream, once, (size_t)out_len, "byte-at-a-time text");
+	check_str((char *)stream, "hi!", "byte-at-a-time text is the plain text");
+
+	// Two commands, one of them a subnegotiation, and only the three text bytes come out
+	check_int(out_len, 3, "whole stream text length");
+	check_str((char *)once, "hi!", "commands never reach the text");
+
+	part_state = BBSNET_TELNET_DATA;
+	part_cmd = 0;
+	part_naws = 0;
+	part_len = run_filter(raw, (int)sizeof(raw), 4, stream, (int)sizeof(stream),
+						  &part_state, &part_cmd, &part_naws);
+	check_int(part_len, out_len, "four-byte-chunk length");
+	stream[part_len] = '\0';
+	check_str((char *)stream, "hi!", "four-byte-chunk text");
+	check_int(part_naws, 1, "four-byte-chunk naws");
+
+	// A subnegotiation still open at the end of a chunk must not leak its payload as text
+	{
+		unsigned char open[] = {'x', 0xff, TELNET_SB, TELNET_OPT_NAWS, 0x00};
+		unsigned char tail[sizeof(open)];
+		unsigned char mid[] = {'x', 0xff, TELNET_SB, TELNET_OPT_NAWS, 0x00, 0xff, TELNET_DO,
+							   TELNET_OPT_NAWS, 0xff, TELNET_SE, 'y'};
+		unsigned char held[sizeof(mid)];
+		int tail_state = BBSNET_TELNET_DATA;
+		int held_state = BBSNET_TELNET_DATA;
+
+		memcpy(tail, open, sizeof(open));
+		out_len = bbsnet_remote_filter(tail, (int)sizeof(open), &tail_state, &part_cmd, &part_naws);
+		tail[out_len] = '\0';
+		check_int(out_len, 1, "open subnegotiation length");
+		check_str((char *)tail, "x", "open subnegotiation holds its bytes back");
+		check_int(tail_state, BBSNET_TELNET_SB, "open subnegotiation stays across the chunk");
+
+		// Only SE closes it. A server that sends a bare IAC inside the payload, instead of the
+		// escaped pair the protocol asks for, must not have the rest of the payload dumped onto
+		// the screen or read as a negotiation of its own.
+		memcpy(held, mid, sizeof(mid));
+		part_naws = 0;
+		out_len = bbsnet_remote_filter(held, (int)sizeof(mid), &held_state, &part_cmd, &part_naws);
+		held[out_len] = '\0';
+		check_int(out_len, 2, "IAC inside a payload length");
+		check_str((char *)held, "xy", "only SE closes the subnegotiation");
+		check_int(part_naws, 0, "the payload is not a negotiation");
+		check_int(held_state, BBSNET_TELNET_DATA, "the payload ends at SE");
+	}
+}
+
+static void test_naws_payload(void)
+{
+	unsigned char buf[4] = {0};
+
+	printf("Testing #4: NAWS payload is columns then rows, big endian ...\n");
+
+	bbsnet_naws_payload(buf, 24, 80);
+	check_int(buf[0], 0x00, "columns high");
+	check_int(buf[1], 80, "columns low");
+	check_int(buf[2], 0x00, "rows high");
+	check_int(buf[3], 24, "rows low");
+
+	// A client wider than 255 columns must not fold onto itself: the remote site would be
+	// resized to a grid neither side asked for
+	bbsnet_naws_payload(buf, 512, 300);
+	check_int((buf[0] << 8) | buf[1], 300, "columns over 255");
+	check_int((buf[2] << 8) | buf[3], 512, "rows over 255");
+}
+
+static int read_all(int fd, unsigned char *buf, size_t len)
+{
+	size_t got = 0;
+	ssize_t r;
+
+	while (got < len)
+	{
+		r = recv(fd, buf + got, len - got, 0);
+		if (r <= 0)
+		{
+			return -1;
+		}
+		got += (size_t)r;
+	}
+
+	return (int)got;
+}
+
+static void test_naws_frames(void)
+{
+	int sv[2];
+	unsigned char buf[32];
+	static const unsigned char answer[12] = {0xff, 0xfb, TELNET_OPT_NAWS, 0xff, 0xfa, TELNET_OPT_NAWS,
+											 0x00, 0x50, 0x00, 0x18, 0xff, 0xf0};
+	static const unsigned char report[9] = {0xff, 0xfa, TELNET_OPT_NAWS,
+											0x00, 0x50, 0x00, 0x18, 0xff, 0xf0};
+	int ret;
+
+	printf("Testing #5: the NAWS frames on the wire ...\n");
+
+	if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0)
+	{
+		printf("SKIP: socketpair() failed (%d)\n", errno);
+		return;
+	}
+
+	// Answering DO NAWS is WILL NAWS plus the window size in the same write, so the server
+	// never sees the agreement without a size to go with it
+	ret = bbsnet_answer_naws(sv[0], 24, 80);
+	check_int(ret, 0, "answer_naws write result");
+	check_int(read_all(sv[1], buf, sizeof(answer)), (int)sizeof(answer), "answer_naws frame length");
+	check_bytes(buf, answer, sizeof(answer), "answer_naws frame");
+
+	ret = bbsnet_report_naws(sv[0], 24, 80);
+	check_int(ret, 0, "report_naws write result");
+	check_int(read_all(sv[1], buf, sizeof(report)), (int)sizeof(report), "report_naws frame length");
+	check_bytes(buf, report, sizeof(report), "report_naws frame");
+
+	// The size that was asked for, in the order the peer decodes it
+	ret = bbsnet_report_naws(sv[0], 50, 200);
+	check_int(ret, 0, "large report_naws write result");
+	check_int(read_all(sv[1], buf, sizeof(report)), (int)sizeof(report), "large report_naws length");
+	check_int((buf[3] << 8) | buf[4], 200, "report_naws carries columns first");
+	check_int((buf[5] << 8) | buf[6], 50, "report_naws carries rows second");
+
+	close(sv[0]);
+	close(sv[1]);
+}
+
+// The filled part of a progress-bar line is the text between the highlight colour and the rest
+static int bar_filled(const char *line)
+{
+	const char *p = strstr(line, "\033[46m");
+	int len = 0;
+
+	if (p == NULL)
+	{
+		return -1;
+	}
+
+	p += sizeof("\033[46m") - 1;
+	while (p[len] != '\0' && memcmp(p + len, "\033[44m", sizeof("\033[44m") - 1) != 0)
+	{
+		len++;
+	}
+
+	return len;
+}
+
+// The percentage the bar prints inside its frame, which is where a clamp of the argument shows.
+// The colour escape splits the digits at the fill boundary, so they are read from a copy that
+// has the sequences taken out.
+static int bar_percent(const char *line)
+{
+	char plain[RECORD_LEN];
+	const char *p = line;
+	const char *q;
+	int out = 0;
+	int digits = 0;
+	int value = 0;
+
+	while (*p != '\0' && out < (int)sizeof(plain) - 1)
+	{
+		if (*p == '\033' && *(p + 1) == '[')
+		{
+			p += 2;
+			while (*p != '\0' && *p != 'm')
+			{
+				p++;
+			}
+			if (*p == 'm')
+			{
+				p++;
+			}
+			continue;
+		}
+
+		plain[out++] = *p++;
+	}
+	plain[out] = '\0';
+
+	q = strchr(plain, '%');
+	if (q == NULL)
+	{
+		return -1;
+	}
+
+	while (digits < 3 && q > plain && *(q - 1) >= '0' && *(q - 1) <= '9')
+	{
+		q--;
+		digits++;
+	}
+
+	while (digits > 0)
+	{
+		value = value * 10 + (*q - '0');
+		q++;
+		digits--;
+	}
+
+	return value;
+}
+
+static void test_progress_bar(void)
+{
+	char dashes[LINE_BUFFER_LEN];
+	char want[RECORD_LEN];
+
+	printf("Testing #6: the progress bar geometry ...\n");
+
+	memset(dashes, '-', 20);
+	dashes[20] = '\0';
+	snprintf(want, sizeof(want), " %s \r\n", dashes);
+
+	record_reset();
+	progress_bar(50, 20);
+
+	check_int(record_count, 3, "bar lines");
+	check_int(moveto_count, 1, "bar moves once");
+	check_int(record_row[0], 4, "bar starts at row 4");
+	check_int(record_col[0], 1, "bar starts at column 1");
+	check_str(record[0], want, "rule is a blank, 20 dashes, a blank");
+	check_str(record[2], want, "the bar closes with the same rule");
+	check_int(bar_filled(record[1]), 10, "half of 20 filled");
+	check_int(bar_percent(record[1]), 50, "the bar labels its percent");
+	check_int(iflush_count, 1, "bar is flushed");
+
+	record_reset();
+	progress_bar(0, 20);
+	check_int(bar_filled(record[1]), 0, "0 percent fills nothing");
+	check_int(bar_percent(record[1]), 0, "0 percent is labelled 0");
+
+	record_reset();
+	progress_bar(100, 20);
+	check_int(bar_filled(record[1]), 20, "100 percent fills the bar");
+	check_int(bar_percent(record[1]), 100, "100 percent is labelled 100");
+
+	// The clamps: a percentage outside the range and a bar too narrow to frame itself
+	record_reset();
+	progress_bar(-10, 20);
+	check_int(bar_filled(record[1]), 0, "negative percent fills nothing");
+	check_int(bar_percent(record[1]), 0, "negative percent is labelled 0");
+
+	record_reset();
+	progress_bar(150, 20);
+	check_int(bar_filled(record[1]), 20, "percent over 100 fills the bar");
+	check_int(bar_percent(record[1]), 100, "percent over 100 is labelled 100");
+
+	record_reset();
+	progress_bar(50, 1);
+	memset(dashes, '-', 4);
+	dashes[4] = '\0';
+	snprintf(want, sizeof(want), " %s \r\n", dashes);
+	check_str(record[0], want, "a bar below 4 wide is drawn 4 wide");
+	check_int(bar_filled(record[1]), 2, "a bar below 4 wide still halves");
+
+	// The other end of the same guard: a bar asked for wider than the line it is drawn on has to
+	// be cut down, otherwise the dashes run past the buffer
+	record_reset();
+	memset(dashes, '-', LINE_BUFFER_LEN - 3);
+	dashes[LINE_BUFFER_LEN - 3] = '\0';
+	snprintf(want, sizeof(want), " %s \r\n", dashes);
+	progress_bar(50, LINE_BUFFER_LEN);
+	check_str(record[0], want, "a bar over the line width is cut to fit");
+	check_int(bar_filled(record[1]), (LINE_BUFFER_LEN - 3) / 2, "an over-wide bar still halves");
+
+	// The rounding of the width follows len * percent / 100 for every width the caller passes
+	record_reset();
+	progress_bar(33, 10);
+	check_int(bar_filled(record[1]), 3, "33 percent of 10 is 3");
+
+	record_reset();
+	progress_bar(50, PROGRESS_BAR_LEN);
+	check_int(bar_filled(record[1]), 15, "half of the default bar is 15");
+}
+
+static void test_connect_timeout(void)
+{
+	struct timespec ts_begin;
+	struct timespec ts_now;
+	int progress_last = 0;
+	int ret;
+
+	printf("Testing #7: the connect deadline ...\n");
+
+	if (clock_gettime(CLOCK_REALTIME, &ts_now) == -1)
+	{
+		printf("SKIP: clock_gettime() failed (%d)\n", errno);
+		return;
+	}
+
+	// A start two seconds in the past against a 500 ms budget is already overdue
+	ts_begin = ts_now;
+	ts_begin.tv_sec -= 2;
+	progress_last = 0;
+	record_reset();
+	ret = connect_timeout(&ts_begin, &ts_now, 500, &progress_last, PROGRESS_BAR_LEN);
+	check_int(ret, 1, "overdue deadline returns 1");
+	check_int(record_count, 4, "overdue deadline redraws and reports");
+	check_str(record[record_count - 1], "\033[1;31m连接超时！\033[m\r\n", "timeout message");
+
+	ts_begin = ts_now;
+	progress_last = 0;
+	record_reset();
+	ret = connect_timeout(&ts_begin, &ts_now, 60000, &progress_last, PROGRESS_BAR_LEN);
+	check_int(ret, 0, "fresh deadline keeps waiting");
+	check_int(progress_last, 1, "first progress step is 1 percent");
+	check_int(record_count, 3, "fresh deadline draws the bar once");
+
+	// The bar is only redrawn when the percentage moves, so a second call in the same percent
+	// must leave the screen alone
+	record_reset();
+	ret = connect_timeout(&ts_begin, &ts_now, 60000, &progress_last, PROGRESS_BAR_LEN);
+	check_int(ret, 0, "second call still waiting");
+	check_int(record_count, 0, "no redraw while the percent is unchanged");
+
+	// A budget already spent to the last millisecond is overdue, not a zero-width bar
+	ts_begin = ts_now;
+	ts_begin.tv_sec -= 1;
+	progress_last = 0;
+	record_reset();
+	ret = connect_timeout(&ts_begin, &ts_now, 1000, &progress_last, PROGRESS_BAR_LEN);
+	check_int(ret, 1, "elapsed budget returns 1");
+	check_int(bar_filled(record[1]), PROGRESS_BAR_LEN, "overdue bar is full");
+}
+
+int main(int argc, char *argv[])
+{
+	(void)argc;
+	(void)argv;
+
+	if (log_begin("~test_bbs_net.log", "~test_bbs_net_error.log") < 0)
+	{
+		printf("Open log error\n");
+		return -1;
+	}
+
+	log_common_redir(STDOUT_FILENO);
+	log_error_redir(STDERR_FILENO);
+
+	test_remote_filter_text();
+	test_remote_filter_commands();
+	test_remote_filter_chunked();
+	test_naws_payload();
+	test_naws_frames();
+	test_progress_bar();
+	test_connect_timeout();
+
+	if (failed_count > 0)
+	{
+		printf("Failed: %d of %d checks\n", failed_count, check_count);
+
+		log_end();
+		unlink("~test_bbs_net.log");
+		unlink("~test_bbs_net_error.log");
+
+		return -1;
+	}
+
+	printf("Done\n");
+
+	log_end();
+	unlink("~test_bbs_net.log");
+	unlink("~test_bbs_net_error.log");
+
+	return 0;
+}

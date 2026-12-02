@@ -2,7 +2,7 @@
 unit_TESTS = test_trie_dict test_file_loader test_section_list test_lml test_article_favor test_article_view_log \
 			 test_memory_pool test_bbs test_bwf test_hash_dict test_ip_mask test_user_priv test_str_process \
 			 test_user_stat test_menu test_editor test_article_cache test_common test_bbs_cmd test_init test_io test_log \
-			 test_section_list_loader test_user_list
+			 test_section_list_loader test_user_list test_bbs_net test_section_list_display
 
 TESTS = $(unit_TESTS)
 check_PROGRAMS = $(unit_TESTS) test_ssh_server
@@ -40,6 +40,17 @@ test_section_list_loader_SOURCES = ${SRC}/article_cache.c ${SRC}/bbs.c ${SRC}/co
 								   test_section_list_loader.c ${SRC}/trie_dict.c ${SRC}/user_list.c ${SRC}/user_priv.c ${SRC}/user_stat.c
 test_user_list_SOURCES = ${SRC}/bbs.c ${SRC}/common.c ${SRC}/database.c ${SRC}/log.c ${SRC}/section_list.c test_user_list.c \
 						 ${SRC}/trie_dict.c ${SRC}/user_list.c ${SRC}/user_priv.c ${SRC}/user_stat.c
+# test_bbs_net.c takes bbs_net.c in as source for its static helpers, so the module is not
+# compiled a second time here. log.c, str_process.c and trie_dict.c are the real objects the
+# station list loader in that module calls into; the rest of its reach is stubbed in the test.
+test_bbs_net_CPPFLAGS = -I${top_srcdir}/src
+test_bbs_net_SOURCES = ${SRC}/log.c ${SRC}/str_process.c ${SRC}/trie_dict.c test_bbs_net.c
+# test_section_list_display.c takes section_list_display.c in as source for its static grid
+# helpers; the constants the list is built from come from the real modules below and everything
+# that would write to a terminal or read a live index is stubbed in the test.
+test_section_list_display_CPPFLAGS = -I${top_srcdir}/src
+test_section_list_display_SOURCES = ${SRC}/bbs.c ${SRC}/common.c ${SRC}/log.c ${SRC}/str_process.c \
+									${SRC}/user_priv.c test_section_list_display.c
 
 AM_CFLAGS = -I${top_srcdir}/include -I${top_srcdir}/utils/game ${LIBSSH_CFLAGS} ${MYSQLCLIENT_CFLAGS} ${SYSTEMD_CFLAGS} ${LIBPCRE2_CFLAGS} ${ICONV_CFLAGS} \
 			-std=c17 -Wall -Werror -Wformat -Wpedantic -Wformat-security -Wconversion \
