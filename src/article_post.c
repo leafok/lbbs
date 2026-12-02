@@ -313,9 +313,11 @@ int article_post(const SECTION_LIST *p_section, ARTICLE *p_article_new)
 		goto cleanup;
 	}
 
-	mysql_real_escape_string(db, nickname_f, BBS_nickname, (unsigned long)strnlen(BBS_nickname, sizeof(BBS_nickname)));
-	mysql_real_escape_string(db, title_f, p_article_new->title, strnlen(p_article_new->title, sizeof(p_article_new->title)));
-	mysql_real_escape_string(db, content_f, content, (unsigned long)len_content);
+	db_escape_string(db, nickname_f, sizeof(nickname_f), BBS_nickname,
+					 strnlen(BBS_nickname, sizeof(BBS_nickname)));
+	db_escape_string(db, title_f, sizeof(title_f), p_article_new->title,
+					 strnlen(p_article_new->title, sizeof(p_article_new->title)));
+	db_escape_string(db, content_f, (size_t)len_content * 2 + 1, content, (size_t)len_content);
 
 	free(content);
 	content = NULL;
@@ -653,7 +655,7 @@ int article_modify(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTI
 		goto cleanup;
 	}
 
-	mysql_real_escape_string(db, content_f, content, (unsigned long)len_content);
+	db_escape_string(db, content_f, (size_t)len_content * 2 + 1, content, (size_t)len_content);
 
 	free(content);
 	content = NULL;
@@ -1186,9 +1188,11 @@ int article_reply(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTIC
 		goto cleanup;
 	}
 
-	mysql_real_escape_string(db, nickname_f, BBS_nickname, (unsigned long)strnlen(BBS_nickname, sizeof(BBS_nickname)));
-	mysql_real_escape_string(db, title_f, p_article_new->title, strnlen(p_article_new->title, sizeof(p_article_new->title)));
-	mysql_real_escape_string(db, content_f, content, (unsigned long)len_content);
+	db_escape_string(db, nickname_f, sizeof(nickname_f), BBS_nickname,
+					 strnlen(BBS_nickname, sizeof(BBS_nickname)));
+	db_escape_string(db, title_f, sizeof(title_f), p_article_new->title,
+					 strnlen(p_article_new->title, sizeof(p_article_new->title)));
+	db_escape_string(db, content_f, (size_t)len_content * 2 + 1, content, (size_t)len_content);
 
 	free(content);
 	content = NULL;
@@ -1294,7 +1298,7 @@ int article_reply(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTIC
 						   "[article %d]看看[/article]《%s》吧！\n",
 						   p_article_new->aid, title_f);
 
-		mysql_real_escape_string(db, msg_f, msg, (unsigned long)len_msg);
+		db_escape_string(db, msg_f, sizeof(msg_f), msg, (size_t)len_msg);
 
 		snprintf(sql, sizeof(sql),
 				 "INSERT INTO bbs_msg(fromUID, toUID, content, send_dt, send_ip) "
