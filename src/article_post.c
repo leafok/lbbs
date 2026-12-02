@@ -1296,7 +1296,7 @@ int article_reply(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTIC
 		len_msg = snprintf(msg, BBS_msg_max_len,
 						   "有人回复了您所发表/回复的文章，快来"
 						   "[article %d]看看[/article]《%s》吧！\n",
-						   p_article_new->aid, title_f);
+						   p_article_new->aid, p_article_new->title);
 
 		db_escape_string(db, msg_f, sizeof(msg_f), msg, (size_t)len_msg);
 
