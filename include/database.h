@@ -20,7 +20,17 @@ enum database_constant_t
     DB_password_max_len = 50,
     DB_database_max_len = 50,
     DB_timezone_max_len = 50,
+    DB_connect_timeout_second = 3,
+    DB_io_timeout_second = 10,
 };
+
+/* A child blocked in a database call never returns to its exit checkpoint, and a handler
+   installed without SA_RESTART does not shorten that wait, so every network wait of a
+   connection has to stay inside the window in which the parent escalates to SIGKILL
+   (WAIT_CHILD_PROCESS_EXIT_TIMEOUT of net_server.c). */
+extern unsigned int DB_connect_timeout;
+extern unsigned int DB_read_timeout;
+extern unsigned int DB_write_timeout;
 
 // Database
 extern char DB_ca_cert[FILE_PATH_LEN];
@@ -31,6 +41,9 @@ extern char DB_database[DB_database_max_len + 1];
 extern char DB_timezone[DB_timezone_max_len + 1];
 
 extern MYSQL *db_open(void);
+
+// Give a handle the waits above, before it connects; db_open() calls it for every connection
+extern int db_set_timeouts(MYSQL *db);
 
 // Escape one value for a quoted string literal of a SQL statement, see db_escape_string()
 extern size_t db_escape_string(MYSQL *db, char *dst, size_t dst_size, const char *src, size_t src_len);
