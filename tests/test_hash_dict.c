@@ -296,6 +296,79 @@ static int test_hash_dict_iter(void)
 	return ret;
 }
 
+// A child is registered under its pid and its address is accounted under a per-IP key, so the
+// shutdown path lowers that count with set() on a key it just read and removes the key once the
+// last child of that address is gone. Both halves have to hold: an update reported as a new key
+// would read as a failed registration, and an update that took another node would keep the pool
+// growing with the number of connections instead of the number of addresses
+static int test_hash_dict_update(void)
+{
+	HASH_DICT *p_dict;
+	int64_t value;
+	uint64_t key;
+	int ret = 0;
+
+	p_dict = hash_dict_create(ITER_ONE_BUCKET_LIMIT);
+	if (p_dict == NULL)
+	{
+		printf("hash_dict_create() error\n");
+		return -1;
+	}
+
+	key = 7;
+	if (hash_dict_set(p_dict, key, 3) != 0)
+	{
+		printf("hash_dict_set(%" PRIu64 ") of a new key error\n", key);
+		ret = -1;
+	}
+
+	if (hash_dict_set(p_dict, key, 4) != 1 || hash_dict_set(p_dict, key, 1) != 1)
+	{
+		printf("hash_dict_set(%" PRIu64 ") of an existing key error\n", key);
+		ret = -1;
+	}
+
+	if (hash_dict_get(p_dict, key, &value) != 1 || value != 1)
+	{
+		printf("hash_dict_get(%" PRIu64 ") after an update value=%" PRId64 " error\n", key, value);
+		ret = -1;
+	}
+
+	// Three sets of one key are still one item of the dict and one node of the pool
+	if (hash_dict_item_count(p_dict) != 1 || p_dict->p_item_pool->node_count_allocated != 1)
+	{
+		printf("updating a key left items=%u, nodes=%d\n", hash_dict_item_count(p_dict),
+			   p_dict->p_item_pool->node_count_allocated);
+		ret = -1;
+	}
+
+	if (hash_dict_del(p_dict, key) != 1)
+	{
+		printf("hash_dict_del(%" PRIu64 ") error\n", key);
+		ret = -1;
+	}
+
+	// The count reaching zero is the point where the address stops being accounted for at all
+	if (hash_dict_item_count(p_dict) != 0 || p_dict->p_item_pool->node_count_allocated != 0)
+	{
+		printf("deleting the last count left items=%u, nodes=%d\n", hash_dict_item_count(p_dict),
+			   p_dict->p_item_pool->node_count_allocated);
+		ret = -1;
+	}
+
+	// A miss writes nothing to the caller's variable, which is why the shutdown path seeds it
+	value = -1;
+	if (hash_dict_get(p_dict, key, &value) != 0 || value != -1)
+	{
+		printf("hash_dict_get(%" PRIu64 ") of a removed key value=%" PRId64 " error\n", key, value);
+		ret = -1;
+	}
+
+	hash_dict_destroy(p_dict);
+
+	return ret;
+}
+
 int main(int argc, char *argv[])
 {
 	HASH_DICT *p_dict;
@@ -457,6 +530,11 @@ int main(int argc, char *argv[])
 	if (test_hash_dict_iter() != 0)
 	{
 		return -4;
+	}
+
+	if (test_hash_dict_update() != 0)
+	{
+		return -5;
 	}
 
 	log_end();
