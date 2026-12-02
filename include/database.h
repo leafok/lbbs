@@ -32,4 +32,7 @@ extern char DB_timezone[DB_timezone_max_len + 1];
 
 extern MYSQL *db_open(void);
 
+// Escape one value for a quoted string literal of a SQL statement, see db_escape_string()
+extern size_t db_escape_string(MYSQL *db, char *dst, size_t dst_size, const char *src, size_t src_len);
+
 #endif //_DATABASE_H_
