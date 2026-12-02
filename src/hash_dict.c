@@ -263,3 +263,64 @@ int hash_dict_del(HASH_DICT *p_dict, uint64_t key)
 
 	return 0;
 }
+
+HASH_ITEM *hash_dict_iter_first(HASH_DICT *p_dict, HASH_DICT_ITER *p_iter)
+{
+	if (p_dict == NULL || p_iter == NULL)
+	{
+		log_error("NULL pointer error");
+		return NULL;
+	}
+
+	p_iter->p_dict = p_dict;
+	p_iter->bucket_index = 0;
+	p_iter->item_index = 0;
+	p_iter->p_item = NULL;
+
+	return hash_dict_iter_next(p_iter);
+}
+
+HASH_ITEM *hash_dict_iter_next(HASH_DICT_ITER *p_iter)
+{
+	HASH_DICT *p_dict;
+
+	if (p_iter == NULL || p_iter->p_dict == NULL)
+	{
+		log_error("NULL pointer error");
+		return NULL;
+	}
+
+	p_dict = p_iter->p_dict;
+
+	if (p_iter->p_item != NULL)
+	{
+		p_iter->p_item = p_iter->p_item->p_next;
+		if (p_iter->p_item != NULL)
+		{
+			return p_iter->p_item;
+		}
+	}
+
+	// The chain of the slot walked last is spent, or it held nothing: carry on from the slot after
+	// it, and from the next bucket once this one runs out
+	while (p_iter->bucket_index < p_dict->bucket_count)
+	{
+		while (p_iter->item_index < HASH_DICT_BUCKET_SIZE)
+		{
+			p_iter->p_item = p_dict->buckets[p_iter->bucket_index][p_iter->item_index];
+			(p_iter->item_index)++;
+
+			if (p_iter->p_item != NULL)
+			{
+				return p_iter->p_item;
+			}
+		}
+
+		p_iter->item_index = 0;
+		(p_iter->bucket_index)++;
+	}
+
+	p_iter->p_item = NULL;
+
+	return NULL;
+}
