@@ -27,6 +27,9 @@ char DB_username[DB_username_max_len + 1];
 char DB_password[DB_password_max_len + 1];
 char DB_database[DB_database_max_len + 1];
 char DB_timezone[DB_timezone_max_len + 1];
+unsigned int DB_connect_timeout = DB_connect_timeout_second;
+unsigned int DB_read_timeout = DB_io_timeout_second;
+unsigned int DB_write_timeout = DB_io_timeout_second;
 
 /* The only entry point for placing a value between the quotes of a SQL string literal.
    mysql_real_escape_string() can turn every source byte into two, so a caller that knows
@@ -42,6 +45,25 @@ size_t db_escape_string(MYSQL *db, char *dst, size_t dst_size, const char *src, 
 	}
 
 	return (size_t)mysql_real_escape_string(db, dst, src, (unsigned long)src_len);
+}
+
+int db_set_timeouts(MYSQL *db)
+{
+#ifdef HAVE_MARIADB_CLIENT
+	if (mysql_optionsv(db, MYSQL_OPT_CONNECT_TIMEOUT, &DB_connect_timeout) != 0 ||
+		mysql_optionsv(db, MYSQL_OPT_READ_TIMEOUT, &DB_read_timeout) != 0 ||
+		mysql_optionsv(db, MYSQL_OPT_WRITE_TIMEOUT, &DB_write_timeout) != 0)
+#else
+	if (mysql_options(db, MYSQL_OPT_CONNECT_TIMEOUT, &DB_connect_timeout) != 0 ||
+		mysql_options(db, MYSQL_OPT_READ_TIMEOUT, &DB_read_timeout) != 0 ||
+		mysql_options(db, MYSQL_OPT_WRITE_TIMEOUT, &DB_write_timeout) != 0)
+#endif
+	{
+		log_error("Set database connection timeout error");
+		return -1;
+	}
+
+	return 0;
 }
 
 MYSQL *db_open(void)
@@ -60,6 +82,14 @@ MYSQL *db_open(void)
 	if (db == NULL)
 	{
 		log_error("mysql_init() failed");
+		return NULL;
+	}
+
+	// Before anything else that can wait: without these the client blocks until the kernel gives
+	// up on the peer, and no signal the process handles shortens that.
+	if (db_set_timeouts(db) != 0)
+	{
+		mysql_close(db);
 		return NULL;
 	}
 

@@ -2,7 +2,7 @@
 unit_TESTS = test_trie_dict test_file_loader test_section_list test_lml test_article_favor test_article_view_log \
 			 test_memory_pool test_bbs test_bwf test_hash_dict test_ip_mask test_user_priv test_str_process \
 			 test_user_stat test_menu test_editor test_article_cache test_common test_bbs_cmd test_init test_io test_log \
-			 test_section_list_loader test_user_list test_bbs_net test_section_list_display
+			 test_section_list_loader test_user_list test_bbs_net test_section_list_display test_database
 
 TESTS = $(unit_TESTS)
 check_PROGRAMS = $(unit_TESTS) test_ssh_server
@@ -51,6 +51,10 @@ test_bbs_net_SOURCES = ${SRC}/log.c ${SRC}/str_process.c ${SRC}/trie_dict.c test
 test_section_list_display_CPPFLAGS = -I${top_srcdir}/src
 test_section_list_display_SOURCES = ${SRC}/bbs.c ${SRC}/common.c ${SRC}/log.c ${SRC}/str_process.c \
 									${SRC}/user_priv.c test_section_list_display.c
+# test_database.c covers the network waits a connection is given before it is opened. It needs the
+# real client library but no server: the two peers it reaches are a loopback listener this test owns
+# and never answers, and an address from RFC 5737 that is not routable.
+test_database_SOURCES = ${SRC}/database.c ${SRC}/log.c test_database.c
 
 AM_CFLAGS = -I${top_srcdir}/include -I${top_srcdir}/utils/game ${LIBSSH_CFLAGS} ${MYSQLCLIENT_CFLAGS} ${SYSTEMD_CFLAGS} ${LIBPCRE2_CFLAGS} ${ICONV_CFLAGS} \
 			-std=c17 -Wall -Werror -Wformat -Wpedantic -Wformat-security -Wconversion \
