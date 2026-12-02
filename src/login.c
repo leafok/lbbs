@@ -157,8 +157,10 @@ int check_user(const char *username, const char *password)
 	}
 
 	// Secure SQL parameters
-	mysql_real_escape_string(db, username_f, username, (unsigned long)strnlen(username, BBS_username_max_len + 1));
-	mysql_real_escape_string(db, password_f, password, (unsigned long)strnlen(password, BBS_password_max_len + 1));
+	db_escape_string(db, username_f, sizeof(username_f), username,
+					 strnlen(username, BBS_username_max_len + 1));
+	db_escape_string(db, password_f, sizeof(password_f), password,
+					 strnlen(password, BBS_password_max_len + 1));
 
 	// Begin transaction
 	if (mysql_query(db, "SET autocommit=0") != 0)
@@ -618,8 +620,8 @@ int user_online_update(const char *action)
 
 	// The action is a section name for most of the callers, text a user picks when the section
 	// is created, so it cannot be placed between the string quotes as it stands
-	mysql_real_escape_string(db, action_f, BBS_current_action,
-							 (unsigned long)strnlen(BBS_current_action, sizeof(BBS_current_action)));
+	db_escape_string(db, action_f, sizeof(action_f), BBS_current_action,
+					 strnlen(BBS_current_action, sizeof(BBS_current_action)));
 
 	snprintf(sql, sizeof(sql),
 			 "UPDATE user_online SET current_action = '%s', last_tm = NOW() "
