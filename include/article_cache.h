@@ -19,11 +19,11 @@ enum article_cache_constant_t
 };
 
 // The article is cached once per display width so a viewer can pick the file that matches
-// its terminal. The first bucket keeps the classic file name; wider buckets add the width.
+// its terminal, in a directory of its own. A screen wider than the last bucket reuses it.
 enum article_cache_width_t
 {
 	ARTICLE_CACHE_WIDTH_DEFAULT = 80,
-	ARTICLE_CACHE_WIDTH_COUNT = 6,
+	ARTICLE_CACHE_WIDTH_COUNT = 3,
 };
 
 struct article_cache_t
@@ -42,12 +42,13 @@ extern const int ARTICLE_CACHE_WIDTHS[ARTICLE_CACHE_WIDTH_COUNT];
 // Largest cached width that fits the terminal, never below the classic 80
 extern int article_cache_width_select(int cols);
 
+// The text of a content id never changes, so a bucket that is cached already is left as it is
 extern int article_cache_generate(const char *cache_dir, const ARTICLE *p_article, const SECTION_LIST *p_section,
-								  const char *content, const char *sub_ip, int overwrite);
+								  const char *content, const char *sub_ip);
 extern int article_cache_generate_width(const char *cache_dir, const ARTICLE *p_article, const SECTION_LIST *p_section,
-										const char *content, const char *sub_ip, int overwrite, int cols);
+										const char *content, const char *sub_ip, int cols);
 extern int article_cache_generate_all(const char *cache_dir, const ARTICLE *p_article, const SECTION_LIST *p_section,
-									  const char *content, const char *sub_ip, int overwrite);
+									  const char *content, const char *sub_ip);
 extern void article_cache_cleanup(void);
 
 extern int article_cache_load(ARTICLE_CACHE *p_cache, const char *cache_dir, const ARTICLE *p_article);

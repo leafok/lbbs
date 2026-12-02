@@ -717,7 +717,7 @@ static void verify_cache(const ARTICLE *p_a, const char *content, const char *su
 	region_lines[REGION_BODY] = lines[REGION_BODY];
 	region_lines[REGION_FOOTER] = lines[REGION_FOOTER];
 
-	ret = article_cache_generate_width(CACHE_DIR_PATH, p_a, &section, content, sub_ip, 1, expect_cols);
+	ret = article_cache_generate_width(CACHE_DIR_PATH, p_a, &section, content, sub_ip, expect_cols);
 	check_int(ret, 0, "article_cache_generate_width()");
 
 	if (ret != 0)
@@ -777,16 +777,16 @@ static void test_contracts(void)
 	make_section();
 	make_article(&article, 100, 1, "tester", "Tester", "Hello");
 
-	ret = article_cache_generate(NULL, &article, &section, "body", "1.2.3.4", 1);
+	ret = article_cache_generate(NULL, &article, &section, "body", "1.2.3.4");
 	check_int(ret, -1, "article_cache_generate() without a cache directory");
 
-	ret = article_cache_generate(CACHE_DIR_PATH, NULL, &section, "body", "1.2.3.4", 1);
+	ret = article_cache_generate(CACHE_DIR_PATH, NULL, &section, "body", "1.2.3.4");
 	check_int(ret, -1, "article_cache_generate() without an article");
 
-	ret = article_cache_generate(CACHE_DIR_PATH, &article, &section, NULL, "1.2.3.4", 1);
+	ret = article_cache_generate(CACHE_DIR_PATH, &article, &section, NULL, "1.2.3.4");
 	check_int(ret, -1, "article_cache_generate() without content");
 
-	ret = article_cache_generate(MISSING_DIR_PATH, &article, &section, "body", "1.2.3.4", 1);
+	ret = article_cache_generate(MISSING_DIR_PATH, &article, &section, "body", "1.2.3.4");
 	check_int(ret, -2, "article_cache_generate() into a directory that is not there");
 
 	check_int(file_size(cache_path_of(&article)), -1, "a refused call leaves no cache file");
@@ -953,12 +953,11 @@ static void test_rendered_documents(void)
 	printf("Completed testing #4: %d of %d checks passed\n", check_count - failed_count, check_count);
 }
 
-static void test_file_names_and_overwrite(void)
+static void test_file_names_and_reuse(void)
 {
 	ARTICLE article;
 	char path[FILE_PATH_LEN];
 	long before;
-	long after;
 	int ret;
 
 	printf("Testing #5 ...");
@@ -967,7 +966,7 @@ static void test_file_names_and_overwrite(void)
 
 	make_article(&article, 5001, 77, "tester", "Tester", "Named");
 
-	ret = article_cache_generate(CACHE_DIR_PATH, &article, &section, "body\n", "1.2.3.4", 1);
+	ret = article_cache_generate(CACHE_DIR_PATH, &article, &section, "body\n", "1.2.3.4");
 	check_int(ret, 0, "article_cache_generate() an article to name");
 
 	snprintf(path, sizeof(path), "%s/%d/%d", CACHE_DIR_PATH, ARTICLE_CACHE_WIDTH_DEFAULT, article.cid);
@@ -978,29 +977,22 @@ static void test_file_names_and_overwrite(void)
 
 	article.cid = 5002;
 
-	ret = article_cache_generate(CACHE_DIR_PATH, &article, &section, "body\n", "1.2.3.4", 1);
+	ret = article_cache_generate(CACHE_DIR_PATH, &article, &section, "body\n", "1.2.3.4");
 	check_int(ret, 0, "article_cache_generate() the same article under another content id");
 
 	snprintf(path, sizeof(path), "%s/%d/%d", CACHE_DIR_PATH, ARTICLE_CACHE_WIDTH_DEFAULT, article.cid);
 	check_true(file_size(path) > 0, "another content id is another file");
 
-	// An existing cache is only rewritten when the caller asks for it
+	// The text of a content id never changes, so a cache that is already there is left as it is,
+	// whatever document the caller has in its hands
 	before = file_size(path);
 
 	ret = article_cache_generate(CACHE_DIR_PATH, &article, &section,
-			"a longer body, with more lines than the one before it held\n", "1.2.3.4", 0);
+			"a longer body, with more lines than the one before it held\n", "1.2.3.4");
 	check_int(ret, 0, "article_cache_generate() over a cache that is already there");
 	check_int(file_size(path), before, "a cache that is already there is left as it is");
 
-	ret = article_cache_generate(CACHE_DIR_PATH, &article, &section,
-			"a longer body, with more lines than the one before it held\n", "1.2.3.4", 1);
-	check_int(ret, 0, "article_cache_generate() over a cache the caller wants rewritten");
-
-	after = file_size(path);
-	check_true(after != before, "a cache is rewritten when the caller asks for it");
-
-	check_document("the rewritten cache", &article,
-			"a longer body, with more lines than the one before it held\n", TEST_SUB_IP, NULL, 0);
+	check_document("the cache that was left alone", &article, "body\n", TEST_SUB_IP, NULL, 0);
 
 	printf("Completed testing #5: %d of %d checks passed\n", check_count - failed_count, check_count);
 }
@@ -1215,9 +1207,12 @@ static void test_unreadable_caches(void)
 	check_true(loaded.p_mmap == NULL, "a cache file of prose is not mapped");
 
 	// A cache cut short keeps the header of the whole document, which no longer describes it
-	check_document("a document to truncate", &article, "First line\nSecond line\n", TEST_SUB_IP, NULL, 0);
-
+	// A generation leaves the file that is already there as it is, so the prose of the case above
+	// has to go before the document can be written into its place
 	snprintf(path, sizeof(path), "%s/%d/%d", CACHE_DIR_PATH, ARTICLE_CACHE_WIDTH_DEFAULT, article.cid);
+	unlink(path);
+
+	check_document("a document to truncate", &article, "First line\nSecond line\n", TEST_SUB_IP, NULL, 0);
 
 	whole = file_size(path);
 	check_true(whole > 0, "the document to truncate");
@@ -1268,7 +1263,7 @@ static void test_index_limit(void)
 
 	content[2 * (MAX_SPLIT_FILE_LINES - 4)] = '\0';
 
-	ret = article_cache_generate(CACHE_DIR_PATH, &article, &section, content, "1.2.3.4", 1);
+	ret = article_cache_generate(CACHE_DIR_PATH, &article, &section, content, "1.2.3.4");
 	check_int(ret, 0, "article_cache_generate() a document longer than the index");
 
 	check_true(read_cache(&article) == 0, "the long cache file can be read back");
@@ -1356,12 +1351,12 @@ static void test_after_cleanup(void)
 
 static void test_width_buckets(void)
 {
-	// Terminal widths and the bucket each one picks: the largest bucket that fits
+	// Terminal widths and the bucket each one picks: the largest bucket that fits,
+	// and the widest one for anything wider
 	static const int select_cases[][2] = {
 		{-3, 80}, {0, 80}, {79, 80}, {80, 80}, {99, 80},
-		{100, 100}, {119, 100}, {120, 120}, {159, 120},
-		{160, 160}, {199, 160}, {200, 200}, {239, 200},
-		{240, 240}, {400, 240},
+		{100, 80}, {119, 80}, {120, 120}, {159, 120},
+		{160, 160}, {199, 160}, {240, 160}, {400, 160},
 	};
 	static char content[320];
 	ARTICLE article;
@@ -1384,14 +1379,14 @@ static void test_width_buckets(void)
 
 	// A width that is no bucket has no cache of its own
 	ret = article_cache_generate_width(CACHE_DIR_PATH, &article, &section, "body\n",
-			TEST_SUB_IP, 1, 90);
+			TEST_SUB_IP, 90);
 	check_int(ret, -1, "article_cache_generate_width() at a width that is no bucket");
 
 	snprintf(path, sizeof(path), "%s/%d/%d", CACHE_DIR_PATH, 90, article.cid);
 	check_int(file_size(path), -1, "a refused width leaves no cache file");
 
 	// The first file that cannot be written stops the run and is reported
-	ret = article_cache_generate_all(MISSING_DIR_PATH, &article, &section, "body\n", TEST_SUB_IP, 1);
+	ret = article_cache_generate_all(MISSING_DIR_PATH, &article, &section, "body\n", TEST_SUB_IP);
 	check_int(ret, -2, "article_cache_generate_all() into a directory that is not there");
 
 	// A text long enough that every bucket wraps it at a width of its own
@@ -1403,7 +1398,7 @@ static void test_width_buckets(void)
 	content[300] = '\n';
 	content[301] = '\0';
 
-	ret = article_cache_generate_all(CACHE_DIR_PATH, &article, &section, content, TEST_SUB_IP, 1);
+	ret = article_cache_generate_all(CACHE_DIR_PATH, &article, &section, content, TEST_SUB_IP);
 	check_int(ret, 0, "article_cache_generate_all()");
 
 	snprintf(path, sizeof(path), "%s/%d/%d", CACHE_DIR_PATH, ARTICLE_CACHE_WIDTH_DEFAULT, article.cid);
@@ -1570,7 +1565,7 @@ int main(void)
 	test_simple_documents();
 	test_wrapped_documents();
 	test_rendered_documents();
-	test_file_names_and_overwrite();
+	test_file_names_and_reuse();
 	test_footer_colors();
 	test_footer_wrap();
 	test_load_and_unload();

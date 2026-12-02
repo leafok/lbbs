@@ -43,7 +43,7 @@ static const int BBS_article_footer_color_count = 7;
 
 static char *content_f; // static buffer in large size
 
-const int ARTICLE_CACHE_WIDTHS[ARTICLE_CACHE_WIDTH_COUNT] = {80, 100, 120, 160, 200, 240};
+const int ARTICLE_CACHE_WIDTHS[ARTICLE_CACHE_WIDTH_COUNT] = {80, 120, 160};
 
 int article_cache_width_select(int cols)
 {
@@ -112,14 +112,14 @@ static int article_cache_mkdir(const char *cache_dir, int cols)
 }
 
 int article_cache_generate(const char *cache_dir, const ARTICLE *p_article, const SECTION_LIST *p_section,
-						   const char *content, const char *sub_ip, int overwrite)
+						   const char *content, const char *sub_ip)
 {
-	return article_cache_generate_width(cache_dir, p_article, p_section, content, sub_ip, overwrite,
+	return article_cache_generate_width(cache_dir, p_article, p_section, content, sub_ip,
 										ARTICLE_CACHE_WIDTH_DEFAULT);
 }
 
 int article_cache_generate_width(const char *cache_dir, const ARTICLE *p_article, const SECTION_LIST *p_section,
-								 const char *content, const char *sub_ip, int overwrite, int cols)
+								 const char *content, const char *sub_ip, int cols)
 {
 	char data_file[FILE_PATH_LEN];
 	int fd;
@@ -166,13 +166,12 @@ int article_cache_generate_width(const char *cache_dir, const ARTICLE *p_article
 		return -2;
 	}
 
-	if (!overwrite)
+	// The text of a content id never changes, so a cache that is already there is the document the
+	// caller would write
+	if ((fd = open(data_file, O_RDONLY)) != -1) // check data file
 	{
-		if ((fd = open(data_file, O_RDONLY)) != -1) // check data file
-		{
-			close(fd);
-			return 0;
-		}
+		close(fd);
+		return 0;
 	}
 
 	if ((fd = open(data_file, O_WRONLY | O_CREAT | O_TRUNC, 0640)) == -1)
@@ -292,14 +291,14 @@ int article_cache_generate_width(const char *cache_dir, const ARTICLE *p_article
 }
 
 int article_cache_generate_all(const char *cache_dir, const ARTICLE *p_article, const SECTION_LIST *p_section,
-							   const char *content, const char *sub_ip, int overwrite)
+							   const char *content, const char *sub_ip)
 {
 	int ret;
 	int i;
 
 	for (i = 0; i < ARTICLE_CACHE_WIDTH_COUNT; i++)
 	{
-		ret = article_cache_generate_width(cache_dir, p_article, p_section, content, sub_ip, overwrite,
+		ret = article_cache_generate_width(cache_dir, p_article, p_section, content, sub_ip,
 										   ARTICLE_CACHE_WIDTHS[i]);
 		if (ret < 0)
 		{
