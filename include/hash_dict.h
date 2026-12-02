@@ -36,6 +36,17 @@ struct hash_dict_t
 };
 typedef struct hash_dict_t HASH_DICT;
 
+// A walk over every item of a dict, in no order of its own. The slots of a dict are placed when
+// it is created and never moved, so a walk only goes bad on the item that is removed under it
+struct hash_dict_iter_t
+{
+	HASH_DICT *p_dict;
+	unsigned int bucket_index;
+	unsigned int item_index;
+	HASH_ITEM *p_item;
+};
+typedef struct hash_dict_iter_t HASH_DICT_ITER;
+
 extern HASH_DICT *hash_dict_create(int item_count_limit);
 extern void hash_dict_destroy(HASH_DICT *p_dict);
 
@@ -50,6 +61,10 @@ extern int hash_dict_get(HASH_DICT *p_dict, uint64_t key, int64_t *p_value);
 
 // Return 1 if key deleted, 0 if key not exist, -1 on error
 extern int hash_dict_del(HASH_DICT *p_dict, uint64_t key);
+
+// The walk yields the item it stands on, which belongs to the dict and not to the caller
+extern HASH_ITEM *hash_dict_iter_first(HASH_DICT *p_dict, HASH_DICT_ITER *p_iter);
+extern HASH_ITEM *hash_dict_iter_next(HASH_DICT_ITER *p_iter);
 
 inline unsigned int hash_dict_item_count(HASH_DICT *p_dict)
 {
