@@ -69,9 +69,9 @@
 
 enum _net_server_constant_t
 {
-	SOCKET_LISTEN_BACKLOG = 1024, // the accept loop forks synchronously, so a shallow queue drops SYNs on a login burst
+	SOCKET_LISTEN_BACKLOG = 1024,		  // the accept loop forks synchronously, so a shallow queue drops SYNs on a login burst
 	WAIT_CHILD_PROCESS_EXIT_TIMEOUT = 15, // second
-	WAIT_CHILD_PROCESS_KILL_TIMEOUT = 1, // second
+	WAIT_CHILD_PROCESS_KILL_TIMEOUT = 1,  // second
 
 	SSH_AUTH_MAX_DURATION = 60 * 1000, // milliseconds
 };
@@ -148,7 +148,7 @@ static int auth_password(ssh_session session, const char *user,
 	}
 
 	log_common("User [%s] authentication failed (%d/%d)", user,
-			  sdata->tries, BBS_login_retry_times);
+			   sdata->tries, BBS_login_retry_times);
 	return SSH_AUTH_DENIED;
 }
 
@@ -756,17 +756,35 @@ int net_server(const char *hostaddr, in_port_t port[])
 				if (pid != section_list_loader_pid)
 				{
 					int64_t j = 0;
+					int64_t k = 0;
 					ret = hash_dict_get(hash_dict_pid_sockaddr, (uint64_t)pid, &j);
-					if (ret < 0)
+					if (ret <= 0)
 					{
-						log_error("hash_dict_get(hash_dict_pid_sockaddr, %d) error", pid);
+						log_error("hash_dict_get(hash_dict_pid_sockaddr, %d) error: %d", pid, ret);
 					}
 					else
 					{
-						ret = hash_dict_inc(hash_dict_sockaddr_count, (in_addr_t)j, -1);
+						ret = hash_dict_get(hash_dict_sockaddr_count, (in_addr_t)j, &k);
 						if (ret <= 0)
 						{
-							log_error("hash_dict_inc(hash_dict_sockaddr_count, %u, -1) error: %d", (in_addr_t)j, ret);
+							log_error("hash_dict_get(hash_dict_sockaddr_count, %u) error: %d", (in_addr_t)j, ret);
+						}
+						else if (k > 1)
+						{
+							ret = hash_dict_set(hash_dict_sockaddr_count, (in_addr_t)j, k - 1);
+							if (ret <= 0)
+							{
+								log_error("hash_dict_set(hash_dict_sockaddr_count, %u, %" PRId64 ") error: %d",
+										  (in_addr_t)j, k - 1, ret);
+							}
+						}
+						else // if (k <= 1)
+						{
+							ret = hash_dict_del(hash_dict_sockaddr_count, (in_addr_t)j);
+							if (ret <= 0)
+							{
+								log_error("hash_dict_del(hash_dict_sockaddr_count, %u) error: %d", (in_addr_t)j, ret);
+							}
 						}
 
 						ret = hash_dict_del(hash_dict_pid_sockaddr, (uint64_t)pid);
