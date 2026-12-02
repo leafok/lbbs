@@ -429,6 +429,14 @@ static int fork_server(void)
 			goto cleanup;
 		}
 
+		// The shard loop also ends on the deadline and on SYS_server_exit, and a session with no
+		// channel has nothing for the BBS process to talk over
+		if (SSH_channel == NULL)
+		{
+			log_debug("SSH channel never opened (%d ms, exit=%d)", i, SYS_server_exit);
+			goto cleanup;
+		}
+
 		ssh_set_channel_callbacks(SSH_channel, &channel_cb);
 
 		do
@@ -436,7 +444,11 @@ static int fork_server(void)
 			ret = ssh_event_dopoll(event, 100); // 0.1 second
 			if (ret == SSH_ERROR)
 			{
+				/* A client that vanished here leaves libssh having closed the socket itself, so the
+				   redirects below would fail on a descriptor this child no longer owns */
+				log_debug("ssh_event_dopoll() error: %s", ssh_get_error(SSH_session));
 				ssh_channel_close(SSH_channel);
+				goto cleanup;
 			}
 
 			if (ret == SSH_AGAIN) // loop until SSH connection is fully established
