@@ -802,14 +802,34 @@ int net_server(const char *hostaddr, in_port_t port[])
 			}
 			else if (notify_child_exit == 1 && time(NULL) - tm_notify_child_exit >= WAIT_CHILD_PROCESS_EXIT_TIMEOUT)
 			{
+				HASH_DICT_ITER child_iter;
+				HASH_ITEM *p_child;
+				int child_left;
+				int killed = 0;
+
 #ifdef HAVE_SYSTEMD_SD_DAEMON_H
 				sd_notifyf(0, "STATUS=Kill %d child process", SYS_child_process_count);
 #endif
 
-				if (kill(-1, SIGKILL) < 0)
+				// The children this process forked are the ones it asked to exit, and the dict
+				// holds exactly their pids: a broadcast kill would also take the main process,
+				// which is the only one that can clean the shared pools up, and every other
+				// process of the account along with it
+				for (p_child = hash_dict_iter_first(hash_dict_pid_sockaddr, &child_iter); p_child != NULL;
+					 p_child = hash_dict_iter_next(&child_iter))
 				{
-					log_error("Send SIGKILL signal failed (%d)", errno);
+					if (kill((pid_t)p_child->key, SIGKILL) < 0)
+					{
+						log_error("kill(%" PRIu64 ", SIGKILL) error (%d)", p_child->key, errno);
+						continue;
+					}
+
+					killed++;
 				}
+
+				child_left = (int)hash_dict_item_count(hash_dict_pid_sockaddr);
+				log_common("Kill %d of the %d child process listed for this pid, %d process counted is not listed",
+						   killed, child_left, SYS_child_process_count - child_left);
 
 				notify_child_exit = 2;
 				tm_notify_child_exit = time(NULL);
