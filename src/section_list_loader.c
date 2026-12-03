@@ -304,7 +304,8 @@ int append_articles_from_db(int32_t start_aid, int global_lock, int article_coun
 
 		if ((p_section = section_list_find_by_sid(article.sid)) == NULL)
 		{
-			log_error("section_list_find_by_sid(%d) error: unknown section, try reloading section config", article.sid);
+			log_error("section_list_find_by_sid(%d) error: unknown section "
+					  "(no section_config row, or its CID has no section_class row)", article.sid);
 			ret = ERR_UNKNOWN_SECTION; // Unknown section found
 			break;
 		}
@@ -531,7 +532,8 @@ int apply_article_op_log_from_db(int op_count_limit)
 
 		if ((p_section = section_list_find_by_sid(p_article->sid)) == NULL)
 		{
-			log_error("section_list_find_by_sid(%d) error: unknown section, try reloading section config", p_article->sid);
+			log_error("section_list_find_by_sid(%d) error: unknown section "
+					  "(no section_config row, or its CID has no section_class row)", p_article->sid);
 			ret = ERR_UNKNOWN_SECTION; // Unknown section found
 			break;
 		}
@@ -671,7 +673,8 @@ int apply_article_op_log_from_db(int op_count_limit)
 				p_section_dest = section_list_find_by_sid(sid_dest);
 				if (p_section_dest == NULL)
 				{
-					log_error("section_list_find_by_sid(%d) error: unknown section, try reloading section config "
+					log_error("section_list_find_by_sid(%d) error: unknown section "
+							  "(no section_config row, or its CID has no section_class row) "
 							  "(op-log mid = %d, aid = %d, type = %c)",
 							  sid_dest, atoi(row[0]), p_article->aid, row[2][0]);
 					ret = ERR_UNKNOWN_SECTION; // Unknown section found
@@ -876,11 +879,6 @@ int section_list_loader_launch(void)
 			break; // Skip the remaining stages, the loop exits and the exit tail runs
 		}
 
-		if (SYS_conf_reload)
-		{
-			continue;
-		}
-
 		// Load article_op log
 		last_mid = section_list_last_article_op_log_mid();
 
@@ -936,7 +934,9 @@ int section_list_loader_launch(void)
 			tm_user_online_list_reload = time(NULL);
 		}
 
-		// Wait for BBS_section_list_load_interval seconds
+		// Wait for BBS_section_list_load_interval seconds. This is the loop's floor, not a tail a failed
+		// pass may skip: a section the section_class join drops never reloads, so retrying without it spins
+		// on the same failure forever.
 		while (!SYS_server_exit && time(NULL) - tm_section_list_reload < BBS_section_list_load_interval)
 		{
 			sleep(1);

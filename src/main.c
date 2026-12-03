@@ -194,6 +194,7 @@ int main(int argc, char *argv[])
 	pid_t pid;
 	int notify_loader_exit = 0;
 	time_t tm_notify_loader_exit = 0;
+	int startup_failed = 1; // Flipped once the server actually runs; every goto cleanup below is a refusal
 
 	// Parse args
 	for (i = 1; i < argc; i++)
@@ -468,7 +469,9 @@ int main(int argc, char *argv[])
 		last_aid = article_block_last_aid();
 	} while (ret == LOAD_ARTICLE_COUNT_LIMIT);
 
-	log_common("Initially load %d articles, last_aid = %d", article_block_article_count(), article_block_last_aid());
+	// An article pool with no block yet reports -1, which here means nothing was loaded
+	ret = article_block_article_count();
+	log_common("Initially load %d articles, last_aid = %d", (ret < 0 ? 0 : ret), article_block_last_aid());
 
 	if ((ret = user_stat_update()) < 0)
 	{
@@ -516,7 +519,8 @@ int main(int argc, char *argv[])
 	}
 
 	// Initialize socket server
-	net_server(BBS_address, BBS_port);
+	ret = net_server(BBS_address, BBS_port);
+	startup_failed = (ret < 0 ? 1 : 0);
 
 cleanup:
 	// Cleanup loader process if still running
@@ -620,9 +624,22 @@ cleanup:
 	// The children still hold the inherited descriptor, so this only drops the main process' reference
 	bbsd_instance_unlock();
 
-	log_common("Main process exit normally");
+	if (startup_failed)
+	{
+		log_error("Main process exit after startup failure");
+		if (!error_log_redir)
+		{
+			// A supervisor that restarts on any exit status must be able to tell refusal from shutdown
+			fprintf(stderr, "bbsd: startup failed, see %s\n", LOG_FILE_ERROR);
+			fflush(stderr);
+		}
+	}
+	else
+	{
+		log_common("Main process exit normally");
+	}
 
 	log_end();
 
-	return 0;
+	return (startup_failed ? 1 : 0);
 }
