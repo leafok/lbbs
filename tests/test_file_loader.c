@@ -33,6 +33,36 @@ static const char *files[FILES_CAP];
 
 int files_cnt = FILES_CAP;
 
+static int check_count = 0;
+static int failed_count = 0;
+
+static void check_true(int ok, const char *what)
+{
+	check_count++;
+
+	if (!ok)
+	{
+		failed_count++;
+		printf("FAILED: %s\n", what);
+	}
+}
+
+static void check_int(long actual, long expected, const char *what)
+{
+	check_count++;
+
+	if (actual != expected)
+	{
+		failed_count++;
+		printf("FAILED: %s = %ld, expected %ld\n", what, actual, expected);
+	}
+}
+
+static void section_report(int n)
+{
+	printf("Completed testing #%d: %d of %d checks passed\n", n, check_count - failed_count, check_count);
+}
+
 static void resolve_files(void)
 {
 	const char *srcdir = getenv("srcdir");
@@ -54,6 +84,7 @@ static void resolve_files(void)
 int main(int argc, char *argv[])
 {
 	int i;
+	char what[160];
 	void *p_shm;
 	size_t data_len;
 	long line_total;
@@ -154,9 +185,36 @@ int main(int argc, char *argv[])
 		}
 	}
 
+	printf("Testing #4\n");
+
+	// Testing #3 only reads back the odd indices, so the half of its setup that matters here -- the
+	// even indices were unloaded -- is never observed, and nothing removes the three odd survivors:
+	// every run left them behind in /dev/shm. get_file_shm_readonly() opens the name fresh on each
+	// call, so NULL is the observable proof that an object is gone.
+	for (i = 0; i < files_cnt; i++)
+	{
+		if (i % 2 == 0)
+		{
+			snprintf(what, sizeof(what), "the unloaded even index %s stays unreadable", file_names[i]);
+			check_true(get_file_shm_readonly(files[i], &data_len, &line_total, &p_data, &p_line_offsets) == NULL, what);
+		}
+	}
+
+	// unload_file() answers 0 for a name that is already absent (src/file_loader.c:162), so the
+	// tail of the test can unload every file instead of only the survivors.
+	for (i = 0; i < files_cnt; i++)
+	{
+		snprintf(what, sizeof(what), "unload_file(%s)", file_names[i]);
+		check_int(unload_file(files[i]), 0, what);
+		snprintf(what, sizeof(what), "the file shm object %s is gone after the final unload", file_names[i]);
+		check_true(get_file_shm_readonly(files[i], &data_len, &line_total, &p_data, &p_line_offsets) == NULL, what);
+	}
+
+	section_report(4);
+
 	log_end();
 
 	unlink("~test_file_loader.log");
 	unlink("~test_file_loader_error.log");
-	return 0;
+	return failed_count == 0 ? 0 : 1;
 }
