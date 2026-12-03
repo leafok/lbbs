@@ -697,7 +697,7 @@ int section_list_loader_launch(void)
 	time_t tm_user_list_reload = time(NULL);
 	time_t tm_user_online_list_reload = time(NULL);
 
-	if (section_list_loader_pid != 0)
+	if (SYS_loader_process_count > 0 || section_list_loader_pid != 0)
 	{
 		log_error("section_list_loader already running, pid = %d", section_list_loader_pid);
 		return -2;
@@ -707,7 +707,7 @@ int section_list_loader_launch(void)
 
 	if (pid > 0) // Parent process
 	{
-		SYS_child_process_count++;
+		SYS_loader_process_count = 1;
 		section_list_loader_pid = pid;
 		log_common("Section list loader process (pid = %d) start", pid);
 		return 0;
