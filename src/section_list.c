@@ -509,6 +509,7 @@ extern int section_list_init(const char *filename)
 	p_section_list_pool = p_shm;
 	p_section_list_pool->shm_size = size;
 	p_section_list_pool->section_count = 0;
+	p_section_list_pool->last_article_op_log_mid = 0;
 
 	// Allocate semaphore as section locks
 #ifndef HAVE_SYSTEM_V
@@ -606,6 +607,28 @@ extern int section_list_init(const char *filename)
 	}
 
 	return 0;
+}
+
+extern int section_list_last_article_op_log_mid(void)
+{
+	if (p_section_list_pool == NULL)
+	{
+		log_error("section_list_pool not initialized");
+		return -1;
+	}
+
+	return p_section_list_pool->last_article_op_log_mid;
+}
+
+extern void section_list_set_last_article_op_log_mid(int mid)
+{
+	if (p_section_list_pool == NULL)
+	{
+		log_error("section_list_pool not initialized");
+		return;
+	}
+
+	p_section_list_pool->last_article_op_log_mid = mid;
 }
 
 void section_list_cleanup(void)

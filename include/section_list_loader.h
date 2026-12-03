@@ -20,7 +20,6 @@ enum section_list_loader_constant_t
 };
 
 extern int section_list_loader_pid;
-extern int last_article_op_log_mid;
 
 extern int load_section_config_from_db(int update_gen_ex);
 
