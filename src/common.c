@@ -95,6 +95,7 @@ ssh_event SSH_event;
 
 // Global declaration for system
 volatile int SYS_server_exit = 0;
+volatile int SYS_loader_process_count = 0;
 volatile int SYS_child_process_count = 0;
 volatile int SYS_child_exit = 0;
 volatile int SYS_conf_reload = 0;
