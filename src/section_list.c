@@ -378,6 +378,19 @@ ARTICLE *article_block_find_by_aid(int32_t aid)
 	left = 0;
 	right = p_article_block_pool->block_count - 1;
 
+	// The block slot is published before the first article is written into it, so a reader in another
+	// process can find the tail block empty, where articles[0] holds memory no append produced. Blocks
+	// ahead of the tail are always full, so this leaves every index the two searches touch in written data.
+	while (right >= 0 && p_article_block_pool->p_block[right]->article_count <= 0)
+	{
+		right--;
+	}
+
+	if (right < 0)
+	{
+		return NULL;
+	}
+
 	// aid in the range [ head aid of blocks[left], tail aid of blocks[right] ]
 	while (left < right)
 	{
@@ -872,6 +885,7 @@ SECTION_LIST *section_list_find_by_sid(int32_t sid)
 int section_list_append_article(SECTION_LIST *p_section, const ARTICLE *p_article_src)
 {
 	ARTICLE_BLOCK *p_block;
+	ARTICLE_BLOCK *p_tail;
 	int32_t last_aid = 0;
 	ARTICLE *p_article;
 	ARTICLE *p_topic_head;
@@ -901,27 +915,15 @@ int section_list_append_article(SECTION_LIST *p_section, const ARTICLE *p_articl
 		return -2;
 	}
 
-	if (p_article_block_pool->block_count == 0 ||
-		p_article_block_pool->p_block[p_article_block_pool->block_count - 1]->article_count >= BBS_article_count_per_block)
-	{
-		if ((p_block = pop_free_article_block()) == NULL)
-		{
-			log_error("pop_free_article_block() error");
-			return -2;
-		}
+	// The tail block is the ordering reference, so it is read before a block is taken: an append that is
+	// rejected must leave the pool exactly as it found it, including no tail block holding zero articles.
+	p_tail = p_article_block_pool->block_count > 0
+			   ? p_article_block_pool->p_block[p_article_block_pool->block_count - 1]
+			   : NULL;
 
-		if (p_article_block_pool->block_count > 0)
-		{
-			last_aid = p_article_block_pool->p_block[p_article_block_pool->block_count - 1]->articles[BBS_article_count_per_block - 1].aid;
-		}
-
-		p_article_block_pool->p_block[p_article_block_pool->block_count] = p_block;
-		p_article_block_pool->block_count++;
-	}
-	else
+	if (p_tail != NULL)
 	{
-		p_block = p_article_block_pool->p_block[p_article_block_pool->block_count - 1];
-		last_aid = p_block->articles[p_block->article_count - 1].aid;
+		last_aid = p_tail->articles[p_tail->article_count - 1].aid;
 	}
 
 	// AID of articles should be strictly ascending
@@ -929,6 +931,22 @@ int section_list_append_article(SECTION_LIST *p_section, const ARTICLE *p_articl
 	{
 		log_error("section_list_append_article(aid=%d) error: last_aid=%d", p_article_src->aid, last_aid);
 		return -3;
+	}
+
+	if (p_tail == NULL || p_tail->article_count >= BBS_article_count_per_block)
+	{
+		if ((p_block = pop_free_article_block()) == NULL)
+		{
+			log_error("pop_free_article_block() error");
+			return -2;
+		}
+
+		p_article_block_pool->p_block[p_article_block_pool->block_count] = p_block;
+		p_article_block_pool->block_count++;
+	}
+	else
+	{
+		p_block = p_tail;
 	}
 
 	p_article = (p_block->articles + p_block->article_count);
@@ -1437,10 +1455,30 @@ int section_list_calculate_page(SECTION_LIST *p_section, int32_t start_aid)
 
 int32_t article_block_last_aid(void)
 {
-	ARTICLE_BLOCK *p_block = p_article_block_pool->p_block[p_article_block_pool->block_count - 1];
-	int32_t last_aid = p_block->articles[p_block->article_count - 1].aid;
+	int block_index;
+	ARTICLE_BLOCK *p_block;
 
-	return last_aid;
+	if (p_article_block_pool == NULL)
+	{
+		log_error("article_block_pool not initialized");
+		return -1;
+	}
+
+	// A block enters the pool before its first article is written, so the tail block can be observed empty,
+	// and an empty block has no AID to report. Stepping back to the last block that holds an article is what
+	// keeps the return value the largest AID in the pool. A pool with no article at all answers 0, not an
+	// error: callers pass it straight back as append_articles_from_db(last_aid + 1, ...).
+	for (block_index = p_article_block_pool->block_count - 1; block_index >= 0; block_index--)
+	{
+		p_block = p_article_block_pool->p_block[block_index];
+
+		if (p_block->article_count > 0)
+		{
+			return p_block->articles[p_block->article_count - 1].aid;
+		}
+	}
+
+	return 0;
 }
 
 int article_block_article_count(void)
