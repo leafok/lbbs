@@ -20,8 +20,11 @@
 #include "trie_dict.h"
 #include "user_list.h"
 #include "user_priv.h"
+#include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 static const char ARTICLE_BLOCK_SHM_FILE[] = "~test_sll_article_block.dat";
@@ -529,6 +532,283 @@ static void test_query_section_articles_dynamic_page_size(void)
 	section_report(11);
 }
 
+// A restarted loader re-selects every op-log row written since bbsd started and applies it on top of
+// a pool that already reflects those rows, so the pass that matters is the second one. The dispatch
+// itself needs a live database connection, so this reproduces the per-row pool writes of
+// section_list_loader.c and asserts that replaying them changes nothing: not the counters, not the
+// page table, not the ontop array.
+static int apply_op_log_operation(SECTION_LIST *p_section, const char *type, int32_t aid)
+{
+	ARTICLE *p_article;
+	int ret = 0;
+
+	p_article = article_block_find_by_aid(aid);
+	if (p_article == NULL)
+	{
+		log_error("article_block_find_by_aid(%d) error", aid);
+		return -1;
+	}
+
+	section_list_rw_lock(p_section);
+
+	if (strcmp(type, "D") == 0 || strcmp(type, "X") == 0)
+	{
+		ret = section_list_set_article_visible(p_section, aid, 0);
+		if (section_list_calculate_page(p_section, aid) < 0)
+		{
+			log_error("section_list_calculate_page(%d) error", aid);
+		}
+	}
+	else if (strcmp(type, "S") == 0)
+	{
+		ret = section_list_set_article_visible(p_section, aid, 1);
+		if (section_list_calculate_page(p_section, aid) < 0)
+		{
+			log_error("section_list_calculate_page(%d) error", aid);
+		}
+	}
+	else if (strcmp(type, "L") == 0 || strcmp(type, "U") == 0)
+	{
+		p_article->lock = (strcmp(type, "L") == 0 ? 1 : 0);
+	}
+	else if (strcmp(type, "E") == 0 || strcmp(type, "O") == 0)
+	{
+		p_article->excerption = (strcmp(type, "E") == 0 ? 1 : 0);
+	}
+	else if (strcmp(type, "Z") == 0)
+	{
+		p_article->transship = 1;
+	}
+	else if (strcmp(type, "F") == 0 || strcmp(type, "V") == 0)
+	{
+		p_article->ontop = (strcmp(type, "F") == 0 ? 1 : 0);
+		ret = section_list_update_article_ontop(p_section, p_article);
+	}
+
+	section_list_rw_unlock(p_section);
+
+	return ret;
+}
+
+struct section_state_t
+{
+	int32_t article_count;
+	int32_t visible_article_count;
+	int32_t topic_count;
+	int32_t visible_topic_count;
+	int32_t page_count;
+	int32_t last_page_visible_article_count;
+	int32_t ontop_article_count;
+	int32_t page_first_aid[BBS_article_limit_per_section / BBS_article_limit_per_page];
+	int32_t ontop_aid[BBS_ontop_article_limit_per_section];
+};
+typedef struct section_state_t SECTION_STATE;
+
+static void snapshot_section_state(SECTION_LIST *p_section, SECTION_STATE *p_state)
+{
+	int i;
+
+	memset(p_state, 0, sizeof(*p_state));
+
+	p_state->article_count = p_section->article_count;
+	p_state->visible_article_count = p_section->visible_article_count;
+	p_state->topic_count = p_section->topic_count;
+	p_state->visible_topic_count = p_section->visible_topic_count;
+	p_state->page_count = p_section->page_count;
+	p_state->last_page_visible_article_count = p_section->last_page_visible_article_count;
+	p_state->ontop_article_count = p_section->ontop_article_count;
+
+	for (i = 0; i < p_section->page_count && i < BBS_article_limit_per_section / BBS_article_limit_per_page; i++)
+	{
+		p_state->page_first_aid[i] = (p_section->p_page_first_article[i] != NULL
+										  ? p_section->p_page_first_article[i]->aid : 0);
+	}
+
+	for (i = 0; i < p_section->ontop_article_count && i < BBS_ontop_article_limit_per_section; i++)
+	{
+		p_state->ontop_aid[i] = (p_section->p_ontop_articles[i] != NULL
+									 ? p_section->p_ontop_articles[i]->aid : 0);
+	}
+}
+
+static void test_op_log_replay_redo_safety(void)
+{
+	printf("Testing #12 ...\n");
+
+	SECTION_STATE state_once;
+	SECTION_STATE state_twice;
+	ARTICLE *p_article;
+	int ret_first;
+	int ret_replay;
+	int i;
+	static const char *batch[][2] = {
+		{"F", "1202"}, {"F", "1203"}, {"D", "1205"}, {"S", "1205"}, {"X", "1209"},
+		{"L", "1206"}, {"U", "1206"}, {"E", "1207"}, {"O", "1207"}, {"Z", "1208"}, {"F", "1210"}};
+	int batch_count = (int)(sizeof(batch) / sizeof(batch[0]));
+
+	SECTION_LIST *p_section = create_test_section(1200, "Replay");
+
+	for (i = 0; i < 12; i++)
+	{
+		char title[64];
+		snprintf(title, sizeof(title), "Replay article %d", i);
+		append_article(p_section, 1200 + i, 300 + i, "replayer", title, 1, 0);
+	}
+
+	// The first pass is what the running loader already did
+	for (i = 0; i < batch_count; i++)
+	{
+		apply_op_log_operation(p_section, batch[i][0], atoi(batch[i][1]));
+	}
+
+	ret_first = apply_op_log_operation(p_section, "D", 1204);
+	snapshot_section_state(p_section, &state_once);
+
+	// The replay: the same rows, in the same order, on top of the state they already produced
+	for (i = 0; i < batch_count; i++)
+	{
+		apply_op_log_operation(p_section, batch[i][0], atoi(batch[i][1]));
+	}
+
+	ret_replay = apply_op_log_operation(p_section, "D", 1204);
+	snapshot_section_state(p_section, &state_twice);
+
+	// set_article_visible answers "already set" with 0, which is what keeps the counters from moving twice
+	check_int(ret_first, 1, "the first D(1204) reports one article affected");
+	check_int(ret_replay, 0, "the replayed D(1204) reports the article already invisible");
+
+	check_int(state_twice.visible_article_count, state_once.visible_article_count, "replay leaves visible_article_count alone");
+	check_int(state_twice.visible_topic_count, state_once.visible_topic_count, "replay leaves visible_topic_count alone");
+	check_int(state_twice.article_count, state_once.article_count, "replay leaves article_count alone");
+	check_int(state_twice.topic_count, state_once.topic_count, "replay leaves topic_count alone");
+	check_int(state_twice.page_count, state_once.page_count, "replay leaves page_count alone");
+	check_int(state_twice.last_page_visible_article_count, state_once.last_page_visible_article_count, "replay leaves the last page fill alone");
+	check_int(state_twice.ontop_article_count, state_once.ontop_article_count, "replay does not stack a second ontop entry");
+
+	for (i = 0; i < state_once.page_count; i++)
+	{
+		check_int(state_twice.page_first_aid[i], state_once.page_first_aid[i], "replay leaves the page table alone");
+	}
+
+	for (i = 0; i < state_once.ontop_article_count; i++)
+	{
+		check_int(state_twice.ontop_aid[i], state_once.ontop_aid[i], "replay leaves the ontop array alone");
+	}
+
+	// Absolute expectations, so a symmetric breakage of both passes still fails here
+	check_int(state_once.ontop_article_count, 3, "three articles are ontop after the batch");
+	check_true(state_once.ontop_aid[0] == 1202, "the oldest ontop article is aid=1202");
+	check_true(state_once.ontop_aid[2] == 1210, "the newest ontop article is aid=1210");
+	check_int(state_once.visible_article_count, 10, "two of the twelve articles ended up invisible");
+
+	p_article = article_block_find_by_aid(1204);
+	check_true(p_article != NULL && p_article->visible == 0, "aid=1204 is invisible after the replay");
+
+	p_article = article_block_find_by_aid(1205);
+	check_true(p_article != NULL && p_article->visible == 1, "aid=1205 is visible again, the later S row still wins on replay");
+
+	p_article = article_block_find_by_aid(1206);
+	check_true(p_article != NULL && p_article->lock == 0, "aid=1206 ends unlocked, the later U row still wins on replay");
+
+	p_article = article_block_find_by_aid(1207);
+	check_true(p_article != NULL && p_article->excerption == 0, "aid=1207 ends un-judged, the later O row still wins on replay");
+
+	p_article = article_block_find_by_aid(1208);
+	check_true(p_article != NULL && p_article->transship == 1, "aid=1208 stays transship after the replay");
+
+	p_article = article_block_find_by_aid(1209);
+	check_true(p_article != NULL && p_article->visible == 0, "the admin deletion X(1209) survives the replay");
+
+	section_report(12);
+}
+
+static void test_op_log_watermark_in_shm(void)
+{
+	int fds[2];
+	pid_t pid;
+	int child_seen = -1;
+	int status = 0;
+	ssize_t nwrite;
+	ssize_t nread;
+	int seen;
+
+	printf("Testing #13 ...\n");
+
+	check_int(section_list_last_article_op_log_mid(), 0,
+			  "the watermark starts at 0 on a freshly initialized pool");
+
+	section_list_set_last_article_op_log_mid(4242);
+	check_int(section_list_last_article_op_log_mid(), 4242,
+			  "the watermark round-trips through the accessors");
+
+	pid = -1;
+
+	if (pipe(fds) == -1)
+	{
+		printf("FAILED: pipe() error (%d)\n", errno);
+		check_count++;
+		failed_count++;
+	}
+	else
+	{
+		pid = fork();
+
+		if (pid == 0)
+		{
+			close(fds[0]);
+			seen = section_list_last_article_op_log_mid();
+			nwrite = write(fds[1], &seen, sizeof(seen));
+			close(fds[1]);
+			if (nwrite != (ssize_t) sizeof(seen))
+			{
+				_exit(1);
+			}
+
+			section_list_set_last_article_op_log_mid(909099);
+			_exit(0);
+		}
+		else if (pid < 0)
+		{
+			printf("FAILED: fork() error (%d)\n", errno);
+			check_count++;
+			failed_count++;
+			close(fds[0]);
+			close(fds[1]);
+		}
+		else
+		{
+			close(fds[1]);
+			nread = read(fds[0], &child_seen, sizeof(child_seen));
+			close(fds[0]);
+
+			check_true(nread == (ssize_t) sizeof(child_seen), "the child reported its view of the watermark");
+			check_int(child_seen, 4242, "a forked loader process sees the watermark written before the fork");
+			check_true(waitpid(pid, &status, 0) == pid, "waitpid() for the loader child");
+			check_true(WIFEXITED(status) && WEXITSTATUS(status) == 0, "the loader child exited normally");
+			check_int(section_list_last_article_op_log_mid(), 909099,
+					  "the parent sees the watermark written by the child, so it lives in the shared mapping");
+		}
+	}
+
+	section_list_cleanup();
+	check_int(section_list_last_article_op_log_mid(), -1, "the watermark is unavailable once the pool is detached");
+
+	section_list_set_last_article_op_log_mid(1);
+	check_int(section_list_last_article_op_log_mid(), -1, "the setter leaves a detached pool alone");
+
+	if (section_list_init(SECTION_LIST_SHM_FILE) < 0)
+	{
+		printf("FAILED: section_list_init() error\n");
+		check_count++;
+		failed_count++;
+	}
+
+	check_int(section_list_last_article_op_log_mid(), 0,
+			  "a relaunched bbsd starts the watermark at 0, ready for the boot seed from the database");
+
+	section_report(13);
+}
+
 int main(void)
 {
 	if (log_begin("~test_sll.log", "~test_sll_error.log") < 0)
@@ -553,6 +833,8 @@ int main(void)
 	test_scan_unread_article();
 	test_null_pointer_checks();
 	test_query_section_articles_dynamic_page_size();
+	test_op_log_replay_redo_safety();
+	test_op_log_watermark_in_shm();
 
 	cleanup_shm();
 
