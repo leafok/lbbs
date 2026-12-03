@@ -50,6 +50,8 @@ enum _user_list_constant_t
 	USER_LIST_TRY_LOCK_WAIT_TIME = 1, // second
 	USER_LIST_TRY_LOCK_TIMES = 10,
 	USER_LIST_DEAD_LOCK_TIMEOUT = 15, // second
+
+	USER_LIST_SEM_PROJ_ID = 2, // Fixed, so that ftok reproduces the key of a set left behind by a killed run
 };
 
 struct user_list_pool_t
@@ -415,6 +417,8 @@ int user_list_pool_init(const char *filename)
 	int proj_id;
 	key_t key;
 	int semid;
+	int stale_semid;
+	struct semid_ds sem_stat;
 	union semun arg;
 #endif
 	int i;
@@ -491,7 +495,7 @@ int user_list_pool_init(const char *filename)
 	p_user_list_pool->read_lock_count = 0;
 	p_user_list_pool->write_lock_count = 0;
 #else
-	proj_id = (int)(time(NULL) % getpid());
+	proj_id = USER_LIST_SEM_PROJ_ID;
 	key = ftok(filename, proj_id);
 	if (key == -1)
 	{
@@ -501,6 +505,43 @@ int user_list_pool_init(const char *filename)
 
 	size = 2; // r_sem and w_sem
 	semid = semget(key, (int)size, IPC_CREAT | IPC_EXCL | 0600);
+	if (semid == -1 && errno == EEXIST)
+	{
+		// The previous run did not reach user_list_pool_cleanup(), so its set is still there under
+		// this key. Reclaim it, but only when it is shaped like ours: the key is not reserved for
+		// lbbs, and a foreign set is nobody to destroy.
+		stale_semid = semget(key, 0, 0);
+		if (stale_semid == -1)
+		{
+			log_error("semget(key = 0x%08X) error (%d)", (unsigned int)key, errno);
+			return -2;
+		}
+
+		arg.buf = &sem_stat;
+		if (semctl(stale_semid, 0, IPC_STAT, arg) == -1)
+		{
+			log_error("semctl(semid = %d, IPC_STAT) error (%d)", stale_semid, errno);
+			return -3;
+		}
+
+		if (sem_stat.sem_nsems != size)
+		{
+			log_error("semaphore set (key = 0x%08X, semid = %d, nsems = %u) does not belong to user_list",
+					  (unsigned int)key, stale_semid, (unsigned int)sem_stat.sem_nsems);
+			return -3;
+		}
+
+		if (semctl(stale_semid, 0, IPC_RMID) == -1)
+		{
+			log_error("semctl(semid = %d, IPC_RMID) error (%d)", stale_semid, errno);
+			return -3;
+		}
+
+		log_common("Reclaimed user_list semaphore set (key = 0x%08X, semid = %d) of a previous run",
+				   (unsigned int)key, stale_semid);
+
+		semid = semget(key, (int)size, IPC_CREAT | IPC_EXCL | 0600);
+	}
 	if (semid == -1)
 	{
 		log_error("semget(user_list_pool_sem, size = %zu) error (%d)", size, errno);

@@ -46,6 +46,8 @@ enum _section_list_constant_t
 	SECTION_TRY_LOCK_TIMES = 10,
 	SECTION_DEAD_LOCK_TIMEOUT = 15, // second
 
+	SECTION_LIST_SEM_PROJ_ID = 1, // Fixed, so that ftok reproduces the key of a set left behind by a killed run
+
 	ARTICLE_BLOCK_PER_SHM = 1000,		// sizeof(ARTICLE_BLOCK) * ARTICLE_BLOCK_PER_SHM is the size of each shm segment to allocate
 	ARTICLE_BLOCK_SHM_COUNT_LIMIT = 80, // limited by length (8-bit) of proj_id in ftok(path, proj_id)
 	ARTICLE_BLOCK_PER_POOL = (ARTICLE_BLOCK_PER_SHM * ARTICLE_BLOCK_SHM_COUNT_LIMIT),
@@ -456,6 +458,8 @@ extern int section_list_init(const char *filename)
 	int proj_id;
 	key_t key;
 	int semid;
+	int stale_semid;
+	struct semid_ds sem_stat;
 	union semun arg;
 #endif
 	int i;
@@ -520,7 +524,7 @@ extern int section_list_init(const char *filename)
 		p_section_list_pool->write_lock_count[i] = 0;
 	}
 #else
-	proj_id = (int)(time(NULL) % getpid());
+	proj_id = SECTION_LIST_SEM_PROJ_ID;
 	key = ftok(filename, proj_id);
 	if (key == -1)
 	{
@@ -530,6 +534,43 @@ extern int section_list_init(const char *filename)
 
 	size = 2 * (BBS_max_section + 1); // r_sem and w_sem per section, the last pair for all sections
 	semid = semget(key, (int)size, IPC_CREAT | IPC_EXCL | 0600);
+	if (semid == -1 && errno == EEXIST)
+	{
+		// The previous run did not reach section_list_cleanup(), so its set is still there under
+		// this key. Reclaim it, but only when it is shaped like ours: the key is not reserved for
+		// lbbs, and a foreign set is nobody to destroy.
+		stale_semid = semget(key, 0, 0);
+		if (stale_semid == -1)
+		{
+			log_error("semget(key = 0x%08X) error (%d)", (unsigned int)key, errno);
+			return -3;
+		}
+
+		arg.buf = &sem_stat;
+		if (semctl(stale_semid, 0, IPC_STAT, arg) == -1)
+		{
+			log_error("semctl(semid = %d, IPC_STAT) error (%d)", stale_semid, errno);
+			return -3;
+		}
+
+		if (sem_stat.sem_nsems != size)
+		{
+			log_error("semaphore set (key = 0x%08X, semid = %d, nsems = %u) does not belong to section_list",
+					  (unsigned int)key, stale_semid, (unsigned int)sem_stat.sem_nsems);
+			return -3;
+		}
+
+		if (semctl(stale_semid, 0, IPC_RMID) == -1)
+		{
+			log_error("semctl(semid = %d, IPC_RMID) error (%d)", stale_semid, errno);
+			return -3;
+		}
+
+		log_common("Reclaimed section_list semaphore set (key = 0x%08X, semid = %d) of a previous run",
+				   (unsigned int)key, stale_semid);
+
+		semid = semget(key, (int)size, IPC_CREAT | IPC_EXCL | 0600);
+	}
 	if (semid == -1)
 	{
 		log_error("semget(section_list_pool_sem, size = %zu) error (%d)", size, errno);

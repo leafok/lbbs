@@ -17,6 +17,7 @@
 #include "log.h"
 #include "menu.h"
 #include "screen.h"
+#include "shm_name.h"
 #include "trie_dict.h"
 #include "user_priv.h"
 #include <fcntl.h>
@@ -32,6 +33,12 @@
 static const char TRIE_DICT_SHM_FILE[] = "~test_menu_trie_dict_shm.dat";
 static const char MAIN_CONF_FILE[] = "~test_menu_main.conf";
 static const char FILTER_CONF_FILE[] = "~test_menu_filter.conf";
+
+#if !defined(__APPLE__)
+// What the object name of MAIN_CONF_FILE is expected to start with: the prefix, the file name, then
+// the hash of the directory holding it. macOS folds the whole path into a hash instead.
+static const char MENU_SHM_NAME_HEAD[] = "/MENU_SHM_~test_menu_main.conf_";
+#endif
 
 // BBS_priv comes from src/user_priv.c, whose getpriv() decides which items the user sees
 char BBS_name[BBS_name_max_len + 1] = "Test BBS";
@@ -549,7 +556,11 @@ static void test_load_main(void)
 	MENU *p_menu;
 	MENU_ITEM *p_item;
 	MENU_SCREEN *p_screen;
+	char abs_conf[FILE_PATH_LEN];
 	char expected[2 * LINE_BUFFER_LEN];
+	char name_abs[FILE_NAME_LEN];
+	char name_other[FILE_NAME_LEN];
+	char run_dir[FILE_NAME_LEN];
 	int64_t menu_id;
 	int ret;
 
@@ -576,13 +587,34 @@ static void test_load_main(void)
 	check_int(ms_main.choose_step, 0, "choose_step");
 	check_int(ms_main.allow_exit, 0, "allow_exit");
 
-	// The object is named after the config file, which is how a child process finds it
+	// The object is named after the config file, which is how a child process finds it, and after
+	// the directory holding it, which is how two installs on one host stay apart
 #if defined(__APPLE__)
-	// macOS only accepts the first 31 characters of a shared memory name, so the file name is hashed there
+	// macOS only accepts the first 31 characters of a shared memory name, so the path is hashed there
 	check_true(strncmp(ms_main.shm_name, "/LBBS_", 6) == 0 && strlen(ms_main.shm_name) <= 31, "shm_name");
 #else
-	check_str(ms_main.shm_name, "/MENU_SHM_~test_menu_main.conf", "shm_name");
+	check_true(strlen(ms_main.shm_name) == sizeof(MENU_SHM_NAME_HEAD) - 1 + (size_t)SHM_NAME_DIR_HASH_HEX_LEN &&
+				   strncmp(ms_main.shm_name, MENU_SHM_NAME_HEAD, sizeof(MENU_SHM_NAME_HEAD) - 1) == 0 &&
+				   strspn(ms_main.shm_name + sizeof(MENU_SHM_NAME_HEAD) - 1, "0123456789ABCDEF") ==
+					   (size_t)SHM_NAME_DIR_HASH_HEX_LEN,
+			   "shm_name");
 #endif
+
+	if (getcwd(run_dir, sizeof(run_dir)) == NULL)
+	{
+		printf("getcwd() error, skipping the install directory checks\n");
+	}
+	else
+	{
+		// The loader works from the relative config path, so the running directory is part of the identity
+		snprintf(abs_conf, sizeof(abs_conf), "%s/%s", run_dir, MAIN_CONF_FILE);
+		shm_name_set(name_abs, sizeof(name_abs), "MENU_SHM", abs_conf);
+		check_str(ms_main.shm_name, name_abs, "shm_name of the absolute config path");
+
+		shm_name_set(name_other, sizeof(name_other), "MENU_SHM", "/srv/other/~test_menu_main.conf");
+		check_true(strcmp(ms_main.shm_name, name_other) != 0,
+				   "a different install directory means a different object");
+	}
 
 	check_int((long)ms_main.shm_size,
 			  (long)(sizeof(int16_t) * 4 + sizeof(MENU) * MAX_MENUS + sizeof(MENU_ITEM) * MAX_MENUITEMS +
