@@ -71,7 +71,8 @@ enum _net_server_constant_t
 {
 	SOCKET_LISTEN_BACKLOG = 1024,		  // the accept loop forks synchronously, so a shallow queue drops SYNs on a login burst
 	WAIT_CHILD_PROCESS_EXIT_TIMEOUT = 15, // second
-	WAIT_CHILD_PROCESS_KILL_TIMEOUT = 1,  // second
+	WAIT_CHILD_PROCESS_KILL_TIMEOUT = 5,  // second
+	LOADER_PROCESS_RESTART_INTERVAL = 10, // second
 
 	SSH_AUTH_MAX_DURATION = 60 * 1000, // milliseconds
 };
@@ -590,6 +591,8 @@ int net_server(const char *hostaddr, in_port_t port[])
 	int sd_notify_stopping = 0;
 #endif
 
+	time_t tm_loader_restart = 0;
+
 	ssh_init();
 
 	sshbind = ssh_bind_new();
@@ -745,13 +748,65 @@ int net_server(const char *hostaddr, in_port_t port[])
 		}
 #endif
 
-		while ((SYS_child_exit || SYS_server_exit) && SYS_child_process_count > 0)
+		while ((SYS_child_exit || SYS_server_exit) &&
+			   (SYS_child_process_count > 0 || SYS_loader_process_count > 0))
 		{
 			SYS_child_exit = 0;
 
 			pid = waitpid(-1, &ret, WNOHANG);
-			if (pid > 0)
+			if (pid == 0)
 			{
+				break;
+			}
+			else if (pid < 0)
+			{
+				log_error("Error in waitpid(): %d", errno);
+				break;
+			}
+			else if (pid == section_list_loader_pid)
+			{
+				SYS_child_exit = 1; // Retry waitid
+				SYS_loader_process_count = 0;
+				section_list_loader_pid = 0;
+
+				if (WIFEXITED(ret))
+				{
+					log_common("section_list_loader process (%d) exited, status=%d", pid, WEXITSTATUS(ret));
+				}
+				else if (WIFSIGNALED(ret))
+				{
+					log_common("section_list_loader process (%d) was killed, status=%d", pid, WTERMSIG(ret));
+				}
+				else
+				{
+					log_common("section_list_loader process (%d) exited abnormally, status=%d", pid, ret);
+				}
+
+				if (!SYS_server_exit)
+				{
+					if (time(NULL) - tm_loader_restart < LOADER_PROCESS_RESTART_INTERVAL)
+					{
+						log_error("section_list_loader process exited too quickly. Exiting...");
+						SYS_server_exit = 1;
+						break;
+					}
+
+					log_error("section_list_loader process exited unexpectedly. Try restarting...");
+					tm_loader_restart = time(NULL);
+
+					// Launch section_list_loader process
+					if (section_list_loader_launch() < 0)
+					{
+						log_error("section_list_loader_launch() error. Exiting...");
+						SYS_server_exit = 1;
+					}
+				}
+			}
+			else if (pid > 0)
+			{
+				int64_t j = 0;
+				int64_t k = 0;
+
 				SYS_child_exit = 1; // Retry waitid
 				SYS_child_process_count--;
 
@@ -761,63 +816,49 @@ int net_server(const char *hostaddr, in_port_t port[])
 				}
 				else if (WIFSIGNALED(ret))
 				{
-					log_common("Child process (%d) is killed, status=%d", pid, WTERMSIG(ret));
+					log_common("Child process (%d) was killed, status=%d", pid, WTERMSIG(ret));
 				}
 				else
 				{
 					log_common("Child process (%d) exited abnormally, status=%d", pid, ret);
 				}
 
-				if (pid != section_list_loader_pid)
+				ret = hash_dict_get(hash_dict_pid_sockaddr, (uint64_t)pid, &j);
+				if (ret <= 0)
 				{
-					int64_t j = 0;
-					int64_t k = 0;
-					ret = hash_dict_get(hash_dict_pid_sockaddr, (uint64_t)pid, &j);
+					log_error("hash_dict_get(hash_dict_pid_sockaddr, %d) error: %d", pid, ret);
+				}
+				else
+				{
+					ret = hash_dict_get(hash_dict_sockaddr_count, (in_addr_t)j, &k);
 					if (ret <= 0)
 					{
-						log_error("hash_dict_get(hash_dict_pid_sockaddr, %d) error: %d", pid, ret);
+						log_error("hash_dict_get(hash_dict_sockaddr_count, %u) error: %d", (in_addr_t)j, ret);
 					}
-					else
+					else if (k > 1)
 					{
-						ret = hash_dict_get(hash_dict_sockaddr_count, (in_addr_t)j, &k);
+						ret = hash_dict_set(hash_dict_sockaddr_count, (in_addr_t)j, k - 1);
 						if (ret <= 0)
 						{
-							log_error("hash_dict_get(hash_dict_sockaddr_count, %u) error: %d", (in_addr_t)j, ret);
-						}
-						else if (k > 1)
-						{
-							ret = hash_dict_set(hash_dict_sockaddr_count, (in_addr_t)j, k - 1);
-							if (ret <= 0)
-							{
-								log_error("hash_dict_set(hash_dict_sockaddr_count, %u, %" PRId64 ") error: %d",
-										  (in_addr_t)j, k - 1, ret);
-							}
-						}
-						else // if (k <= 1)
-						{
-							ret = hash_dict_del(hash_dict_sockaddr_count, (in_addr_t)j);
-							if (ret <= 0)
-							{
-								log_error("hash_dict_del(hash_dict_sockaddr_count, %u) error: %d", (in_addr_t)j, ret);
-							}
-						}
-
-						ret = hash_dict_del(hash_dict_pid_sockaddr, (uint64_t)pid);
-						if (ret < 0)
-						{
-							log_error("hash_dict_del(hash_dict_pid_sockaddr, %" PRIu64 ") error", (uint64_t)pid);
+							log_error("hash_dict_set(hash_dict_sockaddr_count, %u, %" PRId64 ") error: %d",
+									  (in_addr_t)j, k - 1, ret);
 						}
 					}
+					else // if (k <= 1)
+					{
+						ret = hash_dict_del(hash_dict_sockaddr_count, (in_addr_t)j);
+						if (ret <= 0)
+						{
+							log_error("hash_dict_del(hash_dict_sockaddr_count, %u) error: %d", (in_addr_t)j, ret);
+						}
+					}
+
+					ret = hash_dict_del(hash_dict_pid_sockaddr, (uint64_t)pid);
+					if (ret < 0)
+					{
+						log_error("hash_dict_del(hash_dict_pid_sockaddr, %" PRIu64 ") error", (uint64_t)pid);
+					}
 				}
-			}
-			else if (pid == 0)
-			{
-				break;
-			}
-			else if (pid < 0)
-			{
-				log_error("Error in waitpid(): %d", errno);
-				break;
 			}
 		}
 
@@ -825,15 +866,33 @@ int net_server(const char *hostaddr, in_port_t port[])
 		{
 			if (notify_child_exit == 0)
 			{
+				HASH_DICT_ITER child_iter;
+				HASH_ITEM *p_child;
+				int child_left;
+				int notified = 0;
+
 #ifdef HAVE_SYSTEMD_SD_DAEMON_H
 				sd_notifyf(0, "STATUS=Notify %d child process to exit", SYS_child_process_count);
 				log_common("Notify %d child process to exit", SYS_child_process_count);
 #endif
 
-				if (kill(0, SIGTERM) < 0)
+				// The children this process forked are the ones it asked to exit, and the dict
+				// holds exactly their pids: a broadcast kill would also take the loader process
+				for (p_child = hash_dict_iter_first(hash_dict_pid_sockaddr, &child_iter); p_child != NULL;
+					 p_child = hash_dict_iter_next(&child_iter))
 				{
-					log_error("Send SIGTERM signal failed (%d)", errno);
+					if (kill((pid_t)p_child->key, SIGTERM) < 0)
+					{
+						log_error("kill(%" PRIu64 ", SIGTERM) error (%d)", p_child->key, errno);
+						continue;
+					}
+
+					notified++;
 				}
+
+				child_left = (int)hash_dict_item_count(hash_dict_pid_sockaddr);
+				log_common("Notify %d of the %d child process listed for this pid, %d process counted is not listed",
+						   notified, child_left, SYS_child_process_count - child_left);
 
 				notify_child_exit = 1;
 				tm_notify_child_exit = time(NULL);
@@ -1031,7 +1090,7 @@ int net_server(const char *hostaddr, in_port_t port[])
 					}
 					port_client = ntohs(sin.sin_port);
 
-					if (SYS_child_process_count - 1 < BBS_max_client)
+					if (SYS_child_process_count < BBS_max_client)
 					{
 						int64_t j = 0;
 						ret = hash_dict_get(hash_dict_sockaddr_count, sin.sin_addr.s_addr, &j);
@@ -1089,7 +1148,7 @@ int net_server(const char *hostaddr, in_port_t port[])
 					else
 					{
 						log_error("Rejected %s connection from %s:%d over limit (%d >= %d)",
-								  (SSH_v2 ? "SSH" : "telnet"), hostaddr_client, port_client, SYS_child_process_count - 1, BBS_max_client);
+								  (SSH_v2 ? "SSH" : "telnet"), hostaddr_client, port_client, SYS_child_process_count, BBS_max_client);
 					}
 
 					if (close(socket_client) == -1)
