@@ -133,14 +133,16 @@ ssh-keygen -t ecdsa -C "您的服务器名称" -N "" -f $LBBS_HOME_DIR/conf/ssh_
 ## 10. 启动
 
 ```bash
-sudo -u bbs $LBBS_HOME_DIR/bin/bbsd
+sudo -u bbs $LBBS_HOME_DIR/bin/bbsd -f --display-log --display-error-log
 ```
+
+日志将输出到控制台，便于排查问题。
 
 ## 11. （可选）设置 systemd
 
 `make install` 会将完成变量替换后的 `lbbs.service` 安装到 configure 阶段探测到的 systemd unit 目录。pkg-config 从 `systemd.pc` 读取该路径；未安装时 configure 会输出提示并回退到 `${sysconfdir}/systemd/system`。可通过 `--with-systemdsystemunitdir=DIR` 覆盖目标路径，或使用 `--disable-systemd` 跳过安装。
 
-安装前请检查 unit 文件内容，随后重新加载守护进程配置并启动服务：
+在启用服务前请检查 unit 文件内容，随后重新加载守护进程配置并启动服务：
 ```bash
 sudo systemctl daemon-reload
 sudo systemctl enable --now lbbs.service

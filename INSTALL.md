@@ -134,8 +134,10 @@ ssh-keygen -t ecdsa -C "Your Server Name" -N "" -f $LBBS_HOME_DIR/conf/ssh_host_
 ## 10. Startup
 
 ```bash
-sudo -u bbs $LBBS_HOME_DIR/bin/bbsd
+sudo -u bbs $LBBS_HOME_DIR/bin/bbsd -f --display-log --display-error-log
 ```
+
+Log will be output to console for troubleshooting.
 
 ## 11. (Optional) Set Up systemd
 
