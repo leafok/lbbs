@@ -4,7 +4,9 @@ Chinese version of README.md is located at [README.zh_CN.md](README.zh_CN.md)
 
 ## Introduction
 
-This software aims to provide a telnet-based interface for a pure web-based BBS [leafok_bbs](https://github.com/leafok/leafok_bbs).
+This software aims to provide a terminal interface, over Telnet or SSH2, for a pure web-based BBS [leafok_bbs](https://github.com/leafok/leafok_bbs).
+
+Current release: v1.10.0, see [ChangeLog.md](ChangeLog.md) for the history.
 
 Demo site: fenglin.info (Telnet 2323 / SSH2 2322)
 
@@ -13,19 +15,48 @@ Demo site: fenglin.info (Telnet 2323 / SSH2 2322)
 ![Section view](misc/images/telnet_section.jpg "List of articles")
 ![Article reader](misc/images/telnet_article_reader.jpg "Article reader")
 
+## Features
+
+The terminal server reads the same database as the web site, and keeps the articles it serves cached and indexed locally:
+
+1. Login with accounts registered on the web side, with online status maintained by the daemon.
+2. Board categories and per-board article lists with topic grouping, pinned entries and featured excerpts, plus an article reader with quick navigation between articles and topics, rendering the LML markup stored with the web content.
+3. A full-screen text editor for posting, modifying and replying, with line deletion and an ANSI color assistant.
+4. Personal favorites, a "Top 10 Hot Topics" menu, and search over users and articles by username, author or title.
+5. UTF-8 or GBK per user, with character set conversion when shuttling to another station.
+6. Terminal size aware display: the screen follows the client window in both Telnet and SSH mode, article text uses the widest pre-generated width that fits, lists and the editor reload after a resize, and size changes are forwarded to the remote station.
+7. Site shuttle (BBSNET) to other stations over Telnet or SSH, with per-station access rules.
+8. Bad-words filtering, configurable menus, and editing and preview of the site's data files (welcome text, help, EULA) from inside the terminal.
+9. Built-in games.
+10. systemd service, logrotate drop-in and Docker deployment.
+
 ## System Requirements
 
-1. GNU C Compiler
-2. PHP (version 8.4 or higher)
-3. MySQL database (version 8.4 or higher)
+1. GNU C Compiler (version 13.3 or higher)
+2. autoconf (version 2.68 or higher) and automake (version 1.16 or higher)
+3. PHP (version 8.4 or higher)
+4. MySQL database (version 8.4 or higher)
+5. libssh and PCRE2 development files, and a MySQL or MariaDB client library
+6. systemd development files (optional, for service readiness notification)
 
 ## Installation
 
-See guide in [INSTALL.md](INSTALL.md)
+The database structure is shared with the web version, so complete that setup first. Build and install with:
 
-## Tutorial
+```bash
+autoreconf --install --force
+./configure --prefix=/usr/local/lbbs
+make
+sudo make install
+```
 
-Watch demos and keynotes in [Tutorial.md](Tutorial.md)
+A container can be built and started from the same tree with `docker compose up --build -d`. Configuration files, the SSH host keys, the systemd and logrotate units, and the cleanup of leftover shared memory are covered by the guide in [INSTALL.md](INSTALL.md).
+
+## Documentation
+
+- Installation guide: [INSTALL.md](INSTALL.md), [INSTALL.zh_CN.md](INSTALL.zh_CN.md)
+- Tutorial videos, covering installation and the technical design: [Tutorial.md](Tutorial.md), [Tutorial.zh_CN.md](Tutorial.zh_CN.md)
+- Release history: [ChangeLog.md](ChangeLog.md), [ChangeLog.zh_CN.md](ChangeLog.zh_CN.md)
 
 ## Copyright
 

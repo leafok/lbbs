@@ -156,32 +156,7 @@ Review the drop-in, then restart logrotate:
 sudo systemctl restart logrotate.service
 ```
 
-## 13. Cleanup on Abnormal Service Termination
-
-In case of unexpected failure or improper operation resulting in abnormal termination of the LBBS process, manual cleanup of shared memory/semaphore might be required before relaunching the process.
-
-### When Cleanup is Needed
-- After a crash or force-kill of the `bbsd` process
-- If `bbsd` fails to start with "shared memory already exists" errors
-- When `ipcs` shows resources owned by user `bbs`
-
-### Checking for Orphaned Resources
-First, check for any remaining shared memory segments or semaphores:
-```bash
-sudo -u bbs ipcs
-```
-
-Look for entries in the "SHM" (shared memory) and "SEM" (semaphore) sections where the "OWNER" is `bbs`.
-
-### Cleaning Up
-If resources exist, remove them with:
-```bash
-sudo -u bbs ipcrm -a
-```
-
-This removes all shared memory and semaphore resources accessible to the `bbs` user.
-
-## 14. Docker Installation (Alternative Method)
+## 13. Docker Installation (Alternative Method)
 
 For containerized deployment, LBBS provides Docker support.
 

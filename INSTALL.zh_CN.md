@@ -155,32 +155,7 @@ sudo systemctl enable --now lbbs.service
 sudo systemctl restart logrotate.service
 ```
 
-## 13. 服务异常终止时的清理
-
-如果发生意外故障或操作不当导致 LBBS 进程异常终止，在重新启动进程之前可能需要手动清理共享内存/信号量。
-
-### 何时需要清理
-- `bbsd` 进程崩溃或被强制终止后
-- 如果 `bbsd` 启动时出现"共享内存已存在"错误
-- 当 `ipcs` 显示属于用户 `bbs` 的资源时
-
-### 检查孤儿资源
-首先，检查是否有剩余的共享内存段或信号量：
-```bash
-sudo -u bbs ipcs
-```
-
-查看 "SHM"（共享内存）和 "SEM"（信号量）部分中 "OWNER" 为 `bbs` 的条目。
-
-### 清理
-如果存在资源，使用以下命令删除：
-```bash
-sudo -u bbs ipcrm -a
-```
-
-这将删除 `bbs` 用户可访问的所有共享内存和信号量资源。
-
-## 14. Docker 安装（替代方法）
+## 13. Docker 安装（替代方法）
 
 对于容器化部署，LBBS 提供 Docker 支持。
 
