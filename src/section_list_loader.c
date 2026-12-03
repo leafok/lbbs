@@ -615,6 +615,14 @@ int apply_article_op_log_from_db(int op_count_limit)
 			}
 			else
 			{
+				// Unlike the missing-from-pool case above, this branch cannot resolve on a later tick: the web
+				// side writes the row and inserts this op in one transaction, so the op is only readable once
+				// its row is, and an empty join here means the row is gone. The pass stops at this MID, so the
+				// watermark never passes it and every op behind it is blocked.
+				log_error("op-log (mid = %d, aid = %d, type = %c) has no bbs/bbs_content row to re-read, "
+						  "op-log processing is stalled here",
+						  atoi(row[0]), p_article->aid, row[2][0]);
+
 				p_article->cid = 0;
 				ret = -4;
 			}
@@ -646,6 +654,12 @@ int apply_article_op_log_from_db(int op_count_limit)
 			}
 			else
 			{
+				// Same reasoning as the empty 'M' result: no snapshot explains this away, and the article is
+				// already in the pool, so its row was there when it loaded.
+				log_error("op-log (mid = %d, aid = %d, type = %c) has no bbs row to read the destination SID from, "
+						  "op-log processing is stalled here",
+						  atoi(row[0]), p_article->aid, row[2][0]);
+
 				sid_dest = 0;
 				ret = -4;
 			}
@@ -838,7 +852,8 @@ int section_list_loader_launch(void)
 
 			if ((ret = append_articles_from_db(last_aid + 1, 0, LOAD_ARTICLE_COUNT_LIMIT)) < 0)
 			{
-				log_error("append_articles_from_db(%d, 0, %d) error", last_aid + 1, LOAD_ARTICLE_COUNT_LIMIT);
+				log_error("append_articles_from_db(start_aid = %d, global_lock = 0, limit = %d) error (%d)",
+						  last_aid + 1, LOAD_ARTICLE_COUNT_LIMIT, ret);
 
 				if (ret == ERR_UNKNOWN_SECTION)
 				{
@@ -870,7 +885,8 @@ int section_list_loader_launch(void)
 		{
 			if ((ret = apply_article_op_log_from_db(LOAD_ARTICLE_COUNT_LIMIT)) < 0)
 			{
-				log_error("apply_article_op_log_from_db() error");
+				log_error("apply_article_op_log_from_db(limit = %d) error (%d), next pass resumes after mid = %d",
+						  LOAD_ARTICLE_COUNT_LIMIT, ret, section_list_last_article_op_log_mid());
 
 				if (ret == ERR_UNKNOWN_SECTION)
 				{
