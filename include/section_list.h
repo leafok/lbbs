@@ -79,6 +79,7 @@ struct section_list_pool_t
 	int shmid;
 	SECTION_LIST sections[BBS_max_section];
 	int section_count;
+	int last_article_op_log_mid;
 	int semid;
 	TRIE_NODE *p_trie_dict_section_by_name;
 	TRIE_NODE *p_trie_dict_section_by_sid;
@@ -108,6 +109,12 @@ extern int article_count_of_topic(int32_t aid);
 
 extern int section_list_init(const char *filename);
 extern void section_list_cleanup(void);
+
+// The op-log watermark belongs to the instance, not to whichever loader process is alive: a loader
+// killed and relaunched must continue at the last applied MID instead of replaying from the boot
+// watermark. The loader is the only writer and a progress scalar needs no section lock.
+extern int section_list_last_article_op_log_mid(void);
+extern void section_list_set_last_article_op_log_mid(int mid);
 
 extern int set_section_list_shm_readonly(void);
 extern int detach_section_list_shm(void);
