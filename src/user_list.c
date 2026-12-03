@@ -499,7 +499,7 @@ int user_list_pool_init(const char *filename)
 	key = ftok(filename, proj_id);
 	if (key == -1)
 	{
-		log_error("ftok(%s %d) error (%d)", filename, proj_id, errno);
+		log_error("ftok(%s, %d) error (%d)", filename, proj_id, errno);
 		return -2;
 	}
 

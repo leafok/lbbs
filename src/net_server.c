@@ -468,17 +468,18 @@ static int fork_server(void)
 		}
 	}
 
-	// Redirect Input
+	// Redirect Input and Output. In the SSH path the descriptor was handed to libssh above, so a peer
+	// that vanished after the key exchange has already had it closed by libssh and these dup2() calls
+	// fail with EBADF: the descriptor number is what tells that apart from a bad fork_server() setup.
 	if (dup2(socket_client, STDIN_FILENO) == -1)
 	{
-		log_error("Redirect STDIN to client socket error: %d", errno);
+		log_error("Redirect STDIN to %s client socket (%d) error: %d", SSH_v2 ? "SSH" : "telnet", socket_client, errno);
 		goto cleanup;
 	}
 
-	// Redirect Output
 	if (dup2(socket_client, STDOUT_FILENO) == -1)
 	{
-		log_error("Redirect STDOUT to client socket error: %d", errno);
+		log_error("Redirect STDOUT to %s client socket (%d) error: %d", SSH_v2 ? "SSH" : "telnet", socket_client, errno);
 		goto cleanup;
 	}
 
