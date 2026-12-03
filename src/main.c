@@ -319,8 +319,32 @@ int main(int argc, char *argv[])
 	// common cleanup would unlink them again. Returning keeps cleanup out of the refused start-up.
 	if (bbsd_instance_lock(VAR_BBSD_LOCK) < 0)
 	{
-		log_error("bbsd_instance_lock(%s) error (%d): another bbsd is running from this install directory",
-				  VAR_BBSD_LOCK, errno);
+		int lock_errno = errno;
+		char install_dir[FILE_PATH_LEN];
+
+		// Which of the two refusals happened is only in the errno that bbsd_instance_lock() leaves
+		// behind. No pid can be named for the contended case: the lock belongs to an open file
+		// description that every child of the running instance inherits, so a pid written at acquire
+		// time -- and the one /proc/locks prints -- is the process that first took it, which can be gone
+		// while the lock is still held. fuser(1) lists the processes that actually carry it.
+		if (lock_errno == EWOULDBLOCK)
+		{
+			if (getcwd(install_dir, sizeof(install_dir)) == NULL)
+			{
+				install_dir[0] = '?';
+				install_dir[1] = '\0';
+			}
+
+			log_error("bbsd_instance_lock(%s) error (%d): another bbsd is running from this install directory (%s), "
+					  "refusing to start; fuser(1) on that file lists the processes holding the lock",
+					  VAR_BBSD_LOCK, lock_errno, install_dir);
+		}
+		else
+		{
+			log_error("bbsd_instance_lock(%s) error (%d): cannot open the install directory lock, refusing to start",
+					  VAR_BBSD_LOCK, lock_errno);
+		}
+
 		return -2;
 	}
 
