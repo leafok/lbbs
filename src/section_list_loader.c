@@ -31,7 +31,6 @@
 #include <unistd.h>
 
 int section_list_loader_pid;
-int last_article_op_log_mid;
 
 int load_section_config_from_db(int update_gen_ex)
 {
@@ -420,14 +419,14 @@ int set_last_article_op_log_from_db(void)
 
 	if ((row = mysql_fetch_row(rs)))
 	{
-		last_article_op_log_mid = atoi(row[0]);
+		section_list_set_last_article_op_log_mid(atoi(row[0]));
 	}
 
 cleanup:
 	mysql_free_result(rs);
 	mysql_close(db);
 
-	return (ret < 0 ? ret : last_article_op_log_mid);
+	return (ret < 0 ? ret : section_list_last_article_op_log_mid());
 }
 
 int apply_article_op_log_from_db(int op_count_limit)
@@ -443,8 +442,16 @@ int apply_article_op_log_from_db(int op_count_limit)
 	int32_t last_sid = 0;
 	int32_t sid_dest;
 	int op_count = 0;
+	int watermark;
 	int ret = 0;
 	int ret_unlock = 0;
+
+	watermark = section_list_last_article_op_log_mid();
+	if (watermark < 0)
+	{
+		ret = -1;
+		goto cleanup;
+	}
 
 	db = db_open();
 	if (db == NULL)
@@ -458,7 +465,7 @@ int apply_article_op_log_from_db(int op_count_limit)
 			 "SELECT MID, AID, type FROM bbs_article_op "
 			 "WHERE MID > %d AND type NOT IN ('A') "
 			 "ORDER BY MID LIMIT %d",
-			 last_article_op_log_mid, op_count_limit);
+			 watermark, op_count_limit);
 
 	if (mysql_query(db, sql) != 0)
 	{
@@ -682,7 +689,7 @@ int apply_article_op_log_from_db(int op_count_limit)
 		}
 
 		// Update MID with last successfully proceeded article_op_log
-		last_article_op_log_mid = atoi(row[0]);
+		section_list_set_last_article_op_log_mid(atoi(row[0]));
 
 		op_count++;
 	}
@@ -731,6 +738,7 @@ int section_list_loader_launch(void)
 	int load_count;
 	int last_mid;
 	int i;
+	int watermark;
 
 	if (SYS_loader_process_count > 0 || section_list_loader_pid != 0)
 	{
@@ -824,7 +832,7 @@ int section_list_loader_launch(void)
 		}
 
 		// Load article_op log
-		last_mid = last_article_op_log_mid;
+		last_mid = section_list_last_article_op_log_mid();
 
 		do
 		{
@@ -839,9 +847,10 @@ int section_list_loader_launch(void)
 			}
 		} while (ret == LOAD_ARTICLE_COUNT_LIMIT && !SYS_server_exit);
 
-		if (last_article_op_log_mid > last_mid)
+		watermark = section_list_last_article_op_log_mid();
+		if (watermark > last_mid)
 		{
-			log_common("Proceeded %d article logs, last_mid = %d\n", last_article_op_log_mid - last_mid, last_article_op_log_mid);
+			log_common("Proceeded %d article logs, last_mid = %d\n", watermark - last_mid, watermark);
 		}
 
 		if (SYS_server_exit)
