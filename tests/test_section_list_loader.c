@@ -165,6 +165,7 @@ static void setup_shm(void)
 static void cleanup_shm(void)
 {
 	user_list_pool_cleanup();
+	section_list_cleanup();
 	article_block_cleanup();
 	trie_dict_cleanup();
 
