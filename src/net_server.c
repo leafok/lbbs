@@ -47,7 +47,8 @@
 enum _net_server_constant_t
 {
 	WAIT_CHILD_PROCESS_EXIT_TIMEOUT = 5, // second
-	WAIT_CHILD_PROCESS_KILL_TIMEOUT = 1, // second
+	WAIT_CHILD_PROCESS_KILL_TIMEOUT = 5, // second
+	LOADER_PROCESS_RESTART_INTERVAL = 10, // second
 
 	SSH_AUTH_MAX_DURATION = 60 * 1000, // milliseconds
 };
@@ -460,9 +461,9 @@ int net_server(const char *hostaddr, in_port_t port[])
 	struct sockaddr_in sin;
 	struct epoll_event ev, events[MAX_EVENTS];
 	int nfds, epollfd;
-	siginfo_t siginfo;
 	int notify_child_exit = 0;
 	time_t tm_notify_child_exit = time(NULL);
+	time_t tm_loader_restart = 0;
 	int sd_notify_stopping = 0;
 	MENU_SET bbs_menu_new;
 	MENU_SET top10_menu_new;
@@ -563,44 +564,91 @@ int net_server(const char *hostaddr, in_port_t port[])
 			sd_notify_stopping = 1;
 		}
 
-		while ((SYS_child_exit || SYS_server_exit) && SYS_child_process_count > 0)
+		while ((SYS_child_exit || SYS_server_exit) &&
+			   (SYS_child_process_count > 0 || SYS_loader_process_count > 0))
 		{
 			SYS_child_exit = 0;
 
-			siginfo.si_pid = 0;
-			ret = waitid(P_ALL, 0, &siginfo, WEXITED | WNOHANG);
-			if (ret == 0 && siginfo.si_pid > 0)
+			pid = waitpid(-1, &ret, WNOHANG);
+			if (pid == 0)
 			{
-				SYS_child_exit = 1; // Retry waitid
+				break;
+			}
+			else if (pid < 0)
+			{
+				log_error("Error in waitpid(): %d\n", errno);
+				break;
+			}
+			else if (pid == section_list_loader_pid)
+			{
+				SYS_child_exit = 1; // Retry waitpid
+				SYS_loader_process_count = 0;
+				section_list_loader_pid = 0;
 
-				SYS_child_process_count--;
-				log_common("Child process (%d) exited\n", siginfo.si_pid);
-
-				if (siginfo.si_pid != section_list_loader_pid)
+				if (WIFEXITED(ret))
 				{
-					i = 0;
-					for (; i < BBS_max_client; i++)
+					log_common("section_list_loader process (%d) exited, status=%d\n", pid, WEXITSTATUS(ret));
+				}
+				else if (WIFSIGNALED(ret))
+				{
+					log_common("section_list_loader process (%d) was killed, status=%d\n", pid, WTERMSIG(ret));
+				}
+				else
+				{
+					log_common("section_list_loader process (%d) exited abnormally, status=%d\n", pid, ret);
+				}
+
+				if (!SYS_server_exit)
+				{
+					if (time(NULL) - tm_loader_restart < LOADER_PROCESS_RESTART_INTERVAL)
 					{
-						if (process_sockaddr_pool[i].pid == siginfo.si_pid)
-						{
-							process_sockaddr_pool[i].pid = 0;
-							break;
-						}
+						log_error("section_list_loader process exited too quickly. Exiting...\n");
+						SYS_server_exit = 1;
+						break;
 					}
-					if (i >= BBS_max_client)
+
+					log_error("section_list_loader process exited unexpectedly. Try restarting...\n");
+					tm_loader_restart = time(NULL);
+
+					// Launch section_list_loader process
+					if (section_list_loader_launch() < 0)
 					{
-						log_error("Child process (%d) not found in process sockaddr pool\n", siginfo.si_pid);
+						log_error("section_list_loader_launch() error. Exiting...\n");
+						SYS_server_exit = 1;
 					}
 				}
 			}
-			else if (ret == 0)
+			else if (pid > 0)
 			{
-				break;
-			}
-			else if (ret < 0)
-			{
-				log_error("Error in waitid: %d\n", errno);
-				break;
+				SYS_child_exit = 1; // Retry waitpid
+				SYS_child_process_count--;
+
+				if (WIFEXITED(ret))
+				{
+					log_common("Child process (%d) exited, status=%d\n", pid, WEXITSTATUS(ret));
+				}
+				else if (WIFSIGNALED(ret))
+				{
+					log_common("Child process (%d) was killed, status=%d\n", pid, WTERMSIG(ret));
+				}
+				else
+				{
+					log_common("Child process (%d) exited abnormally, status=%d\n", pid, ret);
+				}
+
+				i = 0;
+				for (; i < BBS_max_client; i++)
+				{
+					if (process_sockaddr_pool[i].pid == pid)
+					{
+						process_sockaddr_pool[i].pid = 0;
+						break;
+					}
+				}
+				if (i >= BBS_max_client)
+				{
+					log_error("Child process (%d) not found in process sockaddr pool\n", pid);
+				}
 			}
 		}
 
@@ -608,13 +656,31 @@ int net_server(const char *hostaddr, in_port_t port[])
 		{
 			if (notify_child_exit == 0)
 			{
+				int child_left = 0;
+				int notified = 0;
+
 				sd_notifyf(0, "STATUS=Notify %d child process to exit", SYS_child_process_count);
 				log_common("Notify %d child process to exit\n", SYS_child_process_count);
 
-				if (kill(0, SIGTERM) < 0)
+				// The children this process forked are the ones it asked to exit: a broadcast kill
+				// would also take the loader process
+				for (i = 0; i < BBS_max_client; i++)
 				{
-					log_error("Send SIGTERM signal failed (%d)\n", errno);
+					if (process_sockaddr_pool[i].pid != 0)
+					{
+						child_left++;
+						if (kill(process_sockaddr_pool[i].pid, SIGTERM) < 0)
+						{
+							log_error("kill(%d, SIGTERM) error (%d)\n", process_sockaddr_pool[i].pid, errno);
+							continue;
+						}
+
+						notified++;
+					}
 				}
+
+				log_common("Notify %d of the %d child process listed for this pid, %d process counted is not listed\n",
+						   notified, child_left, SYS_child_process_count - child_left);
 
 				notify_child_exit = 1;
 				tm_notify_child_exit = time(NULL);
@@ -761,7 +827,7 @@ int net_server(const char *hostaddr, in_port_t port[])
 
 					log_common("Accept %s connection from %s:%d\n", (SSH_v2 ? "SSH" : "telnet"), hostaddr_client, port_client);
 
-					if (SYS_child_process_count - 1 < BBS_max_client)
+					if (SYS_child_process_count < BBS_max_client)
 					{
 						j = 0;
 						for (i = 0; i < BBS_max_client; i++)
@@ -808,7 +874,7 @@ int net_server(const char *hostaddr, in_port_t port[])
 					}
 					else
 					{
-						log_error("Rejected client connection over limit (%d)\n", SYS_child_process_count - 1);
+						log_error("Rejected client connection over limit (%d)\n", SYS_child_process_count);
 					}
 
 					if (close(socket_client) == -1)
