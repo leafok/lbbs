@@ -23,6 +23,7 @@
 
 #define ERR_UNKNOWN_SECTION -101
 #define LOAD_ARTICLE_COUNT_LIMIT 1000
+#define OP_LOG_BLOCKED_ALARM_TICKS 60
 
 extern int section_list_loader_pid;
 
