@@ -1,6 +1,6 @@
 Notice
 ==================
-All tutorial videos are conducted in Mandarine without subtitles.  
+All tutorial videos are conducted in Mandarin without subtitles.  
 
 
 Installation Guide
