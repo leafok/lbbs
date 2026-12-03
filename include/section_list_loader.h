@@ -17,6 +17,7 @@ enum section_list_loader_constant_t
 {
 	ERR_UNKNOWN_SECTION = -101,
 	LOAD_ARTICLE_COUNT_LIMIT = 1000,
+	OP_LOG_BLOCKED_ALARM_TICKS = 60,
 };
 
 extern int section_list_loader_pid;

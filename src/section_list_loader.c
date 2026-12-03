@@ -30,6 +30,11 @@
 
 int section_list_loader_pid;
 
+// How many passes in a row the same op-log row has blocked the queue on. This is an alarm threshold, not
+// instance state: a restarted loader is allowed to give the queue one more grace window before it complains.
+static int op_log_blocked_mid;
+static int op_log_blocked_ticks;
+
 static void loader_proc_sig_usr1_handler(int i)
 {
 	// Restart log
@@ -490,6 +495,24 @@ int apply_article_op_log_from_db(int op_count_limit)
 		p_article = article_block_find_by_aid(atoi(row[1]));
 		if (p_article == NULL) // related article has not been appended yet
 		{
+			// The article pass and this one read through separate snapshots, so an op committed after the
+			// article pass took its snapshot is seen here before its article is in the pool, and resolves
+			// on the next tick. Only a row that keeps blocking after every ordering explanation is
+			// exhausted is an incident, so the early passes stay quiet and a stalled one repeats.
+			if (atoi(row[0]) != op_log_blocked_mid)
+			{
+				op_log_blocked_mid = atoi(row[0]);
+				op_log_blocked_ticks = 0;
+			}
+			op_log_blocked_ticks++;
+
+			if (op_log_blocked_ticks >= OP_LOG_BLOCKED_ALARM_TICKS)
+			{
+				log_error("article_block_find_by_aid(%d) error: article of op-log (mid = %d, type = %c) is still not loaded after %d passes, "
+						  "op-log processing is stalled here (last_aid = %d)",
+						  atoi(row[1]), atoi(row[0]), row[2][0], op_log_blocked_ticks, article_block_last_aid());
+			}
+
 			ret = -2;
 			break;
 		}
@@ -687,6 +710,8 @@ int apply_article_op_log_from_db(int op_count_limit)
 
 		// Update MID with last successfully proceeded article_op_log
 		section_list_set_last_article_op_log_mid(atoi(row[0]));
+		op_log_blocked_mid = 0;
+		op_log_blocked_ticks = 0;
 
 		op_count++;
 	}
