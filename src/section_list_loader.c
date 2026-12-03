@@ -699,7 +699,7 @@ int section_list_loader_launch(void)
 	int last_mid;
 	int i;
 
-	if (section_list_loader_pid != 0)
+	if (SYS_loader_process_count > 0 || section_list_loader_pid != 0)
 	{
 		log_error("section_list_loader already running, pid = %d\n", section_list_loader_pid);
 		return -2;
@@ -709,7 +709,7 @@ int section_list_loader_launch(void)
 
 	if (pid > 0) // Parent process
 	{
-		SYS_child_process_count++;
+		SYS_loader_process_count = 1;
 		section_list_loader_pid = pid;
 		log_common("Section list loader process (pid = %d) start\n", pid);
 		return 0;
