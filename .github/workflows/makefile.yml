@@ -28,6 +28,18 @@ jobs:
           # arm64 (Apple Silicon) image, so the macOS code paths get compiled and tested natively
           - name: macos-arm64
             os: macos-26
+          # configure selects epoll whenever sys/epoll.h exists, so without this cell the poll fallback
+          # behind every HAVE_SYS_EPOLL_H conditional is never compiled
+          - name: linux-x86_64-poll
+            os: ubuntu-latest
+            configure_flags: "--without-epoll"
+            expect_epoll: "no"
+          # --with-mariadb defaults to yes and libmariadb is probed first, so this cell is what keeps
+          # the HAVE_MARIADB_CLIENT branches compiling
+          - name: linux-x86_64-mariadb
+            os: ubuntu-latest
+            db_dev_package: libmariadb-dev
+            expect_mariadb_client: "yes"
 
     steps:
     - uses: actions/checkout@v6
@@ -36,7 +48,7 @@ jobs:
       if: runner.os == 'Linux'
       run: |
         sudo apt-get update
-        sudo apt-get install -y gcc make autoconf automake libtool pkg-config libpcre2-dev libssh-dev libsystemd-dev libmysqlclient-dev systemd-dev
+        sudo apt-get install -y gcc make autoconf automake libtool pkg-config libpcre2-dev libssh-dev libsystemd-dev ${{ matrix.db_dev_package || 'libmysqlclient-dev' }} systemd-dev
 
     - name: Install dependencies (macOS)
       if: runner.os == 'macOS'
@@ -51,7 +63,19 @@ jobs:
       run: autoreconf --install --force
 
     - name: configure
-      run: ./configure
+      run: ./configure ${{ matrix.configure_flags }}
+
+    # a cell that silently falls back to the default backend measures nothing, so read the choice back
+    - name: Check the configured backends
+      run: |
+        if [ "${{ matrix.expect_epoll }}" = "no" ] && grep -q "define HAVE_SYS_EPOLL_H 1" config.h; then
+        	echo "--without-epoll still configured an epoll build" >&2
+        	exit 1
+        fi
+        if [ "${{ matrix.expect_mariadb_client }}" = "yes" ] && ! grep -q "define HAVE_MARIADB_CLIENT 1" config.h; then
+        	echo "configure did not select the MariaDB client library" >&2
+        	exit 1
+        fi
 
     - name: Run make check
       run: make check

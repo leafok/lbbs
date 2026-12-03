@@ -37,6 +37,23 @@ jobs:
     - name: Run distcheck
       run: make distcheck TESTS=""
 
+    # the archive is what other people build from, so it must ship templates only. The files below are
+    # git-ignored yet live in the same directories a data list would have swept up recursively.
+    - name: Check the archive contents
+      run: |
+        tarball=$(ls lbbs-*.tar.gz)
+        if forbidden=$(tar -tzf "${tarball}" | grep -E '(conf/(bbsd|bbsnet|badwords)\.conf|conf/ssh_host_[a-z0-9]*key(\.pub)?|conf/ca_cert\.pem|utils/conf/db_conn\.conf\.php|conf/lbbs\.(service|logrotate))$'); then
+        	echo "${forbidden}" >&2
+        	echo "${tarball} carries generated configuration or host keys" >&2
+        	exit 1
+        fi
+        for required in conf/bbsd.conf.default conf/menu.conf data/welcome.txt utils/bin/gen_top.php utils/conf/db_conn.conf.php.default; do
+        	if ! tar -tzf "${tarball}" | grep -q "/${required}$"; then
+        		echo "${required} is missing from ${tarball}" >&2
+        		exit 1
+        	fi
+        done
+
     - name: Checksum the tarball
       run: |
         for tarball in lbbs-*.tar.gz; do
@@ -106,6 +123,18 @@ jobs:
         # DESTDIR keeps every installed path under PACKAGE_ROOT, install-strip drops the debug info
         make install-strip DESTDIR="${PACKAGE_ROOT}"
         "${PACKAGE_ROOT}${INSTALL_PREFIX}/bin/bbsd" -v
+
+    # the installed tree is what the package contains, and a builder's own configuration would carry its
+    # database password and host keys into the published asset
+    - name: Check the staged configuration files
+      run: |
+        root="${PACKAGE_ROOT}${INSTALL_PREFIX}"
+        staged=$(find "${root}/conf" "${root}/utils/conf" -maxdepth 1 -type f ! -name "*.default" ! -name "menu.conf")
+        if [ -n "${staged}" ]; then
+        	echo "${staged}" >&2
+        	echo "the staged tree carries generated configuration" >&2
+        	exit 1
+        fi
 
     - name: Pack
       shell: bash
