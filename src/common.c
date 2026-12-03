@@ -12,6 +12,11 @@
 
 #include "common.h"
 
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+
 // Version
 #ifdef __x86_64__
 const char APP_INFO[] = PACKAGE_STRING " build (x86_64) on " __DATE__ " " __TIME__;
@@ -61,6 +66,11 @@ const char VAR_ARTICLE_BLOCK_SHM[] = "var/article_block_shm.~";
 const char VAR_SECTION_LIST_SHM[] = "var/section_list_shm.~";
 const char VAR_TRIE_DICT_SHM[] = "var/trie_dict_shm.~";
 const char VAR_USER_LIST_SHM[] = "var/user_list_shm.~";
+
+// Created next to the pool anchors, inside the install directory, so a second install on the same
+// host gets its own lock. Never unlinked: a lock file that gets replaced lets two holders lock two
+// different inodes, which is exactly what the pool reclaim must not race with.
+const char VAR_BBSD_LOCK[] = "var/bbsd.lock";
 
 const char VAR_ARTICLE_CACHE_DIR[] = "var/articles";
 const char VAR_GEN_EX_MENU_DIR[] = "var/gen_ex";
@@ -114,4 +124,62 @@ void sig_term_handler(int i)
 void sig_chld_handler(int i)
 {
 	SYS_child_exit = 1;
+}
+
+// The pool names, the SysV keys and the pool anchor files are all derived from the install directory,
+// so a second bbsd started from the same one would unlink and reclaim what the running one still uses.
+// A forked child inherits this descriptor, so the lock stays held as long as any process of the
+// instance lives and the kernel drops it once the last one is gone, including after a SIGKILL.
+static int bbsd_lock_fd = -1;
+
+int bbsd_instance_lock(const char *path)
+{
+	int saved_errno;
+
+	if (path == NULL)
+	{
+		errno = EINVAL;
+		return -1;
+	}
+
+	if (bbsd_lock_fd >= 0)
+	{
+		return 0; // this process holds it already, the descriptor cannot be opened twice
+	}
+
+	bbsd_lock_fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+	if (bbsd_lock_fd < 0)
+	{
+		return -1;
+	}
+
+	for (;;)
+	{
+		if (flock(bbsd_lock_fd, LOCK_EX | LOCK_NB) == 0)
+		{
+			return 0;
+		}
+
+		// The lock is non blocking, so anything but a pending signal is the answer
+		if (errno != EINTR)
+		{
+			saved_errno = errno;
+			close(bbsd_lock_fd);
+			bbsd_lock_fd = -1;
+			errno = saved_errno;
+			return -1;
+		}
+	}
+}
+
+void bbsd_instance_unlock(void)
+{
+	if (bbsd_lock_fd < 0)
+	{
+		return;
+	}
+
+	flock(bbsd_lock_fd, LOCK_UN);
+	close(bbsd_lock_fd);
+	bbsd_lock_fd = -1;
 }

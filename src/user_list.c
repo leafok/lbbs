@@ -23,6 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 #include <sys/mman.h>
 #include <sys/param.h>
 #include <sys/stat.h>
@@ -507,9 +508,10 @@ int user_list_pool_init(const char *filename)
 	semid = semget(key, (int)size, IPC_CREAT | IPC_EXCL | 0600);
 	if (semid == -1 && errno == EEXIST)
 	{
-		// The previous run did not reach user_list_pool_cleanup(), so its set is still there under
-		// this key. Reclaim it, but only when it is shaped like ours: the key is not reserved for
-		// lbbs, and a foreign set is nobody to destroy.
+		// The previous run did not reach user_list_pool_cleanup(), so its set is still there under this
+		// key. bbsd_instance_lock() is what says nobody is using it any more, so it can be reclaimed.
+		// The owner decides whether it is ours to destroy: the key is not reserved for lbbs. The shape
+		// has to match too, and unlike section_list it never varies with the configuration.
 		stale_semid = semget(key, 0, 0);
 		if (stale_semid == -1)
 		{
@@ -524,10 +526,11 @@ int user_list_pool_init(const char *filename)
 			return -3;
 		}
 
-		if (sem_stat.sem_nsems != size)
+		if (sem_stat.sem_perm.cuid != geteuid() || sem_stat.sem_nsems != size)
 		{
-			log_error("semaphore set (key = 0x%08X, semid = %d, nsems = %u) does not belong to user_list",
-					  (unsigned int)key, stale_semid, (unsigned int)sem_stat.sem_nsems);
+			log_error("semaphore set (key = 0x%08X, semid = %d, cuid = %u, nsems = %u) does not belong to user_list",
+					  (unsigned int)key, stale_semid, (unsigned int)sem_stat.sem_perm.cuid,
+					  (unsigned int)sem_stat.sem_nsems);
 			return -3;
 		}
 

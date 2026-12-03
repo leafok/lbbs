@@ -69,6 +69,9 @@ extern const char VAR_SECTION_LIST_SHM[];
 extern const char VAR_TRIE_DICT_SHM[];
 extern const char VAR_USER_LIST_SHM[];
 
+// The lock that keeps one install directory to a single bbsd, see bbsd_instance_lock()
+extern const char VAR_BBSD_LOCK[];
+
 extern const char VAR_ARTICLE_CACHE_DIR[];
 extern const char VAR_GEN_EX_MENU_DIR[];
 extern const char VAR_SECTION_AID_LOC_DIR[];
@@ -91,6 +94,12 @@ extern ssh_event SSH_event;
 extern void sig_hup_handler(int);
 extern void sig_term_handler(int);
 extern void sig_chld_handler(int);
+
+// Instance lock
+// Returns 0 once the directory is held for this process, -1 with EWOULDBLOCK when another bbsd
+// started from it still holds it. The caller logs the failure; errno is left as the kernel set it.
+extern int bbsd_instance_lock(const char *path);
+extern void bbsd_instance_unlock(void);
 
 // System
 extern volatile int SYS_server_exit;

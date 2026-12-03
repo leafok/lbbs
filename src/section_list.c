@@ -536,9 +536,10 @@ extern int section_list_init(const char *filename)
 	semid = semget(key, (int)size, IPC_CREAT | IPC_EXCL | 0600);
 	if (semid == -1 && errno == EEXIST)
 	{
-		// The previous run did not reach section_list_cleanup(), so its set is still there under
-		// this key. Reclaim it, but only when it is shaped like ours: the key is not reserved for
-		// lbbs, and a foreign set is nobody to destroy.
+		// The previous run did not reach section_list_cleanup(), so its set is still there under this
+		// key. bbsd_instance_lock() is what says nobody is using it any more, so it can be reclaimed.
+		// Ownership decides whether it is ours to destroy, not its shape: the key is not reserved for
+		// lbbs, and a leftover of an earlier config has another nsems because BBS_max_section changed.
 		stale_semid = semget(key, 0, 0);
 		if (stale_semid == -1)
 		{
@@ -553,10 +554,10 @@ extern int section_list_init(const char *filename)
 			return -3;
 		}
 
-		if (sem_stat.sem_nsems != size)
+		if (sem_stat.sem_perm.cuid != geteuid())
 		{
-			log_error("semaphore set (key = 0x%08X, semid = %d, nsems = %u) does not belong to section_list",
-					  (unsigned int)key, stale_semid, (unsigned int)sem_stat.sem_nsems);
+			log_error("semaphore set (key = 0x%08X, semid = %d, cuid = %u) belongs to another user",
+					  (unsigned int)key, stale_semid, (unsigned int)sem_stat.sem_perm.cuid);
 			return -3;
 		}
 
@@ -566,8 +567,8 @@ extern int section_list_init(const char *filename)
 			return -3;
 		}
 
-		log_common("Reclaimed section_list semaphore set (key = 0x%08X, semid = %d) of a previous run",
-				   (unsigned int)key, stale_semid);
+		log_common("Reclaimed section_list semaphore set (key = 0x%08X, semid = %d, nsems = %u) of a previous run",
+				   (unsigned int)key, stale_semid, (unsigned int)sem_stat.sem_nsems);
 
 		semid = semget(key, (int)size, IPC_CREAT | IPC_EXCL | 0600);
 	}

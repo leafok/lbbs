@@ -313,6 +313,16 @@ int main(int argc, char *argv[])
 		goto cleanup;
 	}
 
+	// Take the install directory before the pools are set up: the anchor truncation below, the pool
+	// objects and the semaphore sets all belong to a bbsd that may still be running from here, and the
+	// common cleanup would unlink them again. Returning keeps cleanup out of the refused start-up.
+	if (bbsd_instance_lock(VAR_BBSD_LOCK) < 0)
+	{
+		log_error("bbsd_instance_lock(%s) error (%d): another bbsd is running from this install directory",
+				  VAR_BBSD_LOCK, errno);
+		return -2;
+	}
+
 	// Initialize data pools
 	if ((fp = fopen(VAR_ARTICLE_BLOCK_SHM, "w")) == NULL)
 	{
@@ -578,6 +588,9 @@ cleanup:
 	{
 		log_error("unlink(%s) error", VAR_USER_LIST_SHM);
 	}
+
+	// The children still hold the inherited descriptor, so this only drops the main process' reference
+	bbsd_instance_unlock();
 
 	log_common("Main process exit normally");
 

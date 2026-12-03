@@ -11,8 +11,17 @@
 #endif
 
 #include "common.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
+#include <sys/file.h>
+#include <sys/wait.h>
+
+// Taken in a directory the test owns, so the daemon's own anchor files stay out of it
+static const char INSTANCE_LOCK_FILE[] = "~test_common.lock";
 
 static int check_count = 0;
 static int failed_count = 0;
@@ -145,12 +154,133 @@ static void test_startup_data_files(void)
 	section_report(4);
 }
 
+// The lock is what keeps a second bbsd from the same install directory away from the pools of the
+// running one, so the interesting cases are contention, the release, and holding it twice
+static void test_instance_lock(void)
+{
+	printf("Testing #5 ...\n");
+
+	char byte = 0;
+	pid_t child;
+	ssize_t rwret;
+	int held_pipe[2];
+	int go_pipe[2];
+	int fd;
+
+	check_true(strcmp(VAR_BBSD_LOCK, "var/bbsd.lock") == 0, "VAR_BBSD_LOCK stays inside the install directory");
+
+	check_int(bbsd_instance_lock(NULL), -1, "bbsd_instance_lock(NULL)");
+	check_int(errno, EINVAL, "bbsd_instance_lock(NULL) reports EINVAL");
+
+	// A directory that is not there fails on the open, not on the lock
+	check_int(bbsd_instance_lock("no_such_dir_for_test/bbsd.lock"), -1, "bbsd_instance_lock() of a missing directory");
+	check_int(errno, ENOENT, "the missing directory is reported as ENOENT");
+
+	if (pipe(held_pipe) != 0 || pipe(go_pipe) != 0)
+	{
+		printf("pipe() error, skipping the contention checks\n");
+		section_report(5);
+		return;
+	}
+
+	unlink(INSTANCE_LOCK_FILE);
+
+	child = fork();
+	if (child < 0)
+	{
+		printf("fork() error, skipping the contention checks\n");
+		close(held_pipe[0]);
+		close(held_pipe[1]);
+		close(go_pipe[0]);
+		close(go_pipe[1]);
+		section_report(5);
+		return;
+	}
+
+	if (child == 0)
+	{
+		// The other instance: take the lock, say so, and hold it until told to leave
+		close(held_pipe[0]);
+		close(go_pipe[1]);
+
+		fd = open(INSTANCE_LOCK_FILE, O_RDWR | O_CREAT, 0600);
+		if (fd < 0 || flock(fd, LOCK_EX | LOCK_NB) != 0)
+		{
+			_exit(1);
+		}
+
+		rwret = write(held_pipe[1], "L", 1);
+		(void)rwret;
+
+		rwret = read(go_pipe[0], &byte, 1);
+		(void)rwret;
+
+		_exit(0);
+	}
+
+	close(held_pipe[1]);
+	close(go_pipe[0]);
+
+	rwret = read(held_pipe[0], &byte, 1);
+	if (rwret != 1 || byte != 'L')
+	{
+		printf("the child never took the lock, skipping the contention checks\n");
+		close(held_pipe[0]);
+		close(go_pipe[1]);
+		kill(child, SIGKILL);
+		waitpid(child, NULL, 0);
+		section_report(5);
+		return;
+	}
+
+	check_int(bbsd_instance_lock(INSTANCE_LOCK_FILE), -1, "the directory is held by another process");
+	check_int(errno, EWOULDBLOCK, "contention is reported as EWOULDBLOCK");
+
+	// A refused attempt must not leave the lock half taken or the descriptor half open
+	check_int(bbsd_instance_lock(INSTANCE_LOCK_FILE), -1, "a second attempt while contended");
+	check_int(errno, EWOULDBLOCK, "the second attempt reports EWOULDBLOCK too");
+
+	close(held_pipe[0]);
+
+	rwret = write(go_pipe[1], "X", 1);
+	(void)rwret;
+	close(go_pipe[1]);
+
+	check_int(waitpid(child, NULL, 0) == child, 1, "the child is reaped");
+
+	// Its last descriptor is gone, so the kernel released the lock with it
+	check_int(bbsd_instance_lock(INSTANCE_LOCK_FILE), 0, "the lock is free once the holder is gone");
+	check_int(bbsd_instance_lock(INSTANCE_LOCK_FILE), 0, "holding it twice does not fail");
+
+	bbsd_instance_unlock();
+
+	fd = open(INSTANCE_LOCK_FILE, O_RDWR, 0600);
+	if (fd < 0)
+	{
+		printf("open(%s) error, skipping the release check\n", INSTANCE_LOCK_FILE);
+	}
+	else
+	{
+		// A descriptor of its own is what proves the instance lock was really dropped
+		check_int(flock(fd, LOCK_EX | LOCK_NB), 0, "unlock() really releases the lock");
+		close(fd);
+	}
+
+	check_int(bbsd_instance_lock(INSTANCE_LOCK_FILE), 0, "lock() works again after unlock()");
+	bbsd_instance_unlock();
+
+	unlink(INSTANCE_LOCK_FILE);
+
+	section_report(5);
+}
+
 int main(void)
 {
 	test_signal_handlers();
 	test_constants();
 	test_strings();
 	test_startup_data_files();
+	test_instance_lock();
 
 	if (failed_count > 0)
 	{
