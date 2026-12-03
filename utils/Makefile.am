@@ -1,16 +1,12 @@
-EXTRA_DIST = bin conf lib
+# Named file by file, as at the top level: a dist_ prefixed data list is installed and distributed, so
+# utils/conf/db_conn.conf.php, which is created locally from its template, can never reach an archive.
+lbbsutilsbindir = $(prefix)/$(subdir)/bin
+dist_lbbsutilsbin_DATA = bin/gen_ex_list.php bin/gen_section_menu.php bin/gen_top.php
+
+lbbsutilslibdir = $(prefix)/$(subdir)/lib
+dist_lbbsutilslib_DATA = lib/db_open.inc.php lib/section_list.inc.php lib/str_process.inc.php
+
+lbbsutilsconfdir = $(prefix)/$(subdir)/conf
+dist_lbbsutilsconf_DATA = conf/db_conn.conf.php.default
+
 SUBDIRS=game
-
-install-exec-local:
-	install -d $(DESTDIR)$(prefix)/$(subdir)/bin $(DESTDIR)$(prefix)/$(subdir)/lib
-	cd $(srcdir)/bin; find . -maxdepth 1 -type f -exec install -t $(DESTDIR)$(prefix)/$(subdir)/bin {} \;
-	cd $(srcdir)/lib; find . -maxdepth 1 -type f -exec install -t $(DESTDIR)$(prefix)/$(subdir)/lib {} \;
-
-install-data-local:
-	install -d $(DESTDIR)$(prefix)/$(subdir)/conf
-	cd $(srcdir)/conf; find . -maxdepth 1 -type f -exec install -t $(DESTDIR)$(prefix)/$(subdir)/conf {} \;
-
-uninstall-local:
-	cd $(srcdir)/bin; find . -type f -exec rm -f $(DESTDIR)$(prefix)/$(subdir)/bin/{} \;
-	cd $(srcdir)/conf; find . -type f -exec rm -f $(DESTDIR)$(prefix)/$(subdir)/conf/{} \;
-	cd $(srcdir)/lib; find . -type f -exec rm -f $(DESTDIR)$(prefix)/$(subdir)/lib/{} \;
