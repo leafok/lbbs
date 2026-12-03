@@ -51,6 +51,12 @@ static void arg_error(void)
 	app_help();
 }
 
+enum _daemon_constant_t
+{
+	WAIT_LOADER_PROCESS_EXIT_TIMEOUT = 10, // second
+	WAIT_LOADER_PROCESS_KILL_TIMEOUT = 5,  // second
+};
+
 int main(int argc, char *argv[])
 {
 	char file_path_temp[FILE_PATH_LEN];
@@ -63,6 +69,9 @@ int main(int argc, char *argv[])
 	struct sigaction act = {0};
 	int i;
 	int j;
+	pid_t pid;
+	int notify_loader_exit = 0;
+	time_t tm_notify_loader_exit = 0;
 
 	// Parse args
 	for (i = 1; i < argc; i++)
@@ -304,31 +313,61 @@ int main(int argc, char *argv[])
 
 cleanup:
 	// Cleanup loader process if still running
-	if (SYS_child_process_count > 0)
+	while (SYS_loader_process_count > 0)
 	{
-		SYS_child_exit = 0;
-		
-		if (kill(section_list_loader_pid, SIGTERM) < 0)
+		if (notify_loader_exit == 0)
 		{
-			log_error("Send SIGTERM signal failed (%d)\n", errno);
+			if (kill(section_list_loader_pid, SIGTERM) < 0)
+			{
+				log_error("Send SIGTERM signal failed (%d)\n", errno);
+			}
+			notify_loader_exit = 1;
+			tm_notify_loader_exit = time(NULL);
 		}
-
-		for(i = 0; SYS_child_exit == 0 && i < 5; i++)
+		else if (notify_loader_exit == 1 && time(NULL) - tm_notify_loader_exit >= WAIT_LOADER_PROCESS_EXIT_TIMEOUT)
 		{
-			sleep(1); // second
-		}
-
-		if ((ret = waitpid(section_list_loader_pid, NULL, WNOHANG)) < 0)
-		{
-			log_error("waitpid(%d) error (%d)\n", section_list_loader_pid, errno);
-		}
-		else if (ret == 0)
-		{
-			log_common("Force kill section_list_loader process (%d)\n", section_list_loader_pid);
 			if (kill(section_list_loader_pid, SIGKILL) < 0)
 			{
 				log_error("Send SIGKILL signal failed (%d)\n", errno);
 			}
+			notify_loader_exit = 2;
+			tm_notify_loader_exit = time(NULL);
+		}
+		else if (notify_loader_exit == 2 && time(NULL) - tm_notify_loader_exit >= WAIT_LOADER_PROCESS_KILL_TIMEOUT)
+		{
+			log_error("Main process prepare to exit without waiting for loader process any longer\n");
+			break;
+		}
+
+		if ((pid = waitpid(section_list_loader_pid, &ret, WNOHANG)) < 0)
+		{
+			log_error("Error in waitpid(): %d\n", errno);
+		}
+		else if (pid == section_list_loader_pid)
+		{
+			SYS_loader_process_count = 0;
+
+			if (WIFEXITED(ret))
+			{
+				log_common("section_list_loader process (%d) exited, status=%d\n", pid, WEXITSTATUS(ret));
+			}
+			else if (WIFSIGNALED(ret))
+			{
+				log_common("section_list_loader process (%d) was killed, status=%d\n", pid, WTERMSIG(ret));
+			}
+			else
+			{
+				log_common("section_list_loader process (%d) exited abnormally, status=%d\n", pid, ret);
+			}
+		}
+		else if (pid > 0)
+		{
+			log_error("waitpid() returned unexpected pid: %d\n", pid);
+		}
+
+		if (SYS_loader_process_count > 0)
+		{
+			sleep(1); // second
 		}
 	}
 
