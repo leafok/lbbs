@@ -189,10 +189,11 @@ static SECTION_LIST *create_test_section(int sid, const char *name)
 	return p_section;
 }
 
-static void append_article(SECTION_LIST *p_section, int32_t aid, int32_t uid, const char *username, const char *title,
-						   int visible, int ontop)
+static int append_article(SECTION_LIST *p_section, int32_t aid, int32_t uid, const char *username, const char *title,
+						  int visible, int ontop)
 {
 	ARTICLE article;
+	int ret;
 
 	memset(&article, 0, sizeof(article));
 	article.aid = aid;
@@ -209,8 +210,10 @@ static void append_article(SECTION_LIST *p_section, int32_t aid, int32_t uid, co
 	article.transship = 0;
 
 	section_list_rw_lock(p_section);
-	section_list_append_article(p_section, &article);
+	ret = section_list_append_article(p_section, &article);
 	section_list_rw_unlock(p_section);
+
+	return ret;
 }
 
 static void test_query_section_articles_empty(void)
@@ -791,6 +794,126 @@ static void test_missing_article_discriminator(void)
 	section_report(13);
 }
 
+// Both answers of the block-relative scans in section_list.c come from the tail block, so a tail block that
+// holds no article made a stored article unfindable and moved the load front onto memory no append wrote.
+// These checks pin the invariant the fix restores: an append that is rejected takes nothing from the pool,
+// and an article once stored stays findable whatever a later rejected append asked for.
+static void test_block_relative_scans(void)
+{
+	SECTION_LIST *p_section;
+	int32_t first_aid = 2001;
+	int32_t last_of_block;
+	int32_t aid;
+	int filled = 0;
+	int ret;
+
+	printf("Testing #14 ...\n");
+
+	// The block-relative walk below is only meaningful from an empty pool, so the count starts at a
+	// known multiple of the block size instead of whatever the earlier tests left in the tail block.
+	if (article_block_reset() != 0)
+	{
+		printf("FAILED: article_block_reset() error\n");
+		check_count++;
+		failed_count++;
+	}
+
+	p_section = create_test_section(1500, "Guards");
+	check_true(p_section != NULL, "test section created");
+
+	for (aid = first_aid; aid < first_aid + BBS_article_count_per_block; aid++)
+	{
+		char title[32];
+
+		snprintf(title, sizeof(title), "article %d", aid);
+
+		if (append_article(p_section, aid, 1500, "loader", title, 1, 0) != 0)
+		{
+			break;
+		}
+
+		filled++;
+	}
+
+	check_int(filled, BBS_article_count_per_block, "the tail block is filled to exactly its capacity");
+
+	last_of_block = first_aid + BBS_article_count_per_block - 1;
+	check_true(article_block_find_by_aid(first_aid) != NULL, "the head article of a full block is findable");
+	check_true(article_block_find_by_aid(last_of_block) != NULL, "the tail article of a full block is findable");
+	check_int(article_block_last_aid(), last_of_block, "a full tail block reports its own last AID");
+
+	// The ordering check used to run after the block was taken, which left the pool with an empty tail
+	// block: the reads below walked past the articles and answered for an article that is in the pool.
+	ret = append_article(p_section, first_aid, 1500, "loader", "out of order", 1, 0);
+	check_int(ret, -3, "an out-of-order AID is rejected with -3");
+	check_int(article_block_article_count(), BBS_article_count_per_block, "the rejected append took no article slot");
+	check_int(article_block_last_aid(), last_of_block, "the load front stays on the article that exists");
+	check_true(article_block_find_by_aid(first_aid) != NULL, "the rejected append leaves the head of the block findable");
+	check_true(article_block_find_by_aid(first_aid + BBS_article_count_per_block / 2) != NULL, "and the middle of the block findable");
+	check_true(article_block_find_by_aid(last_of_block) != NULL, "and the tail of the block findable");
+	check_true(article_block_find_by_aid(first_aid - 1) == NULL, "an AID below the pool is still not found");
+	check_true(article_block_find_by_aid(last_of_block + 1) == NULL, "an AID above the pool is still not found");
+
+	ret = append_article(p_section, last_of_block + 1, 1500, "loader", "after the gap", 1, 0);
+	check_int(ret, 0, "the next in-order AID is accepted");
+	check_int(article_block_last_aid(), last_of_block + 1, "the load front advances with it");
+	check_true(article_block_find_by_aid(last_of_block + 1) != NULL, "the new article is findable");
+	check_true(article_block_find_by_aid(first_aid) != NULL, "the full block stays findable behind the new tail");
+
+	article_block_cleanup();
+	check_int(article_block_last_aid(), -1, "a detached pool reports -1 instead of reading through a NULL pool");
+	check_true(article_block_find_by_aid(first_aid) == NULL, "a detached pool answers NULL instead of searching it");
+
+	if (article_block_init(ARTICLE_BLOCK_SHM_FILE, 1) < 0)
+	{
+		printf("FAILED: article_block_init(1) error\n");
+		check_count++;
+		failed_count++;
+	}
+
+	// A boot with no article in the database reaches exactly this state, and the answer is used as the
+	// first AID to load, so 0 is the value that keeps the load front at the beginning.
+	check_int(article_block_last_aid(), 0, "a pool with no block answers 0, which is a value and not an error");
+	check_true(article_block_find_by_aid(first_aid) == NULL, "a pool with no block finds nothing");
+
+	p_section = create_test_section(1501, "One block");
+	check_true(p_section != NULL, "second test section created");
+
+	filled = 0;
+	for (aid = first_aid; aid < first_aid + BBS_article_count_per_block; aid++)
+	{
+		if (append_article(p_section, aid, 1501, "loader", "article", 1, 0) != 0)
+		{
+			break;
+		}
+
+		filled++;
+	}
+
+	check_int(filled, BBS_article_count_per_block, "the one block of the pool is filled");
+
+	// A pool that holds no spare block is the state that tells the two rejections apart: taking the block
+	// first reported the failed block take (-2) for an AID that was simply out of order.
+	ret = append_article(p_section, first_aid, 1501, "loader", "out of order", 1, 0);
+	check_int(ret, -3, "an out-of-order AID is rejected as an ordering error even with no free block left");
+	check_int(append_article(p_section, last_of_block + 1, 1501, "loader", "no room", 1, 0), -2,
+	          "a valid AID does fail for lack of a block, which is the other answer");
+
+	check_int(article_block_last_aid(), last_of_block, "the rejected append left the load front on the pool");
+	check_true(article_block_find_by_aid(last_of_block) != NULL, "the rejected append left the filled block searchable");
+
+	article_block_cleanup();
+
+	if (article_block_init(ARTICLE_BLOCK_SHM_FILE, 10) < 0)
+	{
+		printf("FAILED: article_block_init(10) error\n");
+		check_count++;
+		failed_count++;
+	}
+
+	section_report(14);
+}
+
 int main(void)
 {
 	if (log_begin("~test_sll.log", "~test_sll_error.log") < 0)
@@ -817,6 +940,7 @@ int main(void)
 	test_op_log_replay_redo_safety();
 	test_op_log_watermark_in_shm();
 	test_missing_article_discriminator();
+	test_block_relative_scans();
 
 	cleanup_shm();
 
