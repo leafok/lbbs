@@ -3,13 +3,22 @@ ACLOCAL_AMFLAGS = -I m4
 # Redirect pkg-config-detected absolute paths back into $(prefix) during distcheck's install phase.
 DISTCHECK_CONFIGURE_FLAGS = --with-systemdsystemunitdir='$${sysconfdir}/systemd/system' --with-logrotatedir='$${sysconfdir}/logrotate.d'
 
-EXTRA_DIST = README.md README.zh_CN.md INSTALL.md INSTALL.zh_CN.md ChangeLog.md ChangeLog.zh_CN.md Tutorial.md Tutorial.zh_CN.md LICENSE conf data
+EXTRA_DIST = README.md README.zh_CN.md INSTALL.md INSTALL.zh_CN.md ChangeLog.md ChangeLog.zh_CN.md Tutorial.md Tutorial.zh_CN.md LICENSE
 SUBDIRS = utils src tests
 
+# The configuration templates and the site data files are named one by one. A dist_ prefixed data list is both
+# installed and distributed, so the conf/ and data/ directories can no longer sweep locally generated
+# configuration, SSH host keys, or the MySQL CA certificate into a release archive, and uninstall removes
+# exactly what install placed.
+lbbsconfdir = $(prefix)/conf
+dist_lbbsconf_DATA = conf/bbsd.conf.default conf/bbsnet.conf.default conf/badwords.conf.default conf/menu.conf
+
+lbsdatadir = $(prefix)/data
+dist_lbsdata_DATA = data/active_board.txt data/copyright.txt data/editor_help.txt data/eula.txt data/goodbye.txt data/license.txt data/login_error.txt data/read_help.txt data/register.txt data/version.txt data/welcome.txt
+
 install-data-local:
-	install -d $(DESTDIR)$(prefix)/conf $(DESTDIR)$(prefix)/data $(DESTDIR)$(prefix)/log $(DESTDIR)$(prefix)/var $(DESTDIR)$(prefix)/var/articles $(DESTDIR)$(prefix)/var/chicken $(DESTDIR)$(prefix)/var/gen_ex
-	cd $(srcdir)/conf; find . -maxdepth 1 -type f -exec install -t $(DESTDIR)$(prefix)/conf -m 644 -p {} \;
-	cd $(srcdir)/data; find . -maxdepth 1 -type f -exec install -t $(DESTDIR)$(prefix)/data -m 644 -p {} \;
+	install -d -m 750 $(DESTDIR)$(prefix)/conf $(DESTDIR)$(prefix)/data
+	install -d $(DESTDIR)$(prefix)/log $(DESTDIR)$(prefix)/var $(DESTDIR)$(prefix)/var/articles $(DESTDIR)$(prefix)/var/chicken $(DESTDIR)$(prefix)/var/gen_ex
 	find $(DESTDIR)$(prefix)/ -type d -exec chmod 750 {} \;
 	install -d -m 755 $(DESTDIR)$(LOGROTATE_DIR)
 	install -m 644 -p conf/lbbs.logrotate $(DESTDIR)$(LOGROTATE_DIR)/lbbs
@@ -19,8 +28,6 @@ install-data-local:
 	fi
 
 uninstall-local:
-	cd $(srcdir)/conf; find . -maxdepth 1 -type f -exec rm -f $(DESTDIR)$(prefix)/conf/{} \;
-	cd $(srcdir)/data; find . -maxdepth 1 -type f -exec rm -f $(DESTDIR)$(prefix)/data/{} \;
 	rm -f $(DESTDIR)$(LOGROTATE_DIR)/lbbs
 	@if test -n "$(SYSTEMD_UNIT_DIR)"; then \
 		rm -f $(DESTDIR)$(SYSTEMD_UNIT_DIR)/lbbs.service; \

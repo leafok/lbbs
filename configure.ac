@@ -38,7 +38,7 @@ AC_ARG_ENABLE([systemd],
               [],
               [enable_systemd="yes"])
 AC_ARG_WITH([epoll],
-            [AS_HELP_STRING([--with-epoll], [Use epoll instead of poll])],
+            [AS_HELP_STRING([--with-epoll], [Use epoll instead of poll [default: epoll when sys/epoll.h exists]])],
             [],
             [AC_CHECK_HEADERS([sys/epoll.h], [with_epoll="yes"], [with_epoll="no"])])
 
