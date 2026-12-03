@@ -3,7 +3,11 @@ ACLOCAL_AMFLAGS = -I m4
 # Redirect pkg-config-detected absolute paths back into $(prefix) during distcheck's install phase.
 DISTCHECK_CONFIGURE_FLAGS = --with-systemdsystemunitdir='$${sysconfdir}/systemd/system' --with-logrotatedir='$${sysconfdir}/logrotate.d'
 
-EXTRA_DIST = README.md README.zh_CN.md INSTALL.md INSTALL.zh_CN.md ChangeLog.md ChangeLog.zh_CN.md Tutorial.md Tutorial.zh_CN.md LICENSE
+# The docker inputs are listed one by one like the configuration templates below: an archive has to be able to
+# run the Docker installation section, and a directory entry would be copied with cp -fpR together with any local
+# file placed in it.
+EXTRA_DIST = README.md README.zh_CN.md INSTALL.md INSTALL.zh_CN.md ChangeLog.md ChangeLog.zh_CN.md Tutorial.md Tutorial.zh_CN.md LICENSE \
+	docker-compose.yml .dockerignore Dockerfile/dockerfile.bbsd Dockerfile/php.ini
 SUBDIRS = utils src tests
 
 # The configuration templates and the site data files are named one by one. A dist_ prefixed data list is both

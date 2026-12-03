@@ -38,7 +38,8 @@ jobs:
       run: make distcheck TESTS=""
 
     # the archive is what other people build from, so it must ship templates only. The files below are
-    # git-ignored yet live in the same directories a data list would have swept up recursively.
+    # git-ignored yet live in the same directories a data list would have swept up recursively. It must also
+    # carry the docker inputs, because the installation guide's container section is part of the archive.
     - name: Check the archive contents
       run: |
         tarball=$(ls lbbs-*.tar.gz)
@@ -47,7 +48,7 @@ jobs:
         	echo "${tarball} carries generated configuration or host keys" >&2
         	exit 1
         fi
-        for required in conf/bbsd.conf.default conf/menu.conf data/welcome.txt utils/bin/gen_top.php utils/conf/db_conn.conf.php.default; do
+        for required in conf/bbsd.conf.default conf/menu.conf data/welcome.txt utils/bin/gen_top.php utils/conf/db_conn.conf.php.default docker-compose.yml .dockerignore Dockerfile/dockerfile.bbsd Dockerfile/php.ini; do
         	if ! tar -tzf "${tarball}" | grep -q "/${required}$"; then
         		echo "${required} is missing from ${tarball}" >&2
         		exit 1
