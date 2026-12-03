@@ -208,6 +208,7 @@ int append_articles_from_db(int32_t start_aid, int global_lock, int article_coun
 	char sub_ip[IP_ADDR_LEN];
 	int article_count = 0;
 	int ret = 0;
+	int ret_unlock = 0;
 	int i;
 
 	db = db_open();
@@ -248,6 +249,14 @@ int append_articles_from_db(int32_t start_aid, int global_lock, int article_coun
 
 	while ((row = mysql_fetch_row(rs)))
 	{
+		// One article costs a full cache write set, so the exit signal is honored at the article
+		// boundary instead of after the whole batch. Interrupting is not a failure: the partial
+		// count is returned and the loader loop tests SYS_server_exit itself.
+		if (SYS_server_exit)
+		{
+			break;
+		}
+
 		memset(&article, 0, sizeof(ARTICLE));
 
 		// copy data of article
@@ -342,16 +351,27 @@ int append_articles_from_db(int32_t start_aid, int global_lock, int article_coun
 	// release lock of last section
 	if (!global_lock && p_section != NULL && last_sid != 0)
 	{
-		if ((ret = section_list_rw_unlock(p_section)) < 0)
+		if ((ret_unlock = section_list_rw_unlock(p_section)) < 0)
 		{
 			log_error("section_list_rw_unlock(sid=%d) error", p_section->sid);
+			if (ret >= 0)
+			{
+				ret = ret_unlock;
+			}
 		}
 	}
 
 	// release global lock
-	if (global_lock && (ret = section_list_rw_unlock(NULL)) < 0)
+	if (global_lock)
 	{
-		log_error("section_list_rw_unlock(sid=0) error");
+		if ((ret_unlock = section_list_rw_unlock(NULL)) < 0)
+		{
+			log_error("section_list_rw_unlock(sid=0) error");
+			if (ret >= 0)
+			{
+				ret = ret_unlock;
+			}
+		}
 	}
 
 cleanup:
@@ -421,6 +441,7 @@ int apply_article_op_log_from_db(int op_count_limit)
 	int32_t sid_dest;
 	int op_count = 0;
 	int ret = 0;
+	int ret_unlock = 0;
 
 	db = db_open();
 	if (db == NULL)
@@ -451,6 +472,14 @@ int apply_article_op_log_from_db(int op_count_limit)
 
 	while ((row = mysql_fetch_row(rs)))
 	{
+		// A row costs either an O(N) page recalculation or a query plus a cache regeneration, so
+		// the exit signal is honored between operations, never in the middle of one. The watermark
+		// advances per operation, so an interrupted pass resumes where it stopped.
+		if (SYS_server_exit)
+		{
+			break;
+		}
+
 		p_article = article_block_find_by_aid(atoi(row[1]));
 		if (p_article == NULL) // related article has not been appended yet
 		{
@@ -658,9 +687,13 @@ int apply_article_op_log_from_db(int op_count_limit)
 	// release lock of last section
 	if (p_section != NULL && last_sid != 0)
 	{
-		if ((ret = section_list_rw_unlock(p_section)) < 0)
+		if ((ret_unlock = section_list_rw_unlock(p_section)) < 0)
 		{
 			log_error("section_list_rw_unlock(sid = %d) error", p_section->sid);
+			if (ret >= 0)
+			{
+				ret = ret_unlock;
+			}
 		}
 	}
 
@@ -779,12 +812,17 @@ int section_list_loader_launch(void)
 					SYS_conf_reload = 1; // Force reload section_list
 				}
 			}
-		} while (ret == LOAD_ARTICLE_COUNT_LIMIT);
+		} while (ret == LOAD_ARTICLE_COUNT_LIMIT && !SYS_server_exit);
 
 		load_count = article_block_article_count() - article_count;
 		if (load_count > 0)
 		{
 			log_common("Incrementally load %d articles, last_aid = %d", load_count, article_block_last_aid());
+		}
+
+		if (SYS_server_exit)
+		{
+			break; // Skip the remaining stages, the loop exits and the exit tail runs
 		}
 
 		if (SYS_conf_reload)
@@ -806,11 +844,16 @@ int section_list_loader_launch(void)
 					SYS_conf_reload = 1; // Force reload section_list
 				}
 			}
-		} while (ret == LOAD_ARTICLE_COUNT_LIMIT);
+		} while (ret == LOAD_ARTICLE_COUNT_LIMIT && !SYS_server_exit);
 
 		if (last_article_op_log_mid > last_mid)
 		{
 			log_common("Proceeded %d article logs, last_mid = %d", last_article_op_log_mid - last_mid, last_article_op_log_mid);
+		}
+
+		if (SYS_server_exit)
+		{
+			break; // Skip the user-list reloads, the loop exits and the exit tail runs
 		}
 
 		// Reload user list
