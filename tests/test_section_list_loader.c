@@ -27,6 +27,12 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+// Which block is handed out next, and which blocks the pool counts as published, are file-scope state in
+// section_list.c. The state a killed append leaves behind -- a block in the published range that holds no
+// article -- cannot be produced through the public calls any more, so the module is taken in as source
+// rather than linked. Everything it reaches past these helpers is already in this target.
+#include <section_list.c>
+
 static const char ARTICLE_BLOCK_SHM_FILE[] = "~test_sll_article_block.dat";
 static const char SECTION_LIST_SHM_FILE[] = "~test_sll_section_list.dat";
 static const char TRIE_DICT_SHM_FILE[] = "~test_sll_trie_dict.dat";
@@ -975,6 +981,87 @@ static void test_block_relative_scans(void)
 	section_report(15);
 }
 
+// A loader killed between publishing a block and writing its first article leaves that block inside the
+// published range holding nothing, and the pool outlives the process, so the relaunched loader and every
+// session read through it until the next append lands. No append can leave that state behind any more,
+// which is why it is built here by hand from the same three writes the append makes: the block-relative
+// scans are the only thing between that state and an answer for an article that is in the pool.
+static void test_published_empty_tail(void)
+{
+	SECTION_LIST *p_section;
+	ARTICLE_BLOCK *p_block;
+	ARTICLE *p_article;
+	int32_t first_aid = 4001;
+	int32_t last_of_block;
+	int filled = 0;
+	int32_t aid;
+	int ret;
+
+	printf("Testing #16 ...\n");
+
+	if (article_block_reset() != 0)
+	{
+		printf("FAILED: article_block_reset() error\n");
+		check_count++;
+		failed_count++;
+	}
+
+	p_section = create_test_section(1600, "Empty tail");
+	check_true(p_section != NULL, "test section created");
+
+	for (aid = first_aid; aid < first_aid + BBS_article_count_per_block; aid++)
+	{
+		if (append_article(p_section, aid, 1600, "loader", "article", 1, 0) != 0)
+		{
+			break;
+		}
+
+		filled++;
+	}
+
+	last_of_block = first_aid + BBS_article_count_per_block - 1;
+	check_int(filled, BBS_article_count_per_block, "one block holds exactly its capacity of articles");
+	check_int(p_article_block_pool->block_count, 1, "and is the only published block");
+
+	p_block = pop_free_article_block();
+	check_true(p_block != NULL, "a spare block is taken for the tail");
+	check_int(p_block->article_count, 0, "the block comes off the free list holding no article");
+
+	p_article_block_pool->p_block[p_article_block_pool->block_count] = p_block;
+	p_article_block_pool->block_count++;
+
+	check_int(p_article_block_pool->block_count, 2, "the published range now ends on a block with no article");
+
+	check_int(article_block_last_aid(), last_of_block, "the load front steps back to the block that holds articles");
+	check_true(article_block_find_by_aid(first_aid) != NULL, "the head of the full block stays findable past an empty tail");
+	check_true(article_block_find_by_aid(first_aid + BBS_article_count_per_block / 2) != NULL, "and its middle");
+	check_true(article_block_find_by_aid(last_of_block) != NULL, "and its tail");
+	check_true(article_block_find_by_aid(first_aid - 1) == NULL, "an AID below the pool is still not found");
+	check_true(article_block_find_by_aid(last_of_block + 1) == NULL, "an AID above the pool is still not found");
+
+	// The index scan bounds on both counters, so it is the one shape of this state that needs no guard.
+	check_true(article_block_find_by_index(0) != NULL, "the first written index resolves");
+	check_true(article_block_find_by_index(BBS_article_count_per_block - 1) != NULL, "the last written index resolves");
+	check_true(article_block_find_by_index(BBS_article_count_per_block) == NULL, "the empty tail publishes no index");
+	check_int(article_block_article_count(), BBS_article_count_per_block, "the article count ignores the empty tail");
+
+	// The next append fills the block it finds rather than taking a fresh one, so the pool repairs itself
+	// without a restart -- which is also why the guards above only have to hold until that append.
+	ret = append_article(p_section, last_of_block + 1, 1600, "loader", "first in the tail", 1, 0);
+	check_int(ret, 0, "the next in-order AID is accepted into the empty tail");
+	check_int(p_article_block_pool->block_count, 2, "and no third block is taken for it");
+	check_int(article_block_last_aid(), last_of_block + 1, "the load front moves onto the article that was written");
+	check_int(article_block_article_count(), BBS_article_count_per_block + 1, "the count follows it");
+	check_true(article_block_find_by_aid(last_of_block + 1) != NULL, "the new article is findable");
+	check_true(article_block_find_by_aid(first_aid) != NULL, "the full block behind it stays findable");
+
+	p_article = article_block_find_by_aid(last_of_block + 1);
+	check_true(p_article == article_block_find_by_index(BBS_article_count_per_block),
+	          "the AID-relative and index-relative readers land on the same article");
+
+	section_report(16);
+}
+
 int main(void)
 {
 	if (log_begin("~test_sll.log", "~test_sll_error.log") < 0)
@@ -1003,6 +1090,7 @@ int main(void)
 	test_op_log_watermark_in_shm();
 	test_missing_article_discriminator();
 	test_block_relative_scans();
+	test_published_empty_tail();
 
 	cleanup_shm();
 

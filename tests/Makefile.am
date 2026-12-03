@@ -35,8 +35,12 @@ test_bbs_cmd_SOURCES = ${SRC}/bbs_cmd.c ${SRC}/common.c ${SRC}/log.c test_bbs_cm
 test_init_SOURCES = ${SRC}/init.c ${SRC}/log.c test_init.c
 test_io_SOURCES = ${SRC}/common.c ${SRC}/io.c ${SRC}/log.c test_io.c
 test_log_SOURCES = ${SRC}/log.c test_log.c
+# test_section_list_loader.c takes section_list.c in as source for the block-pool statics, which the
+# published-empty-tail fixture has to drive by hand because no append leaves that state behind any
+# more; the module is not compiled a second time here.
+test_section_list_loader_CPPFLAGS = -I${top_srcdir}/src
 test_section_list_loader_SOURCES = ${SRC}/article_cache.c ${SRC}/bbs.c ${SRC}/common.c ${SRC}/database.c ${SRC}/ip_mask.c ${SRC}/log.c \
-								   ${SRC}/lml.c ${SRC}/section_list.c ${SRC}/section_list_loader.c ${SRC}/str_process.c \
+								   ${SRC}/lml.c ${SRC}/section_list_loader.c ${SRC}/str_process.c \
 								   test_section_list_loader.c ${SRC}/trie_dict.c ${SRC}/user_list.c ${SRC}/user_priv.c ${SRC}/user_stat.c
 test_user_list_SOURCES = ${SRC}/bbs.c ${SRC}/common.c ${SRC}/database.c ${SRC}/log.c ${SRC}/section_list.c test_user_list.c \
 						 ${SRC}/trie_dict.c ${SRC}/user_list.c ${SRC}/user_priv.c ${SRC}/user_stat.c
