@@ -186,6 +186,7 @@ int main(int argc, char *argv[])
 	FILE *fp;
 	int ret;
 	int last_aid;
+	int start_aid;
 	struct sigaction act = {0};
 	int i;
 	int j;
@@ -409,9 +410,9 @@ int main(int argc, char *argv[])
 	}
 
 	// Load section config and gen_ex
-	if (load_section_config_from_db(1) < 0)
+	if ((ret = load_section_config_from_db(1)) < 0)
 	{
-		log_error("load_section_config_from_db(0) error");
+		log_error("load_section_config_from_db(update_gen_ex = 1) error (%d), refusing to start", ret);
 		goto cleanup;
 	}
 
@@ -421,9 +422,12 @@ int main(int argc, char *argv[])
 	// Load section articles
 	do
 	{
-		if ((ret = append_articles_from_db(last_aid + 1, 1, LOAD_ARTICLE_COUNT_LIMIT)) < 0)
+		start_aid = last_aid + 1;
+
+		if ((ret = append_articles_from_db(start_aid, 1, LOAD_ARTICLE_COUNT_LIMIT)) < 0)
 		{
-			log_error("append_articles_from_db(0, 1, %d) error", LOAD_ARTICLE_COUNT_LIMIT);
+			log_error("append_articles_from_db(start_aid = %d, global_lock = 1, limit = %d) error (%d), refusing to start",
+					  start_aid, LOAD_ARTICLE_COUNT_LIMIT, ret);
 			goto cleanup;
 		}
 
