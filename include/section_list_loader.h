@@ -25,7 +25,6 @@
 #define LOAD_ARTICLE_COUNT_LIMIT 1000
 
 extern int section_list_loader_pid;
-extern int last_article_op_log_mid;
 
 extern int load_section_config_from_db(int update_gen_ex);
 
