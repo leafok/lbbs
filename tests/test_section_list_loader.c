@@ -748,6 +748,49 @@ static void test_op_log_watermark_in_shm(void)
 	section_report(12);
 }
 
+static void test_missing_article_discriminator(void)
+{
+	SECTION_LIST *p_section;
+	ARTICLE *p_article;
+	int32_t front;
+	int32_t aids[] = { 1401, 1402, 1403, 1405, 1406 };
+	int i;
+
+	printf("Testing #13 ...\n");
+
+	p_section = create_test_section(1400, "Missing");
+	check_true(p_section != NULL, "test section created");
+
+	for (i = 0; i < (int) (sizeof(aids) / sizeof(aids[0])); i++)
+	{
+		char title[32];
+
+		snprintf(title, sizeof(title), "article %d", aids[i]);
+		append_article(p_section, aids[i], 1400 + i, "loader", title, 1, 0);
+	}
+
+	front = article_block_last_aid();
+	check_int(front, 1406, "the load front is the largest AID appended so far");
+
+	p_article = article_block_find_by_aid(1404);
+	check_true(p_article == NULL, "AID 1404 was passed over, so it is absent from the pool");
+
+	// A pass that stalls on an absent article repeats the load front in its error line, so that number has to
+	// be the largest AID in the pool and a hole below it has to stay absent from it.
+	check_true(1404 < front, "the hole is below the front, which is what the error line distinguishes");
+
+	p_article = article_block_find_by_aid(front);
+	check_true(p_article != NULL, "the front AID itself is in the pool, the front is not read past the data");
+
+	for (i = 0; i < (int) (sizeof(aids) / sizeof(aids[0])); i++)
+	{
+		p_article = article_block_find_by_aid(aids[i]);
+		check_true(p_article != NULL, "every appended AID of the holed range resolves");
+	}
+
+	section_report(13);
+}
+
 int main(void)
 {
 	if (log_begin("~test_sll.log", "~test_sll_error.log") < 0)
@@ -773,6 +816,7 @@ int main(void)
 	test_null_pointer_checks();
 	test_op_log_replay_redo_safety();
 	test_op_log_watermark_in_shm();
+	test_missing_article_discriminator();
 
 	cleanup_shm();
 
