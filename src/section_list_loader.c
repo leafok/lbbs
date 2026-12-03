@@ -670,7 +670,10 @@ int apply_article_op_log_from_db(int op_count_limit)
 				p_section_dest = section_list_find_by_sid(sid_dest);
 				if (p_section_dest == NULL)
 				{
-					ret = ERR_UNKNOWN_SECTION;
+					log_error("section_list_find_by_sid(%d) error: unknown section, try reloading section config "
+							  "(op-log mid = %d, aid = %d, type = %c)",
+							  sid_dest, atoi(row[0]), p_article->aid, row[2][0]);
+					ret = ERR_UNKNOWN_SECTION; // Unknown section found
 					break;
 				}
 				// acquire lock of dest section
