@@ -654,19 +654,21 @@ int section_list_display(const char *sname, int32_t aid)
 	if (aid_location > 0)
 	{
 		p_article_locate = article_block_find_by_aid(aid_location);
-		if (p_article_locate == NULL)
+		if (p_article_locate == NULL) // Not found
 		{
 			log_error("article_block_find_by_aid(%d) error", aid_location);
-			return -3;
+			section_aid_locations[section_index] = 0;
 		}
-
-		ret = locate_article_in_section(p_section, p_article_locate, 0, 0,
-										&page_id, &selected_index, &article_count);
-		if (ret < 0)
+		else
 		{
-			log_error("locate_article_in_section(sid=%d, aid=%d, direction=0, step=0) error",
-					  p_section->sid, p_article_locate->aid);
-			return -3;
+			ret = locate_article_in_section(p_section, p_article_locate, 0, 0,
+											&page_id, &selected_index, &article_count);
+			if (ret < 0)
+			{
+				log_error("locate_article_in_section(sid=%d, aid=%d, direction=0, step=0) error",
+						  p_section->sid, p_article_locate->aid);
+				return -3;
+			}
 		}
 	}
 
