@@ -939,6 +939,7 @@ int net_server(const char *hostaddr, in_port_t port[])
 			{
 				log_error("Main process prepare to exit without waiting for %d child process any longer", SYS_child_process_count);
 				SYS_child_process_count = 0;
+				SYS_shutdown_incomplete = 1;
 			}
 		}
 

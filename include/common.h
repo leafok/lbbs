@@ -98,5 +98,6 @@ extern volatile int SYS_loader_process_count;
 extern volatile int SYS_child_process_count;
 extern volatile int SYS_child_exit;
 extern volatile int SYS_conf_reload;
+extern volatile int SYS_shutdown_incomplete;
 
 #endif //_COMMON_H_
