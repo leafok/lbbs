@@ -17,11 +17,11 @@ lbbsconfdir = $(prefix)/conf
 dist_lbbsconf_DATA = conf/bbsd.conf.default conf/bbsnet.conf.default conf/badwords.conf.default conf/menu.conf
 
 # data/ is installed by the loop below instead of a dist_ data list because the copies must keep their
-# install-time identity: BBS_eula_tm is read from data/eula.txt's mtime (src/main.c:287,
-# src/net_server.c:977) and src/login.c:474 makes every user who last signed in before it re-read the
-# EULA. Writing the file on every `make install` would reset that clock, and `install -p`/`touch -r`
-# would instead let a stale source mtime hide a real update, so copy only when the content differs.
-# `install -C` compares the same way but is GNU-specific, and release builds also run on BSD install.
+# source timestamps: BBS_eula_tm is read from data/eula.txt's mtime (src/main.c:287, src/net_server.c:977)
+# and src/login.c:474 makes every user who last signed in before it re-read the EULA. `-p` alone would also
+# refresh the ctime on every `make install`, and `install -C` -- which does skip identical content -- is
+# GNU-specific and cannot combine with `-p`, so compare with cmp first: copy with `-p` only when the content
+# differs, which also leaves a locally tuned mtime on an installed file alone.
 lbsdatafiles = data/active_board.txt data/copyright.txt data/editor_help.txt data/eula.txt data/goodbye.txt data/license.txt data/login_error.txt data/read_help.txt data/register.txt data/version.txt data/welcome.txt
 EXTRA_DIST += $(lbsdatafiles)
 
@@ -36,7 +36,7 @@ install-data-local:
 	@for f in $(lbsdatafiles); do \
 		p=$$f; test -f "$$p" || p="$(srcdir)/$$f"; \
 		d="$(DESTDIR)$(lbsdatadir)/`basename $$f`"; \
-		cmp -s "$$p" "$$d" || install -m 644 "$$p" "$$d" || exit 1; \
+		cmp -s "$$p" "$$d" || install -m 644 -p "$$p" "$$d" || exit 1; \
 	done
 	@if test -n "$(SYSTEMD_UNIT_DIR)"; then \
 		install -d -m 755 $(DESTDIR)$(SYSTEMD_UNIT_DIR) && \
