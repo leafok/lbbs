@@ -10,15 +10,22 @@ EXTRA_DIST = README.md README.zh_CN.md INSTALL.md INSTALL.zh_CN.md ChangeLog.md 
 	docker-compose.yml .dockerignore Dockerfile/dockerfile.bbsd Dockerfile/php.ini
 SUBDIRS = utils src tests
 
-# The configuration templates and the site data files are named one by one. A dist_ prefixed data list is both
-# installed and distributed, so the conf/ and data/ directories can no longer sweep locally generated
-# configuration, SSH host keys, or the MySQL CA certificate into a release archive, and uninstall removes
-# exactly what install placed.
+# The configuration templates and the site data files are named one by one, so the conf/ and data/
+# directories can no longer sweep locally generated configuration, SSH host keys, or the MySQL CA
+# certificate into a release archive, and uninstall removes exactly what install placed.
 lbbsconfdir = $(prefix)/conf
 dist_lbbsconf_DATA = conf/bbsd.conf.default conf/bbsnet.conf.default conf/badwords.conf.default conf/menu.conf
 
+# data/ is installed by the loop below instead of a dist_ data list because the copies must keep their
+# install-time identity: BBS_eula_tm is read from data/eula.txt's mtime (src/main.c:287,
+# src/net_server.c:977) and src/login.c:474 makes every user who last signed in before it re-read the
+# EULA. Writing the file on every `make install` would reset that clock, and `install -p`/`touch -r`
+# would instead let a stale source mtime hide a real update, so copy only when the content differs.
+# `install -C` compares the same way but is GNU-specific, and release builds also run on BSD install.
+lbsdatafiles = data/active_board.txt data/copyright.txt data/editor_help.txt data/eula.txt data/goodbye.txt data/license.txt data/login_error.txt data/read_help.txt data/register.txt data/version.txt data/welcome.txt
+EXTRA_DIST += $(lbsdatafiles)
+
 lbsdatadir = $(prefix)/data
-dist_lbsdata_DATA = data/active_board.txt data/copyright.txt data/editor_help.txt data/eula.txt data/goodbye.txt data/license.txt data/login_error.txt data/read_help.txt data/register.txt data/version.txt data/welcome.txt
 
 install-data-local:
 	install -d -m 750 $(DESTDIR)$(prefix)/conf $(DESTDIR)$(prefix)/data
@@ -26,6 +33,11 @@ install-data-local:
 	find $(DESTDIR)$(prefix)/ -type d -exec chmod 750 {} \;
 	install -d -m 755 $(DESTDIR)$(LOGROTATE_DIR)
 	install -m 644 -p conf/lbbs.logrotate $(DESTDIR)$(LOGROTATE_DIR)/lbbs
+	@for f in $(lbsdatafiles); do \
+		p=$$f; test -f "$$p" || p="$(srcdir)/$$f"; \
+		d="$(DESTDIR)$(lbsdatadir)/`basename $$f`"; \
+		cmp -s "$$p" "$$d" || install -m 644 "$$p" "$$d" || exit 1; \
+	done
 	@if test -n "$(SYSTEMD_UNIT_DIR)"; then \
 		install -d -m 755 $(DESTDIR)$(SYSTEMD_UNIT_DIR) && \
 		install -m 644 -p conf/lbbs.service $(DESTDIR)$(SYSTEMD_UNIT_DIR)/lbbs.service; \
@@ -33,6 +45,9 @@ install-data-local:
 
 uninstall-local:
 	rm -f $(DESTDIR)$(LOGROTATE_DIR)/lbbs
+	@for f in $(lbsdatafiles); do \
+		rm -f "$(DESTDIR)$(lbsdatadir)/`basename $$f`"; \
+	done
 	@if test -n "$(SYSTEMD_UNIT_DIR)"; then \
 		rm -f $(DESTDIR)$(SYSTEMD_UNIT_DIR)/lbbs.service; \
 	fi
