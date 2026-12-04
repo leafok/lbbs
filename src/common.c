@@ -109,6 +109,7 @@ volatile int SYS_loader_process_count = 0;
 volatile int SYS_child_process_count = 0;
 volatile int SYS_child_exit = 0;
 volatile int SYS_conf_reload = 0;
+volatile int SYS_shutdown_incomplete = 0; // Set when the exit escalation gave up waiting for a process
 
 // Common function
 void sig_hup_handler(int i)
