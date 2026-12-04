@@ -593,6 +593,7 @@ int net_server(const char *hostaddr, in_port_t port[])
 #endif
 
 	time_t tm_loader_restart = 0;
+	int exit_status = 0; // Non-zero when the loop gave up on the loader instead of on a shutdown request
 
 	ssh_init();
 
@@ -789,6 +790,7 @@ int net_server(const char *hostaddr, in_port_t port[])
 					{
 						log_error("section_list_loader process exited too quickly. Exiting...");
 						SYS_server_exit = 1;
+						exit_status = -2;
 						break;
 					}
 
@@ -800,6 +802,7 @@ int net_server(const char *hostaddr, in_port_t port[])
 					{
 						log_error("section_list_loader_launch() error. Exiting...");
 						SYS_server_exit = 1;
+						exit_status = -2;
 					}
 				}
 			}
@@ -1182,5 +1185,5 @@ int net_server(const char *hostaddr, in_port_t port[])
 	ssh_bind_free(sshbind);
 	ssh_finalize();
 
-	return 0;
+	return exit_status;
 }

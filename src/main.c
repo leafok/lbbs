@@ -195,6 +195,7 @@ int main(int argc, char *argv[])
 	int notify_loader_exit = 0;
 	time_t tm_notify_loader_exit = 0;
 	int startup_failed = 1; // Flipped once the server actually runs; every goto cleanup below is a refusal
+	int server_status = 0; // net_server's code, kept because ret is reused as the waitpid status below
 
 	// Parse args
 	for (i = 1; i < argc; i++)
@@ -451,7 +452,17 @@ int main(int argc, char *argv[])
 		goto cleanup;
 	}
 
-	set_last_article_op_log_from_db();
+	// The boot seed is what keeps a restarted loader from walking the whole op log, so name the watermark
+	// it picked and call out the consequence when it could not be read.
+	if ((ret = set_last_article_op_log_from_db()) < 0)
+	{
+		log_error("set_last_article_op_log_from_db() error (%d): the op-log watermark stays at 0, "
+				  "the section list loader will replay bbs_article_op from the beginning", ret);
+	}
+	else
+	{
+		log_common("Op-log watermark seeded to %d", ret);
+	}
 	last_aid = 0;
 
 	// Load section articles
@@ -519,8 +530,8 @@ int main(int argc, char *argv[])
 	}
 
 	// Initialize socket server
-	ret = net_server(BBS_address, BBS_port);
-	startup_failed = (ret < 0 ? 1 : 0);
+	server_status = net_server(BBS_address, BBS_port);
+	startup_failed = (server_status < 0 ? 1 : 0);
 
 cleanup:
 	// Cleanup loader process if still running
@@ -604,21 +615,22 @@ cleanup:
 	trie_dict_cleanup();
 	user_list_pool_cleanup();
 
-	if (unlink(VAR_ARTICLE_BLOCK_SHM) < 0)
+	// An init failure before the ftok anchors are created reaches this tail, so a missing anchor is not an error
+	if (unlink(VAR_ARTICLE_BLOCK_SHM) < 0 && errno != ENOENT)
 	{
-		log_error("unlink(%s) error", VAR_ARTICLE_BLOCK_SHM);
+		log_error("unlink(%s) error (%d)", VAR_ARTICLE_BLOCK_SHM, errno);
 	}
-	if (unlink(VAR_SECTION_LIST_SHM) < 0)
+	if (unlink(VAR_SECTION_LIST_SHM) < 0 && errno != ENOENT)
 	{
-		log_error("unlink(%s) error", VAR_SECTION_LIST_SHM);
+		log_error("unlink(%s) error (%d)", VAR_SECTION_LIST_SHM, errno);
 	}
-	if (unlink(VAR_TRIE_DICT_SHM) < 0)
+	if (unlink(VAR_TRIE_DICT_SHM) < 0 && errno != ENOENT)
 	{
-		log_error("unlink(%s) error", VAR_TRIE_DICT_SHM);
+		log_error("unlink(%s) error (%d)", VAR_TRIE_DICT_SHM, errno);
 	}
-	if (unlink(VAR_USER_LIST_SHM) < 0)
+	if (unlink(VAR_USER_LIST_SHM) < 0 && errno != ENOENT)
 	{
-		log_error("unlink(%s) error", VAR_USER_LIST_SHM);
+		log_error("unlink(%s) error (%d)", VAR_USER_LIST_SHM, errno);
 	}
 
 	// The children still hold the inherited descriptor, so this only drops the main process' reference
@@ -626,12 +638,25 @@ cleanup:
 
 	if (startup_failed)
 	{
-		log_error("Main process exit after startup failure");
-		if (!error_log_redir)
+		if (server_status)
 		{
-			// A supervisor that restarts on any exit status must be able to tell refusal from shutdown
-			fprintf(stderr, "bbsd: startup failed, see %s\n", LOG_FILE_ERROR);
-			fflush(stderr);
+			// The server ran and gave up on its loader or listener, which is not a refusal to start
+			log_error("Main process exit after the socket server returned (%d)", server_status);
+			if (!error_log_redir)
+			{
+				fprintf(stderr, "bbsd: server failed, see %s\n", LOG_FILE_ERROR);
+				fflush(stderr);
+			}
+		}
+		else
+		{
+			log_error("Main process exit after startup failure");
+			if (!error_log_redir)
+			{
+				// A supervisor that restarts on any exit status must be able to tell refusal from shutdown
+				fprintf(stderr, "bbsd: startup failed, see %s\n", LOG_FILE_ERROR);
+				fflush(stderr);
+			}
 		}
 	}
 	else
