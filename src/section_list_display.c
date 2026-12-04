@@ -734,19 +734,21 @@ int section_list_display(const char *sname, int32_t aid)
 	if (aid_location > 0)
 	{
 		p_article_locate = article_block_find_by_aid(aid_location);
-		if (p_article_locate == NULL)
+		if (p_article_locate == NULL) // Not found
 		{
 			log_error("article_block_find_by_aid(%d) error", aid_location);
-			return -3;
+			section_aid_locations[section_index] = 0;
 		}
-
-		ret = section_list_locate(p_section, p_article_locate, 0, 0,
-										&page_id, &selected_index);
-		if (ret < 0)
+		else
 		{
-			log_error("locate_article_in_section(sid=%d, aid=%d, direction=0, step=0) error",
-					  p_section->sid, p_article_locate->aid);
-			return -3;
+			ret = section_list_locate(p_section, p_article_locate, 0, 0,
+									  &page_id, &selected_index);
+			if (ret < 0)
+			{
+				log_error("locate_article_in_section(sid=%d, aid=%d, direction=0, step=0) error",
+						  p_section->sid, p_article_locate->aid);
+				return -3;
+			}
 		}
 	}
 
@@ -1048,7 +1050,7 @@ int section_list_display(const char *sname, int32_t aid)
 				case KEY_PGDN:
 					direction = (ret == KEY_PGUP ? -1 : 1);
 					ret = section_list_locate(p_section, p_articles[selected_index], direction, 1,
-													&page_id, &selected_index);
+											  &page_id, &selected_index);
 					if (ret < 0)
 					{
 						log_error("locate_article_in_section(sid=%d, aid=%d, direction=%d, step=1) error",
@@ -1106,7 +1108,7 @@ int section_list_display(const char *sname, int32_t aid)
 					page_id_cur = page_id;
 					direction = (ret == '=' ? -1 : 1);
 					ret = section_list_locate(p_section, p_articles[selected_index], direction, BBS_article_limit_per_section,
-													&page_id, &selected_index);
+											  &page_id, &selected_index);
 					if (ret < 0)
 					{
 						log_error("locate_article_in_section(sid=%d, aid=%d, direction=%d, step=%d) error",
@@ -1345,7 +1347,7 @@ int section_list_display(const char *sname, int32_t aid)
 			page_id_cur = page_id;
 			direction = (ret == FIRST_TOPIC_ARTICLE ? -1 : 1);
 			ret = section_list_locate(p_section, p_articles[selected_index], direction, BBS_article_limit_per_section,
-											&page_id, &selected_index);
+									  &page_id, &selected_index);
 			if (ret < 0)
 			{
 				log_error("locate_article_in_section(sid=%d, aid=%d, direction=%d, step=%d) error",
@@ -1375,7 +1377,7 @@ int section_list_display(const char *sname, int32_t aid)
 				break;
 			}
 			ret = section_list_locate(p_section, p_article_locate, 0, 0,
-											&page_id, &selected_index);
+									  &page_id, &selected_index);
 			if (ret < 0)
 			{
 				log_error("locate_article_in_section(sid=%d, aid=%d, direction=0, step=0) error",
@@ -1406,7 +1408,7 @@ int section_list_display(const char *sname, int32_t aid)
 			}
 			page_id_cur = page_id;
 			ret = section_list_locate(p_section, p_article_locate, 0, 0,
-											&page_id, &selected_index);
+									  &page_id, &selected_index);
 			if (ret < 0)
 			{
 				log_error("locate_article_in_section(sid=%d, aid=%d, direction=0, step=0) error",
@@ -1506,7 +1508,7 @@ int section_list_display(const char *sname, int32_t aid)
 
 			page_id_cur = page_id;
 			ret = section_list_locate(p_section, p_article_locate, 0, 0,
-											&page_id, &selected_index);
+									  &page_id, &selected_index);
 			if (ret < 0)
 			{
 				log_error("locate_article_in_section(sid=%d, aid=%d, direction=0, step=0) error",
@@ -1567,7 +1569,7 @@ int section_list_display(const char *sname, int32_t aid)
 
 			page_id_cur = page_id;
 			ret = section_list_locate(p_section, p_article_locate, 0, 0,
-											&page_id, &selected_index);
+									  &page_id, &selected_index);
 			if (ret < 0)
 			{
 				log_error("locate_article_in_section(sid=%d, aid=%d, direction=0, step=0) error",
