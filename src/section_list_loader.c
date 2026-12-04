@@ -451,6 +451,7 @@ int apply_article_op_log_from_db(int op_count_limit)
 	watermark = section_list_last_article_op_log_mid();
 	if (watermark < 0)
 	{
+		log_error("section_list_last_article_op_log_mid() error (%d): the section list pool is not attached", watermark);
 		ret = -1;
 		goto cleanup;
 	}

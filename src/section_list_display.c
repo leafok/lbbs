@@ -1021,6 +1021,10 @@ int section_list_display(const char *sname, int32_t aid)
 				do
 				{
 					ret = query_section_articles(p_section, page_id, p_articles, &article_count, &page_count, &ontop_start_offset);
+					if (ret < 0)
+					{
+						log_error("query_section_articles(sid=%d, page_id=%d) error", p_section->sid, page_id);
+					}
 					if (ret >= 0 && selected_index > article_count - 1)
 					{
 						selected_index = article_count - 1;
