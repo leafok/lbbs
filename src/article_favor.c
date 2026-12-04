@@ -418,7 +418,11 @@ int article_favor_set(int32_t aid, ARTICLE_FAVOR *p_favor, int state)
 			return -2;
 		}
 
-		article_favor_merge_inc(p_favor);
+		if (article_favor_merge_inc(p_favor) < 0)
+		{
+			log_error("article_favor_merge_inc() error\n");
+			return -2;
+		}
 
 		p_favor->aid_inc[(p_favor->aid_inc_cnt)++] = aid;
 
@@ -452,7 +456,10 @@ int query_favor_articles(ARTICLE_FAVOR *p_favor, int page_id, ARTICLE **p_articl
 {
 	SECTION_LIST *p_section;
 	int32_t aid;
+	int offset;
 	int i;
+	int j;
+	int skipped_count = 0;
 
 	if (p_favor == NULL || p_articles == NULL || p_article_count == NULL || p_page_count == NULL)
 	{
@@ -486,33 +493,53 @@ int query_favor_articles(ARTICLE_FAVOR *p_favor, int page_id, ARTICLE **p_articl
 		return -1;
 	}
 
+	offset = page_id * BBS_article_limit_per_page;
+
 	for (i = 0;
-		 i < BBS_article_limit_per_page &&
-		 page_id * BBS_article_limit_per_page + i < p_favor->aid_base_cnt;
+		 i < BBS_article_limit_per_page && offset + i < p_favor->aid_base_cnt;
 		 i++)
 	{
-		aid = p_favor->aid_base[page_id * BBS_article_limit_per_page + i];
-		p_articles[i] = article_block_find_by_aid(aid);
-		if (p_articles[i] == NULL)
+		j = i - skipped_count;
+		aid = p_favor->aid_base[offset + i];
+		p_articles[j] = article_block_find_by_aid(aid);
+		if (p_articles[j] == NULL)
 		{
 			log_error("article_block_find_by_aid(aid=%d) error: page_id=%d, i=%d\n", aid, page_id, i);
-			return -3;
+			article_favor_set(aid, p_favor, 0); // Remove invalid aid from list
+			skipped_count++;
+			continue;
 		}
 
-		p_section = section_list_find_by_sid(p_articles[i]->sid);
+		p_section = section_list_find_by_sid(p_articles[j]->sid);
 		if (p_section == NULL)
 		{
-			log_error("section_list_find_by_sid(%d) error\n", p_articles[i]->sid);
-			return -3;
+			log_error("section_list_find_by_sid(%d) error\n", p_articles[j]->sid);
+			skipped_count++;
+			continue;
 		}
 
-		if (get_section_info(p_section, p_snames[i], NULL, NULL) < 0)
+		if (get_section_info(p_section, p_snames[j], NULL, NULL) < 0)
 		{
 			log_error("get_section_info(sid=%d) error\n", p_section->sid);
-			return -4;
+			skipped_count++;
+			continue;
 		}
 	}
-	*p_article_count = i;
+	*p_article_count = i - skipped_count;
+
+	if (skipped_count > 0)
+	{
+		log_common("Skipped %d unavailable favorite articles for uid=%d\n", skipped_count, p_favor->uid);
+
+		if (article_favor_save_inc(p_favor) < 0)
+		{
+			log_error("article_favor_save_inc() error\n");
+		}
+		else if (article_favor_merge_inc(p_favor) < 0)
+		{
+			log_error("article_favor_merge_inc() error\n");
+		}
+	}
 
 	return 0;
 }
