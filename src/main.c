@@ -510,6 +510,7 @@ cleanup:
 		else if (notify_loader_exit == 2 && time(NULL) - tm_notify_loader_exit >= WAIT_LOADER_PROCESS_KILL_TIMEOUT)
 		{
 			log_error("Main process prepare to exit without waiting for loader process any longer");
+			SYS_shutdown_incomplete = 1;
 			break;
 		}
 
@@ -607,6 +608,11 @@ cleanup:
 				fflush(stderr);
 			}
 		}
+	}
+	else if (SYS_shutdown_incomplete)
+	{
+		// The stop was requested and honoured, but the escalation abandoned a process on the way out
+		log_error("Main process exit with a child process left unresolved");
 	}
 	else
 	{
