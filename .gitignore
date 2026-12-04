@@ -2,6 +2,8 @@
 *~
 *.swp
 .DS_Store
+# Per-machine IntelliSense mapping; the shared debug configs stay in .vscode/launch.json
+/.vscode/c_cpp_properties.json
 
 # Autotools generated files (root)
 /aclocal.m4

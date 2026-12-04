@@ -1,14 +1,3 @@
 {
-    "files.encoding": "utf8",
-    "makefile.launchConfigurations": [
-        {
-            "cwd": "${workspaceFolder}/src",
-            "binaryPath": "${workspaceFolder}/src/bbsd",
-            "binaryArgs": [
-                "-f",
-                "--display-log",
-                "--display-error-log"
-            ]
-        }
-    ]
+    "files.encoding": "utf8"
 }
