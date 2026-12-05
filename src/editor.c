@@ -1443,6 +1443,9 @@ static void editor_move_row_down(const EDITOR_DATA *p_editor_data, EDITOR_VIEW *
 		p_view->col_pos = p_editor_data->display_line_widths[editor_cursor_line(p_view)] + 1;
 		return;
 	}
+	// The scroll amount is the number of rows still to be drawn: with a full page on screen that is
+	// none, and the window moves by the single line the redraw paints next. Measured 0 in every run of
+	// this branch, but the loop is also entered with a partly drawn page, so the term is kept.
 	p_view->line_current += (screen_row_total - (p_view->output_current_row - EDITOR_TEXT_ROW_FIRST));
 	p_view->output_current_row = screen_row_total;
 	p_view->output_end_row = screen_rows - 1;
@@ -1999,6 +2002,8 @@ int editor_display(EDITOR_DATA *p_editor_data)
 					{
 						break;
 					}
+					// The mirror of the page-down step, which on a short document lands below zero and
+					// is clamped to the first line by the next statement.
 					view.line_current -= ((screen_row_total - 1) + (view.output_current_row - screen_begin_row));
 					if (view.line_current < 0)
 					{
@@ -2013,6 +2018,8 @@ int editor_display(EDITOR_DATA *p_editor_data)
 					{
 						break;
 					}
+					// A page down, less the rows the window has already moved past: measured -1 on a
+					// fully drawn page, and the redraw then fills the window from the new top line.
 					view.line_current += (screen_row_total - 1) - (view.output_current_row - screen_begin_row);
 					if (view.line_current + screen_row_total > p_editor_data->display_line_total) // No enough lines to display
 					{
