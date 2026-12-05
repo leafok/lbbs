@@ -955,6 +955,9 @@ static int editor_col_at_byte(const char *p_line, long byte_pos, int width)
 // Bytes inserted by an ESC command (an ANSI colour sequence) are fed through the
 // normal insert path one at a time, so the cursor and line bookkeeping stays the
 // same as typing the bytes of the sequence by hand
+// The help text is shown at most once per editor invocation and display_file() can
+// come back into the editor, so the flag outlives a single editor_display() call
+static int show_help = 1;
 static unsigned char editor_ins_buf[EDITOR_ESC_SEQ_LEN];
 static int editor_ins_len = 0;
 static int editor_ins_pos = 0;
@@ -1236,9 +1239,65 @@ static long editor_last_top_line(const EDITOR_DATA *p_editor_data, int screen_ro
 	return p_editor_data->display_line_total - screen_row_total;
 }
 
+// Draw the display line the window is pointing at, on the row it is pointing at. A literal '\033' in
+// the text is replaced by a coloured '*': the expansion is up to 11 bytes per ESC, many times longer
+// than the data line, so the buffer is flushed only when the next piece would no longer fit -- a line
+// that fits is still handed to prints() as one string.
+static void editor_render_line(const EDITOR_DATA *p_editor_data, const EDITOR_VIEW *p_view)
+{
+	char buffer[MAX_EDITOR_DATA_LINE_LENGTH];
+	const char *p_str;
+	long len;
+	long i;
+	int j;
+
+	len = p_editor_data->display_line_lengths[p_view->line_current];
+	if (len < 0)
+	{
+		log_error("Incorrect line offsets: len=%ld line=%ld ", len, p_view->line_current);
+		len = 0;
+	}
+
+	moveto(p_view->output_current_row, 0);
+	clrtoeol();
+
+	p_str = p_editor_data->p_display_lines[p_view->line_current];
+	for (i = 0, j = 0; i < len; i++)
+	{
+		if (p_str[i] == '\033')
+		{
+			if (j + (int)(sizeof(EDITOR_ESC_DISPLAY_STR) - 1) > (int)sizeof(buffer) - 1)
+			{
+				buffer[j] = '\0';
+				prints("%s", buffer);
+				j = 0;
+			}
+
+			memcpy(buffer + j, EDITOR_ESC_DISPLAY_STR, sizeof(EDITOR_ESC_DISPLAY_STR) - 1);
+			j += (int)(sizeof(EDITOR_ESC_DISPLAY_STR) - 1);
+		}
+		else
+		{
+			if (j >= (int)sizeof(buffer) - 1) // Flush only when the buffer is full
+			{
+				buffer[j] = '\0';
+				prints("%s", buffer);
+				j = 0;
+			}
+
+			buffer[j++] = p_str[i];
+		}
+	}
+
+	if (j > 0)
+	{
+		buffer[j] = '\0';
+		prints("%s", buffer);
+	}
+}
+
 int editor_display(EDITOR_DATA *p_editor_data)
 {
-	static int show_help = 1;
 	char buffer[MAX_EDITOR_DATA_LINE_LENGTH];
 	EDITOR_CTX ctx;
 	int ch = 0;
@@ -1250,7 +1309,6 @@ int editor_display(EDITOR_DATA *p_editor_data)
 	int input_ok;
 	const int screen_begin_row = EDITOR_TEXT_ROW_FIRST;
 	int screen_row_total = screen_rows - screen_begin_row;
-	long int len;
 	int loop;
 	int eol, display_len;
 	long display_line_in, offset_in;
@@ -1258,8 +1316,7 @@ int editor_display(EDITOR_DATA *p_editor_data)
 	int scroll_rows;
 	long last_updated_line = 0;
 	int key_insert = 1;
-	int i, j;
-	char *p_str;
+	int i;
 	int del_line;
 	int exclude_lf;
 	int tab_width = 0;
@@ -1900,52 +1957,7 @@ int editor_display(EDITOR_DATA *p_editor_data)
 			continue;
 		}
 
-		len = p_editor_data->display_line_lengths[view.line_current];
-		if (len < 0)
-		{
-			log_error("Incorrect line offsets: len=%ld line=%ld ", len, view.line_current);
-			len = 0;
-		}
-
-		// Replace each '\033' with a coloured '*'. The expanded line can be many times
-		// longer than the data line (up to 11 bytes per ESC on a wide screen), so the
-		// buffer is flushed only when the next piece would no longer fit; a line that
-		// fits is still handed to prints() as a single string.
-		moveto(view.output_current_row, 0);
-		clrtoeol();
-
-		p_str = p_editor_data->p_display_lines[view.line_current];
-		for (i = 0, j = 0; (long)i < len; i++)
-		{
-			if (p_str[i] == '\033')
-			{
-				if (j + (int)(sizeof(EDITOR_ESC_DISPLAY_STR) - 1) > (int)sizeof(buffer) - 1)
-				{
-					buffer[j] = '\0';
-					prints("%s", buffer);
-					j = 0;
-				}
-
-				memcpy(buffer + j, EDITOR_ESC_DISPLAY_STR, sizeof(EDITOR_ESC_DISPLAY_STR) - 1);
-				j += (int)(sizeof(EDITOR_ESC_DISPLAY_STR) - 1);
-			}
-			else
-			{
-				if (j >= (int)sizeof(buffer) - 1) // Flush only when the buffer is full
-				{
-					buffer[j] = '\0';
-					prints("%s", buffer);
-					j = 0;
-				}
-
-				buffer[j++] = p_str[i];
-			}
-		}
-		if (j > 0)
-		{
-			buffer[j] = '\0';
-			prints("%s", buffer);
-		}
+		editor_render_line(p_editor_data, &view);
 		view.line_current++;
 		view.output_current_row++;
 	}
