@@ -1298,6 +1298,162 @@ static int editor_render_put(char *p_buffer, int capacity, int len, const char *
 	return len + n;
 }
 
+// Keep the cursor column inside the line it just landed on. Every vertical and page move ends with this,
+// because the new line can be shorter than the one the cursor came from.
+static void editor_clamp_column(EDITOR_VIEW *p_view, const EDITOR_DATA *p_editor_data)
+{
+	p_view->col_pos = MIN(p_view->col_pos, MAX(1, p_editor_data->display_line_widths[editor_cursor_line(p_view)]));
+}
+
+// The window is at the very start of the document: its first line is already above the text
+static int editor_at_doc_begin(const EDITOR_VIEW *p_view)
+{
+	return editor_top_line(p_view) < 0;
+}
+
+// The cursor sits on the last display line, the only one that may lack a trailing line feed
+static int editor_at_last_line(const EDITOR_VIEW *p_view, const EDITOR_DATA *p_editor_data)
+{
+	return editor_cursor_line(p_view) == p_editor_data->display_line_total - 1;
+}
+
+// One character left inside the cursor's line. Returns 0 when the line ran out and the caller has to go
+// up a row, with the column already at the far edge of that row the way the terminal keys do.
+static int editor_step_left(const EDITOR_DATA *p_editor_data, EDITOR_VIEW *p_view)
+{
+	int eol;
+	int display_len;
+	long offset_in;
+	int str_len;
+
+	offset_in = split_line_mode(p_editor_data->p_display_lines[editor_cursor_line(p_view)],
+								(int)p_view->col_pos - 1, &eol, &display_len, 0,
+								p_editor_data->utf8_fixed_width);
+	p_view->col_pos = display_len;
+	if (offset_in > 0)
+	{
+		const char *p_line = p_editor_data->p_display_lines[editor_cursor_line(p_view)];
+
+		str_len = 1;
+		offset_in--;
+		if (p_line[offset_in] < 0 || p_line[offset_in] > 127) // UTF8
+		{
+			while (offset_in > 0 && (p_line[offset_in] & 0xc0) != 0xc0)
+			{
+				str_len++;
+				offset_in--;
+			}
+
+			if (editor_char_width(p_editor_data, p_line, offset_in, str_len) == 2)
+			{
+				p_view->col_pos--;
+			}
+		}
+	}
+
+	if (p_view->col_pos >= 1)
+	{
+		return 1;
+	}
+
+	// the line ran out: the terminal puts the cursor at the far edge of the previous line
+	p_view->col_pos = screen_cols;
+
+	return 0;
+}
+
+// One character right inside the cursor's line. Returns 0 when the line ran out and the caller has to go
+// down a row, with the column already at the start of that row.
+static int editor_step_right(const EDITOR_DATA *p_editor_data, EDITOR_VIEW *p_view)
+{
+	int eol;
+	int display_len;
+	long offset_in;
+	int str_len;
+
+	offset_in = split_line_mode(p_editor_data->p_display_lines[editor_cursor_line(p_view)],
+								(int)p_view->col_pos - 1, &eol, &display_len, 0,
+								p_editor_data->utf8_fixed_width);
+	p_view->col_pos = display_len + 2;
+	if (offset_in < p_editor_data->display_line_lengths[editor_cursor_line(p_view)])
+	{
+		const char *p_line = p_editor_data->p_display_lines[editor_cursor_line(p_view)];
+
+		str_len = 0;
+		if ((p_line[offset_in] & 0x80) == 0x80) // head of multi-byte character
+		{
+			str_len = editor_utf8_seq_len(p_line[offset_in]);
+
+			if (editor_char_width(p_editor_data, p_line, offset_in, str_len) == 2)
+			{
+				p_view->col_pos++;
+			}
+		}
+		else
+		{
+			str_len = 1;
+		}
+		offset_in += str_len;
+	}
+
+	if (p_view->col_pos <= p_editor_data->display_line_widths[editor_cursor_line(p_view)])
+	{
+		return 1;
+	}
+
+	// the line ran out: the terminal puts the cursor at the start of the next line
+	p_view->col_pos = 1;
+
+	return 0;
+}
+
+// One display row up, scrolling the window when the cursor is already on the first text row.
+static void editor_move_row_up(const EDITOR_DATA *p_editor_data, EDITOR_VIEW *p_view)
+{
+	if (p_view->row_pos > EDITOR_TEXT_ROW_FIRST)
+	{
+		p_view->row_pos--;
+		editor_clamp_column(p_view, p_editor_data);
+		return;
+	}
+	if (editor_at_doc_begin(p_view)) // Reach begin
+	{
+		p_view->col_pos = 1;
+		return;
+	}
+	p_view->line_current -= p_view->output_current_row;
+	editor_anchor_top(p_view);
+	editor_clamp_column(p_view, p_editor_data);
+	return;
+}
+
+// One display row down, scrolling the window when the cursor is on the last usable row. The scroll is
+// written out the way legacy Cterm needs it.
+static void editor_move_row_down(const EDITOR_DATA *p_editor_data, EDITOR_VIEW *p_view, int screen_row_total)
+{
+	if (p_view->row_pos < MIN(screen_row_total, p_editor_data->display_line_total))
+	{
+		p_view->row_pos++;
+		editor_clamp_column(p_view, p_editor_data);
+		return;
+	}
+	if (editor_cursor_line(p_view) == p_editor_data->display_line_total - 1) // cursor at the last display line
+	{
+		// last display line does NOT have \n in the end
+		p_view->col_pos = p_editor_data->display_line_widths[editor_cursor_line(p_view)] + 1;
+		return;
+	}
+	p_view->line_current += (screen_row_total - (p_view->output_current_row - EDITOR_TEXT_ROW_FIRST));
+	p_view->output_current_row = screen_row_total;
+	p_view->output_end_row = screen_rows - 1;
+	editor_clamp_column(p_view, p_editor_data);
+	moveto(screen_rows, 0);
+	clrtoeol();
+	// prints("\033[S"); // Scroll up 1 line
+	prints("\n"); // Legacy Cterm only works with this line
+	return;
+}
+
 // Put line_abs under the cursor row and re-anchor the view: no blank rows are left below the text, a
 // text shorter than the grid stays at the top, and a cursor row that no longer fits pulls the window
 // down with it. Only the grid-changing paths call this, which is what keeps the geometry rule in one
@@ -1760,7 +1916,7 @@ int editor_display(EDITOR_DATA *p_editor_data)
 					break;
 				case Ctrl('E'): // End of line
 				case KEY_CTRL_RIGHT:
-					if (editor_cursor_line(&view) == p_editor_data->display_line_total - 1) // cursor at the last display line
+					if (editor_at_last_line(&view, p_editor_data)) // cursor at the last display line
 					{
 						// last display line does NOT have \n in the end
 						view.col_pos = p_editor_data->display_line_widths[editor_cursor_line(&view)] + 1;
@@ -1771,7 +1927,7 @@ int editor_display(EDITOR_DATA *p_editor_data)
 				case Ctrl('T'): // Top of screen
 				case KEY_CTRL_UP:
 					view.row_pos = screen_begin_row;
-					view.col_pos = MIN(view.col_pos, MAX(1, p_editor_data->display_line_widths[editor_cursor_line(&view)]));
+					editor_clamp_column(&view, p_editor_data);
 					break;
 				case Ctrl('B'): // Bottom of screen
 				case KEY_CTRL_DOWN:
@@ -1790,7 +1946,7 @@ int editor_display(EDITOR_DATA *p_editor_data)
 					}
 					else
 					{
-						view.col_pos = MIN(view.col_pos, MAX(1, p_editor_data->display_line_widths[editor_cursor_line(&view)]));
+						editor_clamp_column(&view, p_editor_data);
 					}
 					break;
 				case KEY_INS:
@@ -1799,7 +1955,7 @@ int editor_display(EDITOR_DATA *p_editor_data)
 				case KEY_HOME:
 					view.row_pos = 1;
 					view.col_pos = 1;
-					if (editor_top_line(&view) < 0) // Reach begin
+					if (editor_at_doc_begin(&view)) // Reach begin
 					{
 						break;
 					}
@@ -1821,105 +1977,25 @@ int editor_display(EDITOR_DATA *p_editor_data)
 					clrline(view.output_current_row, screen_rows);
 					break;
 				case KEY_LEFT:
-					offset_in = split_line_mode(p_editor_data->p_display_lines[editor_cursor_line(&view)],
-												(int)view.col_pos - 1, &eol, &display_len, 0,
-												p_editor_data->utf8_fixed_width);
-					view.col_pos = display_len;
-					if (offset_in > 0)
+					if (!editor_step_left(p_editor_data, &view))
 					{
-						const char *p_line = p_editor_data->p_display_lines[editor_cursor_line(&view)];
-
-						str_len = 1;
-						offset_in--;
-						if (p_line[offset_in] < 0 || p_line[offset_in] > 127) // UTF8
-						{
-							while (offset_in > 0 && (p_line[offset_in] & 0xc0) != 0xc0)
-							{
-								str_len++;
-								offset_in--;
-							}
-
-							if (editor_char_width(p_editor_data, p_line, offset_in, str_len) == 2)
-							{
-								view.col_pos--;
-							}
-						}
+						editor_move_row_up(p_editor_data, &view);
 					}
-					if (view.col_pos >= 1)
-					{
-						break;
-					}
-					view.col_pos = screen_cols; // continue to KEY_UP
+					break;
 				case KEY_UP:
-					if (view.row_pos > screen_begin_row)
-					{
-						view.row_pos--;
-						view.col_pos = MIN(view.col_pos, MAX(1, p_editor_data->display_line_widths[editor_cursor_line(&view)]));
-						break;
-					}
-					if (editor_top_line(&view) < 0) // Reach begin
-					{
-						view.col_pos = 1;
-						break;
-					}
-					view.line_current -= view.output_current_row;
-					editor_anchor_top(&view);
-					view.col_pos = MIN(view.col_pos, MAX(1, p_editor_data->display_line_widths[editor_cursor_line(&view)]));
+					editor_move_row_up(p_editor_data, &view);
 					break;
 				case KEY_RIGHT:
-					offset_in = split_line_mode(p_editor_data->p_display_lines[editor_cursor_line(&view)],
-												(int)view.col_pos - 1, &eol, &display_len, 0,
-												p_editor_data->utf8_fixed_width);
-					view.col_pos = display_len + 2;
-					if (offset_in < p_editor_data->display_line_lengths[editor_cursor_line(&view)])
+					if (!editor_step_right(p_editor_data, &view))
 					{
-						const char *p_line = p_editor_data->p_display_lines[editor_cursor_line(&view)];
-
-						str_len = 0;
-						if ((p_line[offset_in] & 0x80) == 0x80) // head of multi-byte character
-						{
-							str_len = editor_utf8_seq_len(p_line[offset_in]);
-
-							if (editor_char_width(p_editor_data, p_line, offset_in, str_len) == 2)
-							{
-								view.col_pos++;
-							}
-						}
-						else
-						{
-							str_len = 1;
-						}
-						offset_in += str_len;
+						editor_move_row_down(p_editor_data, &view, screen_row_total);
 					}
-					if (view.col_pos <= p_editor_data->display_line_widths[editor_cursor_line(&view)])
-					{
-						break;
-					}
-					view.col_pos = 1; // continue to KEY_DOWN
+					break;
 				case KEY_DOWN:
-					if (view.row_pos < MIN(screen_row_total, p_editor_data->display_line_total))
-					{
-						view.row_pos++;
-						view.col_pos = MIN(view.col_pos, MAX(1, p_editor_data->display_line_widths[editor_cursor_line(&view)]));
-						break;
-					}
-					if (editor_cursor_line(&view) == p_editor_data->display_line_total - 1) // cursor at the last display line
-					{
-						// last display line does NOT have \n in the end
-						view.col_pos = p_editor_data->display_line_widths[editor_cursor_line(&view)] + 1;
-						break;
-					}
-					view.line_current += (screen_row_total - (view.output_current_row - screen_begin_row));
-					view.output_current_row = screen_row_total;
-					view.output_end_row = screen_rows - 1;
-					view.col_pos = MIN(view.col_pos, MAX(1, p_editor_data->display_line_widths[editor_cursor_line(&view)]));
-					moveto(screen_rows, 0);
-					clrtoeol();
-					// prints("\033[S"); // Scroll up 1 line
-					prints("\n"); // Legacy Cterm only works with this line
+					editor_move_row_down(p_editor_data, &view, screen_row_total);
 					break;
 				case KEY_PGUP:
-					if (editor_top_line(&view) < 0) // Reach begin
+					if (editor_at_doc_begin(&view)) // Reach begin
 					{
 						break;
 					}
@@ -1929,7 +2005,7 @@ int editor_display(EDITOR_DATA *p_editor_data)
 						view.line_current = 0;
 					}
 					editor_anchor_top(&view);
-					view.col_pos = MIN(view.col_pos, MAX(1, p_editor_data->display_line_widths[editor_cursor_line(&view)]));
+					editor_clamp_column(&view, p_editor_data);
 					clrline(view.output_current_row, screen_rows);
 					break;
 				case KEY_PGDN:
@@ -1943,7 +2019,7 @@ int editor_display(EDITOR_DATA *p_editor_data)
 						view.line_current = editor_last_top_line(p_editor_data, screen_row_total);
 					}
 					editor_anchor_top(&view);
-					view.col_pos = MIN(view.col_pos, MAX(1, p_editor_data->display_line_widths[editor_cursor_line(&view)]));
+					editor_clamp_column(&view, p_editor_data);
 					clrline(view.output_current_row, screen_rows);
 					break;
 				case KEY_RESIZE:
