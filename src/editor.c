@@ -999,7 +999,7 @@ static int editor_igetch_t(int sec)
 }
 
 static void editor_draw_status(EDITOR_DATA *p_editor_data, const EDITOR_CTX *p_ctx, int key_insert,
-			       long row_pos, long col_pos, char *p_buffer, size_t buf_size)
+							   long row_pos, long col_pos, char *p_buffer, size_t buf_size)
 {
 	int len;
 	int eol, display_len;
@@ -1087,7 +1087,7 @@ static int editor_esc_start(EDITOR_CTX *p_ctx, int key, int *p_esc_cmd)
 // holds the key that dismisses it, and a plain ESC holds the escaped key, which either comes in
 // a later read or is in KEY_ESC_arg already when the input layer read the two bytes together
 static int editor_esc_key_handler(EDITOR_CTX *p_ctx, int ch, int *p_in_esc, int *p_esc_cmd,
-				  int *p_esc_err)
+								  int *p_esc_err)
 {
 	int key;
 
@@ -1186,6 +1186,56 @@ static int editor_esc_key_handler(EDITOR_CTX *p_ctx, int ch, int *p_in_esc, int 
 	return EDITOR_ESC_CONTINUE;
 }
 
+struct editor_view_t
+{
+	long line_current;		// the document line at the top of the screen
+	int output_current_row; // the first screen row of the text area
+	int output_end_row;		// the last screen row
+	long row_pos;			// cursor pos of screen row
+	long col_pos;			// cursor pos of screen column
+};
+typedef struct editor_view_t EDITOR_VIEW;
+
+// The first document line of the window. Negative once the cursor has been scrolled above the start of
+// the document, which is how the navigation cases recognise the beginning.
+static long editor_top_line(const EDITOR_VIEW *p_view)
+{
+	return p_view->line_current - p_view->output_current_row;
+}
+
+// The display line the cursor is on, as an index into p_display_lines
+static long editor_cursor_line(const EDITOR_VIEW *p_view)
+{
+	return editor_top_line(p_view) + p_view->row_pos;
+}
+
+
+// The text area always begins on this screen row; the rows around it carry the status hints
+#define EDITOR_TEXT_ROW_FIRST 1
+
+// Re-anchor the window to the top of the text area after line_current was moved somewhere else
+static void editor_anchor_top(EDITOR_VIEW *p_view)
+{
+	p_view->output_current_row = EDITOR_TEXT_ROW_FIRST;
+	// Legacy Fterm only works with the last text row kept at screen_rows - 1
+	p_view->output_end_row = screen_rows - 1;
+}
+
+// Slide the window so that the cursor keeps the screen row it was already on, stopping the bottom of
+// the window at the last line that was redrawn
+static void editor_anchor_cursor_row(EDITOR_VIEW *p_view, long last_updated_line)
+{
+	p_view->output_end_row = MIN(screen_rows - 1, p_view->output_current_row + (int)(last_updated_line - p_view->line_current));
+	p_view->line_current -= (p_view->output_current_row - p_view->row_pos);
+	p_view->output_current_row = (int)p_view->row_pos;
+}
+
+// The largest window top that still fills the screen with display lines
+static long editor_last_top_line(const EDITOR_DATA *p_editor_data, int screen_row_total)
+{
+	return p_editor_data->display_line_total - screen_row_total;
+}
+
 int editor_display(EDITOR_DATA *p_editor_data)
 {
 	static int show_help = 1;
@@ -1198,15 +1248,11 @@ int editor_display(EDITOR_DATA *p_editor_data)
 	int wc_len;
 	char c;
 	int input_ok;
-	const int screen_begin_row = 1;
+	const int screen_begin_row = EDITOR_TEXT_ROW_FIRST;
 	int screen_row_total = screen_rows - screen_begin_row;
-	int output_current_row = screen_begin_row;
-	int output_end_row = screen_rows - 1;
-	long int line_current = 0;
 	long int len;
 	int loop;
 	int eol, display_len;
-	long row_pos = 1, col_pos = 1;
 	long display_line_in, offset_in;
 	long display_line_out, offset_out;
 	int scroll_rows;
@@ -1222,10 +1268,17 @@ int editor_display(EDITOR_DATA *p_editor_data)
 	int esc_err = 0;
 	int esc_action;
 
+	EDITOR_VIEW view;
+
+	view.line_current = 0;
+	editor_anchor_top(&view);
+	view.row_pos = 1;
+	view.col_pos = 1;
+
 	editor_ins_len = 0;
 	editor_ins_pos = 0;
 
-	clrline(output_current_row, screen_rows);
+	clrline(view.output_current_row, screen_rows);
 
 	// update msg_ext with extended key handler
 	if (editor_display_key_handler(&ch, &ctx) != 0)
@@ -1235,11 +1288,11 @@ int editor_display(EDITOR_DATA *p_editor_data)
 
 	for (loop = 1; !SYS_server_exit && loop;)
 	{
-		if (line_current >= p_editor_data->display_line_total || output_current_row > output_end_row)
+		if (view.line_current >= p_editor_data->display_line_total || view.output_current_row > view.output_end_row)
 		{
-			ctx.line_cursor = line_current - output_current_row + row_pos + 1;
+			ctx.line_cursor = editor_cursor_line(&view) + 1;
 
-			editor_draw_status(p_editor_data, &ctx, key_insert, row_pos, col_pos, buffer, sizeof(buffer));
+			editor_draw_status(p_editor_data, &ctx, key_insert, view.row_pos, view.col_pos, buffer, sizeof(buffer));
 
 			tab_width = 0;
 			str_len = 0;
@@ -1273,7 +1326,7 @@ int editor_display(EDITOR_DATA *p_editor_data)
 				if (ch == '\t')
 				{
 					ch = ' ';
-					tab_width = TAB_SIZE - ((int)(col_pos - 1) % TAB_SIZE) - 1;
+					tab_width = TAB_SIZE - ((int)(view.col_pos - 1) % TAB_SIZE) - 1;
 				}
 
 				if (ch < 256 && (ch & 0x80)) // head of multi-byte character
@@ -1318,8 +1371,8 @@ int editor_display(EDITOR_DATA *p_editor_data)
 						str_len = 1;
 					}
 
-					display_line_in = line_current - output_current_row + row_pos;
-					offset_in = split_line(p_editor_data->p_display_lines[display_line_in], (int)col_pos - 1, &eol, &display_len, 0);
+					display_line_in = editor_cursor_line(&view);
+					offset_in = split_line(p_editor_data->p_display_lines[display_line_in], (int)view.col_pos - 1, &eol, &display_len, 0);
 					display_line_out = display_line_in;
 					offset_out = offset_in;
 
@@ -1341,11 +1394,9 @@ int editor_display(EDITOR_DATA *p_editor_data)
 					}
 					else
 					{
-						output_end_row = MIN(screen_rows - 1, output_current_row + (int)(last_updated_line - line_current));
-						line_current -= (output_current_row - row_pos);
-						output_current_row = (int)row_pos;
+						editor_anchor_cursor_row(&view, last_updated_line);
 
-						scroll_rows = MAX(0, (int)(display_line_out - display_line_in) - (output_end_row - output_current_row));
+						scroll_rows = MAX(0, (int)(display_line_out - display_line_in) - (view.output_end_row - view.output_current_row));
 
 						if (scroll_rows > 0)
 						{
@@ -1357,24 +1408,24 @@ int editor_display(EDITOR_DATA *p_editor_data)
 								prints("\n"); // Legacy Cterm only works with this line
 							}
 
-							output_current_row -= scroll_rows;
-							if (output_current_row < screen_begin_row)
+							view.output_current_row -= scroll_rows;
+							if (view.output_current_row < screen_begin_row)
 							{
-								line_current += (screen_begin_row - output_current_row);
-								output_current_row = screen_begin_row;
+								view.line_current += (screen_begin_row - view.output_current_row);
+								view.output_current_row = screen_begin_row;
 							}
-							row_pos = output_end_row;
+							view.row_pos = view.output_end_row;
 						}
 						else // if (scroll_lines == 0)
 						{
-							row_pos += (display_line_out - display_line_in);
+							view.row_pos += (display_line_out - display_line_in);
 						}
 
 						if (offset_out != offset_in)
 						{
 							if (display_line_out != display_line_in)
 							{
-								col_pos = 1;
+								view.col_pos = 1;
 							}
 							if (offset_out > 0)
 							{
@@ -1382,7 +1433,7 @@ int editor_display(EDITOR_DATA *p_editor_data)
 								{
 									log_error("mbstowcs() error");
 								}
-								col_pos += (str_len == 1 ? 1 : (UTF8_fixed_width ? 2 : wcwidth(wcs[0])));
+								view.col_pos += (str_len == 1 ? 1 : (UTF8_fixed_width ? 2 : wcwidth(wcs[0])));
 							}
 						}
 					}
@@ -1421,18 +1472,18 @@ int editor_display(EDITOR_DATA *p_editor_data)
 
 					if (ch == BACKSPACE)
 					{
-						if (line_current - output_current_row + row_pos <= 0 && col_pos <= 1) // Forbidden
+						if (editor_cursor_line(&view) <= 0 && view.col_pos <= 1) // Forbidden
 						{
 							break; // force output prior operation result if any
 						}
 
-						offset_in = split_line(p_editor_data->p_display_lines[line_current - output_current_row + row_pos],
-											   (int)col_pos - 1, &eol, &display_len, 0);
-						col_pos = display_len;
-						if (col_pos < 1 && line_current - output_current_row + row_pos >= 0)
+						offset_in = split_line(p_editor_data->p_display_lines[editor_cursor_line(&view)],
+											   (int)view.col_pos - 1, &eol, &display_len, 0);
+						view.col_pos = display_len;
+						if (view.col_pos < 1 && editor_cursor_line(&view) >= 0)
 						{
-							row_pos--;
-							col_pos = MAX(1, p_editor_data->display_line_widths[line_current - output_current_row + row_pos]);
+							view.row_pos--;
+							view.col_pos = MAX(1, p_editor_data->display_line_widths[editor_cursor_line(&view)]);
 						}
 					}
 					else if (ch == Ctrl('K'))
@@ -1442,12 +1493,12 @@ int editor_display(EDITOR_DATA *p_editor_data)
 					}
 					else if (ch == Ctrl('Y'))
 					{
-						col_pos = 1;
+						view.col_pos = 1;
 						del_line = 1;
 					}
 
-					display_line_in = line_current - output_current_row + row_pos;
-					offset_in = split_line(p_editor_data->p_display_lines[display_line_in], (int)col_pos - 1, &eol, &display_len, 0);
+					display_line_in = editor_cursor_line(&view);
+					offset_in = split_line(p_editor_data->p_display_lines[display_line_in], (int)view.col_pos - 1, &eol, &display_len, 0);
 					display_line_out = display_line_in;
 					offset_out = offset_in;
 
@@ -1458,33 +1509,29 @@ int editor_display(EDITOR_DATA *p_editor_data)
 					}
 					else
 					{
-						col_pos = display_len + 1; // Set col_pos to accurate pos
+						view.col_pos = display_len + 1; // Set col_pos to accurate pos
 
-						output_end_row = MIN(screen_rows - 1, output_current_row + (int)(last_updated_line - line_current));
-						line_current -= (output_current_row - row_pos);
-						output_current_row = (int)row_pos;
+						editor_anchor_cursor_row(&view, last_updated_line);
 
-						if (output_current_row < screen_begin_row) // row_pos <= 0
+						if (view.output_current_row < screen_begin_row) // the cursor row is at or above the window top
 						{
-							output_current_row = screen_begin_row;
-							row_pos = screen_begin_row;
-							output_end_row = screen_rows - 1;
+							view.row_pos = screen_begin_row;
+							editor_anchor_top(&view);
 						}
 
 						// Exceed end
-						if (line_current + (screen_row_total - output_current_row) >= p_editor_data->display_line_total &&
+						if (view.line_current + (screen_row_total - view.output_current_row) >= p_editor_data->display_line_total &&
 							p_editor_data->display_line_total > screen_row_total)
 						{
-							scroll_rows = (int)((line_current - (output_current_row - screen_begin_row)) -
+							scroll_rows = (int)((view.line_current - (view.output_current_row - screen_begin_row)) -
 												(p_editor_data->display_line_total - screen_row_total));
 
-							line_current = p_editor_data->display_line_total - screen_row_total;
-							row_pos += scroll_rows;
-							output_current_row = screen_begin_row;
-							output_end_row = screen_rows - 1;
+							view.line_current = editor_last_top_line(p_editor_data, screen_row_total);
+							view.row_pos += scroll_rows;
+							editor_anchor_top(&view);
 						}
 
-						clrline(output_current_row, output_end_row);
+						clrline(view.output_current_row, view.output_end_row);
 					}
 
 					if (display_line_out != display_line_in) // Output on line change
@@ -1517,85 +1564,83 @@ int editor_display(EDITOR_DATA *p_editor_data)
 					break;
 				case Ctrl('S'): // Start of line
 				case KEY_CTRL_LEFT:
-					col_pos = 1;
+					view.col_pos = 1;
 					break;
 				case Ctrl('E'): // End of line
 				case KEY_CTRL_RIGHT:
-					if (line_current - output_current_row + row_pos == p_editor_data->display_line_total - 1) // row_pos at end line
+					if (editor_cursor_line(&view) == p_editor_data->display_line_total - 1) // cursor at the last display line
 					{
 						// last display line does NOT have \n in the end
-						col_pos = p_editor_data->display_line_widths[line_current - output_current_row + row_pos] + 1;
+						view.col_pos = p_editor_data->display_line_widths[editor_cursor_line(&view)] + 1;
 						break;
 					}
-					col_pos = MAX(1, p_editor_data->display_line_widths[line_current - output_current_row + row_pos]);
+					view.col_pos = MAX(1, p_editor_data->display_line_widths[editor_cursor_line(&view)]);
 					break;
 				case Ctrl('T'): // Top of screen
 				case KEY_CTRL_UP:
-					row_pos = screen_begin_row;
-					col_pos = MIN(col_pos, MAX(1, p_editor_data->display_line_widths[line_current - output_current_row + row_pos]));
+					view.row_pos = screen_begin_row;
+					view.col_pos = MIN(view.col_pos, MAX(1, p_editor_data->display_line_widths[editor_cursor_line(&view)]));
 					break;
 				case Ctrl('B'): // Bottom of screen
 				case KEY_CTRL_DOWN:
 					if (p_editor_data->display_line_total < screen_row_total)
 					{
-						row_pos = p_editor_data->display_line_total;
+						view.row_pos = p_editor_data->display_line_total;
 					}
 					else
 					{
-						row_pos = screen_rows - 1;
+						view.row_pos = screen_rows - 1;
 					}
-					if (line_current + (screen_row_total - (output_current_row - screen_begin_row)) >= p_editor_data->display_line_total) // Reach end
+					if (view.line_current + (screen_row_total - (view.output_current_row - screen_begin_row)) >= p_editor_data->display_line_total) // Reach end
 					{
 						// last display line does NOT have \n in the end
-						col_pos = MIN(col_pos, p_editor_data->display_line_widths[line_current - output_current_row + row_pos] + 1);
+						view.col_pos = MIN(view.col_pos, p_editor_data->display_line_widths[editor_cursor_line(&view)] + 1);
 					}
 					else
 					{
-						col_pos = MIN(col_pos, MAX(1, p_editor_data->display_line_widths[line_current - output_current_row + row_pos]));
+						view.col_pos = MIN(view.col_pos, MAX(1, p_editor_data->display_line_widths[editor_cursor_line(&view)]));
 					}
 					break;
 				case KEY_INS:
 					key_insert = !key_insert;
 					break;
 				case KEY_HOME:
-					row_pos = 1;
-					col_pos = 1;
-					if (line_current - output_current_row < 0) // Reach begin
+					view.row_pos = 1;
+					view.col_pos = 1;
+					if (editor_top_line(&view) < 0) // Reach begin
 					{
 						break;
 					}
-					line_current = 0;
-					output_current_row = screen_begin_row;
-					output_end_row = screen_rows - 1;
-					clrline(output_current_row, screen_rows);
+					view.line_current = 0;
+					editor_anchor_top(&view);
+					clrline(view.output_current_row, screen_rows);
 					break;
 				case KEY_END:
 					if (p_editor_data->display_line_total < screen_row_total)
 					{
-						row_pos = p_editor_data->display_line_total;
-						col_pos = p_editor_data->display_line_widths[line_current - output_current_row + row_pos] + 1;
+						view.row_pos = p_editor_data->display_line_total;
+						view.col_pos = p_editor_data->display_line_widths[editor_cursor_line(&view)] + 1;
 						break;
 					}
-					line_current = p_editor_data->display_line_total - screen_row_total;
-					output_current_row = screen_begin_row;
-					output_end_row = screen_rows - 1;
-					row_pos = screen_rows - 1;
-					col_pos = p_editor_data->display_line_widths[line_current - output_current_row + row_pos] + 1;
-					clrline(output_current_row, screen_rows);
+					view.line_current = editor_last_top_line(p_editor_data, screen_row_total);
+					editor_anchor_top(&view);
+					view.row_pos = screen_rows - 1;
+					view.col_pos = p_editor_data->display_line_widths[editor_cursor_line(&view)] + 1;
+					clrline(view.output_current_row, screen_rows);
 					break;
 				case KEY_LEFT:
-					offset_in = split_line(p_editor_data->p_display_lines[line_current - output_current_row + row_pos],
-										   (int)col_pos - 1, &eol, &display_len, 0);
-					col_pos = display_len;
+					offset_in = split_line(p_editor_data->p_display_lines[editor_cursor_line(&view)],
+										   (int)view.col_pos - 1, &eol, &display_len, 0);
+					view.col_pos = display_len;
 					if (offset_in > 0)
 					{
 						str_len = 1;
 						offset_in--;
-						if (p_editor_data->p_display_lines[line_current - output_current_row + row_pos][offset_in] < 0 ||
-							p_editor_data->p_display_lines[line_current - output_current_row + row_pos][offset_in] > 127) // UTF8
+						if (p_editor_data->p_display_lines[editor_cursor_line(&view)][offset_in] < 0 ||
+							p_editor_data->p_display_lines[editor_cursor_line(&view)][offset_in] > 127) // UTF8
 						{
 							while (offset_in > 0 &&
-								   (p_editor_data->p_display_lines[line_current - output_current_row + row_pos][offset_in] & 0xc0) != 0xc0)
+								   (p_editor_data->p_display_lines[editor_cursor_line(&view)][offset_in] & 0xc0) != 0xc0)
 							{
 								str_len++;
 								offset_in--;
@@ -1606,7 +1651,7 @@ int editor_display(EDITOR_DATA *p_editor_data)
 								log_error("Invalid UTF-8 data detected: str_len > 4");
 							}
 
-							if (mbstowcs(wcs, p_editor_data->p_display_lines[line_current - output_current_row + row_pos] + offset_in, 1) ==
+							if (mbstowcs(wcs, p_editor_data->p_display_lines[editor_cursor_line(&view)] + offset_in, 1) ==
 								(size_t)-1)
 							{
 								log_error("mbstowcs() error");
@@ -1615,45 +1660,42 @@ int editor_display(EDITOR_DATA *p_editor_data)
 
 							if (wc_len == 2)
 							{
-								col_pos--;
+								view.col_pos--;
 							}
 						}
 					}
-					if (col_pos >= 1)
+					if (view.col_pos >= 1)
 					{
 						break;
 					}
-					col_pos = screen_cols; // continue to KEY_UP
+					view.col_pos = screen_cols; // continue to KEY_UP
 				case KEY_UP:
-					if (row_pos > screen_begin_row)
+					if (view.row_pos > screen_begin_row)
 					{
-						row_pos--;
-						col_pos = MIN(col_pos, MAX(1, p_editor_data->display_line_widths[line_current - output_current_row + row_pos]));
+						view.row_pos--;
+						view.col_pos = MIN(view.col_pos, MAX(1, p_editor_data->display_line_widths[editor_cursor_line(&view)]));
 						break;
 					}
-					if (line_current - output_current_row < 0) // Reach begin
+					if (editor_top_line(&view) < 0) // Reach begin
 					{
-						col_pos = 1;
+						view.col_pos = 1;
 						break;
 					}
-					line_current -= output_current_row;
-					output_current_row = screen_begin_row;
-					// screen_end_line = begin_line;
-					// prints("\033[T"); // Scroll down 1 line
-					output_end_row = screen_rows - 1; // Legacy Fterm only works with this line
-					col_pos = MIN(col_pos, MAX(1, p_editor_data->display_line_widths[line_current - output_current_row + row_pos]));
+					view.line_current -= view.output_current_row;
+					editor_anchor_top(&view);
+					view.col_pos = MIN(view.col_pos, MAX(1, p_editor_data->display_line_widths[editor_cursor_line(&view)]));
 					break;
 				case KEY_RIGHT:
-					offset_in = split_line(p_editor_data->p_display_lines[line_current - output_current_row + row_pos],
-										   (int)col_pos - 1, &eol, &display_len, 0);
-					col_pos = display_len + 2;
-					if (offset_in < p_editor_data->display_line_lengths[line_current - output_current_row + row_pos])
+					offset_in = split_line(p_editor_data->p_display_lines[editor_cursor_line(&view)],
+										   (int)view.col_pos - 1, &eol, &display_len, 0);
+					view.col_pos = display_len + 2;
+					if (offset_in < p_editor_data->display_line_lengths[editor_cursor_line(&view)])
 					{
 						str_len = 0;
-						if ((p_editor_data->p_display_lines[line_current - output_current_row + row_pos][offset_in] & 0x80) ==
+						if ((p_editor_data->p_display_lines[editor_cursor_line(&view)][offset_in] & 0x80) ==
 							0x80) // head of multi-byte character
 						{
-							c = (char)(p_editor_data->p_display_lines[line_current - output_current_row + row_pos][offset_in] & 0xf0);
+							c = (char)(p_editor_data->p_display_lines[editor_cursor_line(&view)][offset_in] & 0xf0);
 							while (c & 0x80)
 							{
 								str_len++;
@@ -1665,7 +1707,7 @@ int editor_display(EDITOR_DATA *p_editor_data)
 								log_error("Invalid UTF-8 data detected: str_len > 4");
 							}
 
-							if (mbstowcs(wcs, p_editor_data->p_display_lines[line_current - output_current_row + row_pos] + offset_in, 1) ==
+							if (mbstowcs(wcs, p_editor_data->p_display_lines[editor_cursor_line(&view)] + offset_in, 1) ==
 								(size_t)-1)
 							{
 								log_error("mbstowcs() error");
@@ -1674,7 +1716,7 @@ int editor_display(EDITOR_DATA *p_editor_data)
 
 							if (wc_len == 2)
 							{
-								col_pos++;
+								view.col_pos++;
 							}
 						}
 						else
@@ -1683,62 +1725,60 @@ int editor_display(EDITOR_DATA *p_editor_data)
 						}
 						offset_in += str_len;
 					}
-					if (col_pos <= p_editor_data->display_line_widths[line_current - output_current_row + row_pos])
+					if (view.col_pos <= p_editor_data->display_line_widths[editor_cursor_line(&view)])
 					{
 						break;
 					}
-					col_pos = 1; // continue to KEY_DOWN
+					view.col_pos = 1; // continue to KEY_DOWN
 				case KEY_DOWN:
-					if (row_pos < MIN(screen_row_total, p_editor_data->display_line_total))
+					if (view.row_pos < MIN(screen_row_total, p_editor_data->display_line_total))
 					{
-						row_pos++;
-						col_pos = MIN(col_pos, MAX(1, p_editor_data->display_line_widths[line_current - output_current_row + row_pos]));
+						view.row_pos++;
+						view.col_pos = MIN(view.col_pos, MAX(1, p_editor_data->display_line_widths[editor_cursor_line(&view)]));
 						break;
 					}
-					if (line_current - output_current_row + row_pos == p_editor_data->display_line_total - 1) // row_pos at end line
+					if (editor_cursor_line(&view) == p_editor_data->display_line_total - 1) // cursor at the last display line
 					{
 						// last display line does NOT have \n in the end
-						col_pos = p_editor_data->display_line_widths[line_current - output_current_row + row_pos] + 1;
+						view.col_pos = p_editor_data->display_line_widths[editor_cursor_line(&view)] + 1;
 						break;
 					}
-					line_current += (screen_row_total - (output_current_row - screen_begin_row));
-					output_current_row = screen_row_total;
-					output_end_row = screen_rows - 1;
-					col_pos = MIN(col_pos, MAX(1, p_editor_data->display_line_widths[line_current - output_current_row + row_pos]));
+					view.line_current += (screen_row_total - (view.output_current_row - screen_begin_row));
+					view.output_current_row = screen_row_total;
+					view.output_end_row = screen_rows - 1;
+					view.col_pos = MIN(view.col_pos, MAX(1, p_editor_data->display_line_widths[editor_cursor_line(&view)]));
 					moveto(screen_rows, 0);
 					clrtoeol();
 					// prints("\033[S"); // Scroll up 1 line
 					prints("\n"); // Legacy Cterm only works with this line
 					break;
 				case KEY_PGUP:
-					if (line_current - output_current_row < 0) // Reach begin
+					if (editor_top_line(&view) < 0) // Reach begin
 					{
 						break;
 					}
-					line_current -= ((screen_row_total - 1) + (output_current_row - screen_begin_row));
-					if (line_current < 0)
+					view.line_current -= ((screen_row_total - 1) + (view.output_current_row - screen_begin_row));
+					if (view.line_current < 0)
 					{
-						line_current = 0;
+						view.line_current = 0;
 					}
-					output_current_row = screen_begin_row;
-					output_end_row = screen_rows - 1;
-					col_pos = MIN(col_pos, MAX(1, p_editor_data->display_line_widths[line_current - output_current_row + row_pos]));
-					clrline(output_current_row, screen_rows);
+					editor_anchor_top(&view);
+					view.col_pos = MIN(view.col_pos, MAX(1, p_editor_data->display_line_widths[editor_cursor_line(&view)]));
+					clrline(view.output_current_row, screen_rows);
 					break;
 				case KEY_PGDN:
-					if (line_current + screen_row_total - (output_current_row - screen_begin_row) >= p_editor_data->display_line_total) // Reach end
+					if (view.line_current + screen_row_total - (view.output_current_row - screen_begin_row) >= p_editor_data->display_line_total) // Reach end
 					{
 						break;
 					}
-					line_current += (screen_row_total - 1) - (output_current_row - screen_begin_row);
-					if (line_current + screen_row_total > p_editor_data->display_line_total) // No enough lines to display
+					view.line_current += (screen_row_total - 1) - (view.output_current_row - screen_begin_row);
+					if (view.line_current + screen_row_total > p_editor_data->display_line_total) // No enough lines to display
 					{
-						line_current = p_editor_data->display_line_total - screen_row_total;
+						view.line_current = editor_last_top_line(p_editor_data, screen_row_total);
 					}
-					output_current_row = screen_begin_row;
-					output_end_row = screen_rows - 1;
-					col_pos = MIN(col_pos, MAX(1, p_editor_data->display_line_widths[line_current - output_current_row + row_pos]));
-					clrline(output_current_row, screen_rows);
+					editor_anchor_top(&view);
+					view.col_pos = MIN(view.col_pos, MAX(1, p_editor_data->display_line_widths[editor_cursor_line(&view)]));
+					clrline(view.output_current_row, screen_rows);
 					break;
 				case KEY_RESIZE:
 				{
@@ -1759,7 +1799,7 @@ int editor_display(EDITOR_DATA *p_editor_data)
 
 					// Remember where the cursor is as a byte of text, so it can be found back
 					// after the lines are re-split at the new width
-					line_abs = line_current - output_current_row + row_pos;
+					line_abs = editor_cursor_line(&view);
 					if (line_abs < 0)
 					{
 						line_abs = 0;
@@ -1773,7 +1813,7 @@ int editor_display(EDITOR_DATA *p_editor_data)
 					{
 						byte_pos += p_editor_data->display_line_lengths[i];
 					}
-					byte_pos += split_line(p_editor_data->p_display_lines[line_abs], (int)col_pos - 1, &eol, &display_len, 0);
+					byte_pos += split_line(p_editor_data->p_display_lines[line_abs], (int)view.col_pos - 1, &eol, &display_len, 0);
 
 					if (editor_data_reload(p_editor_data, screen_cols) == -2)
 					{
@@ -1789,22 +1829,21 @@ int editor_display(EDITOR_DATA *p_editor_data)
 						prefix += p_editor_data->display_line_lengths[i];
 						i++;
 					}
-					col_pos = editor_col_at_byte(p_editor_data->p_display_lines[i],
-												 byte_pos - prefix,
-												 p_editor_data->display_line_widths[i]);
+					view.col_pos = editor_col_at_byte(p_editor_data->p_display_lines[i],
+													  byte_pos - prefix,
+													  p_editor_data->display_line_widths[i]);
 
-					line_current = MAX(0, i - (row_pos - screen_begin_row));
+					view.line_current = MAX(0, i - (view.row_pos - screen_begin_row));
 					// Keep no blank rows under the text: the view is scrolled up as far
 					// as the end of the text allows, and a text shorter than the grid is
 					// anchored at the top, so Down never steps onto a line past the text
-					line_current = MIN(line_current, MAX(0, p_editor_data->display_line_total - screen_row_total));
-					output_current_row = screen_begin_row;
-					output_end_row = screen_rows - 1;
-					row_pos = i - line_current + screen_begin_row;
-					if (row_pos > screen_row_total) // The row the cursor had is below the new grid
+					view.line_current = MIN(view.line_current, MAX(0, editor_last_top_line(p_editor_data, screen_row_total)));
+					editor_anchor_top(&view);
+					view.row_pos = i - view.line_current + screen_begin_row;
+					if (view.row_pos > screen_row_total) // The row the cursor had is below the new grid
 					{
-						line_current += row_pos - screen_row_total;
-						row_pos = screen_row_total;
+						view.line_current += view.row_pos - screen_row_total;
+						view.row_pos = screen_row_total;
 					}
 					clearscr();
 					break;
@@ -1822,21 +1861,20 @@ int editor_display(EDITOR_DATA *p_editor_data)
 				case KEY_F5:
 					// Refresh after display help information, which may have absorbed a resize
 					screen_row_total = screen_rows - screen_begin_row;
-					line_current -= (output_current_row - screen_begin_row);
+					view.line_current -= (view.output_current_row - screen_begin_row);
 					// Keep no blank rows under the text, as a resize does: the view is
 					// scrolled up as far as the end of the text allows and the cursor
 					// stays on its text line
-					offset_in = line_current + (row_pos - screen_begin_row);
-					line_current = MIN(line_current, MAX(0, p_editor_data->display_line_total - screen_row_total));
-					row_pos = offset_in - line_current + screen_begin_row;
-					output_current_row = screen_begin_row;
-					output_end_row = screen_rows - 1;
-					if (row_pos > screen_row_total) // The row the cursor had is below the new grid
+					offset_in = view.line_current + (view.row_pos - screen_begin_row);
+					view.line_current = MIN(view.line_current, MAX(0, editor_last_top_line(p_editor_data, screen_row_total)));
+					view.row_pos = offset_in - view.line_current + screen_begin_row;
+					editor_anchor_top(&view);
+					if (view.row_pos > screen_row_total) // The row the cursor had is below the new grid
 					{
-						line_current += row_pos - screen_row_total;
-						row_pos = screen_row_total;
+						view.line_current += view.row_pos - screen_row_total;
+						view.row_pos = screen_row_total;
 					}
-					clrline(output_current_row, screen_rows);
+					clrline(view.output_current_row, screen_rows);
 					break;
 				case 0: // Refresh bottom line
 					break;
@@ -1862,10 +1900,10 @@ int editor_display(EDITOR_DATA *p_editor_data)
 			continue;
 		}
 
-		len = p_editor_data->display_line_lengths[line_current];
+		len = p_editor_data->display_line_lengths[view.line_current];
 		if (len < 0)
 		{
-			log_error("Incorrect line offsets: len=%ld line=%ld ", len, line_current);
+			log_error("Incorrect line offsets: len=%ld line=%ld ", len, view.line_current);
 			len = 0;
 		}
 
@@ -1873,10 +1911,10 @@ int editor_display(EDITOR_DATA *p_editor_data)
 		// longer than the data line (up to 11 bytes per ESC on a wide screen), so the
 		// buffer is flushed only when the next piece would no longer fit; a line that
 		// fits is still handed to prints() as a single string.
-		moveto(output_current_row, 0);
+		moveto(view.output_current_row, 0);
 		clrtoeol();
 
-		p_str = p_editor_data->p_display_lines[line_current];
+		p_str = p_editor_data->p_display_lines[view.line_current];
 		for (i = 0, j = 0; (long)i < len; i++)
 		{
 			if (p_str[i] == '\033')
@@ -1908,8 +1946,8 @@ int editor_display(EDITOR_DATA *p_editor_data)
 			buffer[j] = '\0';
 			prints("%s", buffer);
 		}
-		line_current++;
-		output_current_row++;
+		view.line_current++;
+		view.output_current_row++;
 	}
 
 cleanup:
