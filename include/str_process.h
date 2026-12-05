@@ -19,6 +19,12 @@ enum str_process_constant_t
 
 extern int UTF8_fixed_width;
 
+// Layout that is stored and later shown to other processes is measured in this mode: a fixed-width
+// measure counts every non-ASCII character as two columns, which is the largest value wcwidth() can
+// return, so any reader's own measure of the same text is equal or narrower and a stored line can
+// never run past the reader's screen.
+#define STR_WIDTH_MODE_WIDEST 1
+
 // Columns one decoded character occupies under a width mode: a fixed-width terminal counts every
 // non-ASCII character as two, a variable-width one asks wcwidth(). Every site that measures text goes
 // through these two, so the fallback for an undecodable character is decided once.

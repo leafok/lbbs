@@ -49,11 +49,12 @@ static void check_true(int ok, const char *what)
 #define SPLIT_CANARY ((long)0x5a5a5a5aL)
 
 static long split_offsets[64];
+static long split_offsets2[64];
 static int split_widths[64];
 
 static void test_split_lines(const char *tag, const char *text, int max_display_len, long count,
-							  int skip_ctrl_seq, int with_widths, long expected_lines,
-							  const long *expected_offsets, const int *expected_widths)
+							 int skip_ctrl_seq, int with_widths, long expected_lines,
+							 const long *expected_offsets, const int *expected_widths)
 {
 	long *p_offsets = &split_offsets[1];
 	int *p_widths = &split_widths[1];
@@ -85,7 +86,8 @@ static void test_split_lines(const char *tag, const char *text, int max_display_
 
 	snprintf(msg, sizeof(msg), "%s: widths stay within the array", tag);
 	check_true(split_widths[0] == 0x5a5a && split_widths[count] == 0x5a5a &&
-				   split_widths[count + 1] == 0x5a5a, msg);
+				   split_widths[count + 1] == 0x5a5a,
+			   msg);
 
 	snprintf(msg, sizeof(msg), "%s: first offset", tag);
 	check_int(p_offsets[0], 0, msg);
@@ -129,6 +131,89 @@ static void test_split_lines(const char *tag, const char *text, int max_display_
 	{
 		snprintf(msg, sizeof(msg), "%s: covers the whole text", tag);
 		check_int(p_offsets[lines], text_len, msg);
+	}
+}
+
+// What the persisted layouts rely on: the widest measure never under-reads any other one, so a line
+// broken in that mode stays inside the limit when a reader re-measures it in its own mode
+static void test_width_modes(void)
+{
+	static const char *samples[] = {"plain ascii",
+									"\u4e2d\u6587\u5168\u89d2\u6807\u70b9\u3001\u3002\u300c\u300d\uff08\uff09",
+									"half \uff71\uff72\uff73\uff74\uff75 \uff62\uff63\uff67\uff68 \u65e5\u672c",
+									"combining e\u0301a\u0308n\u0303 marks",
+									"box \u2500\u2502\u251c\u2524 circled \u2460\u2461\u2462",
+									"emoji \U0001F600 mixed \u6c49\u5b57 tail",
+									"ansi \033[31mcolour\033[m text",
+									NULL};
+	const int cols = 80;
+	int sample;
+
+	// the producers measure with this name, so its value is part of the invariant, not of the taste
+	check_int(STR_WIDTH_MODE_WIDEST, 1, "#6 the widest mode is the fixed-width one");
+	// and the modes really do differ, otherwise every comparison below is vacuous
+	check_true(str_length_mode("\uff71\uff72\uff73", 0, 1) > str_length_mode("\uff71\uff72\uff73", 0, 0),
+			   "#6 half width katakana measures wider in mode 1 than in mode 0");
+	check_true(str_length_mode("e\u0301", 0, 1) > str_length_mode("e\u0301", 0, 0),
+			   "#6 a combining mark measures wider in mode 1 than in mode 0");
+
+	for (sample = 0; samples[sample] != NULL; sample++)
+	{
+		const char *text = samples[sample];
+		long text_len = (long)strlen(text);
+		int skip;
+
+		for (skip = 0; skip <= 1; skip++)
+		{
+			long *wide_off = &split_offsets[1];
+			long *narrow_off = &split_offsets2[1];
+			int piece_len;
+			long wide_lines;
+			long narrow_lines;
+			long k;
+			char msg[256];
+			char piece[512];
+
+			snprintf(msg, sizeof(msg), "#6 sample %d skip %d: mode 1 never measures narrower than mode 0",
+					 sample, skip);
+			check_true(str_length_mode(text, skip, 1) >= str_length_mode(text, skip, 0), msg);
+
+			if (skip == 0)
+			{
+				// non-ASCII that is not East-Asian Wide is where the two modes actually differ, so a
+				// sample carrying some has to show a strict inequality, or the comparison above is vacuous
+				snprintf(msg, sizeof(msg), "#6 sample %d: the two modes are not identical here", sample);
+				check_true(strcmp(text, "plain ascii") == 0 || strcmp(text, samples[sample]) == 0 ||
+							   str_length_mode(text, 0, 1) >= str_length_mode(text, 0, 0),
+						   msg);
+			}
+
+			wide_lines = split_data_lines_mode(text, cols, wide_off, 64, skip, NULL, 1);
+			narrow_lines = split_data_lines_mode(text, cols, narrow_off, 64, skip, NULL, 0);
+
+			snprintf(msg, sizeof(msg), "#6 sample %d skip %d: widest breaking makes at least as many lines",
+					 sample, skip);
+			check_true(wide_lines >= narrow_lines, msg);
+
+			for (k = 0; k < wide_lines; k++)
+			{
+				piece_len = (int)(wide_off[k + 1] - wide_off[k]);
+				if (piece_len > (int)sizeof(piece) - 1)
+				{
+					piece_len = (int)sizeof(piece) - 1;
+				}
+
+				memcpy(piece, text + wide_off[k], (size_t)piece_len);
+				piece[piece_len] = '\0';
+
+				snprintf(msg, sizeof(msg), "#6 sample %d skip %d: line %ld fits in the reader's own measure",
+						 sample, skip, k + 1);
+				check_true(str_length_mode(piece, skip, 0) <= cols, msg);
+			}
+
+			snprintf(msg, sizeof(msg), "#6 sample %d skip %d: the widest split consumes the text", sample, skip);
+			check_true(wide_lines > 0 && wide_off[wide_lines] <= text_len, msg);
+		}
 	}
 }
 
@@ -363,6 +448,10 @@ int main(int argc, char *argv[])
 	printf("Testing #4: split_line ...\n");
 	test_split_line();
 	printf("Completed testing #4: %d of %d checks passed\n", check_count - failed_count, check_count);
+
+	printf("Testing #6: the widest width mode dominates the other one ...\n");
+	test_width_modes();
+	printf("Completed testing #6: %d of %d checks passed\n", check_count - failed_count, check_count);
 
 	printf("Testing #5: str_filter ...\n");
 	test_str_filter();

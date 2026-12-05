@@ -80,7 +80,7 @@ enum _test_article_cache_constant_t
 
 	META_BUF_LEN = 4096,
 	CACHE_DOC_BUF_LEN = 1 << 18, // the longest body the suite builds
-	FILE_BUF_LEN = 1 << 20,      // the index and the data of that body
+	FILE_BUF_LEN = 1 << 20,		 // the index and the data of that body
 
 	NO_SPAN = (long)-1,
 
@@ -413,7 +413,7 @@ static long col_width(const char *p, long len, int skip_ctrl_seq)
 // stays with the line, or where the next character would pass the width. A text that ends on
 // a line feed has an empty line after it, the one the cursor rests on.
 static long spans_of(const char *text, long len, int max_cols, int skip_ctrl_seq,
-				   long *spans, long cap)
+					 long *spans, long cap)
 {
 	long count = 0;
 	long start = 0;
@@ -537,7 +537,7 @@ static void check_index(long header_len, long body_len, long footer_len)
 	check_true((long)disk.mmap_len == raw_len, "the stored length is the length of the file");
 	check_true((long)disk.data_len == data_len, "the stored data length is header, body and footer");
 	check_true((long)disk.mmap_len == prefix_len(disk.line_total) + (long)disk.data_len,
-			"the file is the header, the index and the data");
+			   "the file is the header, the index and the data");
 
 	// The two pointers of the struct in memory have no meaning inside a file
 	check_true(disk.p_mmap == NULL, "the stored mapping pointer is empty");
@@ -607,7 +607,7 @@ static void check_index(long header_len, long body_len, long footer_len)
 		check_true(width <= max_cols, "a display line fits the width of its region");
 
 		check_true(memchr(disk_data + at, '\n', (size_t)(end - at)) == NULL || on_line_feed,
-				"a line feed only ends a display line");
+				   "a line feed only ends a display line");
 
 		if (i != region_last_index(region))
 		{
@@ -622,7 +622,7 @@ static void check_index(long header_len, long body_len, long footer_len)
 				next_cols = unit_at(disk_data + end, data_len - end, 1).cols;
 
 				check_true(width + next_cols > max_cols,
-						"a display line inside a region is broken where it no longer fits");
+						   "a display line inside a region is broken where it no longer fits");
 			}
 		}
 	}
@@ -631,7 +631,7 @@ static void check_index(long header_len, long body_len, long footer_len)
 // Write one article and check the file it leaves. The lines of the body can be stated by the
 // test; where they are not, they are the lines this file's own reader of a terminal makes.
 static void verify_cache(const ARTICLE *p_a, const char *content, const char *sub_ip,
-						const long *body_span_list, long body_span_count)
+						 const long *body_span_list, long body_span_count)
 {
 	long header_len;
 	long body_len;
@@ -679,12 +679,12 @@ static void verify_cache(const ARTICLE *p_a, const char *content, const char *su
 		if (i == REGION_BODY && body_span_list != NULL)
 		{
 			lines[i] = spans_copy(body_span_list, body_span_count, spans_of_region + slot,
-					MAX_SPLIT_FILE_LINES - slot);
+								  MAX_SPLIT_FILE_LINES - slot);
 		}
 		else
 		{
 			lines[i] = spans_of(texts[i], lengths[i], max_cols[i], 1, spans_of_region + slot,
-					MAX_SPLIT_FILE_LINES - slot);
+								MAX_SPLIT_FILE_LINES - slot);
 		}
 
 		if (lines[i] <= 0)
@@ -695,7 +695,7 @@ static void verify_cache(const ARTICLE *p_a, const char *content, const char *su
 		}
 
 		check_int(spans_sum(spans_of_region, at[i], lines[i]), lengths[i],
-				"the lines of a part of the document add up to it");
+				  "the lines of a part of the document add up to it");
 
 		slot += lines[i];
 	}
@@ -736,7 +736,7 @@ static void verify_cache(const ARTICLE *p_a, const char *content, const char *su
 }
 
 static void check_document(const char *what, const ARTICLE *p_a, const char *content,
-						const char *sub_ip, const long *body_span_list, long body_span_count)
+						   const char *sub_ip, const long *body_span_list, long body_span_count)
 {
 	int failed_before = failed_count;
 
@@ -758,7 +758,7 @@ static void check_simple(const char *what, const char *content, int cid, int aid
 }
 
 static void check_with_body_lines(const char *what, const char *content, int cid, int aid,
-					const long *body_span_list, long body_span_count)
+								  const long *body_span_list, long body_span_count)
 {
 	ARTICLE article;
 
@@ -925,9 +925,9 @@ static void test_wrapped_documents(void)
 		ARTICLE article;
 
 		make_article(&article, 124, 5, "tester", "Tester",
-				"01234567890123456789012345678901234567890123456789"
-				"01234567890123456789012345678901234567890123456789"
-				"01234567890123456789012345678901234567890123456789");
+					 "01234567890123456789012345678901234567890123456789"
+					 "01234567890123456789012345678901234567890123456789"
+					 "01234567890123456789012345678901234567890123456789");
 
 		check_document("a wrapping subject", &article, "body\n", TEST_SUB_IP, NULL, 0);
 	}
@@ -988,7 +988,7 @@ static void test_file_names_and_reuse(void)
 	before = file_size(path);
 
 	ret = article_cache_generate(CACHE_DIR_PATH, &article, &section,
-			"a longer body, with more lines than the one before it held\n", "1.2.3.4");
+								 "a longer body, with more lines than the one before it held\n", "1.2.3.4");
 	check_int(ret, 0, "article_cache_generate() over a cache that is already there");
 	check_int(file_size(path), before, "a cache that is already there is left as it is");
 
@@ -1019,8 +1019,8 @@ static void test_footer_colors(void)
 		{
 			// Behind the two lines that open the footer, which is where the cycle shows
 			check_true(memcmp(disk_data + (long)disk.data_len - (long)strlen(exp_footer) + 4,
-					footer_colors[aid % footer_color_count], 5) == 0,
-					"the colour of the footer follows the article number");
+							  footer_colors[aid % footer_color_count], 5) == 0,
+					   "the colour of the footer follows the article number");
 		}
 	}
 
@@ -1055,9 +1055,9 @@ static void test_footer_wrap(void)
 		footer_len = (long)strlen(exp_footer);
 
 		kept = spans_of(exp_footer, footer_len, FOOTER_MAX_COLS, 1, spans_of_region,
-				MAX_SPLIT_FILE_LINES);
+						MAX_SPLIT_FILE_LINES);
 		counted = spans_of(exp_footer, footer_len, FOOTER_MAX_COLS, 0, spans_of_region,
-				MAX_SPLIT_FILE_LINES);
+						   MAX_SPLIT_FILE_LINES);
 
 		if (kept > 0 && counted > kept)
 		{
@@ -1123,7 +1123,7 @@ static void test_load_and_unload(void)
 	check_bytes((const char *)loaded.p_data, disk_data, loaded.data_len, "the loaded data is the data of the file");
 
 	check_true((char *)loaded.p_mmap + prefix_len(loaded.line_total) == loaded.p_data,
-			"the data of the mapping follows its index");
+			   "the data of the mapping follows its index");
 
 	ret = article_cache_unload(&loaded);
 	check_int(ret, 0, "article_cache_unload()");
@@ -1279,7 +1279,7 @@ static void test_index_limit(void)
 	header_len = (long)strlen(exp_header);
 
 	hdr_lines = spans_of(exp_header, header_len, HEADER_MAX_COLS, 1, spans_of_region,
-			MAX_SPLIT_FILE_LINES);
+						 MAX_SPLIT_FILE_LINES);
 	check_int(hdr_lines, 5, "the lines of the header of a long document");
 
 	body_lines = MAX_SPLIT_FILE_LINES - 1 - hdr_lines;
@@ -1291,9 +1291,9 @@ static void test_index_limit(void)
 	check_int(disk.line_total, MAX_SPLIT_FILE_LINES - 1, "the lines of a document past the index");
 	check_true((long)disk.data_len == data_len, "the data of a document past the index");
 	check_int(file_size(cache_path_of(&article)), prefix_len(disk.line_total) + data_len,
-			"the file of a document past the index");
+			  "the file of a document past the index");
 	check_int((long)strlen(content) - body_len, 4,
-			"the bytes of the body no line of the index is left for");
+			  "the bytes of the body no line of the index is left for");
 
 	ok = 1;
 
@@ -1354,9 +1354,19 @@ static void test_width_buckets(void)
 	// Terminal widths and the bucket each one picks: the largest bucket that fits,
 	// and the widest one for anything wider
 	static const int select_cases[][2] = {
-		{-3, 80}, {0, 80}, {79, 80}, {80, 80}, {99, 80},
-		{100, 80}, {119, 80}, {120, 120}, {159, 120},
-		{160, 160}, {199, 160}, {240, 160}, {400, 160},
+		{-3, 80},
+		{0, 80},
+		{79, 80},
+		{80, 80},
+		{99, 80},
+		{100, 80},
+		{119, 80},
+		{120, 120},
+		{159, 120},
+		{160, 160},
+		{199, 160},
+		{240, 160},
+		{400, 160},
 	};
 	static char content[320];
 	ARTICLE article;
@@ -1379,7 +1389,7 @@ static void test_width_buckets(void)
 
 	// A width that is no bucket has no cache of its own
 	ret = article_cache_generate_width(CACHE_DIR_PATH, &article, &section, "body\n",
-			TEST_SUB_IP, 90);
+									   TEST_SUB_IP, 90);
 	check_int(ret, -1, "article_cache_generate_width() at a width that is no bucket");
 
 	snprintf(path, sizeof(path), "%s/%d/%d", CACHE_DIR_PATH, 90, article.cid);
@@ -1429,12 +1439,12 @@ static void test_width_buckets(void)
 	for (i = 1; i < ARTICLE_CACHE_WIDTH_COUNT; i++)
 	{
 		check_true(line_total[i] >= 0 && line_total[i - 1] >= 0 &&
-				line_total[i] <= line_total[i - 1],
-				"a wider bucket does not split the text into more lines");
+					   line_total[i] <= line_total[i - 1],
+				   "a wider bucket does not split the text into more lines");
 	}
 
 	check_true(line_total[0] > 0 && line_total[ARTICLE_CACHE_WIDTH_COUNT - 1] < line_total[0],
-			"the widest bucket splits the text into fewer lines than the classic one");
+			   "the widest bucket splits the text into fewer lines than the classic one");
 
 	// A wider bucket that is not there yet falls back to the classic file
 	memset(&loaded, 0, sizeof(loaded));
@@ -1460,6 +1470,30 @@ static void test_width_buckets(void)
 	expect_cols = SCREEN_COLS;
 
 	printf("Completed testing #12: %d of %d checks passed\n", check_count - failed_count, check_count);
+}
+
+static void test_generate_needs_widest_mode(void)
+{
+	ARTICLE article;
+	int saved = UTF8_fixed_width;
+	int ret;
+
+	printf("Testing #13 ...");
+
+	make_section();
+	make_article(&article, 11113, 13, "tester", "Tester", "Widest");
+
+	// a cache is read back by every later viewer, so a process that measures narrower than the screen
+	// can not be allowed to write one
+	UTF8_fixed_width = 0;
+	ret = article_cache_generate(CACHE_DIR_PATH, &article, &section, "body\n", "1.2.3.4");
+	check_int(ret, -5, "a narrow-mode process is refused as a cache generator");
+
+	UTF8_fixed_width = saved;
+	ret = article_cache_generate(CACHE_DIR_PATH, &article, &section, "body\n", "1.2.3.4");
+	check_int(ret, 0, "the widest-mode process still generates the same article");
+
+	printf("Completed testing #13: %d of %d checks passed\n", check_count - failed_count, check_count);
 }
 
 static void remove_cache_dir(void)
@@ -1573,6 +1607,7 @@ int main(void)
 	test_index_limit();
 	test_after_cleanup();
 	test_width_buckets();
+	test_generate_needs_widest_mode();
 
 	lml_cleanup();
 	trie_dict_cleanup();

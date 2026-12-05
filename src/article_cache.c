@@ -197,8 +197,9 @@ int article_cache_generate_width(const char *cache_dir, const ARTICLE *p_article
 	header_len = strnlen(header, sizeof(header));
 	footer_len = strnlen(footer, sizeof(footer));
 
-	header_line_cnt = split_data_lines(header, cols, cache.line_offsets,
-									   MAX_SPLIT_FILE_LINES, 1, NULL);
+	header_line_cnt = split_data_lines_mode(header, cols, cache.line_offsets,
+											MAX_SPLIT_FILE_LINES, 1, NULL,
+											STR_WIDTH_MODE_WIDEST);
 
 	if (header_len != cache.line_offsets[header_line_cnt])
 	{
@@ -206,6 +207,16 @@ int article_cache_generate_width(const char *cache_dir, const ARTICLE *p_article
 				  p_article->aid, header_len, cache.line_offsets[header_line_cnt],
 				  header_line_cnt, MAX_SPLIT_FILE_LINES);
 		header_len = (size_t)cache.line_offsets[header_line_cnt];
+	}
+
+	// Both the rendered body and the line index written here are read back by every later viewer, so
+	// this process must be measuring in the widest mode: a narrow measure would let a stored line run
+	// past a wide reader's screen, and the cache outlives the process that made it.
+	if (UTF8_fixed_width != STR_WIDTH_MODE_WIDEST)
+	{
+		log_error("article_cache_generate_width(cols=%d) runs with UTF8_fixed_width=%d, expected %d",
+				  cols, UTF8_fixed_width, STR_WIDTH_MODE_WIDEST);
+		return -5;
 	}
 
 	// Apply LML render to content body
@@ -219,8 +230,9 @@ int article_cache_generate_width(const char *cache_dir, const ARTICLE *p_article
 	body_len = (size_t)render_len;
 	cache.data_len = header_len + body_len;
 
-	body_line_cnt = split_data_lines(content_f, cols + 1, &(cache.line_offsets[header_line_cnt]),
-									 MAX_SPLIT_FILE_LINES - header_line_cnt, 1, NULL);
+	body_line_cnt = split_data_lines_mode(content_f, cols + 1, &(cache.line_offsets[header_line_cnt]),
+										  MAX_SPLIT_FILE_LINES - header_line_cnt, 1, NULL,
+										  STR_WIDTH_MODE_WIDEST);
 	cache.line_total = header_line_cnt + body_line_cnt;
 
 	if (body_len != (size_t)cache.line_offsets[cache.line_total])
@@ -236,8 +248,9 @@ int article_cache_generate_width(const char *cache_dir, const ARTICLE *p_article
 		cache.line_offsets[i] += (long)header_len;
 	}
 
-	footer_line_cnt = split_data_lines(footer, cols, &(cache.line_offsets[cache.line_total]),
-									   MAX_SPLIT_FILE_LINES - cache.line_total, 1, NULL);
+	footer_line_cnt = split_data_lines_mode(footer, cols, &(cache.line_offsets[cache.line_total]),
+											MAX_SPLIT_FILE_LINES - cache.line_total, 1, NULL,
+											STR_WIDTH_MODE_WIDEST);
 
 	if (footer_len != cache.line_offsets[cache.line_total + footer_line_cnt])
 	{
