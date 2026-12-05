@@ -15,9 +15,90 @@
 #include "database.h"
 #include "io.h"
 #include "log.h"
+#include "lru_cache.h"
 #include "screen.h"
 #include "user_priv.h"
 #include <stdlib.h>
+
+enum
+{
+	// a session toggles a handful of flags per screen, so this window never has to evict in practice
+	EXCERPTION_CACHE_CAPACITY = 100,
+	// the cached value carries the flag in the low byte and the op-log MID that makes the
+	// shared-memory copy correct above it
+	EXCERPTION_CACHE_MID_SHIFT = 8,
+};
+
+// Created on the first toggle, which always happens inside a forked session process, so no
+// process ever inherits a populated cache and nothing is shared between processes
+static LRU_CACHE *p_article_excerption_cache = NULL;
+
+static int article_excerption_cache_set(int32_t aid, int mid, int8_t set)
+{
+	int64_t value;
+
+	if (mid <= 0)
+	{
+		// nothing is queued for the loader to reconcile, so there is no lag to hide
+		return 0;
+	}
+
+	if (p_article_excerption_cache == NULL)
+	{
+		p_article_excerption_cache = lru_cache_create(EXCERPTION_CACHE_CAPACITY);
+		if (p_article_excerption_cache == NULL)
+		{
+			log_error("lru_cache_create(%d) error, the process-local flag view stays disabled", EXCERPTION_CACHE_CAPACITY);
+			return -1;
+		}
+	}
+
+	// the entry carries the MID whose replay makes the shared-memory copy correct, so it stops winning
+	// the moment the loader passes it. The mids a process writes never decrease, so the expired entries
+	// are exactly the ones at the queue head and the capacity reclaims them first
+	value = ((int64_t)mid << EXCERPTION_CACHE_MID_SHIFT) | (set ? 1 : 0);
+
+	if (lru_cache_set(p_article_excerption_cache, (uint64_t)aid, value) < 0)
+	{
+		log_error("lru_cache_set(aid=%d, mid=%d, set=%d) error", aid, mid, set);
+		return -2;
+	}
+
+	return 0;
+}
+
+int8_t article_excerption_of(const ARTICLE *p_article)
+{
+	int64_t value = 0;
+	int ret;
+
+	if (p_article == NULL)
+	{
+		log_error("NULL pointer error");
+		return 0;
+	}
+
+	if (p_article_excerption_cache != NULL)
+	{
+		ret = lru_cache_get(p_article_excerption_cache, (uint64_t)p_article->aid, &value);
+		if (ret == 1)
+		{
+			// the entry only has to outlive the operation whose database change the loader has not
+			// applied yet, so an expired entry just stops overriding and its node is reclaimed from the
+			// queue head once the window is full
+			if (section_list_last_article_op_log_mid() < (int)(value >> EXCERPTION_CACHE_MID_SHIFT))
+			{
+				return (int8_t)(value & 1);
+			}
+		}
+		else if (ret < 0)
+		{
+			log_error("lru_cache_get(aid=%d) error, falling back to the shared-memory flag", p_article->aid);
+		}
+	}
+
+	return p_article->excerption;
+}
 
 int display_article_meta(int32_t aid)
 {
@@ -41,6 +122,7 @@ int article_excerption_set(SECTION_LIST *p_section, int32_t aid, int8_t set)
 	int uid = 0;
 	int tid = 0;
 	int sid = 0;
+	int mid = 0;
 	int8_t transship = 0;
 	int8_t excerption = 0;
 
@@ -203,32 +285,25 @@ int article_excerption_set(SECTION_LIST *p_section, int32_t aid, int8_t set)
 			ret = -2;
 			goto cleanup;
 		}
+
+		// the loader stops at this MID once it has made the shared-memory copy correct
+		mid = (int)mysql_insert_id(db);
 	}
 
-	if (section_list_rw_lock(p_section) < 0)
+	if (mid == 0)
 	{
-		log_error("section_list_rw_lock(sid=%d) error", sid);
-		ret = -3;
-		goto cleanup;
+		// The database already held the flag, so no operation of ours is queued: expire with whatever
+		// reconciliation the loader has pending, which is where a differing shared-memory copy comes from
+		int watermark = section_list_last_article_op_log_mid();
+
+		mid = (watermark < 0 ? 0 : watermark + 1);
 	}
 
-	ret = section_list_set_article_excerption(p_section, aid, set);
-	if (ret < 0)
+	if (article_excerption_cache_set(aid, mid, set) < 0)
 	{
-		log_error("section_list_set_article_excerption(sid=%d, aid=%d, set=%d) error", sid, aid, set);
+		log_error("article_excerption_cache_set(aid=%d, mid=%d, set=%d) error", aid, mid, set);
 		ret = -3;
 
-		if (section_list_rw_unlock(p_section) < 0)
-		{
-			log_error("section_list_rw_unlock(sid=%d) error", sid);
-		}
-		goto cleanup;
-	}
-
-	if (section_list_rw_unlock(p_section) < 0)
-	{
-		log_error("section_list_rw_unlock(sid=%d) error", sid);
-		ret = -3;
 		goto cleanup;
 	}
 
@@ -237,31 +312,14 @@ int article_excerption_set(SECTION_LIST *p_section, int32_t aid, int8_t set)
 	{
 		log_error("Mysqli error: %s", mysql_error(db));
 
-		// Rollback change to avoid data inconsistency
-		if (section_list_rw_lock(p_section) < 0)
-		{
-			log_error("section_list_rw_lock(sid=%d) error", sid);
-			ret = -3;
-			goto cleanup;
-		}
+		// Cleanup cache to avoid data inconsistency
 
-		ret = section_list_set_article_excerption(p_section, aid, excerption);
-		if (ret < 0)
+		if (p_article_excerption_cache != NULL &&
+			lru_cache_del(p_article_excerption_cache, (uint64_t)aid) < 0)
 		{
-			log_error("section_list_set_article_excerption(sid=%d, aid=%d, set=%d) error", sid, aid, excerption);
+			log_error("lru_cache_del(aid=%d) error", aid);
 			ret = -3;
 
-			if (section_list_rw_unlock(p_section) < 0)
-			{
-				log_error("section_list_rw_unlock(sid=%d) error", sid);
-			}
-			goto cleanup;
-		}
-
-		if (section_list_rw_unlock(p_section) < 0)
-		{
-			log_error("section_list_rw_unlock(sid=%d) error", sid);
-			ret = -3;
 			goto cleanup;
 		}
 

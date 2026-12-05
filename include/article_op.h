@@ -15,4 +15,7 @@
 extern int display_article_meta(int32_t aid);
 extern int article_excerption_set(SECTION_LIST *p_section, int32_t aid, int8_t set);
 
+// The process-local view of an article's flag
+extern int8_t article_excerption_of(const ARTICLE *p_article);
+
 #endif //_ARTICLE_OP_H_
