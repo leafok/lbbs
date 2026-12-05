@@ -1212,7 +1212,6 @@ static long editor_cursor_line(const EDITOR_VIEW *p_view)
 	return editor_top_line(p_view) + p_view->row_pos;
 }
 
-
 // The text area always begins on this screen row; the rows around it carry the status hints
 #define EDITOR_TEXT_ROW_FIRST 1
 
@@ -1237,6 +1236,26 @@ static void editor_anchor_cursor_row(EDITOR_VIEW *p_view, long last_updated_line
 static long editor_last_top_line(const EDITOR_DATA *p_editor_data, int screen_row_total)
 {
 	return p_editor_data->display_line_total - screen_row_total;
+}
+
+// The screen width of the character whose lead byte is at offset_in. Both cursor moves need these same
+// three steps -- bound the byte count, decode one character, ask its width -- and differ only in how
+// they found the lead byte: LEFT walks back over continuation bytes, RIGHT starts on the lead.
+static int editor_char_width(const char *p_line, long offset_in, int str_len)
+{
+	wchar_t wcs[2];
+
+	if (str_len > 4)
+	{
+		log_error("Invalid UTF-8 data detected: str_len > 4");
+	}
+
+	if (mbstowcs(wcs, p_line + offset_in, 1) == (size_t)-1)
+	{
+		log_error("mbstowcs() error");
+	}
+
+	return (UTF8_fixed_width ? 2 : wcwidth(wcs[0]));
 }
 
 // Draw the display line the window is pointing at, on the row it is pointing at. A literal '\033' in
@@ -1304,7 +1323,6 @@ int editor_display(EDITOR_DATA *p_editor_data)
 	char input_str[5];
 	int str_len = 0;
 	wchar_t wcs[2];
-	int wc_len;
 	char c;
 	int input_ok;
 	const int screen_begin_row = EDITOR_TEXT_ROW_FIRST;
@@ -1691,31 +1709,19 @@ int editor_display(EDITOR_DATA *p_editor_data)
 					view.col_pos = display_len;
 					if (offset_in > 0)
 					{
+						const char *p_line = p_editor_data->p_display_lines[editor_cursor_line(&view)];
+
 						str_len = 1;
 						offset_in--;
-						if (p_editor_data->p_display_lines[editor_cursor_line(&view)][offset_in] < 0 ||
-							p_editor_data->p_display_lines[editor_cursor_line(&view)][offset_in] > 127) // UTF8
+						if (p_line[offset_in] < 0 || p_line[offset_in] > 127) // UTF8
 						{
-							while (offset_in > 0 &&
-								   (p_editor_data->p_display_lines[editor_cursor_line(&view)][offset_in] & 0xc0) != 0xc0)
+							while (offset_in > 0 && (p_line[offset_in] & 0xc0) != 0xc0)
 							{
 								str_len++;
 								offset_in--;
 							}
 
-							if (str_len > 4)
-							{
-								log_error("Invalid UTF-8 data detected: str_len > 4");
-							}
-
-							if (mbstowcs(wcs, p_editor_data->p_display_lines[editor_cursor_line(&view)] + offset_in, 1) ==
-								(size_t)-1)
-							{
-								log_error("mbstowcs() error");
-							}
-							wc_len = (UTF8_fixed_width ? 2 : wcwidth(wcs[0]));
-
-							if (wc_len == 2)
+							if (editor_char_width(p_line, offset_in, str_len) == 2)
 							{
 								view.col_pos--;
 							}
@@ -1748,30 +1754,19 @@ int editor_display(EDITOR_DATA *p_editor_data)
 					view.col_pos = display_len + 2;
 					if (offset_in < p_editor_data->display_line_lengths[editor_cursor_line(&view)])
 					{
+						const char *p_line = p_editor_data->p_display_lines[editor_cursor_line(&view)];
+
 						str_len = 0;
-						if ((p_editor_data->p_display_lines[editor_cursor_line(&view)][offset_in] & 0x80) ==
-							0x80) // head of multi-byte character
+						if ((p_line[offset_in] & 0x80) == 0x80) // head of multi-byte character
 						{
-							c = (char)(p_editor_data->p_display_lines[editor_cursor_line(&view)][offset_in] & 0xf0);
+							c = (char)(p_line[offset_in] & 0xf0);
 							while (c & 0x80)
 							{
 								str_len++;
 								c = (char)((c & 0x7f) << 1);
 							}
 
-							if (str_len > 4)
-							{
-								log_error("Invalid UTF-8 data detected: str_len > 4");
-							}
-
-							if (mbstowcs(wcs, p_editor_data->p_display_lines[editor_cursor_line(&view)] + offset_in, 1) ==
-								(size_t)-1)
-							{
-								log_error("mbstowcs() error");
-							}
-							wc_len = (UTF8_fixed_width ? 2 : wcwidth(wcs[0]));
-
-							if (wc_len == 2)
+							if (editor_char_width(p_line, offset_in, str_len) == 2)
 							{
 								view.col_pos++;
 							}
