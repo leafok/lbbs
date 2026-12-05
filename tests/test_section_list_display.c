@@ -337,6 +337,14 @@ int article_excerption_set(SECTION_LIST *p_section, int32_t aid, int8_t set)
 	return 0;
 }
 
+// section_list_display.c reads the flag through this accessor, whose cache lives in
+// src/article_op.c and is therefore not linked here; returning the shared-memory field is what
+// the accessor itself does on a miss, so the stub keeps that behaviour
+int8_t article_excerption_of(const ARTICLE *p_article)
+{
+	return (p_article == NULL) ? 0 : p_article->excerption;
+}
+
 int article_favor_check(int32_t aid, const ARTICLE_FAVOR *p_favor)
 {
 	(void)aid;
@@ -756,7 +764,6 @@ static void test_key_handler(void)
 			  "移动[\033[32m↑\033[33m/\033[32m↓\033[33m/\033[32mPgUp\033[33m/\033[32mPgDn\033[33m] "
 			  "切换[\033[32mp\033[33m] 回复[\033[32mr\033[33m] 帮助[\033[32mh\033[33m] |",
 			  "the plain bar");
-
 
 	// 'p' flips into topic reading and the bar it repaints in the same call names the keys the
 	// mode actually answers to

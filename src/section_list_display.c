@@ -194,7 +194,7 @@ static int section_list_draw_items(const ARTICLE *p_articles[], int article_coun
 			is_favor = 0;
 		}
 
-		if (p_articles[i]->excerption)
+		if (article_excerption_of(p_articles[i]))
 		{
 			article_flag = (is_viewed ? 'm' : 'M');
 		}
@@ -679,6 +679,7 @@ int section_list_display(const char *sname, int32_t aid)
 	int page_size = screen_list_rows();
 	int page_id = 0;
 	int selected_index = 0;
+	int8_t excerption_toggle = 0;
 	ARTICLE_CACHE cache;
 	int ret;
 	int loop;
@@ -1334,11 +1335,12 @@ int section_list_display(const char *sname, int32_t aid)
 		case SET_EXCERPTION_ARTICLE:
 			if (checkpriv(&BBS_priv, p_section->sid, S_POST | S_MAN_S))
 			{
-				ret = article_excerption_set(p_section, p_articles[selected_index]->aid, (p_articles[selected_index]->excerption ? 0 : 1));
+				excerption_toggle = (article_excerption_of(p_articles[selected_index]) ? 0 : 1);
+				ret = article_excerption_set(p_section, p_articles[selected_index]->aid, excerption_toggle);
 				if (ret < 0)
 				{
 					log_error("article_excerption_set(sid=%d, aid=%d, set=%d) error\n",
-							  p_section->sid, p_articles[selected_index]->aid, (p_articles[selected_index]->excerption ? 0 : 1));
+							  p_section->sid, p_articles[selected_index]->aid, excerption_toggle);
 				}
 			}
 			break;

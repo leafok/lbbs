@@ -11,6 +11,7 @@
 #endif
 
 #include "article_favor_display.h"
+#include "article_op.h"
 #include "article_view_log.h"
 #include "io.h"
 #include "log.h"
@@ -100,7 +101,7 @@ static int article_favor_draw_items(const ARTICLE *p_articles[], char p_snames[]
 			}
 		}
 
-		if (p_articles[i]->excerption)
+		if (article_excerption_of(p_articles[i]))
 		{
 			article_flag = (is_viewed ? 'm' : 'M');
 		}
