@@ -58,11 +58,7 @@ enum _user_list_constant_t
 struct user_list_pool_t
 {
 	size_t shm_size;
-#ifndef HAVE_SYSTEM_V
-	sem_t sem;
-	uint16_t read_lock_count;
-	uint16_t write_lock_count;
-#else
+#ifdef HAVE_SYSTEM_V
 	int semid;
 #endif
 	USER_LIST user_list[2];
@@ -78,6 +74,20 @@ typedef struct user_list_pool_t USER_LIST_POOL;
 
 static char user_list_shm_name[FILE_NAME_LEN];
 static USER_LIST_POOL *p_user_list_pool = NULL;
+
+#ifndef HAVE_SYSTEM_V
+// The pool lock is a block of its own, placed past the first page boundary of the pool mapping so that
+// the pool data can be frozen for a session while these words stay writable.
+struct user_lock_t
+{
+	sem_t sem;
+	uint16_t read_lock_count;
+	uint16_t write_lock_count;
+};
+typedef struct user_lock_t USER_LOCK;
+
+static USER_LOCK *p_user_lock = NULL;
+#endif
 static TRIE_NODE *p_trie_action_dict = NULL;
 
 typedef struct user_action_map_t
@@ -447,6 +457,9 @@ int user_list_pool_init(const char *filename)
 
 	// Allocate shared memory
 	size = sizeof(USER_LIST_POOL);
+#ifndef HAVE_SYSTEM_V
+	size = lbbs_sem_lock_offset(size) + sizeof(USER_LOCK);
+#endif
 
 	shm_name_set(user_list_shm_name, sizeof(user_list_shm_name), "USER_LIST_SHM", filename);
 
@@ -484,17 +497,20 @@ int user_list_pool_init(const char *filename)
 
 	p_user_list_pool = p_shm;
 	p_user_list_pool->shm_size = size;
+#ifndef HAVE_SYSTEM_V
+	p_user_lock = (USER_LOCK *)((char *)p_shm + lbbs_sem_lock_offset(sizeof(USER_LIST_POOL)));
+#endif
 
 	// Allocate semaphore as user list pool lock
 #ifndef HAVE_SYSTEM_V
-	if (lbbs_sem_init(&(p_user_list_pool->sem), 1, 1) == -1)
+	if (lbbs_sem_init(&(p_user_lock->sem), 1, 1) == -1)
 	{
 		log_error("sem_init() error (%d)", errno);
 		return -3;
 	}
 
-	p_user_list_pool->read_lock_count = 0;
-	p_user_list_pool->write_lock_count = 0;
+	p_user_lock->read_lock_count = 0;
+	p_user_lock->write_lock_count = 0;
 #else
 	proj_id = USER_LIST_SEM_PROJ_ID;
 	key = ftok(filename, proj_id);
@@ -593,10 +609,14 @@ void user_list_pool_cleanup(void)
 		log_error("semctl(semid = %d, IPC_RMID) error (%d)", p_user_list_pool->semid, errno);
 	}
 #else
-	if (lbbs_sem_destroy(&(p_user_list_pool->sem)) == -1)
+	if (lbbs_sem_destroy(&(p_user_lock->sem)) == -1)
 	{
 		log_error("sem_destroy() error (%d)", errno);
 	}
+#endif
+
+#ifndef HAVE_SYSTEM_V
+	p_user_lock = NULL;
 #endif
 
 	detach_user_list_pool_shm();
@@ -618,7 +638,12 @@ void user_list_pool_cleanup(void)
 
 int set_user_list_pool_shm_readonly(void)
 {
+	// the lock block stays writable: a session still takes and releases this semaphore
+#ifndef HAVE_SYSTEM_V
+	if (p_user_list_pool != NULL && mprotect(p_user_list_pool, lbbs_sem_lock_offset(sizeof(USER_LIST_POOL)), PROT_READ) < 0)
+#else
 	if (p_user_list_pool != NULL && mprotect(p_user_list_pool, p_user_list_pool->shm_size, PROT_READ) < 0)
+#endif
 	{
 		log_error("mprotect() error (%d)", errno);
 		return -1;
@@ -629,6 +654,10 @@ int set_user_list_pool_shm_readonly(void)
 
 int detach_user_list_pool_shm(void)
 {
+#ifndef HAVE_SYSTEM_V
+	p_user_lock = NULL;
+#endif
+
 	if (p_user_list_pool != NULL && munmap(p_user_list_pool, p_user_list_pool->shm_size) < 0)
 	{
 		log_error("munmap() error (%d)", errno);
@@ -755,7 +784,7 @@ int user_list_try_rd_lock(int wait_sec)
 		log_error("semop(lock read) error %d", errno);
 	}
 #else
-	if (lbbs_sem_timedwait(&(p_user_list_pool->sem), &timeout) == -1)
+	if (lbbs_sem_timedwait(&(p_user_lock->sem), &timeout) == -1)
 	{
 		if (errno != ETIMEDOUT && errno != EAGAIN && errno != EINTR)
 		{
@@ -764,9 +793,9 @@ int user_list_try_rd_lock(int wait_sec)
 		return -1;
 	}
 
-	if (p_user_list_pool->write_lock_count == 0)
+	if (p_user_lock->write_lock_count == 0)
 	{
-		p_user_list_pool->read_lock_count++;
+		p_user_lock->read_lock_count++;
 	}
 	else
 	{
@@ -774,7 +803,7 @@ int user_list_try_rd_lock(int wait_sec)
 		ret = -1;
 	}
 
-	if (sem_post(&(p_user_list_pool->sem)) == -1)
+	if (sem_post(&(p_user_lock->sem)) == -1)
 	{
 		log_error("sem_post() error %d", errno);
 		return -1;
@@ -820,7 +849,7 @@ int user_list_try_rw_lock(int wait_sec)
 		log_error("semop(lock write) error %d", errno);
 	}
 #else
-	if (lbbs_sem_timedwait(&(p_user_list_pool->sem), &timeout) == -1)
+	if (lbbs_sem_timedwait(&(p_user_lock->sem), &timeout) == -1)
 	{
 		if (errno != ETIMEDOUT && errno != EAGAIN && errno != EINTR)
 		{
@@ -829,9 +858,9 @@ int user_list_try_rw_lock(int wait_sec)
 		return -1;
 	}
 
-	if (p_user_list_pool->read_lock_count == 0 && p_user_list_pool->write_lock_count == 0)
+	if (p_user_lock->read_lock_count == 0 && p_user_lock->write_lock_count == 0)
 	{
-		p_user_list_pool->write_lock_count++;
+		p_user_lock->write_lock_count++;
 	}
 	else
 	{
@@ -839,7 +868,7 @@ int user_list_try_rw_lock(int wait_sec)
 		ret = -1;
 	}
 
-	if (sem_post(&(p_user_list_pool->sem)) == -1)
+	if (sem_post(&(p_user_lock->sem)) == -1)
 	{
 		log_error("sem_post() error %d", errno);
 		return -1;
@@ -873,7 +902,7 @@ int user_list_rd_unlock(void)
 		log_error("semop(unlock read) error %d", errno);
 	}
 #else
-	if (sem_wait(&(p_user_list_pool->sem)) == -1)
+	if (sem_wait(&(p_user_lock->sem)) == -1)
 	{
 		if (errno != ETIMEDOUT && errno != EAGAIN && errno != EINTR)
 		{
@@ -882,16 +911,16 @@ int user_list_rd_unlock(void)
 		return -1;
 	}
 
-	if (p_user_list_pool->read_lock_count > 0)
+	if (p_user_lock->read_lock_count > 0)
 	{
-		p_user_list_pool->read_lock_count--;
+		p_user_lock->read_lock_count--;
 	}
 	else
 	{
 		log_error("read_lock_count already 0");
 	}
 
-	if (sem_post(&(p_user_list_pool->sem)) == -1)
+	if (sem_post(&(p_user_lock->sem)) == -1)
 	{
 		log_error("sem_post() error %d", errno);
 		return -1;
@@ -925,7 +954,7 @@ int user_list_rw_unlock(void)
 		log_error("semop(unlock write) error %d", errno);
 	}
 #else
-	if (sem_wait(&(p_user_list_pool->sem)) == -1)
+	if (sem_wait(&(p_user_lock->sem)) == -1)
 	{
 		if (errno != ETIMEDOUT && errno != EAGAIN && errno != EINTR)
 		{
@@ -934,16 +963,16 @@ int user_list_rw_unlock(void)
 		return -1;
 	}
 
-	if (p_user_list_pool->write_lock_count > 0)
+	if (p_user_lock->write_lock_count > 0)
 	{
-		p_user_list_pool->write_lock_count--;
+		p_user_lock->write_lock_count--;
 	}
 	else
 	{
 		log_error("write_lock_count already 0");
 	}
 
-	if (sem_post(&(p_user_list_pool->sem)) == -1)
+	if (sem_post(&(p_user_lock->sem)) == -1)
 	{
 		log_error("sem_post() error %d", errno);
 		return -1;
@@ -1058,15 +1087,15 @@ int user_list_reset_lock(void)
 		return -1;
 	}
 
-	if (lbbs_sem_destroy(&(p_user_list_pool->sem)) == -1)
+	if (lbbs_sem_destroy(&(p_user_lock->sem)) == -1)
 	{
 		log_error("sem_destroy() error (%d)", errno);
 	}
 
-	p_user_list_pool->read_lock_count = 0;
-	p_user_list_pool->write_lock_count = 0;
+	p_user_lock->read_lock_count = 0;
+	p_user_lock->write_lock_count = 0;
 
-	if (lbbs_sem_init(&(p_user_list_pool->sem), 1, 1) == -1)
+	if (lbbs_sem_init(&(p_user_lock->sem), 1, 1) == -1)
 	{
 		log_error("sem_init() error (%d)", errno);
 	}

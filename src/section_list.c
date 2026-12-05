@@ -87,6 +87,18 @@ static char section_list_shm_name[FILE_NAME_LEN];
 SECTION_LIST_POOL *p_section_list_pool = NULL;
 
 #ifndef HAVE_SYSTEM_V
+// The section locks are a block of their own, placed past the first page boundary of the pool mapping
+// so that the pool data can be frozen for a session while these words stay writable.
+struct section_lock_t
+{
+	sem_t sem;
+	uint16_t read_lock_count;
+	uint16_t write_lock_count;
+};
+typedef struct section_lock_t SECTION_LOCK;
+
+static SECTION_LOCK *p_section_locks = NULL;
+
 static int section_list_reset_lock(SECTION_LIST *p_section);
 #endif
 
@@ -484,6 +496,9 @@ extern int section_list_init(const char *filename)
 
 	// Allocate shared memory
 	size = sizeof(SECTION_LIST_POOL);
+#ifndef HAVE_SYSTEM_V
+	size = lbbs_sem_lock_offset(size) + sizeof(SECTION_LOCK) * (BBS_max_section + 1);
+#endif
 
 	shm_name_set(section_list_shm_name, sizeof(section_list_shm_name), "SECTION_LIST_SHM", filename);
 
@@ -521,6 +536,9 @@ extern int section_list_init(const char *filename)
 
 	p_section_list_pool = p_shm;
 	p_section_list_pool->shm_size = size;
+#ifndef HAVE_SYSTEM_V
+	p_section_locks = (SECTION_LOCK *)((char *)p_shm + lbbs_sem_lock_offset(sizeof(SECTION_LIST_POOL)));
+#endif
 	p_section_list_pool->section_count = 0;
 	p_section_list_pool->last_article_op_log_mid = 0;
 
@@ -528,14 +546,14 @@ extern int section_list_init(const char *filename)
 #ifndef HAVE_SYSTEM_V
 	for (i = 0; i <= BBS_max_section; i++)
 	{
-		if (lbbs_sem_init(&(p_section_list_pool->sem[i]), 1, 1) == -1)
+		if (lbbs_sem_init(&(p_section_locks[i].sem), 1, 1) == -1)
 		{
 			log_error("sem_init(sem[%d]) error (%d)", i, errno);
 			return -3;
 		}
 
-		p_section_list_pool->read_lock_count[i] = 0;
-		p_section_list_pool->write_lock_count[i] = 0;
+		p_section_locks[i].read_lock_count = 0;
+		p_section_locks[i].write_lock_count = 0;
 	}
 #else
 	proj_id = SECTION_LIST_SEM_PROJ_ID;
@@ -672,11 +690,15 @@ void section_list_cleanup(void)
 #else
 	for (int i = 0; i <= BBS_max_section; i++)
 	{
-		if (lbbs_sem_destroy(&(p_section_list_pool->sem[i])) == -1)
+		if (lbbs_sem_destroy(&(p_section_locks[i].sem)) == -1)
 		{
 			log_error("sem_destroy(sem[%d]) error (%d)", i, errno);
 		}
 	}
+#endif
+
+#ifndef HAVE_SYSTEM_V
+	p_section_locks = NULL;
 #endif
 
 	detach_section_list_shm();
@@ -695,8 +717,12 @@ int set_section_list_shm_readonly(void)
 		return -1;
 	}
 
-	if (p_section_list_pool != NULL &&
-		mprotect(p_section_list_pool, p_section_list_pool->shm_size, PROT_READ) < 0)
+	// the lock block stays writable: a session still takes and releases these semaphores
+#ifndef HAVE_SYSTEM_V
+	if (mprotect(p_section_list_pool, lbbs_sem_lock_offset(sizeof(SECTION_LIST_POOL)), PROT_READ) < 0)
+#else
+	if (mprotect(p_section_list_pool, p_section_list_pool->shm_size, PROT_READ) < 0)
+#endif
 	{
 		log_error("mprotect() error (%d)", errno);
 		return -2;
@@ -707,6 +733,10 @@ int set_section_list_shm_readonly(void)
 
 int detach_section_list_shm(void)
 {
+#ifndef HAVE_SYSTEM_V
+	p_section_locks = NULL;
+#endif
+
 	if (p_section_list_pool != NULL && munmap(p_section_list_pool, p_section_list_pool->shm_size) < 0)
 	{
 		log_error("munmap() error (%d)", errno);
@@ -1806,7 +1836,7 @@ int section_list_try_rd_lock(SECTION_LIST *p_section, int wait_sec)
 		log_error("semop(index = %d, lock read) error %d", index, errno);
 	}
 #else
-	if (lbbs_sem_timedwait(&(p_section_list_pool->sem[index]), &timeout) == -1)
+	if (lbbs_sem_timedwait(&(p_section_locks[index].sem), &timeout) == -1)
 	{
 		if (errno != ETIMEDOUT && errno != EAGAIN && errno != EINTR)
 		{
@@ -1817,14 +1847,14 @@ int section_list_try_rd_lock(SECTION_LIST *p_section, int wait_sec)
 
 	if (index != BBS_max_section)
 	{
-		if (lbbs_sem_timedwait(&(p_section_list_pool->sem[BBS_max_section]), &timeout) == -1)
+		if (lbbs_sem_timedwait(&(p_section_locks[BBS_max_section].sem), &timeout) == -1)
 		{
 			if (errno != ETIMEDOUT && errno != EAGAIN && errno != EINTR)
 			{
 				log_error("sem_timedwait(sem[%d]) error %d", BBS_max_section, errno);
 			}
 			// release previously acquired lock
-			if (sem_post(&(p_section_list_pool->sem[index])) == -1)
+			if (sem_post(&(p_section_locks[index].sem)) == -1)
 			{
 				log_error("sem_post(sem[%d]) error %d", index, errno);
 			}
@@ -1832,13 +1862,13 @@ int section_list_try_rd_lock(SECTION_LIST *p_section, int wait_sec)
 		}
 	}
 
-	if (p_section_list_pool->write_lock_count[index] == 0 &&
-		(index != BBS_max_section && p_section_list_pool->write_lock_count[BBS_max_section] == 0))
+	if (p_section_locks[index].write_lock_count == 0 &&
+		(index != BBS_max_section && p_section_locks[BBS_max_section].write_lock_count == 0))
 	{
-		p_section_list_pool->read_lock_count[index]++;
+		p_section_locks[index].read_lock_count++;
 		if (index != BBS_max_section)
 		{
-			p_section_list_pool->read_lock_count[BBS_max_section]++;
+			p_section_locks[BBS_max_section].read_lock_count++;
 		}
 	}
 	else
@@ -1850,14 +1880,14 @@ int section_list_try_rd_lock(SECTION_LIST *p_section, int wait_sec)
 	if (index != BBS_max_section)
 	{
 		// release lock on "all section"
-		if (sem_post(&(p_section_list_pool->sem[BBS_max_section])) == -1)
+		if (sem_post(&(p_section_locks[BBS_max_section].sem)) == -1)
 		{
 			log_error("sem_post(sem[%d]) error %d", BBS_max_section, errno);
 			ret = -1;
 		}
 	}
 
-	if (sem_post(&(p_section_list_pool->sem[index])) == -1)
+	if (sem_post(&(p_section_locks[index].sem)) == -1)
 	{
 		log_error("sem_post(sem[%d]) error %d", index, errno);
 		return -1;
@@ -1904,7 +1934,7 @@ int section_list_try_rw_lock(SECTION_LIST *p_section, int wait_sec)
 		log_error("semop(index = %d, lock write) error %d", index, errno);
 	}
 #else
-	if (lbbs_sem_timedwait(&(p_section_list_pool->sem[index]), &timeout) == -1)
+	if (lbbs_sem_timedwait(&(p_section_locks[index].sem), &timeout) == -1)
 	{
 		if (errno != ETIMEDOUT && errno != EAGAIN && errno != EINTR)
 		{
@@ -1913,9 +1943,9 @@ int section_list_try_rw_lock(SECTION_LIST *p_section, int wait_sec)
 		return -1;
 	}
 
-	if (p_section_list_pool->read_lock_count[index] == 0 && p_section_list_pool->write_lock_count[index] == 0)
+	if (p_section_locks[index].read_lock_count == 0 && p_section_locks[index].write_lock_count == 0)
 	{
-		p_section_list_pool->write_lock_count[index]++;
+		p_section_locks[index].write_lock_count++;
 	}
 	else
 	{
@@ -1923,7 +1953,7 @@ int section_list_try_rw_lock(SECTION_LIST *p_section, int wait_sec)
 		ret = -1;
 	}
 
-	if (sem_post(&(p_section_list_pool->sem[index])) == -1)
+	if (sem_post(&(p_section_locks[index].sem)) == -1)
 	{
 		log_error("sem_post(sem[%d]) error %d", index, errno);
 		return -1;
@@ -1965,7 +1995,7 @@ int section_list_rd_unlock(SECTION_LIST *p_section)
 		log_error("semop(index = %d, unlock read) error %d", index, errno);
 	}
 #else
-	if (sem_wait(&(p_section_list_pool->sem[index])) == -1)
+	if (sem_wait(&(p_section_locks[index].sem)) == -1)
 	{
 		if (errno != ETIMEDOUT && errno != EAGAIN && errno != EINTR)
 		{
@@ -1976,14 +2006,14 @@ int section_list_rd_unlock(SECTION_LIST *p_section)
 
 	if (index != BBS_max_section)
 	{
-		if (sem_wait(&(p_section_list_pool->sem[BBS_max_section])) == -1)
+		if (sem_wait(&(p_section_locks[BBS_max_section].sem)) == -1)
 		{
 			if (errno != ETIMEDOUT && errno != EAGAIN && errno != EINTR)
 			{
 				log_error("sem_wait(sem[%d]) error %d", BBS_max_section, errno);
 			}
 			// release previously acquired lock
-			if (sem_post(&(p_section_list_pool->sem[index])) == -1)
+			if (sem_post(&(p_section_locks[index].sem)) == -1)
 			{
 				log_error("sem_post(sem[%d]) error %d", index, errno);
 			}
@@ -1991,9 +2021,9 @@ int section_list_rd_unlock(SECTION_LIST *p_section)
 		}
 	}
 
-	if (p_section_list_pool->read_lock_count[index] > 0)
+	if (p_section_locks[index].read_lock_count > 0)
 	{
-		p_section_list_pool->read_lock_count[index]--;
+		p_section_locks[index].read_lock_count--;
 	}
 	else
 	{
@@ -2001,9 +2031,9 @@ int section_list_rd_unlock(SECTION_LIST *p_section)
 		ret = -1;
 	}
 
-	if (index != BBS_max_section && p_section_list_pool->read_lock_count[BBS_max_section] > 0)
+	if (index != BBS_max_section && p_section_locks[BBS_max_section].read_lock_count > 0)
 	{
-		p_section_list_pool->read_lock_count[BBS_max_section]--;
+		p_section_locks[BBS_max_section].read_lock_count--;
 	}
 	else
 	{
@@ -2014,14 +2044,14 @@ int section_list_rd_unlock(SECTION_LIST *p_section)
 	if (index != BBS_max_section)
 	{
 		// release lock on "all section"
-		if (sem_post(&(p_section_list_pool->sem[BBS_max_section])) == -1)
+		if (sem_post(&(p_section_locks[BBS_max_section].sem)) == -1)
 		{
 			log_error("sem_post(sem[%d]) error %d", BBS_max_section, errno);
 			ret = -1;
 		}
 	}
 
-	if (sem_post(&(p_section_list_pool->sem[index])) == -1)
+	if (sem_post(&(p_section_locks[index].sem)) == -1)
 	{
 		log_error("sem_post(sem[%d]) error %d", index, errno);
 		return -1;
@@ -2056,7 +2086,7 @@ int section_list_rw_unlock(SECTION_LIST *p_section)
 		log_error("semop(index = %d, unlock write) error %d", index, errno);
 	}
 #else
-	if (sem_wait(&(p_section_list_pool->sem[index])) == -1)
+	if (sem_wait(&(p_section_locks[index].sem)) == -1)
 	{
 		if (errno != ETIMEDOUT && errno != EAGAIN && errno != EINTR)
 		{
@@ -2065,9 +2095,9 @@ int section_list_rw_unlock(SECTION_LIST *p_section)
 		return -1;
 	}
 
-	if (p_section_list_pool->write_lock_count[index] > 0)
+	if (p_section_locks[index].write_lock_count > 0)
 	{
-		p_section_list_pool->write_lock_count[index]--;
+		p_section_locks[index].write_lock_count--;
 	}
 	else
 	{
@@ -2075,7 +2105,7 @@ int section_list_rw_unlock(SECTION_LIST *p_section)
 		ret = -1;
 	}
 
-	if (sem_post(&(p_section_list_pool->sem[index])) == -1)
+	if (sem_post(&(p_section_locks[index].sem)) == -1)
 	{
 		log_error("sem_post(sem[%d]) error %d", index, errno);
 		return -1;
@@ -2198,30 +2228,30 @@ int section_list_reset_lock(SECTION_LIST *p_section)
 		return -2;
 	}
 
-	if (lbbs_sem_destroy(&(p_section_list_pool->sem[index])) == -1)
+	if (lbbs_sem_destroy(&(p_section_locks[index].sem)) == -1)
 	{
 		log_error("sem_destroy(sem[%d]) error (%d)", index, errno);
 	}
 
-	p_section_list_pool->read_lock_count[index] = 0;
-	p_section_list_pool->write_lock_count[index] = 0;
+	p_section_locks[index].read_lock_count = 0;
+	p_section_locks[index].write_lock_count = 0;
 
-	if (lbbs_sem_init(&(p_section_list_pool->sem[index]), 1, 1) == -1)
+	if (lbbs_sem_init(&(p_section_locks[index].sem), 1, 1) == -1)
 	{
 		log_error("sem_init(sem[%d]) error (%d)", index, errno);
 	}
 
 	if (index != BBS_max_section)
 	{
-		if (lbbs_sem_destroy(&(p_section_list_pool->sem[BBS_max_section])) == -1)
+		if (lbbs_sem_destroy(&(p_section_locks[BBS_max_section].sem)) == -1)
 		{
 			log_error("sem_destroy(sem[%d]) error (%d)", BBS_max_section, errno);
 		}
 
-		p_section_list_pool->read_lock_count[BBS_max_section] = 0;
-		p_section_list_pool->write_lock_count[BBS_max_section] = 0;
+		p_section_locks[BBS_max_section].read_lock_count = 0;
+		p_section_locks[BBS_max_section].write_lock_count = 0;
 
-		if (lbbs_sem_init(&(p_section_list_pool->sem[BBS_max_section]), 1, 1) == -1)
+		if (lbbs_sem_init(&(p_section_locks[BBS_max_section].sem), 1, 1) == -1)
 		{
 			log_error("sem_init(sem[%d]) error (%d)", BBS_max_section, errno);
 		}

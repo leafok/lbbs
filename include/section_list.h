@@ -86,11 +86,7 @@ struct section_list_pool_t
 	SECTION_LIST sections[BBS_max_section];
 	int section_count;
 	int last_article_op_log_mid;
-#ifndef HAVE_SYSTEM_V
-	sem_t sem[BBS_max_section + 1];
-	uint16_t read_lock_count[BBS_max_section + 1];
-	uint16_t write_lock_count[BBS_max_section + 1];
-#else
+#ifdef HAVE_SYSTEM_V
 	int semid;
 #endif
 	TRIE_NODE *p_trie_dict_section_by_name;

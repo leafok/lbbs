@@ -108,6 +108,21 @@ static inline int lbbs_semtimedop(int semid, struct sembuf *sops, size_t nsops, 
 
 #include <semaphore.h>
 
+// The lock block of a pool sits at the first page boundary after its structure, so mprotect() can
+// freeze the data of the mapping while the semaphore words stay writable. The page size is asked at
+// runtime because it is not 4096 everywhere.
+static inline size_t lbbs_sem_lock_offset(size_t data_size)
+{
+	long page_size = sysconf(_SC_PAGESIZE);
+
+	if (page_size <= 0)
+	{
+		page_size = 4096;
+	}
+
+	return ((data_size + (size_t)page_size - 1) / (size_t)page_size) * (size_t)page_size;
+}
+
 static inline int lbbs_sem_init(sem_t *sem, int pshared, unsigned int value)
 {
 	return sem_init(sem, pshared, value);
