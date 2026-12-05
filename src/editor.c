@@ -1266,6 +1266,29 @@ static int editor_char_width(const EDITOR_DATA *p_editor_data, const char *p_lin
 	return str_char_width(p_editor_data->utf8_fixed_width, wcs[0]);
 }
 
+// A display line of single-column bytes can never fill the render buffer: io.c clamps the client size to
+// SCREEN_COLS_MAX and split_line caps a line at max_display_len * 4 + 4 bytes, while only an escape
+// marker costs more than one byte per column. Keeping that relationship in one place is what lets the
+// append helper below be the only flush check.
+_Static_assert(SCREEN_COLS_MAX * 4 + 4 < MAX_EDITOR_DATA_LINE_LENGTH,
+			   "a display line of single-column bytes must fit the editor render buffer");
+
+// Append n bytes to the piece being built, emitting the piece first when it would no longer fit. One
+// byte stays free for the terminator the emitter adds.
+static int editor_render_put(char *p_buffer, int capacity, int len, const char *p_src, int n)
+{
+	if (len + n > capacity - 1)
+	{
+		p_buffer[len] = '\0';
+		prints("%s", p_buffer);
+		len = 0;
+	}
+
+	memcpy(p_buffer + len, p_src, (size_t)n);
+
+	return len + n;
+}
+
 // Draw the display line the window is pointing at, on the row it is pointing at. A literal '\033' in
 // the text is replaced by a coloured '*': the expansion is up to 11 bytes per ESC, many times longer
 // than the data line, so the buffer is flushed only when the next piece would no longer fit -- a line
@@ -1293,26 +1316,12 @@ static void editor_render_line(const EDITOR_DATA *p_editor_data, const EDITOR_VI
 	{
 		if (p_str[i] == '\033')
 		{
-			if (j + (int)(sizeof(EDITOR_ESC_DISPLAY_STR) - 1) > (int)sizeof(buffer) - 1)
-			{
-				buffer[j] = '\0';
-				prints("%s", buffer);
-				j = 0;
-			}
-
-			memcpy(buffer + j, EDITOR_ESC_DISPLAY_STR, sizeof(EDITOR_ESC_DISPLAY_STR) - 1);
-			j += (int)(sizeof(EDITOR_ESC_DISPLAY_STR) - 1);
+			j = editor_render_put(buffer, (int)sizeof(buffer), j,
+								  EDITOR_ESC_DISPLAY_STR, (int)sizeof(EDITOR_ESC_DISPLAY_STR) - 1);
 		}
 		else
 		{
-			if (j >= (int)sizeof(buffer) - 1) // Flush only when the buffer is full
-			{
-				buffer[j] = '\0';
-				prints("%s", buffer);
-				j = 0;
-			}
-
-			buffer[j++] = p_str[i];
+			j = editor_render_put(buffer, (int)sizeof(buffer), j, p_str + i, 1);
 		}
 	}
 

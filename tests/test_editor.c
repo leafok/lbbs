@@ -3521,6 +3521,80 @@ static int width_probe_col(const char *text, int build_fixed, int run_fixed, con
 
 // The model records the width mode its display lines were split under, so a later change of the
 // global cannot make the cursor disagree with the wrapping that is already in the model
+// A line carrying more escape markers than the render buffer can hold expanded has to be emitted in
+// pieces, and the pieces have to arrive in order and complete: this is the case that drives the flush in
+// editor_render_put(), which a line of ordinary bytes can never reach
+static void test_render_flush(void)
+{
+	// EDITOR_ESC_DISPLAY_STR from src/editor.c, spelled out because the constant is private there
+	static const char marker[] = "\033[32m*\033[m";
+	static char dense[512];
+	static char expected[7 * sizeof(dense)];
+	EDITOR_DATA *p_ed;
+	int markers = 200;
+	int saved_rows = screen_rows;
+	int saved_cols = screen_cols;
+	int prints_before;
+	int ret;
+	int i;
+
+	printf("Testing #20 ...");
+
+	// editor_render_line's comment allows up to 11 bytes per marker; the string in use is shorter,
+	// and everything below is driven by its real length
+	check_true((int)sizeof(marker) - 1 <= 11, "#20 the marker stays within the documented expansion");
+	check_true(markers * ((int)sizeof(marker) - 1) > (int)MAX_EDITOR_DATA_LINE_LENGTH,
+			   "#20 the expanded line is longer than the render buffer");
+
+	for (i = 0; i < markers; i++)
+	{
+		dense[i] = '\033';
+	}
+	dense[markers] = '\n';
+	dense[markers + 1] = '\0';
+
+	for (i = 0; i < markers; i++)
+	{
+		memcpy(expected + (size_t)i * (sizeof(marker) - 1), marker, sizeof(marker) - 1);
+	}
+	expected[(size_t)markers * (sizeof(marker) - 1)] = '\0';
+
+	// 200 markers need 2200 bytes of room, which only exists at a wide grid because each marker occupies
+	// one column of the data line
+	screen_rows = SCREEN_ROWS;
+	screen_cols = SCREEN_COLS_MAX;
+	p_ed = editor_data_load(dense);
+	check_true(p_ed != NULL, "#20 the marker-heavy document loads");
+	if (p_ed == NULL)
+	{
+		screen_rows = saved_rows;
+		screen_cols = saved_cols;
+		printf("Completed testing #20: %d of %d checks passed\n", check_count - failed_count, check_count);
+		return;
+	}
+
+	check_int(p_ed->display_line_lengths[0], markers + 1, "#20 the whole marker run is one display line");
+
+	reset_keys();
+	reset_screen_log();
+	push_key(0);
+	push_key(Ctrl('W'));
+	prints_before = prints_count;
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#20 the marker document runs to the quit key");
+
+	// the expanded line is longer than the render buffer, so it cannot have been emitted in one call,
+	// and printed_all is the concatenation of the calls, so a lost or reordered piece breaks the match
+	check_true(prints_count - prints_before > 2, "#20 the line was emitted in more than one piece");
+	check_true(strstr(printed_all, expected) != NULL, "#20 every marker survived the flush in order");
+
+	editor_data_cleanup(p_ed);
+	screen_rows = saved_rows;
+	screen_cols = saved_cols;
+
+	printf("Completed testing #20: %d of %d checks passed\n", check_count - failed_count, check_count);
+}
+
 static void test_width_snapshot(void)
 {
 	static const char mix[] = "\uff71\uff72\uff73\uff74\uff75\uff76\uff77\uff78 0123456789\n"
@@ -3607,6 +3681,7 @@ int main(void)
 	test_display_wide_esc();
 	test_load_zero_width();
 	test_width_snapshot();
+	test_render_flush();
 
 	// Every document of the suite is closed above, so this releases the pools themselves and
 	// LeakSanitizer only has the log files left to complain about
