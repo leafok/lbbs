@@ -23,7 +23,10 @@ struct editor_data_t
 	long display_line_lengths[MAX_EDITOR_DATA_LINES]; // string length of display line
 	int display_line_widths[MAX_EDITOR_DATA_LINES];	  // display width of display line
 	long display_line_total;
-	int cols;	// width the display lines were split at
+	int cols; // width the display lines were split at
+	// the width mode the display lines were split under, so the cursor maths cannot
+	// disagree with the wrapping while the caller's own setting changes
+	int utf8_fixed_width;
 };
 typedef struct editor_data_t EDITOR_DATA;
 
@@ -32,6 +35,9 @@ struct editor_ctx_t
 	int reach_begin;
 	int reach_end;
 	long line_cursor;
+	// copied from the document so the status hints name the width mode the display
+	// lines were actually split under
+	int utf8_fixed_width;
 	char msg[MSG_EXT_MAX_LEN];
 };
 typedef struct editor_ctx_t EDITOR_CTX;

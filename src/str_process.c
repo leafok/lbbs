@@ -22,7 +22,19 @@
 
 int UTF8_fixed_width = 1;
 
-int str_length(const char *str, int skip_ctrl_seq)
+int str_char_width(int utf8_fixed_width, wchar_t wc)
+{
+	return (utf8_fixed_width ? 2 : wcwidth(wc));
+}
+
+int str_char_width_undecoded(int utf8_fixed_width)
+{
+	// Nothing was decodable, so there is no width to ask about: a fixed-width terminal still shows the
+	// bytes two per character, a variable-width one falls back to one
+	return (utf8_fixed_width ? 2 : 1);
+}
+
+int str_length_mode(const char *str, int skip_ctrl_seq, int utf8_fixed_width)
 {
 	int str_len;
 	char input_str[5];
@@ -83,11 +95,11 @@ int str_length(const char *str, int skip_ctrl_seq)
 			if (mbstowcs(wcs, input_str, 1) == (size_t)-1)
 			{
 				log_debug("mbstowcs(%s) error", input_str);
-				wc_len = (UTF8_fixed_width ? 2 : 1); // Fallback
+				wc_len = str_char_width_undecoded(utf8_fixed_width);
 			}
 			else
 			{
-				wc_len = (UTF8_fixed_width ? 2 : wcwidth(wcs[0]));
+				wc_len = str_char_width(utf8_fixed_width, wcs[0]);
 			}
 
 			i += (str_len - 1);
@@ -102,7 +114,7 @@ int str_length(const char *str, int skip_ctrl_seq)
 	return ret;
 }
 
-int split_line(const char *buffer, int max_display_len, int *p_eol, int *p_display_len, int skip_ctrl_seq)
+int split_line_mode(const char *buffer, int max_display_len, int *p_eol, int *p_display_len, int skip_ctrl_seq, int utf8_fixed_width)
 {
 	int i;
 	*p_eol = 0;
@@ -178,11 +190,11 @@ int split_line(const char *buffer, int max_display_len, int *p_eol, int *p_displ
 			if (mbstowcs(wcs, input_str, 1) == (size_t)-1)
 			{
 				log_debug("mbstowcs(%s) error", input_str);
-				wc_len = (UTF8_fixed_width ? 2 : 1); // Fallback
+				wc_len = str_char_width_undecoded(utf8_fixed_width);
 			}
 			else
 			{
-				wc_len = (UTF8_fixed_width ? 2 : wcwidth(wcs[0]));
+				wc_len = str_char_width(utf8_fixed_width, wcs[0]);
 			}
 
 			if (*p_display_len + wc_len > max_display_len)
@@ -219,8 +231,8 @@ int split_line(const char *buffer, int max_display_len, int *p_eol, int *p_displ
 	return i;
 }
 
-long split_data_lines(const char *p_buf, int max_display_len, long *p_line_offsets, long line_offsets_count,
-					  int skip_ctrl_seq, int *p_line_widths)
+long split_data_lines_mode(const char *p_buf, int max_display_len, long *p_line_offsets, long line_offsets_count,
+						   int skip_ctrl_seq, int *p_line_widths, int utf8_fixed_width)
 {
 	int line_cnt = 0;
 	int len;
@@ -238,7 +250,7 @@ long split_data_lines(const char *p_buf, int max_display_len, long *p_line_offse
 			return line_cnt;
 		}
 
-		len = split_line(p_buf, max_display_len, &end_of_line, &display_len, skip_ctrl_seq);
+		len = split_line_mode(p_buf, max_display_len, &end_of_line, &display_len, skip_ctrl_seq, utf8_fixed_width);
 
 		if (p_line_widths)
 		{
@@ -299,4 +311,21 @@ int str_filter(char *buffer, int skip_ctrl_seq)
 	buffer[j] = '\0';
 
 	return j;
+}
+
+int str_length(const char *str, int skip_ctrl_seq)
+{
+	return str_length_mode(str, skip_ctrl_seq, UTF8_fixed_width);
+}
+
+int split_line(const char *buffer, int max_display_len, int *p_eol, int *p_display_len, int skip_ctrl_seq)
+{
+	return split_line_mode(buffer, max_display_len, p_eol, p_display_len, skip_ctrl_seq, UTF8_fixed_width);
+}
+
+long split_data_lines(const char *p_buf, int max_display_len, long *p_line_offsets, long line_offsets_count,
+					  int skip_ctrl_seq, int *p_line_widths)
+{
+	return split_data_lines_mode(p_buf, max_display_len, p_line_offsets, line_offsets_count, skip_ctrl_seq,
+								 p_line_widths, UTF8_fixed_width);
 }

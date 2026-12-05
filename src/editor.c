@@ -107,8 +107,10 @@ static EDITOR_DATA *editor_data_load_into(EDITOR_DATA *p_editor_data, const char
 	int j;
 
 	p_editor_data->cols = cols;
-	p_editor_data->display_line_total = split_data_lines(p_data, cols, line_offsets, MAX_EDITOR_DATA_LINES + 1,
-														 0, p_editor_data->display_line_widths);
+	p_editor_data->utf8_fixed_width = UTF8_fixed_width;
+	p_editor_data->display_line_total = split_data_lines_mode(p_data, cols, line_offsets, MAX_EDITOR_DATA_LINES + 1,
+															  0, p_editor_data->display_line_widths,
+															  p_editor_data->utf8_fixed_width);
 
 	// The last display line whose source content ends in a line feed marks the end of the
 	// last closed logical line. Any display line past it belongs to an unclosed tail, whose
@@ -545,7 +547,9 @@ int editor_data_insert(EDITOR_DATA *p_editor_data, long *p_display_line, long *p
 		}
 
 		// Update display width of current display line
-		len = split_line(p_editor_data->p_display_lines[display_line], screen_cols, &eol, &display_len, 0);
+		len = split_line_mode(p_editor_data->p_display_lines[display_line],
+							  screen_cols, &eol, &display_len, 0,
+							  p_editor_data->utf8_fixed_width);
 		p_editor_data->display_line_widths[display_line] = display_len;
 
 		split_line_total = last_display_line - display_line + 3;
@@ -570,7 +574,8 @@ int editor_data_insert(EDITOR_DATA *p_editor_data, long *p_display_line, long *p
 	}
 
 	// Split current data line since beginning of current display line
-	split_line_total = split_data_lines(p_data_line, screen_cols, line_offsets, split_line_total, 0, line_widths);
+	split_line_total = split_data_lines_mode(p_data_line, screen_cols, line_offsets, split_line_total, 0, line_widths,
+											 p_editor_data->utf8_fixed_width);
 
 	for (i = 0; i < split_line_total; i++)
 	{
@@ -584,7 +589,8 @@ int editor_data_insert(EDITOR_DATA *p_editor_data, long *p_display_line, long *p
 				// Terminate prior display line with \n, to avoid error on cleanup
 				if (display_line + i - 1 >= 0 && p_editor_data->display_line_lengths[display_line + i - 1] > 0)
 				{
-					len = split_line(p_editor_data->p_display_lines[display_line + i - 1], screen_cols - 1, &eol, &display_len, 0);
+					len = split_line_mode(p_editor_data->p_display_lines[display_line + i - 1], screen_cols - 1, &eol, &display_len, 0,
+										  p_editor_data->utf8_fixed_width);
 					p_editor_data->p_display_lines[display_line + i - 1][len] = '\n';
 					p_editor_data->p_display_lines[display_line + i - 1][len + 1] = '\0';
 					p_editor_data->display_line_lengths[display_line + i - 1] = len + 1;
@@ -657,7 +663,8 @@ int editor_data_insert(EDITOR_DATA *p_editor_data, long *p_display_line, long *p
 	// Prevent the last display line from being over-length
 	if (p_editor_data->display_line_total == MAX_EDITOR_DATA_LINES)
 	{
-		len = split_line(p_editor_data->p_display_lines[p_editor_data->display_line_total - 1], screen_cols - 1, &eol, &display_len, 0);
+		len = split_line_mode(p_editor_data->p_display_lines[p_editor_data->display_line_total - 1], screen_cols - 1, &eol, &display_len, 0,
+							  p_editor_data->utf8_fixed_width);
 		p_editor_data->p_display_lines[p_editor_data->display_line_total - 1][len] = '\0';
 		p_editor_data->display_line_lengths[p_editor_data->display_line_total - 1] = len;
 		p_editor_data->display_line_widths[p_editor_data->display_line_total - 1] = display_len;
@@ -820,7 +827,8 @@ int editor_data_delete(EDITOR_DATA *p_editor_data, long *p_display_line, long *p
 	split_line_total = last_display_line - display_line + 2;
 
 	// Split current data line since beginning of current display line
-	split_line_total = split_data_lines(p_data_line, screen_cols, line_offsets, split_line_total, 0, line_widths);
+	split_line_total = split_data_lines_mode(p_data_line, screen_cols, line_offsets, split_line_total, 0, line_widths,
+											 p_editor_data->utf8_fixed_width);
 
 	for (i = 0; i < split_line_total; i++)
 	{
@@ -882,7 +890,7 @@ static void editor_msg_reset(EDITOR_CTX *p_ctx)
 {
 	snprintf(p_ctx->msg, sizeof(p_ctx->msg),
 			 "| 退出[\033[32mCtrl-W\033[33m] | [\033[32m%s\033[33m]",
-			 (UTF8_fixed_width ? "定宽" : "变宽"));
+			 (p_ctx->utf8_fixed_width ? "定宽" : "变宽"));
 }
 
 // The colour question of an ESC command, and the refusal of a bad answer, take the message
@@ -919,7 +927,7 @@ static int editor_display_key_handler(int *p_key, EDITOR_CTX *p_ctx)
 
 // 1-based display column of the byte at byte_pos inside one display line. split_line gives
 // the byte offset of a prefix, so the largest prefix not past byte_pos is found by bisection.
-static int editor_col_at_byte(const char *p_line, long byte_pos, int width)
+static int editor_col_at_byte(const char *p_line, long byte_pos, int width, int utf8_fixed_width)
 {
 	int lo = 0;
 	int hi = width;
@@ -936,7 +944,7 @@ static int editor_col_at_byte(const char *p_line, long byte_pos, int width)
 	while (lo < hi)
 	{
 		mid = (lo + hi + 1) / 2;
-		offset = split_line(p_line, mid, &eol, &display_len, 0);
+		offset = split_line_mode(p_line, mid, &eol, &display_len, 0, utf8_fixed_width);
 		if (offset <= byte_pos)
 		{
 			lo = mid;
@@ -947,7 +955,7 @@ static int editor_col_at_byte(const char *p_line, long byte_pos, int width)
 		}
 	}
 
-	offset = split_line(p_line, lo, &eol, &display_len, 0);
+	offset = split_line_mode(p_line, lo, &eol, &display_len, 0, utf8_fixed_width);
 
 	return (offset >= byte_pos ? lo + 1 : width + 1);
 }
@@ -1016,7 +1024,7 @@ static void editor_draw_status(EDITOR_DATA *p_editor_data, const EDITOR_CTX *p_c
 			 key_insert ? "插入" : "替换",
 			 p_ctx->msg);
 
-	len = split_line(p_buffer, screen_cols, &eol, &display_len, 1);
+	len = split_line_mode(p_buffer, screen_cols, &eol, &display_len, 1, p_editor_data->utf8_fixed_width);
 	for (; display_len < screen_cols; display_len++)
 	{
 		p_buffer[len++] = ' ';
@@ -1241,7 +1249,7 @@ static long editor_last_top_line(const EDITOR_DATA *p_editor_data, int screen_ro
 // The screen width of the character whose lead byte is at offset_in. Both cursor moves need these same
 // three steps -- bound the byte count, decode one character, ask its width -- and differ only in how
 // they found the lead byte: LEFT walks back over continuation bytes, RIGHT starts on the lead.
-static int editor_char_width(const char *p_line, long offset_in, int str_len)
+static int editor_char_width(const EDITOR_DATA *p_editor_data, const char *p_line, long offset_in, int str_len)
 {
 	wchar_t wcs[2];
 
@@ -1255,7 +1263,7 @@ static int editor_char_width(const char *p_line, long offset_in, int str_len)
 		log_error("mbstowcs() error");
 	}
 
-	return (UTF8_fixed_width ? 2 : wcwidth(wcs[0]));
+	return str_char_width(p_editor_data->utf8_fixed_width, wcs[0]);
 }
 
 // Draw the display line the window is pointing at, on the row it is pointing at. A literal '\033' in
@@ -1353,6 +1361,8 @@ int editor_display(EDITOR_DATA *p_editor_data)
 	editor_ins_len = 0;
 	editor_ins_pos = 0;
 
+	ctx.utf8_fixed_width = p_editor_data->utf8_fixed_width;
+
 	clrline(view.output_current_row, screen_rows);
 
 	// update msg_ext with extended key handler
@@ -1447,7 +1457,9 @@ int editor_display(EDITOR_DATA *p_editor_data)
 					}
 
 					display_line_in = editor_cursor_line(&view);
-					offset_in = split_line(p_editor_data->p_display_lines[display_line_in], (int)view.col_pos - 1, &eol, &display_len, 0);
+					offset_in = split_line_mode(p_editor_data->p_display_lines[display_line_in],
+												(int)view.col_pos - 1, &eol, &display_len, 0,
+												p_editor_data->utf8_fixed_width);
 					display_line_out = display_line_in;
 					offset_out = offset_in;
 
@@ -1508,7 +1520,7 @@ int editor_display(EDITOR_DATA *p_editor_data)
 								{
 									log_error("mbstowcs() error");
 								}
-								view.col_pos += (str_len == 1 ? 1 : (UTF8_fixed_width ? 2 : wcwidth(wcs[0])));
+								view.col_pos += (str_len == 1 ? 1 : str_char_width(p_editor_data->utf8_fixed_width, wcs[0]));
 							}
 						}
 					}
@@ -1552,8 +1564,9 @@ int editor_display(EDITOR_DATA *p_editor_data)
 							break; // force output prior operation result if any
 						}
 
-						offset_in = split_line(p_editor_data->p_display_lines[editor_cursor_line(&view)],
-											   (int)view.col_pos - 1, &eol, &display_len, 0);
+						offset_in = split_line_mode(p_editor_data->p_display_lines[editor_cursor_line(&view)],
+													(int)view.col_pos - 1, &eol, &display_len, 0,
+													p_editor_data->utf8_fixed_width);
 						view.col_pos = display_len;
 						if (view.col_pos < 1 && editor_cursor_line(&view) >= 0)
 						{
@@ -1573,7 +1586,9 @@ int editor_display(EDITOR_DATA *p_editor_data)
 					}
 
 					display_line_in = editor_cursor_line(&view);
-					offset_in = split_line(p_editor_data->p_display_lines[display_line_in], (int)view.col_pos - 1, &eol, &display_len, 0);
+					offset_in = split_line_mode(p_editor_data->p_display_lines[display_line_in],
+												(int)view.col_pos - 1, &eol, &display_len, 0,
+												p_editor_data->utf8_fixed_width);
 					display_line_out = display_line_in;
 					offset_out = offset_in;
 
@@ -1704,8 +1719,9 @@ int editor_display(EDITOR_DATA *p_editor_data)
 					clrline(view.output_current_row, screen_rows);
 					break;
 				case KEY_LEFT:
-					offset_in = split_line(p_editor_data->p_display_lines[editor_cursor_line(&view)],
-										   (int)view.col_pos - 1, &eol, &display_len, 0);
+					offset_in = split_line_mode(p_editor_data->p_display_lines[editor_cursor_line(&view)],
+												(int)view.col_pos - 1, &eol, &display_len, 0,
+												p_editor_data->utf8_fixed_width);
 					view.col_pos = display_len;
 					if (offset_in > 0)
 					{
@@ -1721,7 +1737,7 @@ int editor_display(EDITOR_DATA *p_editor_data)
 								offset_in--;
 							}
 
-							if (editor_char_width(p_line, offset_in, str_len) == 2)
+							if (editor_char_width(p_editor_data, p_line, offset_in, str_len) == 2)
 							{
 								view.col_pos--;
 							}
@@ -1749,8 +1765,9 @@ int editor_display(EDITOR_DATA *p_editor_data)
 					view.col_pos = MIN(view.col_pos, MAX(1, p_editor_data->display_line_widths[editor_cursor_line(&view)]));
 					break;
 				case KEY_RIGHT:
-					offset_in = split_line(p_editor_data->p_display_lines[editor_cursor_line(&view)],
-										   (int)view.col_pos - 1, &eol, &display_len, 0);
+					offset_in = split_line_mode(p_editor_data->p_display_lines[editor_cursor_line(&view)],
+												(int)view.col_pos - 1, &eol, &display_len, 0,
+												p_editor_data->utf8_fixed_width);
 					view.col_pos = display_len + 2;
 					if (offset_in < p_editor_data->display_line_lengths[editor_cursor_line(&view)])
 					{
@@ -1766,7 +1783,7 @@ int editor_display(EDITOR_DATA *p_editor_data)
 								c = (char)((c & 0x7f) << 1);
 							}
 
-							if (editor_char_width(p_line, offset_in, str_len) == 2)
+							if (editor_char_width(p_editor_data, p_line, offset_in, str_len) == 2)
 							{
 								view.col_pos++;
 							}
@@ -1865,7 +1882,9 @@ int editor_display(EDITOR_DATA *p_editor_data)
 					{
 						byte_pos += p_editor_data->display_line_lengths[i];
 					}
-					byte_pos += split_line(p_editor_data->p_display_lines[line_abs], (int)view.col_pos - 1, &eol, &display_len, 0);
+					byte_pos += split_line_mode(p_editor_data->p_display_lines[line_abs],
+												(int)view.col_pos - 1, &eol, &display_len, 0,
+												p_editor_data->utf8_fixed_width);
 
 					if (editor_data_reload(p_editor_data, screen_cols) == -2)
 					{
@@ -1883,7 +1902,8 @@ int editor_display(EDITOR_DATA *p_editor_data)
 					}
 					view.col_pos = editor_col_at_byte(p_editor_data->p_display_lines[i],
 													  byte_pos - prefix,
-													  p_editor_data->display_line_widths[i]);
+													  p_editor_data->display_line_widths[i],
+													  p_editor_data->utf8_fixed_width);
 
 					view.line_current = MAX(0, i - (view.row_pos - screen_begin_row));
 					// Keep no blank rows under the text: the view is scrolled up as far

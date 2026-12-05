@@ -264,7 +264,7 @@ static int _str_input(char *buffer, int buf_size, int max_display_len, enum io_e
 			{
 				log_error("mbstowcs() error");
 			}
-			if (offset + str_len > buf_size - 1 || display_len + (UTF8_fixed_width ? 2 : wcwidth(wcs[0])) > max_display_len) // No enough space for Chinese character
+			if (offset + str_len > buf_size - 1 || display_len + str_char_width(UTF8_fixed_width, wcs[0]) > max_display_len) // No enough space for Chinese character
 			{
 				outc('\a');
 				iflush();
@@ -420,7 +420,7 @@ int get_data(int row, int col, char *prompt, char *buffer, int buf_size, int max
 					{
 						log_error("mbstowcs() error");
 					}
-					wc_len = (UTF8_fixed_width ? 2 : wcwidth(wcs[0]));
+					wc_len = str_char_width(UTF8_fixed_width, wcs[0]);
 
 					if (wc_len == 2)
 					{
@@ -494,7 +494,7 @@ int get_data(int row, int col, char *prompt, char *buffer, int buf_size, int max
 					{
 						log_error("mbstowcs() error");
 					}
-					wc_len = (UTF8_fixed_width ? 2 : wcwidth(wcs[0]));
+					wc_len = str_char_width(UTF8_fixed_width, wcs[0]);
 
 					if (wc_len == 2)
 					{
@@ -526,7 +526,7 @@ int get_data(int row, int col, char *prompt, char *buffer, int buf_size, int max
 					{
 						log_error("mbstowcs() error");
 					}
-					wc_len = (UTF8_fixed_width ? 2 : wcwidth(wcs[0]));
+					wc_len = str_char_width(UTF8_fixed_width, wcs[0]);
 
 					if (wc_len == 2)
 					{
@@ -609,7 +609,7 @@ int get_data(int row, int col, char *prompt, char *buffer, int buf_size, int max
 			{
 				log_error("mbstowcs() error");
 			}
-			wc_len = (UTF8_fixed_width ? 2 : wcwidth(wcs[0]));
+			wc_len = str_char_width(UTF8_fixed_width, wcs[0]);
 
 			if (len + str_len > buf_size - 1 ||
 				display_len + wc_len > max_display_len) // No enough space for Chinese character

@@ -677,9 +677,9 @@ static void test_pool_lifecycle(void)
 	check_true(p_ed != NULL, "editor_data_load() of three characters");
 	check_int(editor_data_save(p_ed, NULL, sizeof(buf)), -1, "editor_data_save() into a NULL buffer");
 	check_int(editor_data_insert(p_ed, &display_line, &offset, "x", 1, NULL), -1,
-			"editor_data_insert() with a NULL last_updated_line");
+			  "editor_data_insert() with a NULL last_updated_line");
 	check_int(editor_data_delete(p_ed, &display_line, &offset, NULL, 0, 0), -1,
-			"editor_data_delete() with a NULL last_updated_line");
+			  "editor_data_delete() with a NULL last_updated_line");
 	check_int(editor_data_save(p_ed, buf, sizeof(buf)), 3, "editor_data_save() of three characters");
 	check_str(buf, "abc", "the buffer of editor_data_save()");
 	editor_data_cleanup(p_ed);
@@ -756,7 +756,7 @@ static void test_load_save(void)
 	check_str(save_joined(p_ed, "the round trip of text with tabs"), "a b\n c", "the round trip of text with tabs");
 	check_true(dl_ptr(p_ed, 0) != NULL && dl_ptr(p_ed, 1) != NULL &&
 				   strchr(dl_ptr(p_ed, 0), '\t') == NULL && strchr(dl_ptr(p_ed, 1), '\t') == NULL,
-		   "no tab is stored in the model");
+			   "no tab is stored in the model");
 	check_model(p_ed, "text with tabs");
 	editor_data_cleanup(p_ed);
 
@@ -798,7 +798,7 @@ static void test_load_save(void)
 	check_int(dl_len(p_ed, 0), 11, "the bytes of coloured text");
 	check_int(dl_width(p_ed, 0), 11, "coloured text keeps the width of its sequences");
 	check_str(save_joined(p_ed, "the round trip of coloured text"), "\033[32mred\033[m",
-			"the round trip of coloured text");
+			  "the round trip of coloured text");
 	check_model(p_ed, "coloured text");
 	editor_data_cleanup(p_ed);
 
@@ -868,9 +868,9 @@ static void test_wrapping(void)
 	check_int(dl_len(p_ed, 2), 40, "the last display line of a 200 character line");
 	check_int(data_lines(p_ed), 1, "a 200 character line is one data line");
 	check_true(dl_ptr(p_ed, 1) == dl_ptr(p_ed, 0) + 80 && dl_ptr(p_ed, 2) == dl_ptr(p_ed, 1) + 80,
-			"display lines of one data line follow each other in it");
+			   "display lines of one data line follow each other in it");
 	check_str(save_joined(p_ed, "the round trip of a 200 character line"), text,
-			"the round trip of a 200 character line");
+			  "the round trip of a 200 character line");
 	check_model(p_ed, "a 200 character line");
 	editor_data_cleanup(p_ed);
 
@@ -882,9 +882,9 @@ static void test_wrapping(void)
 	check_int(dl_len(p_ed, 12), 62, "the last display line of a 1022 character line");
 	check_int(data_lines(p_ed), 1, "a 1022 character line fits one data line");
 	check_int(widest_data_line(p_ed), MAX_EDITOR_DATA_LINE_LENGTH - 2,
-			"a 1022 character line fills its block up to the reserve");
+			  "a 1022 character line fills its block up to the reserve");
 	check_str(save_joined(p_ed, "the round trip of a 1022 character line"), text,
-			"the round trip of a 1022 character line");
+			  "the round trip of a 1022 character line");
 	check_model(p_ed, "a 1022 character line");
 	editor_data_cleanup(p_ed);
 
@@ -893,7 +893,7 @@ static void test_wrapping(void)
 	check_int(dl_total(p_ed), 13, "a 1023 character line is thirteen display lines");
 	check_int(data_lines(p_ed), 2, "a 1023 character line does not fit one data line");
 	check_str(save_joined(p_ed, "the round trip of a 1023 character line"), text,
-			"the round trip of a 1023 character line");
+			  "the round trip of a 1023 character line");
 	check_model(p_ed, "a 1023 character line");
 	editor_data_cleanup(p_ed);
 
@@ -902,7 +902,7 @@ static void test_wrapping(void)
 	check_int(dl_total(p_ed), 25, "a 2000 character line is twenty five display lines");
 	check_int(data_lines(p_ed), 3, "a 2000 character line needs three data lines");
 	check_str(save_joined(p_ed, "the round trip of a 2000 character line"), text,
-			"the round trip of a 2000 character line");
+			  "the round trip of a 2000 character line");
 	check_model(p_ed, "a 2000 character line");
 	editor_data_cleanup(p_ed);
 
@@ -980,7 +980,7 @@ static void test_insert_in_place(void)
 	check_int(last_updated, 0, "last_updated_line of the comma");
 	check_int(dl_total(p_ed), 3, "the comma adds no display line");
 	check_str(save_joined(p_ed, "the round trip after the comma"), "Hello, World\nsecond line\n",
-			"the round trip after the comma");
+			  "the round trip after the comma");
 	check_model(p_ed, "after the comma");
 
 	// The same at the very start of a line
@@ -993,7 +993,7 @@ static void test_insert_in_place(void)
 	check_int(display_line, 1, "the cursor after the quote");
 	check_int(offset, 2, "the offset after the quote");
 	check_str(save_joined(p_ed, "the round trip after the quote"), "Hello, World\n> second line\n",
-			"the round trip after the quote");
+			  "the round trip after the quote");
 	check_model(p_ed, "after the quote");
 
 	// Typing in front of the line feed of a line, which is where the cursor sits at the end
@@ -1007,7 +1007,7 @@ static void test_insert_in_place(void)
 	check_int(dl_len(p_ed, 0), 14, "the length after the exclamation mark");
 	check_int(offset, 13, "the cursor after the exclamation mark");
 	check_str(save_joined(p_ed, "the round trip after the exclamation mark"),
-			"Hello, World!\n> second line\n", "the round trip after the exclamation mark");
+			  "Hello, World!\n> second line\n", "the round trip after the exclamation mark");
 	check_model(p_ed, "after the exclamation mark");
 
 	// Inserting into the trailing empty line of the text
@@ -1019,7 +1019,7 @@ static void test_insert_in_place(void)
 	check_str(dl_text(p_ed, 2), "tail", "the trailing line holds the inserted run");
 	check_int(dl_len(p_ed, 2), 4, "the length of the trailing line after the insert");
 	check_str(save_joined(p_ed, "the round trip of the trailing insert"), "Hello, World!\n> second line\ntail",
-			"the round trip of the trailing insert");
+			  "the round trip of the trailing insert");
 	check_model(p_ed, "after the trailing insert");
 
 	// A multi-byte character goes in as one unit and is measured as two columns
@@ -1058,7 +1058,7 @@ static void test_insert_in_place(void)
 	check_int(display_line, 0, "the cursor stays on the display line of the run");
 	check_int(offset, 36, "the cursor sits behind the inserted run");
 	check_str(save_joined(p_ed, "the round trip of the wrap insert"),
-			"aaaaaaaaaaaaaaaaTTTTTTTTTTTTTTTTTTTT\nbbbb\n", "the round trip of the wrap insert");
+			  "aaaaaaaaaaaaaaaaTTTTTTTTTTTTTTTTTTTT\nbbbb\n", "the round trip of the wrap insert");
 	check_model(p_ed, "the wrap insert");
 	editor_data_cleanup(p_ed);
 
@@ -1077,7 +1077,7 @@ static void test_insert_in_place(void)
 	check_int(dl_total(p_ed), 3, "the run at the start of a line adds no display line");
 	snprintf(expect, sizeof(expect), "%saaaaaaaaaaaaaaaa\nbbbb\n", run);
 	check_str(save_joined(p_ed, "the round trip of the run at the start"), expect,
-			"the round trip of the run at the start");
+			  "the round trip of the run at the start");
 	check_model(p_ed, "the run at the start of a line");
 	editor_data_cleanup(p_ed);
 
@@ -1130,7 +1130,7 @@ static void test_insert_line_break(void)
 	check_int(dl_total(p_ed), 3, "a break in mid line adds one display line");
 	check_int(data_lines(p_ed), 3, "a break in mid line adds one data line");
 	check_str(save_joined(p_ed, "the round trip of a break in mid line"), "abc\ndef\n",
-			"the round trip of a break in mid line");
+			  "the round trip of a break in mid line");
 	check_model(p_ed, "a break in mid line");
 
 	// Breaking at the start of a line pushes the whole line down
@@ -1144,7 +1144,7 @@ static void test_insert_line_break(void)
 	check_int(display_line, 2, "the cursor moves onto the text pushed down");
 	check_int(offset, 0, "the cursor stays at the start of the text");
 	check_str(save_joined(p_ed, "the round trip of a break at the start"), "abc\n\ndef\n",
-			"the round trip of a break at the start");
+			  "the round trip of a break at the start");
 	check_model(p_ed, "a break at the start of a line");
 
 	// Breaking at the end of a line, where the cursor sits past the last byte
@@ -1155,7 +1155,7 @@ static void test_insert_line_break(void)
 	check_int(ret, 0, "editor_data_insert() of a break at the end of a line");
 	check_int(offset, 0, "the cursor sits at the start of the line the break opens");
 	check_str(save_joined(p_ed, "the round trip of a break at the end"), "abc\n\ndef\n\n",
-			"the round trip of a break at the end");
+			  "the round trip of a break at the end");
 	check_model(p_ed, "a break at the end of a line");
 
 	// And breaking the empty line that the trailing break of the text opened
@@ -1165,7 +1165,7 @@ static void test_insert_line_break(void)
 	ret = editor_data_insert(p_ed, &display_line, &offset, "\r", 1, &last_updated);
 	check_int(ret, 0, "editor_data_insert() of a break on the last empty line");
 	check_str(save_joined(p_ed, "the round trip of a break on the last line"), "abc\n\ndef\n\n\n",
-			"the round trip of a break on the last line");
+			  "the round trip of a break on the last line");
 	check_model(p_ed, "a break on the last empty line");
 	editor_data_cleanup(p_ed);
 
@@ -1186,7 +1186,7 @@ static void test_insert_line_break(void)
 	check_int(display_line, 1, "the cursor of the break inside a line");
 	check_int(dl_total(p_ed), 2, "a break inside a line adds one display line");
 	check_str(save_joined(p_ed, "the round trip of the break inside a line"), "01234\n56789",
-			"the round trip of the break inside a line");
+			  "the round trip of the break inside a line");
 	check_model(p_ed, "a break inside a line with no break");
 	editor_data_cleanup(p_ed);
 
@@ -1202,7 +1202,7 @@ static void test_insert_line_break(void)
 	check_str(dl_text(p_ed, 0), "0123456789\n", "the head of the break in a thirty character line");
 	check_str(dl_text(p_ed, 1), "01234567890123456789", "the tail of the break in a thirty character line");
 	check_str(save_joined(p_ed, "the round trip of the break in a thirty character line"),
-			"0123456789\n01234567890123456789", "the round trip of the break in a thirty character line");
+			  "0123456789\n01234567890123456789", "the round trip of the break in a thirty character line");
 	check_model(p_ed, "a break in a thirty character line");
 	editor_data_cleanup(p_ed);
 
@@ -1219,7 +1219,7 @@ static void test_insert_line_break(void)
 	check_int(ret, 0, "editor_data_insert() of a break inside a wrapped line");
 	splice_text(expect, sizeof(expect), text, 120, "\n");
 	check_str(save_joined(p_ed, "the round trip of the break inside a wrapped line"), expect,
-			"the round trip of the break inside a wrapped line");
+			  "the round trip of the break inside a wrapped line");
 	check_int(dl_len(p_ed, 1), 41, "the display line of the break is cut to the break");
 	check_int(data_lines(p_ed), 2, "the break inside a wrapped line opens a data line");
 	check_model(p_ed, "a break inside a wrapped line");
@@ -1264,7 +1264,7 @@ static void test_insert_over_length(void)
 	check_int(dl_len(p_ed, 7), 80, "the tail of the line keeps the screen width");
 	splice_text(expect, sizeof(expect), text, 500, "TTTTTTTTTTTTTTTTTTTT\n");
 	check_str(save_joined(p_ed, "the round trip of the run that pushes the tail out"), expect,
-			"the round trip of the run that pushes the tail out");
+			  "the round trip of the run that pushes the tail out");
 	check_model(p_ed, "the run that pushes the tail out");
 	editor_data_cleanup(p_ed);
 
@@ -1284,7 +1284,7 @@ static void test_insert_over_length(void)
 	check_int(data_lines(p_ed), 2, "the split of a full block line opens a data line");
 	snprintf(expect, sizeof(expect), "%s\nxyz", text);
 	check_str(save_joined(p_ed, "the round trip of the split of a full block line"), expect,
-			"a split of a full block line breaks the line where it ran out of room");
+			  "a split of a full block line breaks the line where it ran out of room");
 	check_model(p_ed, "the split of a full block line");
 	editor_data_cleanup(p_ed);
 
@@ -1301,7 +1301,7 @@ static void test_insert_over_length(void)
 	check_int(data_lines(p_ed), 2, "the break at the end of a full block line opens a data line");
 	snprintf(expect, sizeof(expect), "%s\n", text);
 	check_str(save_joined(p_ed, "the round trip of the break at the end of a full block line"), expect,
-			"the round trip of the break at the end of a full block line");
+			  "the round trip of the break at the end of a full block line");
 	check_model(p_ed, "the break at the end of a full block line");
 	editor_data_cleanup(p_ed);
 
@@ -1324,7 +1324,7 @@ static void test_insert_over_length(void)
 	check_int(data_lines(p_ed), 2, "the fifty nine character run moves the rest into a data line");
 	snprintf(expect, sizeof(expect), "%s\n%s", run, text);
 	check_str(save_joined(p_ed, "the round trip of the fifty nine character run"), expect,
-			"the round trip of the fifty nine character run");
+			  "the round trip of the fifty nine character run");
 	check_model(p_ed, "the fifty nine character run");
 	editor_data_cleanup(p_ed);
 
@@ -1343,7 +1343,7 @@ static void test_insert_over_length(void)
 	check_int(data_lines(p_ed), 2, "the break inside a full block line opens a data line");
 	splice_text(expect, sizeof(expect), text, 440, "\n");
 	check_str(save_joined(p_ed, "the round trip of the break inside a full block line"), expect,
-			"the round trip of the break inside a full block line");
+			  "the round trip of the break inside a full block line");
 	check_model(p_ed, "the break inside a full block line");
 	editor_data_cleanup(p_ed);
 
@@ -1385,7 +1385,7 @@ static void test_data_line_capacity(void)
 		}
 
 		check_str(save_joined(p_ed, "the round trip of the capacity loop"), text,
-				"the round trip of the capacity loop");
+				  "the round trip of the capacity loop");
 		check_model(p_ed, "the capacity loop");
 
 		// Type one character at the end of the last display line. A line that fills its block up
@@ -1408,9 +1408,9 @@ static void test_data_line_capacity(void)
 		check_int(ret, 0, "editor_data_insert() at the end of a line of the capacity loop");
 
 		snprintf(expect, sizeof(expect), "%s%sz", text,
-				len == MAX_EDITOR_DATA_LINE_LENGTH - 2 ? "\n" : "");
+				 len == MAX_EDITOR_DATA_LINE_LENGTH - 2 ? "\n" : "");
 		check_str(save_joined(p_ed, "the round trip after typing at the end of the capacity loop"), expect,
-				"the round trip after typing at the end of the capacity loop");
+				  "the round trip after typing at the end of the capacity loop");
 		check_model(p_ed, "after typing at the end of the capacity loop");
 
 		// And the same position asked for with a break, which ends the line there
@@ -1420,9 +1420,9 @@ static void test_data_line_capacity(void)
 		ret = editor_data_insert(p_ed, &display_line, &offset, "\r", 1, &last_updated);
 		check_int(ret, 0, "editor_data_insert() of a break at the end of a line of the capacity loop");
 		snprintf(expect, sizeof(expect), "%s%sz\n", text,
-				len == MAX_EDITOR_DATA_LINE_LENGTH - 2 ? "\n" : "");
+				 len == MAX_EDITOR_DATA_LINE_LENGTH - 2 ? "\n" : "");
 		check_str(save_joined(p_ed, "the round trip after the break of the capacity loop"), expect,
-				"the round trip after the break of the capacity loop");
+				  "the round trip after the break of the capacity loop");
 		check_model(p_ed, "after the break of the capacity loop");
 
 		editor_data_cleanup(p_ed);
@@ -1474,7 +1474,7 @@ static void test_data_line_capacity(void)
 		}
 
 		check_str(save_joined(p_ed, "the round trip of the multi line capacity text"), split,
-				"the round trip of the multi line capacity text");
+				  "the round trip of the multi line capacity text");
 		check_int(data_lines(p_ed), i * 2 + 1, "every over-long line of the capacity text takes two data lines");
 		check_model(p_ed, "the multi line capacity text");
 
@@ -1485,7 +1485,7 @@ static void test_data_line_capacity(void)
 		check_int(ret, 0, "editor_data_insert() at the end of the multi line capacity text");
 		snprintf(expect, sizeof(expect), "%stail", split);
 		check_str(save_joined(p_ed, "the round trip after typing at the end of the multi line capacity text"),
-				expect, "the round trip after typing at the end of the multi line capacity text");
+				  expect, "the round trip after typing at the end of the multi line capacity text");
 		check_model(p_ed, "after typing at the end of the multi line capacity text");
 
 		display_line = dl_total(p_ed) - 1;
@@ -1495,7 +1495,7 @@ static void test_data_line_capacity(void)
 		check_int(ret, 0, "editor_data_insert() of a break at the end of the multi line capacity text");
 		snprintf(expect, sizeof(expect), "%stail\n", split);
 		check_str(save_joined(p_ed, "the round trip after the break at the end of the multi line capacity text"),
-				expect, "the round trip after the break at the end of the multi line capacity text");
+				  expect, "the round trip after the break at the end of the multi line capacity text");
 		check_model(p_ed, "after the break at the end of the multi line capacity text");
 
 		editor_data_cleanup(p_ed);
@@ -1543,7 +1543,7 @@ static void test_data_line_capacity(void)
 	}
 
 	check_true(span_max < 64 * MAX_EDITOR_DATA_LINE_LENGTH,
-			"the data blocks of a multi block line come back to the pool");
+			   "the data blocks of a multi block line come back to the pool");
 
 	printf("Completed testing #7: %d of %d checks passed\n", check_count - failed_count, check_count);
 }
@@ -1578,7 +1578,7 @@ static void test_delete(void)
 	check_int(display_line, 0, "the cursor of a refused delete");
 	check_int(offset, 6, "the offset of a refused delete");
 	check_str(save_joined(p_ed, "the round trip of a refused delete"), "Hello\nWorld\nthird",
-			"the round trip of a refused delete");
+			  "the round trip of a refused delete");
 	check_model(p_ed, "a refused delete");
 	editor_data_cleanup(p_ed);
 
@@ -1596,7 +1596,7 @@ static void test_delete(void)
 	check_int(offset, 0, "the offset of the character delete");
 	check_int(data_lines(p_ed), 3, "the character delete releases no data line");
 	check_str(save_joined(p_ed, "the round trip of the character delete"), "ello\nWorld\nthird",
-			"the round trip of the character delete");
+			  "the round trip of the character delete");
 	check_model(p_ed, "the character delete");
 	editor_data_cleanup(p_ed);
 
@@ -1631,7 +1631,7 @@ static void test_delete(void)
 	check_int(dl_total(p_ed), 3, "the line feed keeps the display line");
 	check_int(data_lines(p_ed), 3, "the text delete keeps the data line structure");
 	check_str(save_joined(p_ed, "the round trip of the line delete"), "\ntwo\nthree",
-			"the round trip of the line delete");
+			  "the round trip of the line delete");
 	check_model(p_ed, "the line delete");
 	editor_data_cleanup(p_ed);
 
@@ -1644,7 +1644,7 @@ static void test_delete(void)
 	check_int(ret, 1, "editor_data_delete() of the rest of a line");
 	check_str(dl_text(p_ed, 0), "on\n", "the head of the line is kept and the line feed remains");
 	check_str(save_joined(p_ed, "the round trip of the rest of the line"), "on\ntwo\nthree",
-			"the round trip of the rest of the line");
+			  "the round trip of the rest of the line");
 	check_model(p_ed, "the rest of the line");
 	editor_data_cleanup(p_ed);
 
@@ -1659,7 +1659,7 @@ static void test_delete(void)
 	check_int(dl_total(p_ed), 3, "the last line keeps its display line");
 	check_int(data_lines(p_ed), 3, "the emptied line still owns its data line");
 	check_str(save_joined(p_ed, "the round trip of the emptied last line"), "one\ntwo\n",
-			"the round trip of the emptied last line");
+			  "the round trip of the emptied last line");
 	check_model(p_ed, "the emptied last line");
 	editor_data_cleanup(p_ed);
 
@@ -1675,7 +1675,7 @@ static void test_delete(void)
 	check_str(dl_text(p_ed, 0), "abc\n", "an empty line pulled up takes the text of the next one");
 	check_int(dl_total(p_ed), 3, "the pull up drops one display line");
 	check_str(save_joined(p_ed, "the round trip after pulling a line up"), "abc\ndef\n",
-			"the round trip after pulling a line up");
+			  "the round trip after pulling a line up");
 	check_model(p_ed, "pulling a line up");
 	editor_data_cleanup(p_ed);
 
@@ -1693,7 +1693,7 @@ static void test_delete(void)
 	check_int(dl_total(p_ed), 1, "the display line the trailing break opened goes with it");
 	check_int(data_lines(p_ed), 1, "the data line of the trailing break is released");
 	check_str(save_joined(p_ed, "the round trip of the deleted trailing break"), "short",
-			"the round trip of the deleted trailing break");
+			  "the round trip of the deleted trailing break");
 	check_model(p_ed, "the deleted trailing break");
 	editor_data_cleanup(p_ed);
 
@@ -1716,7 +1716,7 @@ static void test_delete(void)
 	ret = editor_data_delete(p_ed, &display_line, &offset, &last_updated, 1, 1);
 	check_int(ret, 9, "editor_data_delete() of the rest of a twenty nine character line");
 	check_str(save_joined(p_ed, "the round trip of the rest of a twenty nine character line"),
-			"12345678901234567890", "the round trip of the rest of a twenty nine character line");
+			  "12345678901234567890", "the round trip of the rest of a twenty nine character line");
 	check_model(p_ed, "the rest of a twenty nine character line");
 	editor_data_cleanup(p_ed);
 
@@ -1736,7 +1736,7 @@ static void test_delete(void)
 	check_int(dl_total(p_ed), 2, "the wrapped delete drops one display line");
 	fill_chars(expect, 130, 'x');
 	check_str(save_joined(p_ed, "the round trip of the wrapped delete"), expect,
-			"the round trip of the wrapped delete");
+			  "the round trip of the wrapped delete");
 	check_model(p_ed, "the wrapped delete");
 	editor_data_cleanup(p_ed);
 
@@ -1800,7 +1800,7 @@ static void test_delete(void)
 	check_int(ret, 1, "editor_data_delete() of a line feed with room to join");
 	cut_text(expect, sizeof(expect), text, 1020, "");
 	check_str(save_joined(p_ed, "the round trip of the join into a full block"), expect,
-			"the round trip of the join into a full block");
+			  "the round trip of the join into a full block");
 	check_int(dl_total(p_ed), 13, "the join into a full block drops one display line");
 	check_int(data_lines(p_ed), 1, "the join into a full block releases one data line");
 	check_int(widest_data_line(p_ed), MAX_EDITOR_DATA_LINE_LENGTH - 2, "the joined line keeps its reserve");
@@ -1843,7 +1843,7 @@ static void test_display_line_limit(void)
 	check_int(dl_total(p_ed), MAX_EDITOR_DATA_LINES, "the model holds every line of the text");
 	check_model(p_ed, "the whole model");
 	check_str(save_joined(p_ed, "the round trip of the whole model"), text + 1,
-			"the round trip of the whole model");
+			  "the round trip of the whole model");
 
 	// Splitting a line takes a data block and a display line, and with the model full the
 	// insert is refused before either of them is taken
@@ -1860,7 +1860,7 @@ static void test_display_line_limit(void)
 	check_int(ret, -2, "editor_data_insert() of a break at the start of a line with the model full");
 	check_int(dl_total(p_ed), MAX_EDITOR_DATA_LINES, "a refused break leaves the model alone");
 	check_str(save_joined(p_ed, "the round trip of the whole model after a refused break"), text + 1,
-			"the round trip of the whole model after a refused break");
+			  "the round trip of the whole model after a refused break");
 
 	// Writing into the last display line of a full model is allowed, since it needs no new
 	// display line: the empty line the trailing break opened is the one that takes it
@@ -1944,12 +1944,12 @@ static void test_last_line_reserve(void)
 
 	check_int(dl_total(p_ed), MAX_EDITOR_DATA_LINES, "the model of a screen wide last line is full");
 	check_int(dl_len(p_ed, MAX_EDITOR_DATA_LINES - 1), SCREEN_COLS,
-			"editor_data_load() keeps every column of the screen wide last line");
+			  "editor_data_load() keeps every column of the screen wide last line");
 	check_int(dl_width(p_ed, MAX_EDITOR_DATA_LINES - 1), SCREEN_COLS,
-			"the screen wide last line is measured at the screen width");
+			  "the screen wide last line is measured at the screen width");
 	check_model(p_ed, "the model of a screen wide last line");
 	check_str(save_joined(p_ed, "the round trip of a screen wide last line"), text,
-			"a screen wide last line saves as it loaded");
+			  "a screen wide last line saves as it loaded");
 
 	// The first keystroke anywhere in the file would need one display line more than the model
 	// has, and with none left to take the overflow the guard ends the document at the column
@@ -1960,9 +1960,9 @@ static void test_last_line_reserve(void)
 	ret = editor_data_insert(p_ed, &display_line, &offset, "y", 1, &last_updated);
 	check_int(ret, 0, "editor_data_insert() into the first line of the full model");
 	check_int(dl_len(p_ed, MAX_EDITOR_DATA_LINES - 1), SCREEN_COLS - 1,
-			"an edit at the top cuts the last display line one column short");
+			  "an edit at the top cuts the last display line one column short");
 	check_int(dl_width(p_ed, MAX_EDITOR_DATA_LINES - 1), SCREEN_COLS - 1,
-			"the cut last display line is one column short of the screen");
+			  "the cut last display line is one column short of the screen");
 	check_str(dl_text(p_ed, MAX_EDITOR_DATA_LINES - 1), cut, "the character lost is the last one of the document");
 	check_model(p_ed, "the full model after an edit at the top");
 
@@ -1975,7 +1975,7 @@ static void test_last_line_reserve(void)
 
 	fill_chars(expect + MAX_EDITOR_DATA_LINES, (size_t)SCREEN_COLS - 1, 'x');
 	check_str(save_joined(p_ed, "the round trip after the cut last display line"), expect,
-			"the lost column is gone from the saved document too");
+			  "the lost column is gone from the saved document too");
 	editor_data_cleanup(p_ed);
 
 	// Reloaded, a keystroke at the screen edge of the last line of the full model is cut back the
@@ -1998,9 +1998,9 @@ static void test_last_line_reserve(void)
 	check_int(offset, SCREEN_COLS - 1, "the cursor of the dropped character is pulled back one column");
 	check_int(display_line, MAX_EDITOR_DATA_LINES - 1, "the dropped character stays on the last display line");
 	check_int(dl_len(p_ed, MAX_EDITOR_DATA_LINES - 1), SCREEN_COLS - 1,
-			"the typed character is not in the last display line");
+			  "the typed character is not in the last display line");
 	check_str(dl_text(p_ed, MAX_EDITOR_DATA_LINES - 1), cut,
-			"the keystroke at the screen edge costs the document its last character");
+			  "the keystroke at the screen edge costs the document its last character");
 
 	// One more keystroke at the reserve column is refused in the same silent way: the width the
 	// last display line can hold is 79 columns, not 80 minus one character of slack
@@ -2035,10 +2035,10 @@ static void test_last_line_reserve(void)
 
 	check_int(dl_total(p_ed), MAX_EDITOR_DATA_LINES - 1, "one display line of the model is left free");
 	check_int(dl_len(p_ed, MAX_EDITOR_DATA_LINES - 2), SCREEN_COLS,
-			"the short model keeps its screen wide last line");
+			  "the short model keeps its screen wide last line");
 	check_model(p_ed, "the model one display line short");
 	check_str(save_joined(p_ed, "the round trip one display line short"), text,
-			"the short document saves as it loaded");
+			  "the short document saves as it loaded");
 
 	display_line = 0;
 	offset = 0;
@@ -2046,7 +2046,7 @@ static void test_last_line_reserve(void)
 	ret = editor_data_insert(p_ed, &display_line, &offset, "y", 1, &last_updated);
 	check_int(ret, 0, "editor_data_insert() into the first line of the short model");
 	check_int(dl_len(p_ed, MAX_EDITOR_DATA_LINES - 2), SCREEN_COLS,
-			"an edit at the top costs the short model no column");
+			  "an edit at the top costs the short model no column");
 	check_model(p_ed, "the short model after an edit at the top");
 
 	// Typing at the screen edge of a line that is not the last of a full model grows the
@@ -2059,9 +2059,9 @@ static void test_last_line_reserve(void)
 	check_int(ret, 0, "editor_data_insert() at the screen edge of the last line of the short model");
 	check_int(dl_total(p_ed), MAX_EDITOR_DATA_LINES, "the wrap takes the display line that was free");
 	check_int(dl_len(p_ed, MAX_EDITOR_DATA_LINES - 2), SCREEN_COLS,
-			"the wrapped line keeps its 80 columns and ends on the screen edge");
+			  "the wrapped line keeps its 80 columns and ends on the screen edge");
 	check_int(dl_width(p_ed, MAX_EDITOR_DATA_LINES - 2), SCREEN_COLS,
-			"the wrapped line is measured at the screen width");
+			  "the wrapped line is measured at the screen width");
 	check_str(dl_text(p_ed, MAX_EDITOR_DATA_LINES - 1), "w", "the typed character is on the new display line");
 	check_model(p_ed, "the model after the wrap of the short document");
 
@@ -2076,7 +2076,7 @@ static void test_last_line_reserve(void)
 	expect[MAX_EDITOR_DATA_LINES - 1 + SCREEN_COLS] = 'w';
 	expect[MAX_EDITOR_DATA_LINES + (int)SCREEN_COLS] = '\0';
 	check_str(save_joined(p_ed, "the round trip of the wrapped short document"), expect,
-			"the wrap keeps every character of the document");
+			  "the wrap keeps every character of the document");
 	editor_data_cleanup(p_ed);
 
 	printf("Completed testing #10: %d of %d checks passed\n", check_count - failed_count, check_count);
@@ -2105,7 +2105,7 @@ static void test_display_typing(void)
 	ret = editor_display(p_ed);
 	check_int(ret, Ctrl('W'), "editor_display() returns the key that left it");
 	check_str(save_joined(p_ed, "the text typed into an empty document"), "Hi there",
-			"the text typed into an empty document");
+			  "the text typed into an empty document");
 	check_int(moveto_row, 1, "the cursor of a one line document sits on the first row");
 	check_int(moveto_col, 9, "the cursor sits behind the typed text");
 	check_true(prints_count > 0, "editor_display() prints the document");
@@ -2126,7 +2126,7 @@ static void test_display_typing(void)
 	ret = editor_display(p_ed);
 	check_int(ret, Ctrl('W'), "editor_display() typing at the end of the document");
 	check_str(save_joined(p_ed, "the text typed at the end of the document"), "one\ntwo!x",
-			"the text typed at the end of the document");
+			  "the text typed at the end of the document");
 	check_int(moveto_row, 2, "the cursor row at the end of the document");
 	check_int(moveto_col, 6, "the cursor column behind the text typed at the end");
 	check_model(p_ed, "typing at the end of the document");
@@ -2141,7 +2141,7 @@ static void test_display_typing(void)
 	ret = editor_display(p_ed);
 	check_int(ret, Ctrl('W'), "editor_display() typing after Ctrl-E");
 	check_str(save_joined(p_ed, "the text typed after Ctrl-E"), "one!x\ntwo",
-			"Ctrl-E keeps the cursor on the line it started from");
+			  "Ctrl-E keeps the cursor on the line it started from");
 	check_model(p_ed, "after Ctrl-E typing");
 	editor_data_cleanup(p_ed);
 
@@ -2193,7 +2193,7 @@ static void test_display_typing(void)
 	ret = editor_display(p_ed);
 	check_int(ret, Ctrl('W'), "editor_display() typing after a third backspace");
 	check_str(save_joined(p_ed, "the text after the third backspace"), "abZ",
-			"the third backspace takes the break and joins the lines");
+			  "the third backspace takes the break and joins the lines");
 	check_int(dl_total(p_ed), 1, "the joined lines are one display line");
 	check_model(p_ed, "after the third backspace");
 	editor_data_cleanup(p_ed);
@@ -2209,7 +2209,7 @@ static void test_display_typing(void)
 	ret = editor_display(p_ed);
 	check_int(ret, Ctrl('W'), "editor_display() with backspace at the document start");
 	check_str(save_joined(p_ed, "the text of backspace at the document start"), "Qab\ncd",
-			"backspace at the document start deletes nothing");
+			  "backspace at the document start deletes nothing");
 	check_model(p_ed, "backspace at the document start");
 	editor_data_cleanup(p_ed);
 
@@ -2274,7 +2274,7 @@ static void test_display_typing(void)
 	ret = editor_display(p_ed);
 	check_int(ret, Ctrl('W'), "editor_display() typing a CJK character");
 	check_str(save_joined(p_ed, "the text typed as a CJK character"), "a中",
-			"the bytes of one CJK character are stored as one");
+			  "the bytes of one CJK character are stored as one");
 	check_int(dl_width(p_ed, 0), 3, "the width after a CJK character");
 	check_int(moveto_col, 4, "the cursor moves two columns for a CJK character");
 	check_model(p_ed, "after a CJK character");
@@ -2288,7 +2288,7 @@ static void test_display_typing(void)
 	ret = editor_display(p_ed);
 	check_int(ret, KEY_TIMEOUT, "editor_display() returns on the timeout of an incomplete character");
 	check_str(save_joined(p_ed, "the text after an incomplete CJK character"), "a中",
-			"an incomplete character is not stored");
+			  "an incomplete character is not stored");
 	check_model(p_ed, "after an incomplete CJK character");
 	restore_fixed_width();
 	editor_data_cleanup(p_ed);
@@ -2309,7 +2309,7 @@ static void test_display_typing(void)
 	check_int(ret, Ctrl('W'), "editor_display() typing at the end of a line past one block");
 	snprintf(expect, sizeof(expect), "%stail", text);
 	check_str(save_joined(p_ed, "the text typed at the end of a line past one block"), expect,
-			"typing at the end of a line past one block does not break it");
+			  "typing at the end of a line past one block does not break it");
 	check_model(p_ed, "after typing at the end of a line past one block");
 
 	reset_keys();
@@ -2321,7 +2321,7 @@ static void test_display_typing(void)
 	check_int(ret, Ctrl('W'), "editor_display() breaking a line past one block");
 	snprintf(expect, sizeof(expect), "%stail\nsec", text);
 	check_str(save_joined(p_ed, "the text after breaking a line past one block"), expect,
-			"the text after breaking a line past one block");
+			  "the text after breaking a line past one block");
 	check_model(p_ed, "after breaking a line past one block");
 
 	// Backspace at the start of such a document deletes nothing
@@ -2365,7 +2365,7 @@ static void test_display_typing(void)
 	check_int(ret, 0, "editor_display() returns before reading a key when the server exits");
 	SYS_server_exit = 0;
 	check_str(save_joined(p_ed, "the text of an exited editor session"), "exit",
-			"nothing is typed while the server exits");
+			  "nothing is typed while the server exits");
 	editor_data_cleanup(p_ed);
 
 	printf("Completed testing #11: %d of %d checks passed\n", check_count - failed_count, check_count);
@@ -2376,6 +2376,7 @@ static void test_display_navigation(void)
 	char text[(SCREEN_ROWS + 12) * (SCREEN_COLS + 1)];
 	char *p_pos;
 	EDITOR_DATA *p_ed;
+	EDITOR_DATA *p_var;
 	long i;
 	int ret;
 
@@ -2406,7 +2407,7 @@ static void test_display_navigation(void)
 	check_int(moveto_row, 4, "the cursor row after three down keys");
 	check_int(moveto_col, 1, "the cursor column after three down keys");
 	check_str(save_joined(p_ed, "the scrolling document is not changed by navigation"), text,
-			"the scrolling document is not changed by navigation");
+			  "the scrolling document is not changed by navigation");
 
 	// The page keys move a screen full at a time and stop at both ends of the document
 	reset_keys();
@@ -2419,7 +2420,7 @@ static void test_display_navigation(void)
 	check_int(ret, Ctrl('W'), "editor_display() with page keys");
 	check_true(moveto_row >= 1 && moveto_row < SCREEN_ROWS, "the cursor row after the page keys sits on the screen");
 	check_str(save_joined(p_ed, "the scrolling document after the page keys"), text,
-			"the scrolling document after the page keys");
+			  "the scrolling document after the page keys");
 
 	reset_keys();
 	push_key(KEY_HOME);
@@ -2440,7 +2441,7 @@ static void test_display_navigation(void)
 	ret = editor_display(p_ed);
 	check_int(ret, Ctrl('W'), "editor_display() with page keys at the document end");
 	check_str(save_joined(p_ed, "the scrolling document after paging to the end"), text,
-			"the scrolling document after paging to the end");
+			  "the scrolling document after paging to the end");
 	check_model(p_ed, "the scrolling document");
 
 	// Ctrl-T and Ctrl-B move to the top and the bottom row of the screen
@@ -2455,7 +2456,7 @@ static void test_display_navigation(void)
 	check_int(ret, Ctrl('W'), "editor_display() with Ctrl-T and Ctrl-B");
 	check_int(moveto_row, 1, "Ctrl-T leaves the cursor on the first row of the screen");
 	check_str(save_joined(p_ed, "the scrolling document after Ctrl-T and Ctrl-B"), text,
-			"the scrolling document after Ctrl-T and Ctrl-B");
+			  "the scrolling document after Ctrl-T and Ctrl-B");
 	editor_data_cleanup(p_ed);
 
 	// The arrows walk the display lines of a wrapped line
@@ -2474,7 +2475,7 @@ static void test_display_navigation(void)
 	ret = editor_display(p_ed);
 	check_int(ret, Ctrl('W'), "editor_display() with the arrow keys");
 	check_str(save_joined(p_ed, "the ten digits are not changed by the arrows"), "0123456789",
-			"the ten digits are not changed by the arrows");
+			  "the ten digits are not changed by the arrows");
 	check_model(p_ed, "after the arrows");
 
 	// The Ctrl-arrow keys go to the start and the end of a line
@@ -2485,7 +2486,7 @@ static void test_display_navigation(void)
 	ret = editor_display(p_ed);
 	check_int(ret, Ctrl('W'), "editor_display() with the Ctrl-arrow keys");
 	check_str(save_joined(p_ed, "the ten digits are not changed by the Ctrl-arrows"), "0123456789",
-			"the ten digits are not changed by the Ctrl-arrows");
+			  "the ten digits are not changed by the Ctrl-arrows");
 
 	// The help screen is asked for by both F1 and Ctrl-Q, and the refresh key redraws the text
 	reset_keys();
@@ -2507,7 +2508,7 @@ static void test_display_navigation(void)
 	ret = editor_display(p_ed);
 	check_int(ret, Ctrl('W'), "editor_display() with an unknown key");
 	check_str(save_joined(p_ed, "the text after an unknown key"), "q0123456789",
-			"the key after an unknown one is still typed");
+			  "the key after an unknown one is still typed");
 	editor_data_cleanup(p_ed);
 
 	// A wrapped line: the arrows walk its display lines and nothing is written
@@ -2525,7 +2526,7 @@ static void test_display_navigation(void)
 	ret = editor_display(p_ed);
 	check_int(ret, Ctrl('W'), "editor_display() with arrows on a wrapped line");
 	check_str(save_joined(p_ed, "the 200 character line is not changed by the arrows"), text,
-			"the 200 character line is not changed by the arrows");
+			  "the 200 character line is not changed by the arrows");
 	check_model(p_ed, "arrows on a wrapped line");
 	editor_data_cleanup(p_ed);
 
@@ -2559,25 +2560,29 @@ static void test_display_navigation(void)
 	ret = editor_display(p_ed);
 	check_int(ret, Ctrl('W'), "editor_display() typing into the empty document");
 	check_str(save_joined(p_ed, "the text typed into the empty document"), "ab",
-			"the text typed into the empty document");
+			  "the text typed into the empty document");
 	check_true(strstr(printed_last, "第") != NULL, "the status line counts the lines");
 	check_true(strstr(printed_last, "插入") != NULL, "the status line names the insert mode");
 	check_true(strstr(printed_last, "定宽") != NULL, "the status line names the fixed width mode");
 	check_true(strstr(printed_last, "Ctrl-W") != NULL, "the status line offers Ctrl-W as the exit key");
 	check_true(strstr(printed_last, "\033[32m1\033[33m;\033[32m3\033[33m]") != NULL,
-			"the status line reports the cursor at the first row, third column");
+			   "the status line reports the cursor at the first row, third column");
 	check_model(p_ed, "after typing into the empty document");
 
-	// Variable width mode is what the status line reports when the terminal asks for it
+	// Variable width mode is what the status line reports for a document split that way. The pool
+	// holds one document at a time, so the scrolling document is released before this one is built
 	use_fixed_width(0);
+	editor_data_cleanup(p_ed);
+	p_var = editor_data_load(text);
+	check_true(p_var != NULL, "editor_data_load() in variable width mode");
 	reset_keys();
 	push_key(0);
 	push_key(Ctrl('W'));
-	ret = editor_display(p_ed);
+	ret = editor_display(p_var);
 	check_int(ret, Ctrl('W'), "editor_display() of the variable width document");
 	check_true(strstr(printed_last, "变宽") != NULL, "the status line names the variable width mode");
 	restore_fixed_width();
-	editor_data_cleanup(p_ed);
+	editor_data_cleanup(p_var);
 
 	printf("Completed testing #12: %d of %d checks passed\n", check_count - failed_count, check_count);
 }
@@ -2671,7 +2676,7 @@ static void test_data_line_blocks(void)
 	check_int(ret, 0, "editor_data_insert() inside a logical line over one block");
 	splice_text(expect, sizeof(expect), want, 90, "x");
 	check_str(save_joined(p_ed, "the text typed inside a logical line over one block"), expect,
-			"typing inside a logical line over one block only adds the character");
+			  "typing inside a logical line over one block only adds the character");
 	check_int(display_line, 1, "the cursor stays on the display line it typed into");
 	check_int(offset, 11, "the cursor sits behind the character it typed");
 	check_model(p_ed, "typing inside a logical line over one block");
@@ -2697,7 +2702,7 @@ static void test_data_line_blocks(void)
 	check_int(offset, 0, "the cursor sits at the start of that block");
 	snprintf(expect, sizeof(expect), "%.*s%s", (int)(SCREEN_COLS * 12), text, text + SCREEN_COLS * 12 + 1);
 	check_str(save_joined(p_ed, "the text after deleting at the end of a data block"), expect,
-			"deleting at the end of a data block takes the first character of the next one");
+			  "deleting at the end of a data block takes the first character of the next one");
 	check_model(p_ed, "deleting at the end of a data block");
 
 	editor_data_cleanup(p_ed);
@@ -2713,9 +2718,9 @@ static void test_data_line_blocks(void)
 	feed_line = line_feed_at(p_ed, 0);
 	check_int(feed_line, 12, "the line feed ends the display line the block ran out on");
 	check_int(dl_len(p_ed, feed_line), MAX_EDITOR_DATA_LINE_LENGTH - 2 - SCREEN_COLS * 12,
-			"the display line that ends the data line holds the rest of it");
+			  "the display line that ends the data line holds the rest of it");
 	check_int(widest_data_line(p_ed), MAX_EDITOR_DATA_LINE_LENGTH - 2,
-			"a data line that ends on a line feed is full to its one byte reserve");
+			  "a data line that ends on a line feed is full to its one byte reserve");
 	check_model(p_ed, "the line feed at the reserve of a block");
 
 	display_line = feed_line;
@@ -2727,9 +2732,9 @@ static void test_data_line_blocks(void)
 	// behind its twelve whole ones
 	splice_text(want, sizeof(want), text, SCREEN_COLS * 12 + 5, "z");
 	check_str(save_joined(p_ed, "the text typed in front of that line feed"), want,
-			"typing in front of the line feed only adds the character");
+			  "typing in front of the line feed only adds the character");
 	check_int(widest_data_line(p_ed), MAX_EDITOR_DATA_LINE_LENGTH - 1,
-			"the data line that ends on a line feed holds the extra character");
+			  "the data line that ends on a line feed holds the extra character");
 	check_model(p_ed, "typing in front of the line feed of a full data line");
 	editor_data_cleanup(p_ed);
 
@@ -2773,7 +2778,7 @@ static void test_data_line_blocks(void)
 	check_int(ret, 0, "editor_data_insert() of a break behind the line feed of a full data line");
 	snprintf(expect, sizeof(expect), "%.*s%s%s", (int)(strstr(want, "tail") - want), want, "\n", strstr(want, "tail"));
 	check_str(save_joined(p_ed, "the text after the break behind that line feed"), expect,
-			"the break behind the line feed asks for an empty line");
+			  "the break behind the line feed asks for an empty line");
 	check_int(dl_len(p_ed, display_line), 1, "the empty line is the line feed of the new data line");
 	check_model(p_ed, "the break behind the line feed of a full data line");
 	editor_data_cleanup(p_ed);
@@ -2834,11 +2839,11 @@ static void test_last_line_reserve_wide(void)
 	last = dl_total(p_ed) - 1;
 	check_int(dl_total(p_ed), MAX_EDITOR_DATA_LINES, "a wide tail at the screen edge fills the model");
 	check_int(dl_len(p_ed, last), SCREEN_COLS + 1,
-			"a wide tail takes three bytes for the last two columns");
+			  "a wide tail takes three bytes for the last two columns");
 	check_int(dl_width(p_ed, last), SCREEN_COLS, "the wide tail reaches the screen width");
 	p_saved = save_joined(p_ed, "the round trip of a wide tail at the screen edge");
 	check_true(strstr(p_saved, car) != NULL,
-			"the loaded wide tail is in the saved document");
+			   "the loaded wide tail is in the saved document");
 	check_model(p_ed, "the model of a wide tail at the screen edge");
 
 	display_line = 0;
@@ -2847,15 +2852,15 @@ static void test_last_line_reserve_wide(void)
 	ret = editor_data_insert(p_ed, &display_line, &offset, "x", 1, &last_updated);
 	check_int(ret, 0, "editor_data_insert() at the top of the wide-tail model");
 	check_int(dl_len(p_ed, last), SCREEN_COLS - 2,
-			"the reserve cut drops the whole wide character, not one byte of it");
+			  "the reserve cut drops the whole wide character, not one byte of it");
 	check_int(dl_width(p_ed, last), SCREEN_COLS - 2,
-			"the cut costs two columns when the last character is two wide");
+			  "the cut costs two columns when the last character is two wide");
 	check_true(strstr(dl_text(p_ed, last), car) == NULL,
-			"the last display line no longer holds the wide character");
+			   "the last display line no longer holds the wide character");
 	check_model(p_ed, "the wide-tail model after the reserve cut");
 	p_saved = save_joined(p_ed, "the round trip after the wide tail is cut");
 	check_true(strstr(p_saved, car) == NULL,
-			"the wide character is gone from the saved document too");
+			   "the wide character is gone from the saved document too");
 	editor_data_cleanup(p_ed);
 
 	// Reload the truncated save: the character stays gone, since the document itself lost it
@@ -2871,7 +2876,7 @@ static void test_last_line_reserve_wide(void)
 
 	last = dl_total(p_ed) - 1;
 	check_true(strstr(dl_text(p_ed, last), car) == NULL,
-			"the reloaded last display line is still missing the wide character");
+			   "the reloaded last display line is still missing the wide character");
 	check_model(p_ed, "the reloaded truncated wide-tail document");
 	editor_data_cleanup(p_ed);
 
@@ -2894,9 +2899,9 @@ static void test_last_line_reserve_wide(void)
 
 	last = dl_total(p_ed) - 1;
 	check_int(dl_len(p_ed, last), SCREEN_COLS + 1,
-			"an interior wide character plus its ASCII tail takes three bytes over the last column");
+			  "an interior wide character plus its ASCII tail takes three bytes over the last column");
 	check_int(dl_width(p_ed, last), SCREEN_COLS,
-			"the interior wide character reaches the screen width with its ASCII tail");
+			  "the interior wide character reaches the screen width with its ASCII tail");
 
 	display_line = 0;
 	offset = 0;
@@ -2904,17 +2909,17 @@ static void test_last_line_reserve_wide(void)
 	ret = editor_data_insert(p_ed, &display_line, &offset, "y", 1, &last_updated);
 	check_int(ret, 0, "editor_data_insert() at the top of the interior-wide model");
 	check_int(dl_len(p_ed, last), SCREEN_COLS,
-			"the cut preserves the wide character and drops the ASCII tail");
+			  "the cut preserves the wide character and drops the ASCII tail");
 	check_int(dl_width(p_ed, last), SCREEN_COLS - 1,
-			"the cut costs one column when the last character is one wide");
+			  "the cut costs one column when the last character is one wide");
 	check_true(strstr(dl_text(p_ed, last), car) != NULL,
-			"the interior wide character survives the reserve cut");
+			   "the interior wide character survives the reserve cut");
 	// The dl ends on the last continuation byte of the wide character, and the head is three
 	// bytes back: no UTF-8 sequence is left dangling across the boundary
 	check_true(dl_text(p_ed, last)[dl_len(p_ed, last) - 1] == (char)0xa6,
-			"the dl ends on a continuation byte, not mid-codepoint");
+			   "the dl ends on a continuation byte, not mid-codepoint");
 	check_true(dl_text(p_ed, last)[dl_len(p_ed, last) - 3] == (char)0xe8,
-			"the wide character begins three bytes from the end of the dl");
+			   "the wide character begins three bytes from the end of the dl");
 	check_model(p_ed, "the interior-wide model after the reserve cut");
 	editor_data_cleanup(p_ed);
 
@@ -2937,9 +2942,9 @@ static void test_last_line_reserve_wide(void)
 
 	last = dl_total(p_ed) - 1;
 	check_int(dl_len(p_ed, last), SCREEN_COLS + 2,
-			"two wide characters take six bytes for the last four columns");
+			  "two wide characters take six bytes for the last four columns");
 	check_int(dl_width(p_ed, last), SCREEN_COLS,
-			"the two wide characters together reach the screen width");
+			  "the two wide characters together reach the screen width");
 
 	display_line = 0;
 	offset = 0;
@@ -2947,9 +2952,9 @@ static void test_last_line_reserve_wide(void)
 	ret = editor_data_insert(p_ed, &display_line, &offset, "q", 1, &last_updated);
 	check_int(ret, 0, "editor_data_insert() at the top of the double-wide model");
 	check_int(dl_len(p_ed, last), SCREEN_COLS - 1,
-			"the cut stops on the codepoint boundary between the two wide characters");
+			  "the cut stops on the codepoint boundary between the two wide characters");
 	check_int(dl_width(p_ed, last), SCREEN_COLS - 2,
-			"the cut keeps the first wide character and drops the second whole");
+			  "the cut keeps the first wide character and drops the second whole");
 	check_model(p_ed, "the double-wide model after the reserve cut");
 	editor_data_cleanup(p_ed);
 
@@ -3118,7 +3123,7 @@ static void test_resize_reflow(void)
 	check_int(moveto_row, 40 - 1, "the last line sits on the new bottom row after the grow");
 	check_int(moveto_col, 1, "Left on the last line starts from its first column");
 	check_str(save_joined(p_ed, "the text after a grow at the end"), text,
-		  "a grow at the text end keeps the text");
+			  "a grow at the text end keeps the text");
 	check_model(p_ed, "after a grow at the text end");
 	editor_data_cleanup(p_ed);
 	screen_rows = SCREEN_ROWS;
@@ -3163,7 +3168,7 @@ static void test_display_esc(void)
 	ret = editor_display(p_ed);
 	check_int(ret, Ctrl('W'), "editor_display() exits after ESC F 5");
 	check_str(save_joined(p_ed, "the text after ESC F 5"), "\033[35mHi",
-			"ESC F 5 inserts the foreground colour sequence");
+			  "ESC F 5 inserts the foreground colour sequence");
 	check_int(dl_len(p_ed, 0), 7, "the colour sequence is stored byte by byte");
 	check_int(dl_width(p_ed, 0), 7, "every byte of the colour sequence is one column");
 	check_int(prompt_fg_count, 1, "ESC F asks for the foreground colour");
@@ -3183,7 +3188,7 @@ static void test_display_esc(void)
 	ret = editor_display(p_ed);
 	check_int(ret, Ctrl('W'), "editor_display() exits after ESC b 4");
 	check_str(save_joined(p_ed, "the text after ESC b 4"), "\033[44m",
-			"ESC b 4 inserts the background colour sequence");
+			  "ESC b 4 inserts the background colour sequence");
 	check_int(prompt_bg_count, 1, "ESC b asks for the background colour");
 	check_model(p_ed, "after ESC b 4");
 	editor_data_cleanup(p_ed);
@@ -3197,7 +3202,7 @@ static void test_display_esc(void)
 	ret = editor_display(p_ed);
 	check_int(ret, Ctrl('W'), "editor_display() exits after ESC R");
 	check_str(save_joined(p_ed, "the text after ESC R"), "\033[0m",
-			"ESC R inserts the default colour sequence");
+			  "ESC R inserts the default colour sequence");
 	check_int(prompt_fg_count + prompt_bg_count + prompt_bad_count, 0, "ESC R asks nothing");
 	editor_data_cleanup(p_ed);
 
@@ -3213,7 +3218,7 @@ static void test_display_esc(void)
 	ret = editor_display(p_ed);
 	check_int(ret, Ctrl('W'), "editor_display() exits after ESC F 9");
 	check_str(save_joined(p_ed, "the text after an out of range colour"), "Hi",
-			"an out of range colour inserts nothing, and its dismissal key is thrown away");
+			  "an out of range colour inserts nothing, and its dismissal key is thrown away");
 	check_int(prompt_bad_count, 1, "an out of range colour is refused");
 	check_int(prompt_row, SCREEN_ROWS, "the refusal is shown in the message part of the status bar");
 	check_int(prompt_restored, 1, "the standard hints come back after the refusal is dismissed");
@@ -3245,7 +3250,7 @@ static void test_display_esc(void)
 	ret = editor_display(p_ed);
 	check_int(ret, Ctrl('W'), "editor_display() exits after a split ESC F 5");
 	check_str(save_joined(p_ed, "the text after a split ESC F 5"), "\033[35m",
-			"a split ESC F 5 inserts the same sequence");
+			  "a split ESC F 5 inserts the same sequence");
 	check_int(prompt_fg_count, 1, "a split ESC F asks for the foreground colour");
 	editor_data_cleanup(p_ed);
 
@@ -3260,7 +3265,7 @@ static void test_display_esc(void)
 	ret = editor_display(p_ed);
 	check_int(ret, Ctrl('W'), "editor_display() exits after a split ESC ESC");
 	check_str(save_joined(p_ed, "the text after a split ESC ESC"), "ab\033X",
-			"a split ESC ESC inserts a literal ESC byte");
+			  "a split ESC ESC inserts a literal ESC byte");
 	editor_data_cleanup(p_ed);
 
 	// An ESC key of no command is swallowed, not inserted
@@ -3287,7 +3292,7 @@ static void test_display_esc(void)
 	ret = editor_display(p_ed);
 	check_int(ret, Ctrl('W'), "editor_display() exits after a cancelled colour selection");
 	check_str(save_joined(p_ed, "the text after a cancelled colour selection"), "x",
-			"ESC cancels the selection, so the digit is no colour argument");
+			  "ESC cancels the selection, so the digit is no colour argument");
 	check_int(prompt_fg_count, 1, "the cancelled selection asked once");
 	check_int(prompt_bad_count, 0, "the digit behind the cancel is no colour argument");
 	check_int(prompt_restored, 1, "the standard hints come back after the selection is cancelled");
@@ -3305,7 +3310,7 @@ static void test_display_esc(void)
 	ret = editor_display(p_ed);
 	check_int(ret, Ctrl('W'), "editor_display() exits after a one-round cancel");
 	check_str(save_joined(p_ed, "the text after a one-round cancel"), "y",
-			"the key after a one-round cancel is typed, not held as an escaped key");
+			  "the key after a one-round cancel is typed, not held as an escaped key");
 	check_int(prompt_fg_count, 1, "the one-round cancel asked once");
 	check_int(prompt_bad_count, 0, "the one-round cancel leaves no refusal behind");
 	check_int(prompt_restored, 1, "the standard hints come back after a one-round cancel");
@@ -3324,7 +3329,7 @@ static void test_display_esc(void)
 	screen_cols = SCREEN_COLS;
 	check_int(ret, Ctrl('W'), "editor_display() exits after a resized ESC B 2");
 	check_str(save_joined(p_ed, "the text after a resized ESC B 2"), "\033[42mone",
-			"the pending colour survives a resize");
+			  "the pending colour survives a resize");
 	check_int(prompt_bg_count, 2, "the resize redraws the pending background colour question");
 	editor_data_cleanup(p_ed);
 
@@ -3342,7 +3347,7 @@ static void test_display_esc(void)
 	screen_cols = SCREEN_COLS;
 	check_int(ret, Ctrl('W'), "editor_display() exits after a resized refusal");
 	check_str(save_joined(p_ed, "the text after a resized refusal"), "one",
-			"a resized refusal inserts nothing");
+			  "a resized refusal inserts nothing");
 	check_int(prompt_bad_count, 2, "the resize redraws the refusal");
 	check_int(prompt_restored, 1, "the standard hints come back after the resized refusal is dismissed");
 	editor_data_cleanup(p_ed);
@@ -3356,7 +3361,7 @@ static void test_display_esc(void)
 	ret = editor_display(p_ed);
 	check_int(ret, KEY_TIMEOUT, "editor_display() returns on a timeout during a colour selection");
 	check_str(save_joined(p_ed, "the text after a timed out colour selection"), "",
-			"a timed out colour selection inserts nothing");
+			  "a timed out colour selection inserts nothing");
 	check_int(prompt_fg_count, 1, "the colour question came before the timeout");
 	editor_data_cleanup(p_ed);
 
@@ -3369,7 +3374,7 @@ static void test_display_esc(void)
 	ret = editor_display(p_ed);
 	check_int(ret, KEY_TIMEOUT, "editor_display() returns on a timeout after a lone ESC");
 	check_str(save_joined(p_ed, "the text after ESC and a timeout"), "",
-			"ESC and a timeout insert nothing");
+			  "ESC and a timeout insert nothing");
 	editor_data_cleanup(p_ed);
 
 	printf("Completed testing #16: %d of %d checks passed\n", check_count - failed_count, check_count);
@@ -3482,6 +3487,91 @@ static void test_load_zero_width(void)
 	printf("Completed testing #18: %d of %d checks passed\n", check_count - failed_count, check_count);
 }
 
+// One run of the same keys over a document built in build_fixed and displayed while the global says
+// run_fixed, reported as the column the cursor was last drawn at. Only one document is held at a
+// time, because the line pool has room for a single one.
+static int width_probe_col(const char *text, int build_fixed, int run_fixed, const int *steps)
+{
+	EDITOR_DATA *p_ed;
+	int saved = UTF8_fixed_width;
+	int col = -1;
+	int i;
+
+	use_fixed_width(build_fixed);
+	p_ed = editor_data_load(text);
+	restore_fixed_width();
+
+	UTF8_fixed_width = run_fixed;
+	if (p_ed != NULL)
+	{
+		reset_keys();
+		reset_screen_log();
+		for (i = 0; steps[i] >= 0; i++)
+		{
+			push_key(steps[i]);
+		}
+		editor_display(p_ed);
+		col = moveto_col;
+		editor_data_cleanup(p_ed);
+	}
+	UTF8_fixed_width = saved;
+
+	return col;
+}
+
+// The model records the width mode its display lines were split under, so a later change of the
+// global cannot make the cursor disagree with the wrapping that is already in the model
+static void test_width_snapshot(void)
+{
+	static const char mix[] = "\uff71\uff72\uff73\uff74\uff75\uff76\uff77\uff78 0123456789\n"
+							  "\uff62\uff63\uff64 half width hooks and \u3042\u3044 full width\n";
+	static const int steps[] = {KEY_RIGHT, KEY_RIGHT, KEY_RIGHT, KEY_RIGHT, KEY_RIGHT, KEY_RIGHT,
+								0, Ctrl('W'), -1};
+	EDITOR_DATA *p_ed;
+	int col_var;
+	int col_flipped;
+	int col_built_fixed;
+	int saved = UTF8_fixed_width;
+	int ret;
+
+	printf("Testing #19 ...\n");
+
+	use_fixed_width(0);
+	p_ed = editor_data_load(mix);
+	restore_fixed_width();
+	check_true(p_ed != NULL, "#19 the variable document loads");
+	if (p_ed != NULL)
+	{
+		check_int(p_ed->utf8_fixed_width, 0, "#19 the model records the mode it was split under");
+		editor_data_cleanup(p_ed);
+	}
+
+	col_var = width_probe_col(mix, 0, 0, steps);
+	col_flipped = width_probe_col(mix, 0, 1, steps);
+	col_built_fixed = width_probe_col(mix, 1, 1, steps);
+	check_true(col_var >= 0 && col_flipped >= 0 && col_built_fixed >= 0, "#19 all three runs finished");
+	check_int(col_flipped, col_var, "#19 a later global change does not move the cursor differently");
+	check_true(col_built_fixed != col_var, "#19 the two width models do place the cursor differently");
+
+	// re-splitting rebuilds the display lines, so it takes the mode that was in effect then
+	use_fixed_width(0);
+	p_ed = editor_data_load(mix);
+	restore_fixed_width();
+	check_true(p_ed != NULL, "#19 the reload document loads");
+	if (p_ed != NULL)
+	{
+		UTF8_fixed_width = 1;
+		ret = editor_data_reload(p_ed, 100);
+		UTF8_fixed_width = saved;
+		check_int(ret, 0, "#19 editor_data_reload() to a wider grid");
+		check_int(p_ed->utf8_fixed_width, 1, "#19 the reload takes the mode it re-split under");
+		check_int(p_ed->cols, 100, "#19 the reload records the new grid width");
+		editor_data_cleanup(p_ed);
+	}
+
+	printf("Completed testing #19: %d of %d checks passed\n", check_count - failed_count, check_count);
+}
+
 int main(void)
 {
 	if (log_begin("~test_editor.log", "~test_editor_error.log") < 0)
@@ -3516,6 +3606,7 @@ int main(void)
 	test_display_esc();
 	test_display_wide_esc();
 	test_load_zero_width();
+	test_width_snapshot();
 
 	// Every document of the suite is closed above, so this releases the pools themselves and
 	// LeakSanitizer only has the log files left to complain about

@@ -10,6 +10,7 @@
 #define _STR_PROCESS_H_
 
 #include <stdio.h>
+#include <wchar.h>
 
 enum str_process_constant_t
 {
@@ -17,6 +18,19 @@ enum str_process_constant_t
 };
 
 extern int UTF8_fixed_width;
+
+// Columns one decoded character occupies under a width mode: a fixed-width terminal counts every
+// non-ASCII character as two, a variable-width one asks wcwidth(). Every site that measures text goes
+// through these two, so the fallback for an undecodable character is decided once.
+extern int str_char_width(int utf8_fixed_width, wchar_t wc);
+extern int str_char_width_undecoded(int utf8_fixed_width);
+
+// The same three measurements with the width mode supplied by the caller, so a document keeps being
+// laid out under the mode it was built with instead of whatever the process setting says now
+extern int str_length_mode(const char *str, int skip_ctrl_seq, int utf8_fixed_width);
+extern int split_line_mode(const char *buffer, int max_display_len, int *p_eol, int *p_display_len, int skip_ctrl_seq, int utf8_fixed_width);
+extern long split_data_lines_mode(const char *p_buf, int max_display_len, long *p_line_offsets, long line_offsets_count,
+								  int skip_ctrl_seq, int *p_line_widths, int utf8_fixed_width);
 
 extern int str_length(const char *str, int skip_ctrl_seq);
 
