@@ -396,6 +396,22 @@ static int is_line_feed_end(const EDITOR_DATA *p_editor_data, long i)
 	return len > 0 && p_display_line != NULL && p_display_line[len - 1] == '\n';
 }
 
+// Bytes in the UTF-8 character whose lead byte is head (1 when it is not a lead byte). Two sites need
+// this count and used to spell the same loop differently, which reads like a bug even when it is not.
+static int editor_utf8_seq_len(char head)
+{
+	int str_len = 0;
+	char c = (char)(head & 0xf0);
+
+	while (c & 0x80)
+	{
+		str_len++;
+		c = (char)((c & 0x7f) << 1);
+	}
+
+	return str_len;
+}
+
 int editor_data_insert(EDITOR_DATA *p_editor_data, long *p_display_line, long *p_offset,
 					   const char *str, int str_len, long *p_last_updated_line)
 {
@@ -693,7 +709,6 @@ int editor_data_delete(EDITOR_DATA *p_editor_data, long *p_display_line, long *p
 	long i, j;
 	int str_len = 0;
 	int next_lf_ending = 0;
-	char c;
 
 	if (p_editor_data == NULL || p_last_updated_line == NULL)
 	{
@@ -762,13 +777,7 @@ int editor_data_delete(EDITOR_DATA *p_editor_data, long *p_display_line, long *p
 	}
 	else if (p_data_line[offset_data_line] & 0x80) // head of multi-byte character
 	{
-		str_len = 1;
-		c = (char)((p_data_line[offset_data_line] & 0x70) << 1);
-		while (c & 0x80)
-		{
-			str_len++;
-			c = (char)((c & 0x7f) << 1);
-		}
+		str_len = editor_utf8_seq_len(p_data_line[offset_data_line]);
 	}
 	else
 	{
@@ -1289,6 +1298,90 @@ static int editor_render_put(char *p_buffer, int capacity, int len, const char *
 	return len + n;
 }
 
+// Put line_abs under the cursor row and re-anchor the view: no blank rows are left below the text, a
+// text shorter than the grid stays at the top, and a cursor row that no longer fits pulls the window
+// down with it. Only the grid-changing paths call this, which is what keeps the geometry rule in one
+// place instead of being restated wherever the screen size moved.
+static void editor_view_place_line(EDITOR_VIEW *p_view, const EDITOR_DATA *p_editor_data, int screen_row_total, long line_abs)
+{
+	p_view->line_current = MAX(0, line_abs - (p_view->row_pos - EDITOR_TEXT_ROW_FIRST));
+	p_view->line_current = MIN(p_view->line_current, MAX(0, editor_last_top_line(p_editor_data, screen_row_total)));
+	editor_anchor_top(p_view);
+	p_view->row_pos = line_abs - p_view->line_current + EDITOR_TEXT_ROW_FIRST;
+
+	if (p_view->row_pos > screen_row_total) // The row the cursor had is below the new grid
+	{
+		p_view->line_current += p_view->row_pos - screen_row_total;
+		p_view->row_pos = screen_row_total;
+	}
+}
+
+// Reflow at the new terminal size and find the cursor's character back in the re-split text. Geometry
+// changes only through here: the caller keeps working with the grid this function settled on.
+// Returns -1 when the size is not usable yet or the reflow lost the text, which ends the editor.
+static int editor_handle_resize(EDITOR_DATA *p_editor_data, EDITOR_VIEW *p_view, int *p_screen_row_total)
+{
+	long byte_pos = 0;
+	long prefix = 0;
+	long line_abs;
+	long i;
+	int eol;
+	int display_len;
+
+	// A narrower client would wrap every drawn line, the bottom hint included
+	if (screen_wait_min_size() < 0)
+	{
+		return -1;
+	}
+
+	// The navigation below reads the new grid from now on
+	*p_screen_row_total = screen_rows - EDITOR_TEXT_ROW_FIRST;
+
+	// Remember where the cursor is as a byte of text, so it can be found back
+	// after the lines are re-split at the new width
+	line_abs = editor_cursor_line(p_view);
+	if (line_abs < 0)
+	{
+		line_abs = 0;
+	}
+	else if (line_abs >= p_editor_data->display_line_total)
+	{
+		line_abs = p_editor_data->display_line_total - 1;
+	}
+
+	for (i = 0; i < line_abs; i++)
+	{
+		byte_pos += p_editor_data->display_line_lengths[i];
+	}
+
+	byte_pos += split_line_mode(p_editor_data->p_display_lines[line_abs],
+								(int)p_view->col_pos - 1, &eol, &display_len, 0,
+								p_editor_data->utf8_fixed_width);
+
+	if (editor_data_reload(p_editor_data, screen_cols) == -2)
+	{
+		log_error("editor_data_reload(cols=%d) lost the text", screen_cols);
+		return -1;
+	}
+
+	i = 0;
+	while (i + 1 < p_editor_data->display_line_total &&
+		   byte_pos >= prefix + p_editor_data->display_line_lengths[i])
+	{
+		prefix += p_editor_data->display_line_lengths[i];
+		i++;
+	}
+	p_view->col_pos = editor_col_at_byte(p_editor_data->p_display_lines[i],
+										 byte_pos - prefix,
+										 p_editor_data->display_line_widths[i],
+										 p_editor_data->utf8_fixed_width);
+
+	editor_view_place_line(p_view, p_editor_data, *p_screen_row_total, i);
+	clearscr();
+
+	return 0;
+}
+
 // Draw the display line the window is pointing at, on the row it is pointing at. A literal '\033' in
 // the text is replaced by a coloured '*': the expansion is up to 11 bytes per ESC, many times longer
 // than the data line, so the buffer is flushed only when the next piece would no longer fit -- a line
@@ -1785,12 +1878,7 @@ int editor_display(EDITOR_DATA *p_editor_data)
 						str_len = 0;
 						if ((p_line[offset_in] & 0x80) == 0x80) // head of multi-byte character
 						{
-							c = (char)(p_line[offset_in] & 0xf0);
-							while (c & 0x80)
-							{
-								str_len++;
-								c = (char)((c & 0x7f) << 1);
-							}
+							str_len = editor_utf8_seq_len(p_line[offset_in]);
 
 							if (editor_char_width(p_editor_data, p_line, offset_in, str_len) == 2)
 							{
@@ -1859,76 +1947,12 @@ int editor_display(EDITOR_DATA *p_editor_data)
 					clrline(view.output_current_row, screen_rows);
 					break;
 				case KEY_RESIZE:
-				{
-					long line_abs;
-					long byte_pos = 0;
-					long prefix = 0;
-					long i;
-
-					// A narrower client would wrap every drawn line, the bottom hint included
-					if (screen_wait_min_size() < 0)
+					if (editor_handle_resize(p_editor_data, &view, &screen_row_total) < 0)
 					{
 						ch = KEY_NULL;
 						goto cleanup;
 					}
-
-					// The navigation below reads the new grid from now on
-					screen_row_total = screen_rows - screen_begin_row;
-
-					// Remember where the cursor is as a byte of text, so it can be found back
-					// after the lines are re-split at the new width
-					line_abs = editor_cursor_line(&view);
-					if (line_abs < 0)
-					{
-						line_abs = 0;
-					}
-					else if (line_abs >= p_editor_data->display_line_total)
-					{
-						line_abs = p_editor_data->display_line_total - 1;
-					}
-
-					for (i = 0; i < line_abs; i++)
-					{
-						byte_pos += p_editor_data->display_line_lengths[i];
-					}
-					byte_pos += split_line_mode(p_editor_data->p_display_lines[line_abs],
-												(int)view.col_pos - 1, &eol, &display_len, 0,
-												p_editor_data->utf8_fixed_width);
-
-					if (editor_data_reload(p_editor_data, screen_cols) == -2)
-					{
-						log_error("editor_data_reload(cols=%d) lost the text", screen_cols);
-						ch = KEY_NULL;
-						goto cleanup;
-					}
-
-					i = 0;
-					while (i + 1 < p_editor_data->display_line_total &&
-						   byte_pos >= prefix + p_editor_data->display_line_lengths[i])
-					{
-						prefix += p_editor_data->display_line_lengths[i];
-						i++;
-					}
-					view.col_pos = editor_col_at_byte(p_editor_data->p_display_lines[i],
-													  byte_pos - prefix,
-													  p_editor_data->display_line_widths[i],
-													  p_editor_data->utf8_fixed_width);
-
-					view.line_current = MAX(0, i - (view.row_pos - screen_begin_row));
-					// Keep no blank rows under the text: the view is scrolled up as far
-					// as the end of the text allows, and a text shorter than the grid is
-					// anchored at the top, so Down never steps onto a line past the text
-					view.line_current = MIN(view.line_current, MAX(0, editor_last_top_line(p_editor_data, screen_row_total)));
-					editor_anchor_top(&view);
-					view.row_pos = i - view.line_current + screen_begin_row;
-					if (view.row_pos > screen_row_total) // The row the cursor had is below the new grid
-					{
-						view.line_current += view.row_pos - screen_row_total;
-						view.row_pos = screen_row_total;
-					}
-					clearscr();
 					break;
-				}
 				case Ctrl('Q'):
 				case KEY_F1:
 					if (!show_help) // Not re-entrant
@@ -1943,18 +1967,10 @@ int editor_display(EDITOR_DATA *p_editor_data)
 					// Refresh after display help information, which may have absorbed a resize
 					screen_row_total = screen_rows - screen_begin_row;
 					view.line_current -= (view.output_current_row - screen_begin_row);
-					// Keep no blank rows under the text, as a resize does: the view is
-					// scrolled up as far as the end of the text allows and the cursor
-					// stays on its text line
+					// The help text may have absorbed a resize, so re-anchor exactly as the resize
+					// case does: no blank rows under the text and the cursor back on its line
 					offset_in = view.line_current + (view.row_pos - screen_begin_row);
-					view.line_current = MIN(view.line_current, MAX(0, editor_last_top_line(p_editor_data, screen_row_total)));
-					view.row_pos = offset_in - view.line_current + screen_begin_row;
-					editor_anchor_top(&view);
-					if (view.row_pos > screen_row_total) // The row the cursor had is below the new grid
-					{
-						view.line_current += view.row_pos - screen_row_total;
-						view.row_pos = screen_row_total;
-					}
+					editor_view_place_line(&view, p_editor_data, screen_row_total, offset_in);
 					clrline(view.output_current_row, screen_rows);
 					break;
 				case 0: // Refresh bottom line

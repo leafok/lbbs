@@ -32,8 +32,6 @@ typedef struct editor_data_t EDITOR_DATA;
 
 struct editor_ctx_t
 {
-	int reach_begin;
-	int reach_end;
 	long line_cursor;
 	// copied from the document so the status hints name the width mode the display
 	// lines were actually split under

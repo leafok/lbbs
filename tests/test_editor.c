@@ -1807,6 +1807,40 @@ static void test_delete(void)
 	check_model(p_ed, "the join into a full block");
 	editor_data_cleanup(p_ed);
 
+	// A character of any length has to go away whole. The byte count comes from the lead byte, and a
+	// measurement that is right for one, two and three bytes but wrong for four would leave the tail of
+	// an emoji behind, so each length is deleted from its own fresh document.
+	{
+		static const char *multi[] = {"a\xf0\x9f\x98\x80"
+									  "b\n",
+									  "a\xe4\xb8\xad"
+									  "b\n",
+									  "a\xc3\xa9"
+									  "b\n",
+									  NULL};
+		static const char reduced[] = "ab\n";
+		static const int bytes[] = {4, 3, 2};
+		int k;
+
+		for (k = 0; multi[k] != NULL; k++)
+		{
+			p_ed = editor_data_load(multi[k]);
+			check_true(p_ed != NULL, "editor_data_load() for a multi-byte delete");
+
+			display_line = 0;
+			offset = 1;
+			last_updated = 0;
+			ret = editor_data_delete(p_ed, &display_line, &offset, &last_updated, 0, 0);
+			// the return value is the number of bytes removed, so it names the sequence length
+			check_int(ret, bytes[k], "editor_data_delete() removes the whole multi-byte character");
+			check_str(save_joined(p_ed, "the text after a multi-byte delete"), reduced,
+					  "a whole multi-byte character is deleted, not just its lead byte");
+			check_model(p_ed, "after a multi-byte delete");
+
+			editor_data_cleanup(p_ed);
+		}
+	}
+
 	printf("Completed testing #8: %d of %d checks passed\n", check_count - failed_count, check_count);
 }
 
