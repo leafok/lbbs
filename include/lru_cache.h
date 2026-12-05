@@ -58,9 +58,17 @@ extern int lru_cache_get(LRU_CACHE *p_cache, uint64_t key, int64_t *p_value);
 // Return 1 if key deleted, 0 if key not exist, -1 on error
 extern int lru_cache_del(LRU_CACHE *p_cache, uint64_t key);
 
-// Number of cached entries; 0 for a NULL cache. This is a real function rather than an inline in
-// the header, because a plain C17 `inline` definition emits no external symbol and only links as
-// long as every caller happens to inline it
-extern unsigned int lru_cache_count(const LRU_CACHE *p_cache);
+// Number of cached entries; 0 for a NULL cache. This is a header definition rather than an exported
+// function because it reads one field: `static inline` keeps a call that is not inlined resolvable,
+// as a local copy in the including translation unit, so the link never depends on the optimization level
+inline unsigned int lru_cache_count(const LRU_CACHE *p_cache)
+{
+	if (p_cache == NULL)
+	{
+		return 0;
+	}
+
+	return p_cache->count;
+}
 
 #endif //_LRU_CACHE_H_

@@ -68,8 +68,8 @@ test_lru_cache_SOURCES = ${SRC}/hash_dict.c ${SRC}/log.c ${SRC}/memory_pool.c ${
 # static there; the loader watermark is scripted and everything past the view is stubbed, so no database,
 # shared memory or terminal is needed. The module is not compiled a second time here.
 test_article_op_CPPFLAGS = -I${top_srcdir}/src
-test_article_op_SOURCES = ${SRC}/bbs.c ${SRC}/hash_dict.c ${SRC}/log.c ${SRC}/lru_cache.c ${SRC}/memory_pool.c \
-						  ${SRC}/user_priv.c test_article_op.c
+test_article_op_SOURCES = ${SRC}/bbs.c ${SRC}/common.c ${SRC}/hash_dict.c ${SRC}/log.c ${SRC}/lru_cache.c \
+						  ${SRC}/memory_pool.c ${SRC}/user_priv.c test_article_op.c
 
 AM_CFLAGS = -I${top_srcdir}/include -I${top_srcdir}/utils/game ${LIBSSH_CFLAGS} ${MYSQLCLIENT_CFLAGS} ${SYSTEMD_CFLAGS} ${LIBPCRE2_CFLAGS} ${ICONV_CFLAGS} \
 			-std=c17 -Wall -Werror -Wformat -Wpedantic -Wformat-security -Wconversion \

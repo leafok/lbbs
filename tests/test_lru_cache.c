@@ -377,7 +377,7 @@ static void test_odd_capacity(void)
 
 	printf("Testing #6 ...\n");
 
-	p_cache = lru_cache_create(capacity);
+	p_cache = lru_cache_create((unsigned int)capacity);
 	check_true(p_cache != NULL, "an odd capacity is accepted");
 	if (p_cache == NULL)
 	{

@@ -308,13 +308,3 @@ int lru_cache_del(LRU_CACHE *p_cache, uint64_t key)
 
 	return 1; // key deleted
 }
-
-unsigned int lru_cache_count(const LRU_CACHE *p_cache)
-{
-	if (p_cache == NULL)
-	{
-		return 0;
-	}
-
-	return p_cache->count;
-}
