@@ -40,6 +40,12 @@ jobs:
             os: ubuntu-latest
             db_dev_package: libmariadb-dev
             expect_mariadb_client: "yes"
+          # the POSIX-semaphore locking back end, and the page-split that leaves its lock words writable
+          # while the pool data is frozen, only compile when sysv is off, so nothing else builds them
+          - name: linux-x86_64-no-sysv
+            os: ubuntu-latest
+            configure_flags: "--without-sysv"
+            expect_sysv: "no"
 
     steps:
     - uses: actions/checkout@v6
@@ -74,6 +80,10 @@ jobs:
         fi
         if [ "${{ matrix.expect_mariadb_client }}" = "yes" ] && ! grep -q "define HAVE_MARIADB_CLIENT 1" config.h; then
         	echo "configure did not select the MariaDB client library" >&2
+        	exit 1
+        fi
+        if [ "${{ matrix.expect_sysv }}" = "no" ] && grep -q "define HAVE_SYSTEM_V 1" config.h; then
+        	echo "--without-sysv still configured a System V semaphore build" >&2
         	exit 1
         fi
 
