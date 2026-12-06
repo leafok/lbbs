@@ -27,8 +27,10 @@ EXTRA_DIST += $(lbsdatafiles)
 
 lbsdatadir = $(prefix)/data
 
+# The directory modes are set by this find, not by install -d -m: a Cygwin noacl mount rejects the
+# chmod that install -d -m issues, and the modes themselves are moot there.
 install-data-local:
-	install -d -m 750 $(DESTDIR)$(prefix)/conf $(DESTDIR)$(prefix)/data
+	install -d $(DESTDIR)$(prefix)/conf $(DESTDIR)$(prefix)/data
 	install -d $(DESTDIR)$(prefix)/log $(DESTDIR)$(prefix)/var $(DESTDIR)$(prefix)/var/articles $(DESTDIR)$(prefix)/var/chicken $(DESTDIR)$(prefix)/var/gen_ex
 	find $(DESTDIR)$(prefix)/ -type d -exec chmod 750 {} \;
 	install -d -m 755 $(DESTDIR)$(LOGROTATE_DIR)
