@@ -25,9 +25,6 @@ enum
 	NODE_COUNT_PER_CHUNK = 1000,
 };
 
-// External definition for inline function
-extern inline unsigned int lru_cache_count(const LRU_CACHE *p_cache);
-
 static void lru_cache_unlink(LRU_CACHE *p_cache, LRU_CACHE_NODE *p_node)
 {
 	if (p_node->p_prev != NULL)

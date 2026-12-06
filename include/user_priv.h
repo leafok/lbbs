@@ -58,7 +58,7 @@ typedef struct user_priv BBS_user_priv;
 extern BBS_user_priv BBS_priv;
 
 // Check whether user level matches any bit in the given param
-inline int checklevel(BBS_user_priv *p_priv, int level)
+static inline int checklevel(BBS_user_priv *p_priv, int level)
 {
 	if (level == P_GUEST)
 	{
@@ -69,7 +69,7 @@ inline int checklevel(BBS_user_priv *p_priv, int level)
 }
 
 // Check whether user level is equal or greater than the given param
-inline int checklevel2(BBS_user_priv *p_priv, int level)
+static inline int checklevel2(BBS_user_priv *p_priv, int level)
 {
 	return ((p_priv->level >= level) ? 1 : 0);
 }
@@ -78,13 +78,13 @@ extern int setpriv(BBS_user_priv *p_priv, int sid, int priv, int is_favor);
 
 extern int getpriv(BBS_user_priv *p_priv, int sid, int *p_is_favor);
 
-inline int checkpriv(BBS_user_priv *p_priv, int sid, int priv)
+static inline int checkpriv(BBS_user_priv *p_priv, int sid, int priv)
 {
 	int is_favor = 0;
 	return (((getpriv(p_priv, sid, &is_favor) & priv)) == priv ? 1 : 0);
 }
 
-inline int is_favor(BBS_user_priv *p_priv, int sid)
+static inline int is_favor(BBS_user_priv *p_priv, int sid)
 {
 	int is_favor = 0;
 	getpriv(p_priv, sid, &is_favor);

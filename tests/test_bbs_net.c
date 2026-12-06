@@ -28,14 +28,6 @@
 #include <unistd.h>
 #include <sys/socket.h>
 
-// The menu lookups in menu.h are declared inline without emitting a copy, and src/menu.c
-// normally supplies the out-of-line one. This test does not link menu.c, so the copies the
-// relay's config loader calls live here, the same way they do in that module.
-extern inline MENU *get_menu(MENU_SET *p_menu_set, const char *menu_name);
-extern inline MENU *get_menu_by_id(MENU_SET *p_menu_set, MENU_ID menu_id);
-extern inline MENU_ITEM *get_menu_item_by_id(MENU_SET *p_menu_set, MENU_ITEM_ID menu_item_id);
-extern inline MENU_SCREEN *get_menu_screen_by_id(MENU_SET *p_menu_set, MENU_SCREEN_ID menu_screen_id);
-
 // The helpers under test are static, so the module is taken in as source instead of linked.
 // Everything the exercised paths reach past these helpers leaves the process, and none of that
 // happens here: the definitions below answer them without connecting anywhere, without touching

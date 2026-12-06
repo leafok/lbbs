@@ -59,7 +59,7 @@ extern int lru_cache_get(LRU_CACHE *p_cache, uint64_t key, int64_t *p_value);
 extern int lru_cache_del(LRU_CACHE *p_cache, uint64_t key);
 
 // Number of cached entries; 0 for a NULL cache
-inline unsigned int lru_cache_count(const LRU_CACHE *p_cache)
+static inline unsigned int lru_cache_count(const LRU_CACHE *p_cache)
 {
 	if (p_cache == NULL)
 	{
