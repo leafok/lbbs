@@ -32,7 +32,7 @@ struct shm_header_t
 
 // The offset table is a long[] appended after the NUL-terminated data, and has to
 // start on a long boundary, which data_len + 1 does not generally provide.
-static inline size_t shm_offsets_offset(size_t data_len)
+static size_t shm_offsets_offset(size_t data_len)
 {
 	return (sizeof(struct shm_header_t) + data_len + 1 + (sizeof(long) - 1)) / sizeof(long) * sizeof(long);
 }

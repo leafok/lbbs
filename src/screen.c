@@ -119,7 +119,7 @@ int screen_wait_min_size(void)
 	return (SYS_server_exit ? -1 : 0);
 }
 
-inline int press_any_key(void)
+int press_any_key(void)
 {
 	return press_any_key_ex("                           \033[1;33m按任意键继续...\033[m", 60);
 }
@@ -135,7 +135,7 @@ int press_any_key_ex(const char *msg, int sec)
 	return press_any_key_no_prompt(sec);
 }
 
-inline int press_any_key_no_prompt(int sec)
+int press_any_key_no_prompt(int sec)
 {
 	int ch = 0;
 	int duration = 0;

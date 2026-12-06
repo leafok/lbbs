@@ -20,7 +20,7 @@
 
 static const int64_t TEST_VAL = ((int64_t)(0xcb429a63a017661f)); // int64_t
 
-static inline int64_t test_val_lshift(int shift)
+static int64_t test_val_lshift(int shift)
 {
 	// TEST_VAL is negative, and left shift of a negative operand is undefined
 	return (int64_t)((uint64_t)TEST_VAL << shift);

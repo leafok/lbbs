@@ -76,7 +76,7 @@ static int article_cache_width_valid(int cols)
 	return 0;
 }
 
-inline static int article_cache_path(char *file_path, size_t buf_len, const char *cache_dir, const ARTICLE *p_article, int cols)
+static int article_cache_path(char *file_path, size_t buf_len, const char *cache_dir, const ARTICLE *p_article, int cols)
 {
 	if (file_path == NULL || cache_dir == NULL || p_article == NULL)
 	{

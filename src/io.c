@@ -743,7 +743,7 @@ static int key_seq_viable(const unsigned char *p_seq, int len)
 }
 
 // Final byte of a control sequence (0x40 - 0x7e), which also closes an unknown one
-inline static int key_seq_is_final_byte(unsigned char c)
+static int key_seq_is_final_byte(unsigned char c)
 {
 	return (c >= 0x40 && c <= 0x7e);
 }

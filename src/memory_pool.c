@@ -75,7 +75,7 @@ void memory_pool_cleanup(MEMORY_POOL *p_pool)
 	free(p_pool);
 }
 
-inline static void *memory_pool_add_chunk(MEMORY_POOL *p_pool)
+static void *memory_pool_add_chunk(MEMORY_POOL *p_pool)
 {
 	void *p_chunk;
 	void *p_node;

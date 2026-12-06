@@ -328,7 +328,7 @@ int detach_article_block_shm(void)
 	return 0;
 }
 
-inline static ARTICLE_BLOCK *pop_free_article_block(void)
+static ARTICLE_BLOCK *pop_free_article_block(void)
 {
 	ARTICLE_BLOCK *p_block = NULL;
 
@@ -343,7 +343,7 @@ inline static ARTICLE_BLOCK *pop_free_article_block(void)
 	return p_block;
 }
 
-inline static void push_free_article_block(ARTICLE_BLOCK *p_block)
+static void push_free_article_block(ARTICLE_BLOCK *p_block)
 {
 	p_block->p_next_block = p_article_block_pool->p_block_free_list;
 	p_article_block_pool->p_block_free_list = p_block;
@@ -748,7 +748,7 @@ int detach_section_list_shm(void)
 	return 0;
 }
 
-inline static void sid_to_str(int32_t sid, char *p_sid_str)
+static void sid_to_str(int32_t sid, char *p_sid_str)
 {
 	uint32_t u_sid;
 	int i;

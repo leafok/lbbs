@@ -75,7 +75,7 @@ void log_end(void)
 	}
 }
 
-inline static int log_head(char *buf, size_t len, int log_level, const char *app_file, int app_line)
+static int log_head(char *buf, size_t len, int log_level, const char *app_file, int app_line)
 {
 	time_t t;
 	struct tm gm_tm;

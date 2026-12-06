@@ -28,7 +28,7 @@ extern inline int checklevel2(BBS_user_priv *p_priv, int level);
 extern inline int checkpriv(BBS_user_priv *p_priv, int sid, int priv);
 extern inline int is_favor(BBS_user_priv *p_priv, int sid);
 
-inline static int search_priv(BBS_user_priv *p_priv, int sid, int *p_offset)
+static int search_priv(BBS_user_priv *p_priv, int sid, int *p_offset)
 {
 	int left = 0;
 	int right = p_priv->s_count - 1;
@@ -119,7 +119,7 @@ int getpriv(BBS_user_priv *p_priv, int sid, int *p_is_favor)
 // refused entry reads back as the global word, so a dropped board ban or read restriction
 // quietly loosens access. Remember the first refusal of each pass and report how many
 // there were once the pass is over.
-inline static void count_priv_dropped(int *dropped, int *first_sid, int sid)
+static void count_priv_dropped(int *dropped, int *first_sid, int sid)
 {
 	if (*dropped == 0)
 	{
@@ -129,7 +129,7 @@ inline static void count_priv_dropped(int *dropped, int *first_sid, int sid)
 	(*dropped)++;
 }
 
-inline static void log_priv_dropped(int uid, const char *stage, int dropped, int first_sid)
+static void log_priv_dropped(int uid, const char *stage, int dropped, int first_sid)
 {
 	if (dropped > 0)
 	{
