@@ -30,16 +30,6 @@ struct editor_data_t
 };
 typedef struct editor_data_t EDITOR_DATA;
 
-struct editor_ctx_t
-{
-	long line_cursor;
-	// copied from the document so the status hints name the width mode the display
-	// lines were actually split under
-	int utf8_fixed_width;
-	char msg[MSG_EXT_MAX_LEN];
-};
-typedef struct editor_ctx_t EDITOR_CTX;
-
 extern int editor_memory_pool_init(void);
 extern void editor_memory_pool_cleanup(void);
 
