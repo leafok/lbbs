@@ -992,9 +992,20 @@ static int editor_igetch_t(int sec)
 	return igetch_t(sec);
 }
 
+// The status line holds labels, digits, the mode word, the message and one row of padding: that total
+// has to fit the buffer above, which is why its size is derived from these same constants.
+_Static_assert(4 * SCREEN_COLS_MAX >= 91 + 32 + 12 + SCREEN_COLS_MAX + 8,
+			   "the status buffer must hold the labels, the message and a row of padding spaces");
+
 static void editor_draw_status(EDITOR_DATA *p_editor_data, const EDITOR_CTX *p_ctx, int key_insert,
-							   long row_pos, long col_pos, char *p_buffer, size_t buf_size)
+							   long row_pos, long col_pos)
 {
+	// The line is built here rather than borrowed from the caller, and sized by what can land in it:
+	// the status message, plus one row of padding spaces, plus the bytes an escape sequence costs
+	// while contributing no column at all to split_line() (a column holds up to four bytes, so four
+	// rows cover text and padding together).
+	char p_buffer[MSG_EXT_MAX_LEN + 4 * SCREEN_COLS_MAX];
+	size_t buf_size = sizeof(p_buffer);
 	int len;
 	int eol, display_len;
 
@@ -1567,7 +1578,6 @@ static void editor_render_line(const EDITOR_DATA *p_editor_data, const EDITOR_VI
 
 int editor_display(EDITOR_DATA *p_editor_data)
 {
-	char buffer[MAX_EDITOR_DATA_LINE_LENGTH];
 	EDITOR_CTX ctx;
 	int ch = 0;
 	char input_str[5];
@@ -1619,7 +1629,7 @@ int editor_display(EDITOR_DATA *p_editor_data)
 		{
 			ctx.line_cursor = editor_cursor_line(&view) + 1;
 
-			editor_draw_status(p_editor_data, &ctx, key_insert, view.row_pos, view.col_pos, buffer, sizeof(buffer));
+			editor_draw_status(p_editor_data, &ctx, key_insert, view.row_pos, view.col_pos);
 
 			tab_width = 0;
 			str_len = 0;
