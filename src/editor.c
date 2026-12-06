@@ -20,6 +20,7 @@
 #include "str_process.h"
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <wchar.h>
 #include <sys/param.h>
 
@@ -530,8 +531,17 @@ int editor_data_insert(EDITOR_DATA *p_editor_data, long *p_display_line, long *p
 	{
 		if (p_editor_data->display_line_total >= MAX_EDITOR_DATA_LINES)
 		{
-			log_debug("Split line error, display_line_total(%ld) reach limit(%d)",
-					  p_editor_data->display_line_total, MAX_EDITOR_DATA_LINES);
+			// This is the only branch that refuses to grow the document, and every key after it meets
+			// the same wall, so it says so once a second rather than once per keystroke
+			static time_t limit_report_tm = 0;
+			time_t now_tm = time(NULL);
+
+			if (now_tm != limit_report_tm)
+			{
+				limit_report_tm = now_tm;
+				log_error("Split line error, display_line_total(%ld) reach limit(%d)",
+						  p_editor_data->display_line_total, MAX_EDITOR_DATA_LINES);
+			}
 
 			return -2;
 		}
@@ -1596,6 +1606,7 @@ int editor_display(EDITOR_DATA *p_editor_data)
 	int esc_cmd = EDITOR_ESC_NONE;
 	int esc_err = 0;
 	int esc_action;
+	int insert_ret;
 
 	EDITOR_VIEW view;
 
@@ -1714,10 +1725,22 @@ int editor_display(EDITOR_DATA *p_editor_data)
 						}
 					}
 
-					if (editor_data_insert(p_editor_data, &display_line_out, &offset_out,
-										   input_str, str_len, &last_updated_line) < 0)
+					insert_ret = editor_data_insert(p_editor_data, &display_line_out, &offset_out,
+													input_str, str_len, &last_updated_line);
+					if (insert_ret < 0)
 					{
-						log_error("editor_data_insert(str_len=%d) error", str_len);
+						// One line per second for the same reason as the limit branch above
+						static time_t insert_error_tm = 0;
+						time_t now_tm = time(NULL);
+
+						if (now_tm != insert_error_tm)
+						{
+							insert_error_tm = now_tm;
+							log_error("editor_data_insert(str_len=%d, ret=%d) error,"
+									  " display_line_total=%ld of %d",
+									  str_len, insert_ret, p_editor_data->display_line_total,
+									  MAX_EDITOR_DATA_LINES);
+						}
 					}
 					else
 					{
