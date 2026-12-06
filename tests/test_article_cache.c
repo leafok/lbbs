@@ -268,8 +268,11 @@ static const char *sub_dt_str(time_t sub_dt)
 
 static void build_header(const ARTICLE *p_a)
 {
+	// sub_dt_str() hands back a pointer into a static buffer, so its length is bounded here the way
+	// strftime("%c %Z") can actually fill it: without the precision the compiler cannot prove the
+	// write fits, and the -O0/-fsanitize builds fail on it
 	snprintf(exp_header, sizeof(exp_header),
-			 "发布者: %s (%s), 版块: %s (%s)\n标  题: %s\n发布于: %s (%s)\n\n",
+			 "发布者: %s (%s), 版块: %s (%s)\n标  题: %s\n发布于: %s (%.127s)\n\n",
 			 p_a->username, p_a->nickname, section.sname, section.stitle, p_a->title,
 			 BBS_name, sub_dt_str(p_a->sub_dt));
 }

@@ -46,6 +46,19 @@ jobs:
             os: ubuntu-latest
             configure_flags: "--without-sysv"
             expect_sysv: "no"
+          # without optimization the compiler's range analysis changes, which is what makes
+          # -Wformat-truncation and -Wpedantic report cases that -O2 folds away
+          - name: linux-x86_64-O0
+            os: ubuntu-latest
+            cflags: "-O0 -g"
+            expect_cflags: "-O0"
+          # sanitizers see the stack buffers the editor writes into (screen rows, data lines, status
+          # line), and LeakSanitizer runs by default, so this cell also guards the IPC the testers create
+          - name: linux-x86_64-asan
+            os: ubuntu-latest
+            cflags: "-O1 -g -fsanitize=address,undefined"
+            ldflags: "-fsanitize=address,undefined"
+            expect_cflags: "-fsanitize=address"
 
     steps:
     - uses: actions/checkout@v6
@@ -69,7 +82,8 @@ jobs:
       run: autoreconf --install --force
 
     - name: configure
-      run: ./configure ${{ matrix.configure_flags }}
+      # the cells that do not pick a compiler setting keep the autoconf default of -g -O2
+      run: env CFLAGS="${{ matrix.cflags || '-g -O2' }}" LDFLAGS="${{ matrix.ldflags || '' }}" ./configure ${{ matrix.configure_flags }}
 
     # a cell that silently falls back to the default backend measures nothing, so read the choice back
     - name: Check the configured backends
@@ -84,6 +98,15 @@ jobs:
         fi
         if [ "${{ matrix.expect_sysv }}" = "no" ] && grep -q "define HAVE_SYSTEM_V 1" config.h; then
         	echo "--without-sysv still configured a System V semaphore build" >&2
+        	exit 1
+        fi
+        if [ -n "${{ matrix.expect_cflags }}" ] && ! grep -q "^CFLAGS = .*${{ matrix.expect_cflags }}" Makefile; then
+        	grep '^CFLAGS = ' Makefile >&2
+        	echo "the compiler flags did not reach the build" >&2
+        	exit 1
+        fi
+        if [ "${{ matrix.expect_cflags }}" = "-fsanitize=address" ] && ! nm src/bbsd | grep -q __asan_init; then
+        	echo "bbsd was not linked against the address sanitizer" >&2
         	exit 1
         fi
 

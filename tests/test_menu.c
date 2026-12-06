@@ -470,7 +470,7 @@ static int write_chain_conf(const char *path, int menus)
 {
 	FILE *f;
 	int menu;
-	char next[8];
+	char next[16];
 
 	f = fopen(path, "w");
 	if (f == NULL)
