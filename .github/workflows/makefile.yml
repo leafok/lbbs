@@ -118,10 +118,6 @@ jobs:
         	echo "the compiler flags did not reach the build" >&2
         	exit 1
         fi
-        if [ "${{ matrix.expect_cflags }}" = "-fsanitize=address" ] && ! nm src/bbsd | grep -q __asan_init; then
-        	echo "bbsd was not linked against the address sanitizer" >&2
-        	exit 1
-        fi
 
     - name: Compile every object for a foreign ABI
       if: matrix.abi_check == 'i386'
@@ -136,6 +132,16 @@ jobs:
     - name: Run make check
       if: matrix.abi_check != 'i386'
       run: make check
+
+    # the flags only say what configure was asked for; the linked binary says what actually happened,
+    # and src/bbsd exists only once something has been built
+    - name: Check the sanitizer was linked
+      if: matrix.expect_cflags == '-fsanitize=address'
+      run: |
+        if ! nm src/bbsd | grep -q __asan_init; then
+        	echo "bbsd was not linked against the address sanitizer" >&2
+        	exit 1
+        fi
 
     # everything must land inside DESTDIR, run from there, and come back out on uninstall
     - name: Stage a relocatable install
