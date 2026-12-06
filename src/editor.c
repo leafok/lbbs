@@ -1180,13 +1180,20 @@ static int editor_esc_key_handler(EDITOR_CTX *p_ctx, int ch, int *p_in_esc, int 
 	return EDITOR_ESC_CONTINUE;
 }
 
+// Where the text is being painted, and where the caret sits on the screen.
+//
+// paint_line and paint_row are one pair rather than two states: display line paint_line goes on
+// screen row paint_row. Painting advances them together, so once a page is full paint_line is the
+// first line that did not fit and paint_row is one past the last text row. The window's first
+// visible line is therefore not stored here -- editor_top_line() derives it from the pair, and
+// editor_cursor_line() derives the line under the caret the same way.
 struct editor_view_t
 {
-	long line_current;		// the document line at the top of the screen
-	int output_current_row; // the first screen row of the text area
-	int output_end_row;		// the last screen row
-	long row_pos;			// cursor pos of screen row
-	long col_pos;			// cursor pos of screen column
+	long paint_line;   // display line to paint at paint_row
+	int paint_row;	   // screen row to paint paint_line on
+	int paint_end_row; // last screen row available to text
+	long row_pos;
+	long col_pos;
 };
 typedef struct editor_view_t EDITOR_VIEW;
 
@@ -1194,7 +1201,7 @@ typedef struct editor_view_t EDITOR_VIEW;
 // the document, which is how the navigation cases recognise the beginning.
 static long editor_top_line(const EDITOR_VIEW *p_view)
 {
-	return p_view->line_current - p_view->output_current_row;
+	return p_view->paint_line - p_view->paint_row;
 }
 
 // The display line the cursor is on, as an index into p_display_lines
@@ -1206,21 +1213,21 @@ static long editor_cursor_line(const EDITOR_VIEW *p_view)
 // The text area always begins on this screen row; the rows around it carry the status hints
 #define EDITOR_TEXT_ROW_FIRST 1
 
-// Re-anchor the window to the top of the text area after line_current was moved somewhere else
+// Point the paint position back at the top text row, after paint_line moved elsewhere
 static void editor_anchor_top(EDITOR_VIEW *p_view)
 {
-	p_view->output_current_row = EDITOR_TEXT_ROW_FIRST;
+	p_view->paint_row = EDITOR_TEXT_ROW_FIRST;
 	// Legacy Fterm only works with the last text row kept at screen_rows - 1
-	p_view->output_end_row = screen_rows - 1;
+	p_view->paint_end_row = screen_rows - 1;
 }
 
 // Slide the window so that the cursor keeps the screen row it was already on, stopping the bottom of
 // the window at the last line that was redrawn
 static void editor_anchor_cursor_row(EDITOR_VIEW *p_view, long last_updated_line)
 {
-	p_view->output_end_row = MIN(screen_rows - 1, p_view->output_current_row + (int)(last_updated_line - p_view->line_current));
-	p_view->line_current -= (p_view->output_current_row - p_view->row_pos);
-	p_view->output_current_row = (int)p_view->row_pos;
+	p_view->paint_end_row = MIN(screen_rows - 1, p_view->paint_row + (int)(last_updated_line - p_view->paint_line));
+	p_view->paint_line -= (p_view->paint_row - p_view->row_pos);
+	p_view->paint_row = (int)p_view->row_pos;
 }
 
 // The largest window top that still fills the screen with display lines
@@ -1395,7 +1402,7 @@ static void editor_move_row_up(const EDITOR_DATA *p_editor_data, EDITOR_VIEW *p_
 		p_view->col_pos = 1;
 		return;
 	}
-	p_view->line_current -= p_view->output_current_row;
+	p_view->paint_line -= p_view->paint_row;
 	editor_anchor_top(p_view);
 	editor_clamp_column(p_view, p_editor_data);
 	return;
@@ -1420,9 +1427,9 @@ static void editor_move_row_down(const EDITOR_DATA *p_editor_data, EDITOR_VIEW *
 	// The scroll amount is the number of rows still to be drawn: with a full page on screen that is
 	// none, and the window moves by the single line the redraw paints next. Measured 0 in every run of
 	// this branch, but the loop is also entered with a partly drawn page, so the term is kept.
-	p_view->line_current += (screen_row_total - (p_view->output_current_row - EDITOR_TEXT_ROW_FIRST));
-	p_view->output_current_row = screen_row_total;
-	p_view->output_end_row = screen_rows - 1;
+	p_view->paint_line += (screen_row_total - (p_view->paint_row - EDITOR_TEXT_ROW_FIRST));
+	p_view->paint_row = screen_row_total;
+	p_view->paint_end_row = screen_rows - 1;
 	editor_clamp_column(p_view, p_editor_data);
 	moveto(screen_rows, 0);
 	clrtoeol();
@@ -1437,14 +1444,14 @@ static void editor_move_row_down(const EDITOR_DATA *p_editor_data, EDITOR_VIEW *
 // place instead of being restated wherever the screen size moved.
 static void editor_view_place_line(EDITOR_VIEW *p_view, const EDITOR_DATA *p_editor_data, int screen_row_total, long line_abs)
 {
-	p_view->line_current = MAX(0, line_abs - (p_view->row_pos - EDITOR_TEXT_ROW_FIRST));
-	p_view->line_current = MIN(p_view->line_current, MAX(0, editor_last_top_line(p_editor_data, screen_row_total)));
+	p_view->paint_line = MAX(0, line_abs - (p_view->row_pos - EDITOR_TEXT_ROW_FIRST));
+	p_view->paint_line = MIN(p_view->paint_line, MAX(0, editor_last_top_line(p_editor_data, screen_row_total)));
 	editor_anchor_top(p_view);
-	p_view->row_pos = line_abs - p_view->line_current + EDITOR_TEXT_ROW_FIRST;
+	p_view->row_pos = line_abs - p_view->paint_line + EDITOR_TEXT_ROW_FIRST;
 
 	if (p_view->row_pos > screen_row_total) // The row the cursor had is below the new grid
 	{
-		p_view->line_current += p_view->row_pos - screen_row_total;
+		p_view->paint_line += p_view->row_pos - screen_row_total;
 		p_view->row_pos = screen_row_total;
 	}
 }
@@ -1527,17 +1534,17 @@ static void editor_render_line(const EDITOR_DATA *p_editor_data, const EDITOR_VI
 	long i;
 	int j;
 
-	len = p_editor_data->display_line_lengths[p_view->line_current];
+	len = p_editor_data->display_line_lengths[p_view->paint_line];
 	if (len < 0)
 	{
-		log_error("Incorrect line offsets: len=%ld line=%ld ", len, p_view->line_current);
+		log_error("Incorrect line offsets: len=%ld line=%ld ", len, p_view->paint_line);
 		len = 0;
 	}
 
-	moveto(p_view->output_current_row, 0);
+	moveto(p_view->paint_row, 0);
 	clrtoeol();
 
-	p_str = p_editor_data->p_display_lines[p_view->line_current];
+	p_str = p_editor_data->p_display_lines[p_view->paint_line];
 	for (i = 0, j = 0; i < len; i++)
 	{
 		if (p_str[i] == '\033')
@@ -1588,7 +1595,7 @@ int editor_display(EDITOR_DATA *p_editor_data)
 
 	EDITOR_VIEW view;
 
-	view.line_current = 0;
+	view.paint_line = 0;
 	editor_anchor_top(&view);
 	view.row_pos = 1;
 	view.col_pos = 1;
@@ -1598,7 +1605,7 @@ int editor_display(EDITOR_DATA *p_editor_data)
 
 	ctx.utf8_fixed_width = p_editor_data->utf8_fixed_width;
 
-	clrline(view.output_current_row, screen_rows);
+	clrline(view.paint_row, screen_rows);
 
 	// update msg_ext with extended key handler
 	if (editor_display_key_handler(&ch, &ctx) != 0)
@@ -1608,7 +1615,7 @@ int editor_display(EDITOR_DATA *p_editor_data)
 
 	for (loop = 1; !SYS_server_exit && loop;)
 	{
-		if (view.line_current >= p_editor_data->display_line_total || view.output_current_row > view.output_end_row)
+		if (view.paint_line >= p_editor_data->display_line_total || view.paint_row > view.paint_end_row)
 		{
 			ctx.line_cursor = editor_cursor_line(&view) + 1;
 
@@ -1718,7 +1725,7 @@ int editor_display(EDITOR_DATA *p_editor_data)
 					{
 						editor_anchor_cursor_row(&view, last_updated_line);
 
-						scroll_rows = MAX(0, (int)(display_line_out - display_line_in) - (view.output_end_row - view.output_current_row));
+						scroll_rows = MAX(0, (int)(display_line_out - display_line_in) - (view.paint_end_row - view.paint_row));
 
 						if (scroll_rows > 0)
 						{
@@ -1730,13 +1737,13 @@ int editor_display(EDITOR_DATA *p_editor_data)
 								prints("\n"); // Legacy Cterm only works with this line
 							}
 
-							view.output_current_row -= scroll_rows;
-							if (view.output_current_row < screen_begin_row)
+							view.paint_row -= scroll_rows;
+							if (view.paint_row < screen_begin_row)
 							{
-								view.line_current += (screen_begin_row - view.output_current_row);
-								view.output_current_row = screen_begin_row;
+								view.paint_line += (screen_begin_row - view.paint_row);
+								view.paint_row = screen_begin_row;
 							}
-							view.row_pos = view.output_end_row;
+							view.row_pos = view.paint_end_row;
 						}
 						else // if (scroll_lines == 0)
 						{
@@ -1838,25 +1845,25 @@ int editor_display(EDITOR_DATA *p_editor_data)
 
 						editor_anchor_cursor_row(&view, last_updated_line);
 
-						if (view.output_current_row < screen_begin_row) // the cursor row is at or above the window top
+						if (view.paint_row < screen_begin_row) // the cursor row is at or above the window top
 						{
 							view.row_pos = screen_begin_row;
 							editor_anchor_top(&view);
 						}
 
 						// Exceed end
-						if (view.line_current + (screen_row_total - view.output_current_row) >= p_editor_data->display_line_total &&
+						if (view.paint_line + (screen_row_total - view.paint_row) >= p_editor_data->display_line_total &&
 							p_editor_data->display_line_total > screen_row_total)
 						{
-							scroll_rows = (int)((view.line_current - (view.output_current_row - screen_begin_row)) -
+							scroll_rows = (int)((view.paint_line - (view.paint_row - screen_begin_row)) -
 												(p_editor_data->display_line_total - screen_row_total));
 
-							view.line_current = editor_last_top_line(p_editor_data, screen_row_total);
+							view.paint_line = editor_last_top_line(p_editor_data, screen_row_total);
 							view.row_pos += scroll_rows;
 							editor_anchor_top(&view);
 						}
 
-						clrline(view.output_current_row, view.output_end_row);
+						clrline(view.paint_row, view.paint_end_row);
 					}
 
 					if (display_line_out != display_line_in) // Output on line change
@@ -1916,7 +1923,7 @@ int editor_display(EDITOR_DATA *p_editor_data)
 					{
 						view.row_pos = screen_rows - 1;
 					}
-					if (view.line_current + (screen_row_total - (view.output_current_row - screen_begin_row)) >= p_editor_data->display_line_total) // Reach end
+					if (view.paint_line + (screen_row_total - (view.paint_row - screen_begin_row)) >= p_editor_data->display_line_total) // Reach end
 					{
 						// last display line does NOT have \n in the end
 						view.col_pos = MIN(view.col_pos, p_editor_data->display_line_widths[editor_cursor_line(&view)] + 1);
@@ -1936,9 +1943,9 @@ int editor_display(EDITOR_DATA *p_editor_data)
 					{
 						break;
 					}
-					view.line_current = 0;
+					view.paint_line = 0;
 					editor_anchor_top(&view);
-					clrline(view.output_current_row, screen_rows);
+					clrline(view.paint_row, screen_rows);
 					break;
 				case KEY_END:
 					if (p_editor_data->display_line_total < screen_row_total)
@@ -1947,11 +1954,11 @@ int editor_display(EDITOR_DATA *p_editor_data)
 						view.col_pos = p_editor_data->display_line_widths[editor_cursor_line(&view)] + 1;
 						break;
 					}
-					view.line_current = editor_last_top_line(p_editor_data, screen_row_total);
+					view.paint_line = editor_last_top_line(p_editor_data, screen_row_total);
 					editor_anchor_top(&view);
 					view.row_pos = screen_rows - 1;
 					view.col_pos = p_editor_data->display_line_widths[editor_cursor_line(&view)] + 1;
-					clrline(view.output_current_row, screen_rows);
+					clrline(view.paint_row, screen_rows);
 					break;
 				case KEY_LEFT:
 					if (!editor_step_left(p_editor_data, &view))
@@ -1978,30 +1985,30 @@ int editor_display(EDITOR_DATA *p_editor_data)
 					}
 					// The mirror of the page-down step, which on a short document lands below zero and
 					// is clamped to the first line by the next statement.
-					view.line_current -= ((screen_row_total - 1) + (view.output_current_row - screen_begin_row));
-					if (view.line_current < 0)
+					view.paint_line -= ((screen_row_total - 1) + (view.paint_row - screen_begin_row));
+					if (view.paint_line < 0)
 					{
-						view.line_current = 0;
+						view.paint_line = 0;
 					}
 					editor_anchor_top(&view);
 					editor_clamp_column(&view, p_editor_data);
-					clrline(view.output_current_row, screen_rows);
+					clrline(view.paint_row, screen_rows);
 					break;
 				case KEY_PGDN:
-					if (view.line_current + screen_row_total - (view.output_current_row - screen_begin_row) >= p_editor_data->display_line_total) // Reach end
+					if (view.paint_line + screen_row_total - (view.paint_row - screen_begin_row) >= p_editor_data->display_line_total) // Reach end
 					{
 						break;
 					}
 					// A page down, less the rows the window has already moved past: measured -1 on a
 					// fully drawn page, and the redraw then fills the window from the new top line.
-					view.line_current += (screen_row_total - 1) - (view.output_current_row - screen_begin_row);
-					if (view.line_current + screen_row_total > p_editor_data->display_line_total) // No enough lines to display
+					view.paint_line += (screen_row_total - 1) - (view.paint_row - screen_begin_row);
+					if (view.paint_line + screen_row_total > p_editor_data->display_line_total) // No enough lines to display
 					{
-						view.line_current = editor_last_top_line(p_editor_data, screen_row_total);
+						view.paint_line = editor_last_top_line(p_editor_data, screen_row_total);
 					}
 					editor_anchor_top(&view);
 					editor_clamp_column(&view, p_editor_data);
-					clrline(view.output_current_row, screen_rows);
+					clrline(view.paint_row, screen_rows);
 					break;
 				case KEY_RESIZE:
 					if (editor_handle_resize(p_editor_data, &view, &screen_row_total) < 0)
@@ -2023,12 +2030,12 @@ int editor_display(EDITOR_DATA *p_editor_data)
 				case KEY_F5:
 					// Refresh after display help information, which may have absorbed a resize
 					screen_row_total = screen_rows - screen_begin_row;
-					view.line_current -= (view.output_current_row - screen_begin_row);
+					view.paint_line -= (view.paint_row - screen_begin_row);
 					// The help text may have absorbed a resize, so re-anchor exactly as the resize
 					// case does: no blank rows under the text and the cursor back on its line
-					offset_in = view.line_current + (view.row_pos - screen_begin_row);
+					offset_in = view.paint_line + (view.row_pos - screen_begin_row);
 					editor_view_place_line(&view, p_editor_data, screen_row_total, offset_in);
-					clrline(view.output_current_row, screen_rows);
+					clrline(view.paint_row, screen_rows);
 					break;
 				case 0: // Refresh bottom line
 					break;
@@ -2055,8 +2062,8 @@ int editor_display(EDITOR_DATA *p_editor_data)
 		}
 
 		editor_render_line(p_editor_data, &view);
-		view.line_current++;
-		view.output_current_row++;
+		view.paint_line++;
+		view.paint_row++;
 	}
 
 cleanup:
