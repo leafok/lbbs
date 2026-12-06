@@ -27,6 +27,12 @@
 #include <libssh/libssh.h>
 #include <libssh/server.h>
 
+enum _io_constant_t
+{
+	OUTPUT_WAIT_TIMEOUT = 3, // seconds
+	OUTPUT_WAIT_POLL_MS = 100,
+};
+
 const char BBS_default_charset[CHARSET_MAX_LEN + 1] = "UTF-8";
 char stdio_charset[CHARSET_MAX_LEN + 1] = "UTF-8";
 
@@ -44,6 +50,13 @@ static int stdin_conv_len = 0;
 static int stdout_conv_len = 0;
 static int stdin_conv_offset = 0;
 static int stdout_conv_offset = 0;
+
+// How much display text could not be buffered even after waiting, counted between two reports
+// Set when a flush meets a peer that is gone rather than merely slow, so the producer stops
+// waiting instead of spinning to its deadline against a closed connection
+static int stdout_peer_gone = 0;
+static unsigned int stdout_dropped_bytes = 0;
+static unsigned int stdout_dropped_calls = 0;
 
 // A CR that ended the last converted buffer: the LF of the same CRLF pair may open the next one
 static int stdin_cr_pending = 0;
@@ -85,11 +98,85 @@ int io_telnet_negotiate(const unsigned char *p_buf, size_t len)
 	return 0;
 }
 
+// Wait until need bytes of stdout_buf are free. iflush() alone cannot do it: with an SSH channel
+// whose remote window is closed libssh queues nothing to the socket, so the socket stays writable
+// and iflush()'s EPOLLOUT rounds never sleep at all. What reopens a window is an incoming packet,
+// and every retry of the flush pumps the session far enough to take one in, so the loop retries;
+// it selects for readability on the client socket (both STDIN and STDOUT are dup2'd to it) only
+// so a packet already on its way wakes the retry instead of costing a whole slice. 0 means room.
+static int io_stdout_wait_room(int need)
+{
+	fd_set rfds;
+	fd_set wfds;
+	struct timeval tv;
+	time_t deadline;
+	int ret;
+
+	if (need <= 0 || BUFSIZ - stdout_buf_len >= need)
+	{
+		return 0;
+	}
+
+	if (need > BUFSIZ)
+	{
+		// Larger than the whole buffer, so no amount of waiting can make it fit
+		return -1;
+	}
+
+	deadline = time(NULL) + OUTPUT_WAIT_TIMEOUT;
+
+	while (!SYS_server_exit && !stdout_peer_gone && BUFSIZ - stdout_buf_len < need)
+	{
+		iflush();
+
+		if (BUFSIZ - stdout_buf_len >= need)
+		{
+			return 0;
+		}
+
+		if (time(NULL) >= deadline)
+		{
+			log_error("stdout_buf still holds %d of %d bytes after %d seconds (ssh=%d)\n",
+					  stdout_buf_len, BUFSIZ, OUTPUT_WAIT_TIMEOUT, SSH_v2);
+
+			return -1;
+		}
+
+		FD_ZERO(&rfds);
+		FD_ZERO(&wfds);
+		FD_SET(STDOUT_FILENO, &rfds);
+		FD_SET(STDOUT_FILENO, &wfds);
+		tv.tv_sec = 0;
+		tv.tv_usec = OUTPUT_WAIT_POLL_MS * 1000;
+
+		// Which event says a retry can succeed differs per transport: an SSH channel reopens when
+		// an incoming packet is processed, a plain socket when it becomes writable again
+		ret = select(STDOUT_FILENO + 1, (SSH_v2 ? &rfds : NULL), (SSH_v2 ? NULL : &wfds), NULL, &tv);
+		if (ret < 0 && errno != EINTR)
+		{
+			log_error("select(STDOUT_FILENO) error (%d)\n", errno);
+
+			return -1;
+		}
+	}
+
+	return 0;
+}
+
 int prints(const char *format, ...)
 {
 	char buf[BUFSIZ];
 	va_list args;
 	int ret;
+
+	if (stdout_peer_gone)
+	{
+		// Nobody can receive this any more, so do not render a screen into a buffer that only
+		// the drop counters will notice. 0, because callers treat a negative as "try again"
+		errno = EPIPE;
+
+		return 0;
+	}
 
 	va_start(args, format);
 	ret = vsnprintf(buf, sizeof(buf), format, args);
@@ -101,7 +188,7 @@ int prints(const char *format, ...)
 
 		if (stdout_buf_len + written > BUFSIZ)
 		{
-			iflush();
+			io_stdout_wait_room(written);
 		}
 
 		if (stdout_buf_len + written <= BUFSIZ)
@@ -112,8 +199,21 @@ int prints(const char *format, ...)
 		else
 		{
 			errno = EAGAIN;
-			int need = stdout_buf_len + ret - BUFSIZ;
-			log_error("Output buffer is full, additional %d is required\n", need);
+			int need = stdout_buf_len + written - BUFSIZ;
+			stdout_dropped_bytes += (unsigned int)written;
+			stdout_dropped_calls++;
+			static time_t overflow_report_tm = 0;
+			time_t now_tm = time(NULL);
+
+			if (now_tm != overflow_report_tm)
+			{
+				overflow_report_tm = now_tm;
+				log_error("Output buffer is full, additional %d bytes are required"
+						  " (buf_len=%d, written=%d, buf_offset=%d, conv_pending=%d/%d, ssh=%d)\n",
+						  need, stdout_buf_len, written, stdout_buf_offset,
+						  stdout_conv_len - stdout_conv_offset, stdout_conv_len, SSH_v2);
+			}
+			ret = -need;
 		}
 	}
 
@@ -124,9 +224,16 @@ int outc(char c)
 {
 	int ret = 0;
 
+	if (stdout_peer_gone)
+	{
+		errno = EPIPE;
+
+		return 0;
+	}
+
 	if (stdout_buf_len + 1 > BUFSIZ)
 	{
-		iflush();
+		io_stdout_wait_room(1);
 	}
 
 	if (stdout_buf_len + 1 <= BUFSIZ)
@@ -137,6 +244,8 @@ int outc(char c)
 	else
 	{
 		errno = EAGAIN;
+		stdout_dropped_bytes++;
+		stdout_dropped_calls++;
 		ret = -1;
 	}
 
@@ -148,8 +257,18 @@ int iflush(void)
 	int flags;
 	struct epoll_event ev, events[MAX_EVENTS];
 	int nfds, epollfd;
-	int retry;
 	int ret = 0;
+	// What the abandoned write last said, reported only when iflush() gives up with data left
+	int last_write_ret = 0;
+	int last_write_errno = 0;
+	int channel_open = 0;
+	int channel_eof = 0;
+	int channel_closed = 0;
+	unsigned int channel_window = 0;
+	static time_t report_tm = 0;
+	static int last_pending = -1;
+	static int stalled_reports = 0;
+	time_t now_tm;
 
 	epollfd = epoll_create1(0);
 	if (epollfd < 0)
@@ -165,7 +284,7 @@ int iflush(void)
 		log_error("epoll_ctl(STDOUT_FILENO) error (%d)\n", errno);
 		if (close(epollfd) < 0)
 		{
-			log_error("close(epoll) error (%d)\n");
+			log_error("close(epoll) error (%d)\n", errno);
 		}
 		return -1;
 	}
@@ -177,8 +296,6 @@ int iflush(void)
 	// Retry wait / flush for at most 3 times
 	for (int retry = 3; retry > 0 && !SYS_server_exit; retry--)
 	{
-		retry--;
-
 		nfds = epoll_wait(epollfd, events, MAX_EVENTS, 100); // 0.1 second
 
 		if (nfds < 0)
@@ -199,9 +316,13 @@ int iflush(void)
 		{
 			if (events[i].data.fd == STDOUT_FILENO && (events[i].events & (EPOLLHUP | EPOLLERR)))
 			{
-#ifdef _DEBUG
-				log_error("STDOUT error events (%d)\n", events[i].events);
-#endif
+				// A hung-up descriptor never becomes writable again, so this is the same event as a
+				// write that answers EPIPE: latch the peer as gone, or the producer keeps buffering
+				// a screen nobody will ever read and reports the overflow once per second instead
+				log_error("STDOUT error events (%d) with %d source and %d converted bytes pending\n",
+						  events[i].events, stdout_buf_len - stdout_buf_offset,
+						  stdout_conv_len - stdout_conv_offset);
+				stdout_peer_gone = 1;
 				retry = 0;
 				break;
 			}
@@ -213,7 +334,8 @@ int iflush(void)
 					ret = io_buf_conv(stdout_cd, stdout_buf, &stdout_buf_len, &stdout_buf_offset, stdout_conv, sizeof(stdout_conv), &stdout_conv_len);
 					if (ret < 0)
 					{
-						log_error("io_buf_conv(stdout, %d, %d, %d) error\n", stdout_buf_len, stdout_buf_offset, stdout_conv_len);
+						log_error("io_buf_conv(stdout, %d, %d, %d) error (conv_size=%zu)\n", stdout_buf_len,
+								  stdout_buf_offset, stdout_conv_len, sizeof(stdout_conv));
 						stdout_buf_len = stdout_buf_offset; // Discard invalid sequence
 					}
 				}
@@ -225,7 +347,10 @@ int iflush(void)
 						ret = ssh_channel_write(SSH_channel, stdout_conv + stdout_conv_offset, (uint32_t)(stdout_conv_len - stdout_conv_offset));
 						if (ret == SSH_ERROR)
 						{
-							log_error("ssh_channel_write() error: %s\n", ssh_get_error(SSH_session));
+							// Debug level is compiled out of a release build, and this is the one place
+							// that says why an SSH write stopped with bytes still queued
+							log_error("ssh_channel_write(pending=%d) error: %s\n",
+									  stdout_conv_len - stdout_conv_offset, ssh_get_error(SSH_session));
 							retry = 0;
 							break;
 						}
@@ -234,8 +359,23 @@ int iflush(void)
 					{
 						ret = (int)write(STDOUT_FILENO, stdout_conv + stdout_conv_offset, (size_t)(stdout_conv_len - stdout_conv_offset));
 					}
+					last_write_ret = ret;
+					last_write_errno = errno;
+					if (SSH_v2)
+					{
+						channel_open = ssh_channel_is_open(SSH_channel);
+						channel_eof = ssh_channel_is_eof(SSH_channel);
+						channel_closed = ssh_channel_is_closed(SSH_channel);
+						channel_window = ssh_channel_window_size(SSH_channel);
+					}
 					if (ret < 0)
 					{
+						if (SSH_v2)
+						{
+							// SSH answers with return codes and never sets errno, and SSH_ERROR already left
+							// above, so a negative return here means "not writable yet" rather than an error
+							break;
+						}
 						if (errno == EAGAIN || errno == EWOULDBLOCK)
 						{
 							break;
@@ -246,15 +386,28 @@ int iflush(void)
 						}
 						else
 						{
-#ifdef _DEBUG
+							stdout_peer_gone = 1;
 							log_error("write(STDOUT) error (%d)\n", errno);
-#endif
 							retry = 0;
 							break;
 						}
 					}
-					else if (ret == 0) // broken pipe
+					else if (ret == 0)
 					{
+						// Wrote nothing, which for a channel is flow control, not a disconnect:
+						// only EOF or a closed channel means the peer is gone, and the flush summary
+						// reports that case instead of abandoning the wait here
+						if (SSH_v2)
+						{
+							if (channel_eof != 0 || channel_closed != 0)
+							{
+								stdout_peer_gone = 1;
+								retry = 0;
+							}
+							break;
+						}
+						// A socket that makes no progress at all is gone
+						stdout_peer_gone = 1;
 						retry = 0;
 						break;
 					}
@@ -281,7 +434,52 @@ int iflush(void)
 
 	if (close(epollfd) < 0)
 	{
-		log_error("close(epoll) error (%d)\n");
+		log_error("close(epoll) error (%d)\n", errno);
+	}
+
+	// Three 0.1 second rounds is the whole budget. A queue that shrinks between two reports is flow
+	// control doing its job and says nothing, so only a queue that stops moving is worth a line; a
+	// runtime-chosen log_debug is not an option, log_printf() sends every level to the error log
+	if (stdout_buf_offset >= stdout_buf_len && stdout_conv_offset >= stdout_conv_len)
+	{
+		last_pending = -1;
+		stalled_reports = 0;
+	}
+	else
+	{
+		now_tm = time(NULL);
+
+		if (now_tm != report_tm)
+		{
+			int pending = (stdout_buf_len - stdout_buf_offset) + (stdout_conv_len - stdout_conv_offset);
+
+			report_tm = now_tm;
+
+			if (last_pending >= 0 && pending >= last_pending)
+			{
+				stalled_reports++;
+			}
+			else
+			{
+				stalled_reports = 0;
+			}
+
+			last_pending = pending;
+
+			if (stalled_reports >= 2)
+			{
+				log_error("iflush() left %d of %d source and %d of %d converted bytes unwritten"
+						  " (last_write=%d, errno=%d, ssh=%d, channel open=%d eof=%d closed=%d window=%u)"
+						  " and dropped %u bytes in %u calls, queue not shrinking for %d reports\n",
+						  stdout_buf_len - stdout_buf_offset, stdout_buf_len,
+						  stdout_conv_len - stdout_conv_offset, stdout_conv_len,
+						  last_write_ret, last_write_errno, SSH_v2, channel_open, channel_eof,
+						  channel_closed, channel_window, stdout_dropped_bytes, stdout_dropped_calls,
+						  stalled_reports);
+				stdout_dropped_bytes = 0;
+				stdout_dropped_calls = 0;
+			}
+		}
 	}
 
 	return ret;
@@ -467,7 +665,7 @@ int igetch(int timeout)
 
 			if (close(epollfd) < 0)
 			{
-				log_error("close(epoll) error (%d)\n");
+				log_error("close(epoll) error (%d)\n", errno);
 			}
 			return -1;
 		}
@@ -613,7 +811,7 @@ int igetch(int timeout)
 
 		if (close(epollfd) < 0)
 		{
-			log_error("close(epoll) error (%d)\n");
+			log_error("close(epoll) error (%d)\n", errno);
 		}
 
 		if (stdin_buf_offset < stdin_buf_len)
