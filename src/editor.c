@@ -396,6 +396,54 @@ static int is_line_feed_end(const EDITOR_DATA *p_editor_data, long i)
 	return len > 0 && p_display_line != NULL && p_display_line[len - 1] == '\n';
 }
 
+// The data line (one pool block) a display line belongs to, measured block-relatively.
+//
+// len and offset count inside that block, which is the only block a caller may write to, and
+// last_dl is its last display line. A data line that ends on a line feed keeps one free byte behind
+// its text while one that does not keeps two, because a split writes a break behind the cursor; the
+// caller uses lf_ending to pick which of those reserves applies. With back_scan off, the walk starts
+// at `display_line` itself, which is how a caller measures the data line *after* the cursor's one.
+static void editor_data_line_of(const EDITOR_DATA *p_editor_data, long display_line, long offset, int back_scan, char **p_block, long *p_len, long *p_offset, long *p_last_dl, int *p_lf_ending)
+{
+	long head_len = 0;
+	long i;
+
+	*p_block = p_editor_data->p_display_lines[display_line];
+	*p_last_dl = p_editor_data->display_line_total - 1;
+	*p_lf_ending = 0;
+
+	if (back_scan)
+	{
+		for (i = display_line - 1; i >= 0; i--)
+		{
+			if (is_data_line_end(p_editor_data, i)) // reach end of prior data line
+			{
+				break;
+			}
+
+			head_len += p_editor_data->display_line_lengths[i];
+			*p_block = p_editor_data->p_display_lines[i];
+		}
+	}
+
+	*p_offset = head_len + offset;
+
+	// the data line is what the back scan found before this display line plus the lines up to its end
+	for (i = display_line; i < p_editor_data->display_line_total; i++)
+	{
+		head_len += p_editor_data->display_line_lengths[i];
+
+		if (is_data_line_end(p_editor_data, i)) // reach end of current data line
+		{
+			*p_last_dl = i;
+			*p_lf_ending = is_line_feed_end(p_editor_data, i);
+			break;
+		}
+	}
+
+	*p_len = head_len;
+}
+
 // Bytes in the UTF-8 character whose lead byte is head (1 when it is not a lead byte). Two sites need
 // this count and used to spell the same loop differently, which reads like a bug even when it is not.
 static int editor_utf8_seq_len(char head)
@@ -410,6 +458,44 @@ static int editor_utf8_seq_len(char head)
 	}
 
 	return str_len;
+}
+
+// The break a split writes behind the cursor is the line feed that the data line already ends on when
+// nothing of it follows the cursor there, so the old data line keeps its text as it is: there is no byte
+// left for a break once that line feed reaches the last byte of the block either.
+static void editor_split_break(EDITOR_DATA *p_editor_data, long display_line, long offset, long break_at, long len_data_line, long offset_data_line, const char *p_str, char *p_new_line)
+{
+	if (len_data_line == offset_data_line && offset >= p_editor_data->display_line_lengths[display_line] &&
+		is_line_feed_end(p_editor_data, display_line))
+	{
+		if (p_str[0] == CR)
+		{
+			p_new_line[0] = '\n';
+			p_new_line[1] = '\0';
+		}
+
+		return;
+	}
+
+	// Add line ending to current display line (data line)
+	p_editor_data->p_display_lines[display_line][break_at] = '\n';
+	p_editor_data->p_display_lines[display_line][break_at + 1] = '\0';
+	p_editor_data->display_line_lengths[display_line] = break_at + 1;
+}
+
+// Store one re-split display line into the model and report whether it closed the data line with a line
+// feed, which is where the caller stops.
+static int editor_apply_split_line(EDITOR_DATA *p_editor_data, long display_line, char *p_data_line, const long *line_offsets, const int *line_widths, long i)
+{
+	p_editor_data->display_line_lengths[display_line] = line_offsets[i + 1] - line_offsets[i];
+	p_editor_data->display_line_widths[display_line] = line_widths[i];
+	p_editor_data->p_display_lines[display_line] =
+		(i == 0
+			 ? p_data_line
+			 : (p_editor_data->p_display_lines[display_line - 1] + p_editor_data->display_line_lengths[display_line - 1]));
+
+	return (p_editor_data->display_line_lengths[display_line] > 0 &&
+			p_editor_data->p_display_lines[display_line][p_editor_data->display_line_lengths[display_line] - 1] == '\n');
 }
 
 int editor_data_insert(EDITOR_DATA *p_editor_data, long *p_display_line, long *p_offset,
@@ -436,34 +522,8 @@ int editor_data_insert(EDITOR_DATA *p_editor_data, long *p_display_line, long *p
 		return -1;
 	}
 
-	// Get length of current data line
-	len_data_line = 0;
-	p_data_line = p_editor_data->p_display_lines[display_line];
-	// len_data_line and offset_data_line count within the data line the cursor is in, which is
-	// the only block any of the writes below may reach
-	for (i = display_line - 1; i >= 0; i--)
-	{
-		if (is_data_line_end(p_editor_data, i)) // reach end of prior data line
-		{
-			break;
-		}
-
-		len_data_line += p_editor_data->display_line_lengths[i];
-		p_data_line = p_editor_data->p_display_lines[i];
-	}
-	offset_data_line = len_data_line + offset;
-	last_display_line = p_editor_data->display_line_total - 1;
-	for (i = display_line; i < p_editor_data->display_line_total; i++)
-	{
-		len_data_line += p_editor_data->display_line_lengths[i];
-
-		if (is_data_line_end(p_editor_data, i)) // reach end of current data line
-		{
-			last_display_line = i;
-			lf_ending = is_line_feed_end(p_editor_data, i);
-			break;
-		}
-	}
+	editor_data_line_of(p_editor_data, display_line, offset, 1, &p_data_line, &len_data_line,
+						&offset_data_line, &last_display_line, &lf_ending);
 
 	// Split current data line if over-length
 	if (len_data_line + str_len + (lf_ending && offset_data_line < len_data_line ? 1 : 2) > MAX_EDITOR_DATA_LINE_LENGTH || str[0] == CR)
@@ -501,26 +561,7 @@ int editor_data_insert(EDITOR_DATA *p_editor_data, long *p_display_line, long *p
 
 			p_data_line[str_len + len_data_line - offset_data_line] = '\0';
 
-			// The break a split writes behind the cursor is the line feed that the data line
-			// already ends on when nothing of it follows the cursor there, so the old data line
-			// keeps its text as it is: there is no byte left for a break once that line feed
-			// reaches the last byte of the block either
-			if (len_data_line == offset_data_line && offset >= p_editor_data->display_line_lengths[display_line] &&
-				is_line_feed_end(p_editor_data, display_line))
-			{
-				if (str[0] == CR)
-				{
-					p_data_line[0] = '\n';
-					p_data_line[1] = '\0';
-				}
-			}
-			else
-			{
-				// Add line ending to current display line (data line)
-				p_editor_data->p_display_lines[display_line][offset] = '\n';
-				p_editor_data->p_display_lines[display_line][offset + 1] = '\0';
-				p_editor_data->display_line_lengths[display_line] = offset + 1;
-			}
+			editor_split_break(p_editor_data, display_line, offset, offset, len_data_line, offset_data_line, str, p_data_line);
 
 			*p_display_line = display_line + 1;
 			*p_offset = str_len;
@@ -537,26 +578,7 @@ int editor_data_insert(EDITOR_DATA *p_editor_data, long *p_display_line, long *p
 			// Append str to current display line
 			memcpy(p_editor_data->p_display_lines[display_line] + offset, str, (size_t)str_len);
 
-			// The break a split writes behind the cursor is the line feed that the data line
-			// already ends on when nothing of it follows the cursor there, so the old data line
-			// keeps its text as it is: there is no byte left for a break once that line feed
-			// reaches the last byte of the block either
-			if (len_data_line == offset_data_line && offset >= p_editor_data->display_line_lengths[display_line] &&
-				is_line_feed_end(p_editor_data, display_line))
-			{
-				if (str[0] == CR)
-				{
-					p_data_line[0] = '\n';
-					p_data_line[1] = '\0';
-				}
-			}
-			else
-			{
-				// Add line ending to current display line (data line)
-				p_editor_data->p_display_lines[display_line][offset + str_len] = '\n';
-				p_editor_data->p_display_lines[display_line][offset + str_len + 1] = '\0';
-				p_editor_data->display_line_lengths[display_line] = offset + str_len + 1;
-			}
+			editor_split_break(p_editor_data, display_line, offset, offset + str_len, len_data_line, offset_data_line, str, p_data_line);
 
 			*p_display_line = display_line;
 			*p_offset = offset + str_len;
@@ -651,15 +673,7 @@ int editor_data_insert(EDITOR_DATA *p_editor_data, long *p_display_line, long *p
 			(p_editor_data->display_line_total)++;
 		}
 
-		p_editor_data->display_line_lengths[display_line + i] = line_offsets[i + 1] - line_offsets[i];
-		p_editor_data->display_line_widths[display_line + i] = line_widths[i];
-		p_editor_data->p_display_lines[display_line + i] =
-			(i == 0
-				 ? p_data_line
-				 : (p_editor_data->p_display_lines[display_line + i - 1] + p_editor_data->display_line_lengths[display_line + i - 1]));
-
-		if (p_editor_data->display_line_lengths[display_line + i] > 0 &&
-			p_editor_data->p_display_lines[display_line + i][p_editor_data->display_line_lengths[display_line + i] - 1] == '\n')
+		if (editor_apply_split_line(p_editor_data, display_line + i, p_data_line, line_offsets, line_widths, i))
 		{
 			break;
 		}
@@ -709,6 +723,9 @@ int editor_data_delete(EDITOR_DATA *p_editor_data, long *p_display_line, long *p
 	long i, j;
 	int str_len = 0;
 	int next_lf_ending = 0;
+	char *p_next_block = NULL;
+	long offset_next_unused = 0;
+	int lf_ending_unused = 0;
 
 	if (p_editor_data == NULL || p_last_updated_line == NULL)
 	{
@@ -728,33 +745,8 @@ int editor_data_delete(EDITOR_DATA *p_editor_data, long *p_display_line, long *p
 		offset = 0;
 	}
 
-	// Get length of current data line
-	len_data_line = 0;
-	p_data_line = p_editor_data->p_display_lines[display_line];
-	// len_data_line and offset_data_line count within the data line the cursor is in, which is
-	// the only block any of the writes below may reach
-	for (i = display_line - 1; i >= 0; i--)
-	{
-		if (is_data_line_end(p_editor_data, i)) // reach end of prior data line
-		{
-			break;
-		}
-
-		len_data_line += p_editor_data->display_line_lengths[i];
-		p_data_line = p_editor_data->p_display_lines[i];
-	}
-	offset_data_line = len_data_line + offset;
-	last_display_line = p_editor_data->display_line_total - 1;
-	for (i = display_line; i < p_editor_data->display_line_total; i++)
-	{
-		len_data_line += p_editor_data->display_line_lengths[i];
-
-		if (is_data_line_end(p_editor_data, i)) // reach end of current data line
-		{
-			last_display_line = i;
-			break;
-		}
-	}
+	editor_data_line_of(p_editor_data, display_line, offset, 1, &p_data_line, &len_data_line,
+						&offset_data_line, &last_display_line, &lf_ending_unused);
 
 	if (offset_data_line >= len_data_line) // end-of-line
 	{
@@ -796,19 +788,9 @@ int editor_data_delete(EDITOR_DATA *p_editor_data, long *p_display_line, long *p
 			return 0;
 		}
 
-		len_data_line = 0; // Next data line
-		last_display_line = p_editor_data->display_line_total - 1;
-		for (i = display_line + 1; i < p_editor_data->display_line_total; i++)
-		{
-			len_data_line += p_editor_data->display_line_lengths[i];
-
-			if (is_data_line_end(p_editor_data, i)) // reach end of current data line
-			{
-				last_display_line = i;
-				next_lf_ending = is_line_feed_end(p_editor_data, i);
-				break;
-			}
-		}
+		last_display_line = p_editor_data->display_line_total - 1; // Next data line
+		editor_data_line_of(p_editor_data, display_line + 1, 0, 0, &p_next_block, &len_data_line,
+							&offset_next_unused, &last_display_line, &next_lf_ending);
 
 		// The merged data line keeps one byte free that a split of it at the end
 		// needs for its terminator, the line feed may already exist in the next data line and will be copied to the merged line
@@ -841,15 +823,7 @@ int editor_data_delete(EDITOR_DATA *p_editor_data, long *p_display_line, long *p
 
 	for (i = 0; i < split_line_total; i++)
 	{
-		p_editor_data->display_line_lengths[display_line + i] = line_offsets[i + 1] - line_offsets[i];
-		p_editor_data->display_line_widths[display_line + i] = line_widths[i];
-		p_editor_data->p_display_lines[display_line + i] =
-			(i == 0
-				 ? p_data_line
-				 : (p_editor_data->p_display_lines[display_line + i - 1] + p_editor_data->display_line_lengths[display_line + i - 1]));
-
-		if (p_editor_data->display_line_lengths[display_line + i] > 0 &&
-			p_editor_data->p_display_lines[display_line + i][p_editor_data->display_line_lengths[display_line + i] - 1] == '\n')
+		if (editor_apply_split_line(p_editor_data, display_line + i, p_data_line, line_offsets, line_widths, i))
 		{
 			break;
 		}
