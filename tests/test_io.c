@@ -653,6 +653,75 @@ static void test_igetch_split_unknown(void)
 	section_report(14);
 }
 
+static void test_conv_output_full(void)
+{
+	char in[64];
+	char out[16];
+	char joined[128];
+	size_t joined_len = 0;
+	int in_len;
+	int in_off;
+	int out_len;
+	int free_at_entry;
+	int rounds = 0;
+	int ret;
+	iconv_t cd;
+
+	printf("Testing #15 ...\n");
+
+	cd = iconv_open("UTF-8", "UTF-8");
+	if (cd == (iconv_t)(-1))
+	{
+		printf("SKIP: no UTF-8 iconv\n");
+		section_report(15);
+
+		return;
+	}
+
+	memset(in, 'a', sizeof(in));
+	memset(out, 'z', sizeof(out));
+
+	// The shape the reported failure comes from: converted bytes are still waiting to be
+	// written, so only the tail of p_conv is free. Conversion has to stop at that capacity and
+	// resume after a flush; failing here makes the caller drop the unconverted source.
+	free_at_entry = 4;
+	in_len = (int)sizeof(in);
+	in_off = 0;
+	out_len = (int)sizeof(out) - free_at_entry;
+
+	ret = io_buf_conv(cd, in, &in_len, &in_off, out, sizeof(out), &out_len);
+	check_int(ret, 0, "io_buf_conv() stops at a full output buffer instead of failing");
+	check_int(out_len, (int)sizeof(out), "the free space is filled to capacity");
+	check_int(in_off, free_at_entry, "the source is consumed only as far as the output allowed");
+	check_int(in_len, (int)sizeof(in), "the unconsumed tail is left in the source buffer");
+
+	memcpy(joined + joined_len, out + (int)sizeof(out) - free_at_entry, (size_t)free_at_entry);
+	joined_len += (size_t)free_at_entry;
+
+	// Drain and refill, the way iflush() does, until the whole line has been converted
+	while (in_off < in_len && rounds < 32)
+	{
+		out_len = 0;
+		ret = io_buf_conv(cd, in, &in_len, &in_off, out, sizeof(out), &out_len);
+		check_int(ret, 0, "a resumed call converts the next buffer-full of input");
+		if (out_len > 0)
+		{
+			memcpy(joined + joined_len, out, (size_t)out_len);
+			joined_len += (size_t)out_len;
+		}
+		rounds++;
+	}
+
+	check_int(rounds, 4, "every round makes buffer-sized progress");
+	check_int(in_len, 0, "the source lengths reset once it is fully converted");
+	check_int((int)joined_len, (int)sizeof(in), "no input byte is lost while refilling the output buffer");
+	check_true(memcmp(joined, in, sizeof(in)) == 0, "the refilled stream keeps the input in order");
+
+	iconv_close(cd);
+
+	section_report(15);
+}
+
 int main(void)
 {
 	if (log_begin("~test_io.log", "~test_io_error.log") < 0)
@@ -680,6 +749,7 @@ int main(void)
 	test_igetch_sequence_expiry();
 	test_igetch_eof();
 	test_igetch_split_unknown();
+	test_conv_output_full();
 
 	if (failed_count > 0)
 	{
