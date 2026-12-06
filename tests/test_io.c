@@ -15,8 +15,12 @@
 #include <errno.h>
 #include <iconv.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
 
 // io_buf_conv(), io_screen_set_size() and the telnet input filter are pure buffer
 // and state handling. igetch() reads its input stream, so its cases feed STDIN_FILENO
@@ -722,6 +726,182 @@ static void test_conv_output_full(void)
 	section_report(15);
 }
 
+// A stalled peer must not cost display text. A child process makes the client socket (a socketpair)
+// its STDIN and STDOUT, which is what net_server does for a real session, and the parent plays the
+// slow peer by draining it in 4 KiB steps. Only stdout_buf (8 KiB), stdout_conv (16 KiB) and the
+// socket buffer can hold bytes in flight, so the child's 64 KiB of prints() output cannot get
+// through without the producer waiting at least once: a passing run is evidence for the wait, not
+// only for the bytes. The child never prints, and it leaves through _exit(), so nothing of the
+// tester's own stdout ends up in the socket. A broken wait shows up as the child burning its
+// 3 second budget per overflow (elapsed_ms near 96000), which the elapsed check below catches.
+static void test_output_backpressure(void)
+{
+	enum
+	{
+		CHUNK = 2048,
+		CALLS = 32,
+		DRINK = 4096,
+		TOTAL = CHUNK * CALLS,
+	};
+	char sink[DRINK];
+	char ack[64];
+	char payload[CHUNK];
+	int sv[2];
+	int cv[2];
+	pid_t pid;
+	unsigned long received = 0;
+	long kept = -1;
+	long dropped = -1;
+	long elapsed_ms = -1;
+	int bufsize = 4096;
+	int status = 0;
+	int ret;
+
+	printf("Testing #16 ...\n");
+
+	if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0)
+	{
+		printf("SKIP: socketpair error (%d)\n", errno);
+		section_report(16);
+
+		return;
+	}
+
+	if (pipe(cv) != 0)
+	{
+		close(sv[0]);
+		close(sv[1]);
+		printf("SKIP: pipe error (%d)\n", errno);
+		section_report(16);
+
+		return;
+	}
+
+	pid = fork();
+	if (pid < 0)
+	{
+		close(sv[0]);
+		close(sv[1]);
+		close(cv[0]);
+		close(cv[1]);
+		printf("SKIP: fork error (%d)\n", errno);
+		section_report(16);
+
+		return;
+	}
+
+	if (pid == 0)
+	{
+		struct timespec t0;
+		struct timespec t1;
+		long kept_c = 0;
+		long dropped_c = 0;
+		long elapsed_c = 0;
+		int i;
+
+		close(sv[1]);
+		close(cv[0]);
+
+		if (dup2(sv[0], STDIN_FILENO) == -1 || dup2(sv[0], STDOUT_FILENO) == -1)
+		{
+			_exit(9);
+		}
+
+		(void)setsockopt(STDOUT_FILENO, SOL_SOCKET, SO_SNDBUF, &bufsize, sizeof(bufsize));
+
+		// The registrations follow the file description, so the ones the other sections made on the
+		// tester's stdout have to go before the socket can be watched
+		io_cleanup();
+
+		if (io_init() != 0 || io_conv_init("UTF-8") < 0)
+		{
+			_exit(8);
+		}
+
+		memset(payload, 'q', sizeof(payload));
+
+		clock_gettime(CLOCK_MONOTONIC, &t0);
+
+		for (i = 0; i < CALLS; i++)
+		{
+			ret = prints("%.*s", CHUNK, payload);
+			if (ret == CHUNK)
+			{
+				kept_c++;
+			}
+			else if (ret < 0)
+			{
+				dropped_c++;
+			}
+		}
+
+		iflush();
+
+		clock_gettime(CLOCK_MONOTONIC, &t1);
+		elapsed_c = (long)(t1.tv_sec - t0.tv_sec) * 1000L + (t1.tv_nsec - t0.tv_nsec) / 1000000L;
+
+		snprintf(ack, sizeof(ack), "%ld %ld %ld\n", kept_c, dropped_c, elapsed_c);
+
+		if (write(cv[1], ack, strlen(ack)) < 0)
+		{
+			// The parent reads this as a failure to match
+		}
+
+		close(cv[1]);
+		_exit(0);
+	}
+
+	close(sv[0]);
+	close(cv[1]);
+
+	// Drain slowly, the way a client that is busy rendering a paste behaves
+	for (;;)
+	{
+		struct timespec ts;
+		int n = (int)read(sv[1], sink, DRINK);
+
+		if (n <= 0)
+		{
+			break;
+		}
+
+		received += (unsigned long)n;
+
+		ts.tv_sec = 0;
+		ts.tv_nsec = 10000000L; // 10 ms
+		nanosleep(&ts, NULL);
+	}
+
+	close(sv[1]);
+
+	ret = (int)read(cv[0], ack, sizeof(ack) - 1);
+	if (ret > 0)
+	{
+		ack[ret] = '\0';
+		if (sscanf(ack, "%ld %ld %ld", &kept, &dropped, &elapsed_ms) != 3)
+		{
+			kept = -1;
+			dropped = -1;
+			elapsed_ms = -1;
+		}
+	}
+
+	close(cv[0]);
+
+	if (waitpid(pid, &status, 0) < 0)
+	{
+		status = -1;
+	}
+
+	check_true(status == 0, "the producing child exited cleanly");
+	check_int(kept, CALLS, "every prints() call kept its bytes while the peer was slow");
+	check_int(dropped, 0, "no print was dropped while the output buffer stayed full");
+	check_int((long)received, TOTAL, "the stalled peer received every byte the producer buffered");
+	check_true(elapsed_ms >= 0 && elapsed_ms < 20000, "the producer was not left waiting out its budget");
+
+	section_report(16);
+}
+
 int main(void)
 {
 	if (log_begin("~test_io.log", "~test_io_error.log") < 0)
@@ -750,6 +930,7 @@ int main(void)
 	test_igetch_eof();
 	test_igetch_split_unknown();
 	test_conv_output_full();
+	test_output_backpressure();
 
 	if (failed_count > 0)
 	{
