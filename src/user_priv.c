@@ -22,7 +22,7 @@
 
 BBS_user_priv BBS_priv;
 
-inline static int search_priv(BBS_user_priv *p_priv, int sid, int *p_offset)
+static int search_priv(BBS_user_priv *p_priv, int sid, int *p_offset)
 {
 	int left = 0;
 	int right = p_priv->s_count - 1;

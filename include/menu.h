@@ -121,7 +121,7 @@ extern int display_menu(MENU_SET *p_menu_set);
 
 // The menu name dictionary holds the id of the menu, so the id has to go through the pool
 // before it is a MENU pointer
-inline MENU *get_menu_by_id(MENU_SET *p_menu_set, MENU_ID menu_id)
+static inline MENU *get_menu_by_id(MENU_SET *p_menu_set, MENU_ID menu_id)
 {
 	if (p_menu_set->menu_count <= 0 || menu_id >= (uint64_t) p_menu_set->menu_count)
 	{
@@ -131,7 +131,7 @@ inline MENU *get_menu_by_id(MENU_SET *p_menu_set, MENU_ID menu_id)
 	return (MENU *)((char *)(p_menu_set->p_menu_pool) + sizeof(MENU) * (size_t)menu_id);
 }
 
-inline MENU *get_menu(MENU_SET *p_menu_set, const char *menu_name)
+static inline MENU *get_menu(MENU_SET *p_menu_set, const char *menu_name)
 {
 	int64_t menu_id = -1;
 
@@ -143,7 +143,7 @@ inline MENU *get_menu(MENU_SET *p_menu_set, const char *menu_name)
 	return get_menu_by_id(p_menu_set, (MENU_ID)menu_id);
 }
 
-inline MENU_ITEM *get_menu_item_by_id(MENU_SET *p_menu_set, MENU_ITEM_ID menu_item_id)
+static inline MENU_ITEM *get_menu_item_by_id(MENU_SET *p_menu_set, MENU_ITEM_ID menu_item_id)
 {
 	if (menu_item_id < 0 || menu_item_id >= p_menu_set->menu_item_count)
 	{
@@ -153,7 +153,7 @@ inline MENU_ITEM *get_menu_item_by_id(MENU_SET *p_menu_set, MENU_ITEM_ID menu_it
 	return (MENU_ITEM *)((char *)(p_menu_set->p_menu_item_pool) + sizeof(MENU_ITEM) * menu_item_id);
 }
 
-inline MENU_SCREEN *get_menu_screen_by_id(MENU_SET *p_menu_set, MENU_SCREEN_ID menu_screen_id)
+static inline MENU_SCREEN *get_menu_screen_by_id(MENU_SET *p_menu_set, MENU_SCREEN_ID menu_screen_id)
 {
 	if (menu_screen_id < 0 || menu_screen_id >= p_menu_set->menu_screen_count)
 	{

@@ -66,7 +66,7 @@ extern int hash_dict_del(HASH_DICT *p_dict, uint64_t key);
 extern HASH_ITEM *hash_dict_iter_first(HASH_DICT *p_dict, HASH_DICT_ITER *p_iter);
 extern HASH_ITEM *hash_dict_iter_next(HASH_DICT_ITER *p_iter);
 
-inline unsigned int hash_dict_item_count(HASH_DICT *p_dict)
+static inline unsigned int hash_dict_item_count(HASH_DICT *p_dict)
 {
 	if (p_dict == NULL)
 	{
