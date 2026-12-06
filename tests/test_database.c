@@ -25,6 +25,12 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef __CYGWIN__
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <sys/cygwin.h>
+#endif
 
 // WAIT_CHILD_PROCESS_EXIT_TIMEOUT of src/net_server.c: how long the parent waits after the
 // group-wide SIGTERM before it escalates to SIGKILL. A child blocked in a database call never
@@ -35,6 +41,11 @@
 // How long a child gets before the test calls it stuck, shorter than the window above so a run
 // that does find a stuck child still finishes.
 #define STALL_OBSERVE_MS 3000
+
+// How long a killed child gets to be reaped before its Windows handle is asked to end it (Cygwin
+// only, see reap_killed_child), and how long that fallback gets to take effect.
+#define REAP_POLL_MS 10
+#define REAP_POLL_COUNT 100
 
 // The short wait the timed cases are measured against.
 #define PROBE_TIMEOUT_SECOND 1
@@ -204,6 +215,50 @@ static void child_run(int fd_report)
 	_exit(0);
 }
 
+// Cygwin delivers no signal to a child blocked inside a Winsock call of a non-Cygwin DLL, which is
+// where libmariadb waits for the handshake: SIGKILL leaves that child alive and an unbounded
+// waitpid() hangs the whole run. Reaping is therefore bounded, and on Cygwin the Windows handle of
+// the child is the fallback.
+static void reap_killed_child(pid_t pid)
+{
+	int i;
+
+	for (i = 0; i < REAP_POLL_COUNT; i++)
+	{
+		if (waitpid(pid, NULL, WNOHANG) != 0)
+		{
+			return;
+		}
+		usleep(REAP_POLL_MS * 1000);
+	}
+
+#ifdef __CYGWIN__
+	{
+		long winpid = (long)cygwin_internal(CW_CYGWIN_PID_TO_WINPID, pid);
+		HANDLE h;
+
+		if (winpid > 0)
+		{
+			h = OpenProcess(PROCESS_TERMINATE, 0, (DWORD)winpid);
+			if (h != NULL)
+			{
+				TerminateProcess(h, 1);
+				CloseHandle(h);
+			}
+		}
+	}
+
+	for (i = 0; i < REAP_POLL_COUNT; i++)
+	{
+		if (waitpid(pid, NULL, WNOHANG) != 0)
+		{
+			return;
+		}
+		usleep(REAP_POLL_MS * 1000);
+	}
+#endif
+}
+
 // Run job in a child and give it STALL_OBSERVE_MS to finish. A child still waiting when the
 // deadline passes is killed and reported through *p_blocked, which is what an untimed client does
 // to a stalled server and the reason the waits exist.
@@ -248,11 +303,9 @@ static int run_bounded(enum child_job_t job, struct child_report *p_rep, int *p_
 
 	if (poll(&pfd, 1, STALL_OBSERVE_MS) <= 0)
 	{
-		int status;
-
 		*p_blocked = 1;
 		kill(pid, SIGKILL);
-		waitpid(pid, &status, 0);
+		reap_killed_child(pid);
 		close(sv[0]);
 
 		return 0;
