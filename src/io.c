@@ -1719,8 +1719,14 @@ int io_buf_conv(iconv_t cd, char *p_buf, int *p_buf_len, int *p_buf_offset, char
 			}
 			else if (errno == E2BIG)
 			{
-				log_error("iconv(inbytes=%zu, outbytes=%zu) error: E2BIG", in_bytes, out_bytes);
-				return -1;
+				// The output buffer filled up while input is left, which is what a peer that
+				// drains slower than the screen produces looks like. Record what was converted,
+				// leave the rest of the source in place for the next call, and let the caller
+				// flush p_conv and come back; dropping the tail would lose it from the terminal.
+				*p_buf_offset = (int)(in_buf - p_buf);
+				*p_conv_len = (int)(conv_size - out_bytes);
+
+				break;
 			}
 			else if (errno == EILSEQ)
 			{
