@@ -3125,6 +3125,49 @@ static void test_display_wide_esc(void)
 	printf("Completed testing #16: %d of %d checks passed\n", check_count - failed_count, check_count);
 }
 
+// The document cannot grow past the data-line array. Standing at that edge must refuse the key and
+// leave the text exactly as it was, and it must be reportable without a 67 MB document.
+static void test_line_limit_refusal(void)
+{
+	EDITOR_DATA *p_ed = NULL;
+	long line_total_saved = 0;
+	long last_updated_line = 0;
+	long display_line = 0;
+	long offset = 0;
+	int ret;
+
+	printf("Testing #17 ...");
+
+	p_ed = editor_data_load("abcd");
+	check_true(p_ed != NULL, "#17 editor_data_load() for the line limit");
+
+	if (p_ed == NULL)
+	{
+		printf("Completed testing #17: %d of %d checks passed\n", check_count - failed_count, check_count);
+
+		return;
+	}
+
+	line_total_saved = p_ed->display_line_total;
+
+	// The limit branch returns before it touches any line, so publishing the count is enough to stand
+	// at the edge; filling the array for real would cost 65536 pool blocks
+	p_ed->display_line_total = MAX_EDITOR_DATA_LINES;
+
+	ret = editor_data_insert(p_ed, &display_line, &offset, "\r", 1, &last_updated_line);
+	check_int(ret, -2, "#17 a CR at the line limit is refused");
+
+	p_ed->display_line_total = line_total_saved;
+
+	check_str(save_joined(p_ed, "#17 the text after the refused insert"), "abcd",
+			  "#17 the refused insert changed nothing");
+	check_model(p_ed, "#17 the model after the refused insert");
+
+	editor_data_cleanup(p_ed);
+
+	printf("Completed testing #17: %d of %d checks passed\n", check_count - failed_count, check_count);
+}
+
 int main(void)
 {
 	if (log_begin("~test_editor.log", "~test_editor_error.log") < 0)
@@ -3157,6 +3200,7 @@ int main(void)
 	test_last_line_reserve_wide();
 	test_resize_reflow();
 	test_display_wide_esc();
+	test_line_limit_refusal();
 
 	// Every document of the suite is closed above, so this releases the pools themselves and
 	// LeakSanitizer only has the log files left to complain about
