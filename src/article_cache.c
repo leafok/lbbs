@@ -380,7 +380,7 @@ static int article_cache_load_file(ARTICLE_CACHE *p_cache, const ARTICLE *p_arti
 
 	if (((ARTICLE_CACHE *)p_mmap)->mmap_len != mmap_len)
 	{
-		log_error("Inconsistent mmap len of article (cid=%d), %ld != %ld", p_article->cid,
+		log_error("Inconsistent mmap len of article (cid=%d), %zu != %zu", p_article->cid,
 				  ((ARTICLE_CACHE *)p_mmap)->mmap_len, mmap_len);
 		munmap(p_mmap, mmap_len);
 		return -3;

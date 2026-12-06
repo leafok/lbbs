@@ -439,7 +439,7 @@ int load_user_info(MYSQL *db, int BBS_uid)
 	if ((row = mysql_fetch_row(rs)))
 	{
 		life = (row[0] == NULL ? 0 : atoi(row[0]));
-		last_login_dt = (row[1] == NULL ? 0 : (time_t)atol(row[1])); // Never signed in
+		last_login_dt = db_row_time(row[1]); // Never signed in
 
 		strncpy(BBS_user_tz, (row[2] == NULL ? "" : row[2]), sizeof(BBS_user_tz) - 1);
 		BBS_user_tz[sizeof(BBS_user_tz) - 1] = '\0';

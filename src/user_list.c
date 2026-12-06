@@ -19,6 +19,7 @@
 #include "user_list.h"
 #include "user_stat.h"
 #include <errno.h>
+#include <stdint.h>
 #include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
@@ -218,10 +219,10 @@ int user_list_load(MYSQL *db, USER_LIST *p_list)
 		p_list->users[i].life = (row[5] == NULL ? 0 : atoi(row[5]));
 		p_list->users[i].exp = (row[6] == NULL ? 0 : atoi(row[6]));
 		p_list->users[i].visit_count = (row[7] == NULL ? 0 : atoi(row[7]));
-		p_list->users[i].signup_dt = (row[8] == NULL ? 0 : atol(row[8]));
-		p_list->users[i].last_login_dt = (row[9] == NULL ? 0 : atol(row[9]));
-		p_list->users[i].last_logout_dt = (row[10] == NULL ? 0 : atol(row[10]));
-		p_list->users[i].birthday = (row[11] == NULL ? 0 : atol(row[11]));
+		p_list->users[i].signup_dt = db_row_time(row[8]);
+		p_list->users[i].last_login_dt = db_row_time(row[9]);
+		p_list->users[i].last_logout_dt = db_row_time(row[10]);
+		p_list->users[i].birthday = db_row_time(row[11]);
 		intro_len = strlen((row[12] == NULL ? "" : row[12]));
 		if (intro_len >= sizeof(p_list->user_intro_buf) - 1 - intro_buf_offset)
 		{
@@ -348,8 +349,8 @@ int user_online_list_load(MYSQL *db, USER_ONLINE_LIST *p_online_list)
 			continue;
 		}
 
-		p_online_list->users[i].login_tm = (row[4] == NULL ? 0 : atol(row[4]));
-		p_online_list->users[i].last_tm = (row[5] == NULL ? 0 : atol(row[5]));
+		p_online_list->users[i].login_tm = db_row_time(row[4]);
+		p_online_list->users[i].last_tm = db_row_time(row[5]);
 
 		i++;
 		if (i >= BBS_max_user_online_count)
@@ -449,7 +450,7 @@ int user_list_pool_init(const char *filename)
 
 	for (i = 0; i < user_action_map_size; i++)
 	{
-		if (trie_dict_set(p_trie_action_dict, user_action_map[i].name, (int64_t)(user_action_map[i].title)) < 0)
+		if (trie_dict_set(p_trie_action_dict, user_action_map[i].name, (int64_t)(uintptr_t)(user_action_map[i].title)) < 0)
 		{
 			log_error("trie_dict_set(p_trie_action_dict, %s) error", user_action_map[i].name);
 		}

@@ -15,6 +15,7 @@
 #include "database.h"
 #include "log.h"
 #include <stdlib.h>
+#include <stdint.h>
 #include <string.h>
 
 ARTICLE_VIEW_LOG BBS_article_view_log;
@@ -24,6 +25,7 @@ int article_view_log_load(int uid, ARTICLE_VIEW_LOG *p_view_log, int keep_inc)
 	MYSQL *db;
 	MYSQL_RES *rs;
 	MYSQL_ROW row;
+	my_ulonglong num_rows;
 	char sql[SQL_BUFFER_LEN];
 
 	if (p_view_log == NULL)
@@ -70,11 +72,22 @@ int article_view_log_load(int uid, ARTICLE_VIEW_LOG *p_view_log, int keep_inc)
 		return -3;
 	}
 
+	num_rows = mysql_num_rows(rs);
+	if (num_rows > (my_ulonglong)(SIZE_MAX / sizeof(int32_t)))
+	{
+		// the byte count cannot fit an allocation on this platform; malloc would take a truncated
+		// size and the loop below would then write past it
+		log_error("view_article_log rows %llu exceeds the allocatable range", (unsigned long long)num_rows);
+		mysql_free_result(rs);
+		mysql_close(db);
+		return -4;
+	}
+
 	p_view_log->aid_base_cnt = 0;
-	p_view_log->aid_base = malloc(sizeof(int32_t) * mysql_num_rows(rs));
+	p_view_log->aid_base = malloc(sizeof(int32_t) * (size_t)num_rows);
 	if (p_view_log->aid_base == NULL)
 	{
-		log_error("malloc(INT32 * %lu) error: OOM", (unsigned long)mysql_num_rows(rs));
+		log_error("malloc(INT32 * %llu) error: OOM", (unsigned long long)num_rows);
 		mysql_free_result(rs);
 		mysql_close(db);
 		return -4;

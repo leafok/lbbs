@@ -40,6 +40,14 @@ jobs:
             os: ubuntu-latest
             db_dev_package: libmariadb-dev
             expect_mariadb_client: "yes"
+          # the portability diagnostics that only exist on a 32-bit ABI: size_t, time_t and pointer width.
+          # It compiles the objects without linking, because no distro ships 32-bit development packages
+          # for libssh, libmysqlclient or libpcre2
+          - name: linux-i386
+            os: ubuntu-latest
+            cflags: "-m32 -g"
+            ldflags: "-m32"
+            abi_check: "i386"
           # the POSIX-semaphore locking back end, and the page-split that leaves its lock words writable
           # while the pool data is frozen, only compile when sysv is off, so nothing else builds them
           - name: linux-x86_64-no-sysv
@@ -68,6 +76,11 @@ jobs:
       run: |
         sudo apt-get update
         sudo apt-get install -y gcc make autoconf automake libtool pkg-config libpcre2-dev libssh-dev libsystemd-dev ${{ matrix.db_dev_package || 'libmysqlclient-dev' }} systemd-dev
+
+    # i386 headers for -m32; the dependency libraries are only needed at link time
+    - name: Install 32-bit support
+      if: matrix.abi_check == 'i386'
+      run: sudo apt-get install -y gcc-multilib
 
     - name: Install dependencies (macOS)
       if: runner.os == 'macOS'
@@ -110,11 +123,23 @@ jobs:
         	exit 1
         fi
 
+    - name: Compile every object for a foreign ABI
+      if: matrix.abi_check == 'i386'
+      run: |
+        make -C src abi-objects
+        if [ "$(file src/*.o | grep -vc 'ELF 32-bit LSB relocatable, Intel i386')" != "0" ]; then
+        	file src/*.o | grep -v 'ELF 32-bit LSB relocatable, Intel i386' >&2
+        	echo "the -m32 build did not produce 32-bit objects" >&2
+        	exit 1
+        fi
+
     - name: Run make check
+      if: matrix.abi_check != 'i386'
       run: make check
 
     # everything must land inside DESTDIR, run from there, and come back out on uninstall
     - name: Stage a relocatable install
+      if: matrix.abi_check != 'i386'
       run: |
         make install-strip DESTDIR="$RUNNER_TEMP/pkg"
         staged=$(find "$RUNNER_TEMP/pkg" -type f -name bbsd)

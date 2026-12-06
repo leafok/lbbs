@@ -11,6 +11,8 @@
 
 #include "common.h"
 #include <mysql.h>
+#include <stdlib.h>
+#include <time.h>
 
 enum database_constant_t
 {
@@ -28,6 +30,18 @@ enum database_constant_t
    installed without SA_RESTART does not shorten that wait, so every network wait of a
    connection has to stay inside the window in which the parent escalates to SIGKILL
    (WAIT_CHILD_PROCESS_EXIT_TIMEOUT of net_server.c). */
+// A time_t read out of a text column. atol() yields a long, which is 32 bits on a 32-bit platform and
+// would silently clamp a date past 2038 there, so the text is parsed as the widest signed type.
+static inline time_t db_row_time(const char *p_value)
+{
+	if (p_value == NULL)
+	{
+		return 0;
+	}
+
+	return (time_t)strtoll(p_value, NULL, 10);
+}
+
 extern unsigned int DB_connect_timeout;
 extern unsigned int DB_read_timeout;
 extern unsigned int DB_write_timeout;

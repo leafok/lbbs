@@ -173,7 +173,7 @@ int load_section_config_from_db(int update_gen_ex)
 		p_section->enable = (int8_t)atoi(row[6]);
 
 		// Update gen_ex menu set
-		if (update_gen_ex && p_section->enable && atol(row[7] == NULL ? "0" : row[7]) > p_section->ex_menu_tm)
+		if (update_gen_ex && p_section->enable && db_row_time(row[7]) > p_section->ex_menu_tm)
 		{
 			snprintf(ex_menu_conf, sizeof(ex_menu_conf), "%s/%d", VAR_GEN_EX_MENU_DIR, p_section->sid);
 
@@ -186,7 +186,7 @@ int load_section_config_from_db(int update_gen_ex)
 			else
 			{
 				p_section->ex_menu_set.allow_exit = 1; // Allow exit menu
-				p_section->ex_menu_tm = atol(row[7]);
+				p_section->ex_menu_tm = db_row_time(row[7]);
 				log_debug("Loaded gen_ex_menu of section %d [%s]", p_section->sid, p_section->sname);
 			}
 		}
@@ -292,7 +292,7 @@ int append_articles_from_db(int32_t start_aid, int global_lock, int article_coun
 		strncpy(article.title, row[i++], sizeof(article.title) - 1);
 		article.title[sizeof(article.title) - 1] = '\0';
 
-		article.sub_dt = atol(row[i++]);
+		article.sub_dt = db_row_time(row[i++]);
 
 		strncpy(sub_ip, row[i++], sizeof(sub_ip) - 1);
 		sub_ip[sizeof(sub_ip) - 1] = '\0';

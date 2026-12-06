@@ -21,3 +21,14 @@ AM_CFLAGS = -I${srcdir}/../include -I${srcdir}/../utils/game ${LIBSSH_CFLAGS} ${
 LIBS = ${LIBSSH_LIBS} ${MYSQLCLIENT_LIBS} ${SYSTEMD_LIBS} ${LIBPCRE2_LIBS} ${ICONV_LIBS} -ldl
 
 libdir = ${prefix}/lib
+
+# compile-only target for the foreign-ABI CI cell: it builds every object without linking, so the
+# portability diagnostics (size_t, time_t, pointer width) still surface on a host that has no 32-bit
+# development packages for libssh, libmysqlclient or libpcre2
+.PHONY: abi-objects
+abi-objects:
+	@for f in $(bbsd_SOURCES) $(libbbs_la_SOURCES); do \
+		case $$f in \
+			*.c) $(MAKE) "$${f%.c}.o" || exit 1 ;; \
+		esac; \
+	done
