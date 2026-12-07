@@ -13,7 +13,9 @@
 #include "io.h"
 #include "log.h"
 #include <errno.h>
+#include <fcntl.h>
 #include <iconv.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
@@ -1026,6 +1028,227 @@ static void test_buffer_geometry(void)
 	section_report(18);
 }
 
+// Once the peer is known gone, printing must stop rendering into a buffer nobody will read, and a
+// flush must not re-attempt a closed transport once per round. The latch is set inside iflush(), so
+// this drives the socket side: the parent closes its end of the pair, the child fills the buffer
+// until that death shows up as a dropped print, and the child's later calls are then checked for
+// both the values they return and the error lines they add. Closing a client's window is ordinary
+// behaviour and has to produce one report, not one per attempt.
+static void test_peer_gone_quiet_producer(void)
+{
+	enum
+	{
+		CHUNK = 2048,
+		FILL = 64,
+		BURST = 20,
+		CAPTURE = 16 * 1024,
+	};
+	const char *marker = "STDOUT error events";
+	const char *capture_file = "~test_io_peer.log";
+	char ack[64];
+	char payload[CHUNK];
+	char capture[CAPTURE];
+	int sv[2];
+	int cv[2];
+	int tfd;
+	pid_t pid;
+	long zeros = -1;
+	long dropped_at = -1;
+	int status = 0;
+	int found = 0;
+	size_t used = 0;
+	ssize_t r;
+
+	printf("Testing #19 ...\n");
+
+	if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0)
+	{
+		printf("SKIP: socketpair error (%d)\n", errno);
+		section_report(19);
+
+		return;
+	}
+
+	if (pipe(cv) != 0)
+	{
+		close(sv[0]);
+		close(sv[1]);
+		printf("SKIP: pipe error (%d)\n", errno);
+		section_report(19);
+
+		return;
+	}
+
+	unlink(capture_file);
+	tfd = open(capture_file, O_RDWR | O_CREAT | O_TRUNC, 0600);
+
+	if (tfd < 0)
+	{
+		close(sv[0]);
+		close(sv[1]);
+		close(cv[0]);
+		close(cv[1]);
+		printf("SKIP: open(%s) error (%d)\n", capture_file, errno);
+		section_report(19);
+
+		return;
+	}
+
+	// The daemon ignores SIGPIPE (src/main.c), so a vanished peer has to surface as EPIPE here too
+	if (signal(SIGPIPE, SIG_IGN) == SIG_ERR)
+	{
+		close(sv[0]);
+		close(sv[1]);
+		close(cv[0]);
+		close(cv[1]);
+		close(tfd);
+		unlink(capture_file);
+		printf("SKIP: signal(SIGPIPE) error (%d)\n", errno);
+		section_report(19);
+
+		return;
+	}
+
+	// Dropping the peer end before the fork is what makes every later write answer EPIPE: the child
+	// then holds the only descriptor on its own side, so no amount of socket buffering hides it
+	close(sv[1]);
+
+	pid = fork();
+
+	if (pid < 0)
+	{
+		close(sv[0]);
+		close(cv[0]);
+		close(cv[1]);
+		close(tfd);
+		unlink(capture_file);
+		printf("SKIP: fork error (%d)\n", errno);
+		section_report(19);
+
+		return;
+	}
+
+	if (pid == 0)
+	{
+		int i;
+		long zero_count = 0;
+		long first_drop = -1;
+
+		close(cv[0]);
+
+		if (dup2(sv[0], STDIN_FILENO) == -1 || dup2(sv[0], STDOUT_FILENO) == -1)
+		{
+			_exit(9);
+		}
+
+		close(sv[0]);
+
+		// The error log writes through the descriptor its FILE was built on, and log_error_redir()
+		// moves that to whatever fd is handed to it, so retarget it after fd 2 for the counts to
+		// land in the capture instead of the tester's terminal
+		if (dup2(tfd, STDERR_FILENO) == -1)
+		{
+			_exit(9);
+		}
+
+		if (log_error_redir(STDERR_FILENO) < 0)
+		{
+			_exit(7);
+		}
+
+		// The epoll registrations follow the file description, so the ones made on the tester's own
+		// stdio have to go before the socket can be watched
+		io_cleanup();
+
+		if (io_init() != 0 || io_conv_init("UTF-8") < 0)
+		{
+			_exit(8);
+		}
+
+		memset(payload, 'q', sizeof(payload));
+
+		for (i = 0; i < FILL; i++)
+		{
+			if (prints("%.*s", CHUNK, payload) < 0)
+			{
+				first_drop = i;
+				break;
+			}
+		}
+
+		iflush();
+
+		for (i = 0; i < BURST; i++)
+		{
+			if (prints("%.*s", CHUNK, payload) == 0)
+			{
+				zero_count++;
+			}
+
+			iflush();
+		}
+
+		snprintf(ack, sizeof(ack), "%ld %ld\n", zero_count, first_drop);
+
+		if (write(cv[1], ack, strlen(ack)) < 0)
+		{
+			// The parent reads this as a failure to match
+		}
+
+		close(cv[1]);
+		_exit(0);
+	}
+
+	// Closing the peer end is what makes the child's writes answer EPIPE
+	close(sv[0]);
+	close(cv[1]);
+
+	r = read(cv[0], ack, sizeof(ack) - 1);
+	if (r > 0)
+	{
+		ack[r] = '\0';
+		if (sscanf(ack, "%ld %ld", &zeros, &dropped_at) != 2)
+		{
+			zeros = -1;
+			dropped_at = -1;
+		}
+	}
+
+	close(cv[0]);
+
+	if (waitpid(pid, &status, 0) < 0)
+	{
+		status = -1;
+	}
+
+	r = pread(tfd, capture, sizeof(capture) - 1, 0);
+	if (r > 0)
+	{
+		used = (size_t)r;
+		capture[used] = '\0';
+
+		for (size_t k = 0; k < used; k++)
+		{
+			if (strncmp(&capture[k], marker, strlen(marker)) == 0)
+			{
+				found++;
+				k += strlen(marker) - 1;
+			}
+		}
+	}
+
+	close(tfd);
+	unlink(capture_file);
+
+	check_true(status == 0, "the child exited cleanly after the peer vanished");
+	check_true(used > 0, "the child log capture holds a report");
+	check_true(dropped_at >= 0, "the dead peer did show up as a dropped print");
+	check_int(zeros, BURST, "every print after the latch returns 0 instead of buffering more");
+	check_int(found, 1, "the vanished peer is reported once, not once per flush round");
+
+	section_report(19);
+}
+
 int main(void)
 {
 	if (log_begin("~test_io.log", "~test_io_error.log") < 0)
@@ -1057,6 +1280,7 @@ int main(void)
 	test_output_backpressure();
 	test_control_pair_atomicity();
 	test_buffer_geometry();
+	test_peer_gone_quiet_producer();
 
 	if (failed_count > 0)
 	{
