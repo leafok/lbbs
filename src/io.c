@@ -536,6 +536,15 @@ int prints(const char *format, ...)
 	va_list args;
 	int ret;
 
+	if (stdout_peer_gone)
+	{
+		// Nobody can receive this any more, so do not render a screen into a buffer that only
+		// the drop counters will notice. 0, because callers treat a negative as "try again"
+		errno = EPIPE;
+
+		return 0;
+	}
+
 	va_start(args, format);
 	ret = vsnprintf(buf, sizeof(buf), format, args);
 	va_end(args);
@@ -583,6 +592,13 @@ int outc(char c)
 {
 	int ret = 0;
 
+	if (stdout_peer_gone)
+	{
+		errno = EPIPE;
+
+		return 0;
+	}
+
 	if (stdout_buf_len + 1 > OUTPUT_BUF_SIZE)
 	{
 		io_stdout_wait_room(1);
@@ -626,8 +642,9 @@ int iflush(void)
 	static int stalled_reports = 0;
 	time_t now_tm;
 
-	// Retry wait / flush for at most 3 times
-	for (int retry = 3; retry > 0 && !SYS_server_exit; retry--)
+	// Retry wait / flush for at most 3 times. A peer that is gone cannot receive anything more,
+	// so the rounds would only re-attempt a closed transport and report the same failure again
+	for (int retry = 3; retry > 0 && !SYS_server_exit && !stdout_peer_gone; retry--)
 	{
 #ifdef HAVE_SYS_EPOLL_H
 		nfds = epoll_wait(stdout_epollfd, events, MAX_EVENTS, 100); // 0.1 second
@@ -665,11 +682,19 @@ int iflush(void)
 			if (pfds[i].fd == STDOUT_FILENO && (pfds[i].revents & (POLLHUP | POLLERR)))
 #endif
 			{
+				// A hung-up descriptor never becomes writable again, so this is the same event as a
+				// write that answers EPIPE: latch the peer as gone, or the producer keeps buffering
+				// a screen nobody will ever read and reports the overflow once per second instead
 #ifdef HAVE_SYS_EPOLL_H
-				log_debug("STDOUT error events (%d)", events[i].events);
+				log_error("STDOUT error events (%d) with %d source and %d converted bytes pending",
+						  events[i].events, stdout_buf_len - stdout_buf_offset,
+						  stdout_conv_len - stdout_conv_offset);
 #else
-				log_debug("STDOUT error events (%d)", pfds[i].revents);
+				log_error("STDOUT error events (%d) with %d source and %d converted bytes pending",
+						  pfds[i].revents, stdout_buf_len - stdout_buf_offset,
+						  stdout_conv_len - stdout_conv_offset);
 #endif
+				stdout_peer_gone = 1;
 				retry = 0;
 				break;
 			}
@@ -698,10 +723,30 @@ int iflush(void)
 						ret = ssh_channel_write(SSH_channel, stdout_conv + stdout_conv_offset, (uint32_t)(stdout_conv_len - stdout_conv_offset));
 						if (ret == SSH_ERROR)
 						{
+							channel_open = ssh_channel_is_open(SSH_channel);
+							channel_eof = ssh_channel_is_eof(SSH_channel);
+							channel_closed = ssh_channel_is_closed(SSH_channel);
+							channel_window = ssh_channel_window_size(SSH_channel);
+
+							if (channel_eof != 0 || channel_closed != 0)
+							{
+								// libssh answers SSH_ERROR, not 0, once the client has closed the
+								// channel, so this is a vanished peer rather than a stalled window.
+								// Without the latch every later prints() fails and reports again.
+								log_error("ssh_channel_write(pending=%d) dropped: channel closed by the client"
+										  " (open=%d, eof=%d, closed=%d, window=%u)",
+										  stdout_conv_len - stdout_conv_offset, channel_open, channel_eof,
+										  channel_closed, channel_window);
+								stdout_peer_gone = 1;
+								retry = 0;
+								break;
+							}
+
 							// Debug level is compiled out of a release build, and this is the one place
 							// that says why an SSH write stopped with bytes still queued
-							log_error("ssh_channel_write(pending=%d) error: %s",
-									  stdout_conv_len - stdout_conv_offset, ssh_get_error(SSH_session));
+							log_error("ssh_channel_write(pending=%d) error: %s (open=%d, eof=%d, closed=%d, window=%u)",
+									  stdout_conv_len - stdout_conv_offset, ssh_get_error(SSH_session),
+									  channel_open, channel_eof, channel_closed, channel_window);
 							retry = 0;
 							break;
 						}
