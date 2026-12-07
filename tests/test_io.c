@@ -767,6 +767,129 @@ static void test_output_backpressure(void)
 	section_report(16);
 }
 
+// A control pair (the KEY_CONTROL marker and the byte behind it) has to reach p_conv whole: the
+// marker state is local to one io_buf_conv() call, so a call that copies only the marker and then
+// stops would have the next call hand the payload to iconv instead. The pair is therefore started
+// only when two bytes are free, and a stop never discards source bytes.
+static void test_control_pair_atomicity(void)
+{
+	char in[8] = "ab\xff" "c"; // 分开写，否则 \xffc 会被当成一个越界的十六进制转义
+	char out[8];
+	char joined[16];
+	size_t joined_len = 0;
+	int in_len = 4, in_off = 0, out_len = 0;
+	iconv_t cd;
+	int ret;
+
+	printf("Testing #17 ...\n");
+
+	cd = iconv_open("UTF-8", "UTF-8");
+	if (cd == (iconv_t)(-1))
+	{
+		printf("SKIP: no UTF-8 iconv\n");
+		section_report(17);
+
+		return;
+	}
+
+	memset(out, 0, sizeof(out));
+	memset(joined, 0, sizeof(joined));
+
+	// Three bytes of room: "ab" is copied, and the pair must not be started in the one byte left
+	ret = io_buf_conv(cd, in, &in_len, &in_off, out, 3, &out_len);
+	check_int(ret, 0, "io_buf_conv() stops before a control pair instead of splitting it");
+	check_int(out_len, 2, "only the bytes ahead of the marker are in p_conv");
+	check_int(in_off, 2, "the marker is left in the source for the next call");
+	check_true(memchr(out, 0xff, (size_t)out_len) == NULL, "no marker was emitted without its payload");
+
+	memcpy(joined + joined_len, out, (size_t)out_len);
+	joined_len += (size_t)out_len;
+
+	// A resumed call with one byte left in p_conv must not start the pair either: this is the case the
+	// pair-start guard exists for, and without it the marker goes out on its own. conv_size counts the
+	// whole buffer, so three bytes of room with two already used leaves one.
+	ret = io_buf_conv(cd, in, &in_len, &in_off, out, 3, &out_len);
+	check_int(ret, 0, "one byte of room does not start a control pair");
+	check_int(out_len, 2, "p_conv kept exactly the bytes from before");
+	check_int(in_off, 2, "the marker is still waiting in the source");
+
+	// Simulate the caller flushing p_conv, then resume
+	out_len = 0;
+	memset(out, 0, sizeof(out));
+
+	ret = io_buf_conv(cd, in, &in_len, &in_off, out, sizeof(out), &out_len);
+	check_int(ret, 0, "the resumed call converts the rest");
+	check_int(out_len, 2, "the marker and its payload come out together");
+	check_true(out[0] == (char)0xff && out[1] == 'c', "the pair keeps its order");
+
+	memcpy(joined + joined_len, out, (size_t)out_len);
+	joined_len += (size_t)out_len;
+
+	check_int((int)joined_len, 4, "no byte is lost across the two calls");
+	check_true(memcmp(joined, in, 4) == 0, "the resumed stream equals the input byte for byte");
+	check_int(in_len, 0, "the source lengths reset once everything is converted");
+
+	iconv_close(cd);
+
+	section_report(17);
+}
+
+// The two subtractions in io_buf_conv() are size_t, so an inconsistent length pair would wrap into a
+// huge room and copy past the end of p_conv. The guard is the invariant written down.
+static void test_buffer_geometry(void)
+{
+	char in[8] = "abc";
+	char out[4];
+	int in_len;
+	int in_off;
+	int out_len;
+	iconv_t cd;
+	int ret;
+
+	printf("Testing #18 ...\n");
+
+	cd = iconv_open("UTF-8", "UTF-8");
+	if (cd == (iconv_t)(-1))
+	{
+		printf("SKIP: no UTF-8 iconv\n");
+		section_report(18);
+
+		return;
+	}
+
+	// p_conv already holds more bytes than the caller says it can
+	in_len = 3;
+	in_off = 0;
+	out_len = (int)sizeof(out) + 1;
+	memset(out, 0, sizeof(out));
+
+	ret = io_buf_conv(cd, in, &in_len, &in_off, out, sizeof(out), &out_len);
+	check_int(ret, -1, "io_buf_conv() rejects conv_len past conv_size");
+	check_int(out_len, (int)sizeof(out) + 1, "the rejected call left the lengths untouched");
+
+	// the source offset is already past the source length
+	in_len = 1;
+	in_off = 3;
+	out_len = 0;
+
+	ret = io_buf_conv(cd, in, &in_len, &in_off, out, sizeof(out), &out_len);
+	check_int(ret, -1, "io_buf_conv() rejects buf_offset past buf_len");
+
+	// and a consistent call still converts
+	in_len = 3;
+	in_off = 0;
+	out_len = 0;
+	memset(out, 0, sizeof(out));
+
+	ret = io_buf_conv(cd, in, &in_len, &in_off, out, sizeof(out), &out_len);
+	check_int(ret, 0, "io_buf_conv() still converts a consistent buffer pair");
+	check_str(out, "abc", "the consistent call converted the payload");
+
+	iconv_close(cd);
+
+	section_report(18);
+}
+
 int main(void)
 {
 	if (log_begin("~test_io.log", "~test_io_error.log") < 0)
@@ -794,6 +917,8 @@ int main(void)
 	test_igetch_split_unknown();
 	test_conv_output_full();
 	test_output_backpressure();
+	test_control_pair_atomicity();
+	test_buffer_geometry();
 
 	if (failed_count > 0)
 	{
