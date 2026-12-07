@@ -785,21 +785,14 @@ int iflush(void)
 					}
 					else if (ret == 0)
 					{
-						// Wrote nothing, which for a channel is flow control, not a disconnect:
-						// only EOF or a closed channel means the peer is gone, and the flush summary
-						// reports that case instead of abandoning the wait here
-						if (SSH_v2)
+						// Wrote nothing, which for a channel is flow control rather than a
+						// disconnect: only EOF or a closed channel is the peer being gone, and the
+						// flush summary reports that case instead of abandoning the wait here
+						if (io_write_peer_gone(SSH_v2, channel_eof, channel_closed) != 0)
 						{
-							if (channel_eof != 0 || channel_closed != 0)
-							{
-								stdout_peer_gone = 1;
-								retry = 0;
-							}
-							break;
+							stdout_peer_gone = 1;
+							retry = 0;
 						}
-						// A socket that makes no progress at all is gone
-						stdout_peer_gone = 1;
-						retry = 0;
 						break;
 					}
 					else

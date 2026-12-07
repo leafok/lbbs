@@ -142,6 +142,21 @@ extern int igetch_t(int sec);
 extern void igetch_reset(void);
 
 extern int io_buf_conv(iconv_t cd, char *p_buf, int *p_buf_len, int *p_buf_offset, char *p_conv, size_t conv_size, int *p_conv_len);
+
+// A write that produced no bytes has to answer the same question in io.c and in the bbsnet relay:
+// is the peer gone, or is the transport merely refusing more data for now. An SSH channel that is
+// neither at EOF nor closed only has a full window - libssh reports that as a zero-length write
+// rather than an error - so its caller keeps the queue and waits to be writable again. A socket
+// that accepts nothing has no peer left.
+static inline int io_write_peer_gone(int is_ssh, int channel_eof, int channel_closed)
+{
+    if (is_ssh == 0)
+    {
+        return 1;
+    }
+
+    return (channel_eof != 0 || channel_closed != 0) ? 1 : 0;
+}
 extern int io_conv_init(const char *charset);
 extern int io_conv_cleanup(void);
 
