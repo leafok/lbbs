@@ -691,17 +691,19 @@ int bbsnet_connect(int n)
 					}
 					else
 					{
-						log_error("write(socket) error (%d)\n", errno);
+						log_error("write(socket, pending=%d) error (%d)\n",
+								  input_conv_len - input_conv_offset, errno);
 						loop = 0;
 						break;
 					}
 				}
-				else if (ret == 0) // broken pipe
+				else if (ret == 0)
 				{
-#ifdef _DEBUG
-					log_error("write(socket) EOF\n");
-#endif
 					sock_write_wait = 0;
+
+					// A remote socket that accepts nothing has no peer left
+					log_error("write(socket) wrote nothing with %d bytes pending\n",
+							  input_conv_len - input_conv_offset);
 					loop = 0;
 					break;
 				}
@@ -777,7 +779,8 @@ int bbsnet_connect(int n)
 					ret = ssh_channel_write(SSH_channel, output_conv + output_conv_offset, (uint32_t)(output_conv_len - output_conv_offset));
 					if (ret == SSH_ERROR)
 					{
-						log_error("ssh_channel_write() error: %s\n", ssh_get_error(SSH_session));
+						log_error("ssh_channel_write(client, pending=%d) error: %s\n",
+								  output_conv_len - output_conv_offset, ssh_get_error(SSH_session));
 						loop = 0;
 						break;
 					}
@@ -799,18 +802,28 @@ int bbsnet_connect(int n)
 					}
 					else
 					{
-						log_error("write(STDOUT) error (%d)\n", errno);
+						log_error("write(STDOUT, pending=%d) error (%d)\n",
+								  output_conv_len - output_conv_offset, errno);
 						loop = 0;
 						break;
 					}
 				}
-				else if (ret == 0) // broken pipe
+				else if (ret == 0)
 				{
-#ifdef _DEBUG
-					log_error("write(STDOUT) EOF\n");
-#endif
+					int client_eof = (SSH_v2 != 0) ? ssh_channel_is_eof(SSH_channel) : 0;
+					int client_closed = (SSH_v2 != 0) ? ssh_channel_is_closed(SSH_channel) : 0;
+
 					stdout_write_wait = 0;
-					loop = 0;
+
+					// A client that cannot drain the relay renders its window full, which is exactly the
+					// case the session side waits through: ending the relay here would drop a slow
+					// reader for flow control rather than for a lost peer
+					if (io_write_peer_gone(SSH_v2, client_eof, client_closed) != 0)
+					{
+						log_error("write(STDOUT, pending=%d) wrote nothing: the client is gone (ssh=%d, eof=%d, closed=%d)\n",
+								  output_conv_len - output_conv_offset, SSH_v2, client_eof, client_closed);
+						loop = 0;
+					}
 					break;
 				}
 				else
