@@ -296,8 +296,9 @@ int iflush(void)
 	flags = fcntl(STDOUT_FILENO, F_GETFL, 0);
 	fcntl(STDOUT_FILENO, F_SETFL, flags | O_NONBLOCK);
 
-	// Retry wait / flush for at most 3 times
-	for (int retry = 3; retry > 0 && !SYS_server_exit; retry--)
+	// Retry wait / flush for at most 3 times. A peer that is gone cannot receive anything more,
+	// so the rounds would only re-attempt a closed transport and report the same failure again
+	for (int retry = 3; retry > 0 && !SYS_server_exit && !stdout_peer_gone; retry--)
 	{
 		nfds = epoll_wait(epollfd, events, MAX_EVENTS, 100); // 0.1 second
 
@@ -350,10 +351,30 @@ int iflush(void)
 						ret = ssh_channel_write(SSH_channel, stdout_conv + stdout_conv_offset, (uint32_t)(stdout_conv_len - stdout_conv_offset));
 						if (ret == SSH_ERROR)
 						{
+							channel_open = ssh_channel_is_open(SSH_channel);
+							channel_eof = ssh_channel_is_eof(SSH_channel);
+							channel_closed = ssh_channel_is_closed(SSH_channel);
+							channel_window = ssh_channel_window_size(SSH_channel);
+
+							if (channel_eof != 0 || channel_closed != 0)
+							{
+								// libssh answers SSH_ERROR, not 0, once the client has closed the
+								// channel, so this is a vanished peer rather than a stalled window.
+								// Without the latch every later prints() fails and reports again.
+								log_error("ssh_channel_write(pending=%d) dropped: channel closed by the client"
+										  " (open=%d, eof=%d, closed=%d, window=%u)",
+										  stdout_conv_len - stdout_conv_offset, channel_open, channel_eof,
+										  channel_closed, channel_window);
+								stdout_peer_gone = 1;
+								retry = 0;
+								break;
+							}
+
 							// Debug level is compiled out of a release build, and this is the one place
 							// that says why an SSH write stopped with bytes still queued
-							log_error("ssh_channel_write(pending=%d) error: %s\n",
-									  stdout_conv_len - stdout_conv_offset, ssh_get_error(SSH_session));
+							log_error("ssh_channel_write(pending=%d) error: %s (open=%d, eof=%d, closed=%d, window=%u)\n",
+									  stdout_conv_len - stdout_conv_offset, ssh_get_error(SSH_session),
+									  channel_open, channel_eof, channel_closed, channel_window);
 							retry = 0;
 							break;
 						}
