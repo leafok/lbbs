@@ -38,6 +38,7 @@
 #include <libssh/libssh.h>
 #include <libssh/server.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -490,6 +491,18 @@ static int fork_server(void)
 
 	if (!SSH_v2)
 	{
+		int nodelay = 1;
+
+		// The interactive paths hand a few bytes to write() per keystroke, which is exactly what
+		// Nagle holds back while a segment is unacknowledged, and the client's delayed ACK waits on
+		// the same window: pasted text crawls in bursts bounded by that interlock. The SSH path is
+		// left alone because libssh coalesces channel data into whole packets before it reaches the
+		// socket, so its writes are not small. Set before the first byte goes out.
+		if (setsockopt(socket_client, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay)) < 0)
+		{
+			log_error("setsockopt(socket_client, TCP_NODELAY) error (%d)", errno);
+		}
+
 		// Ask the client to report its window size and every later change (RFC 1073)
 		static const unsigned char telnet_do_naws[] = {0xff, 0xfd, 0x1f};
 		if (write(STDOUT_FILENO, telnet_do_naws, sizeof(telnet_do_naws)) != (ssize_t)sizeof(telnet_do_naws))
