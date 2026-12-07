@@ -1011,11 +1011,16 @@ static void editor_draw_status(EDITOR_DATA *p_editor_data, const char *p_msg, lo
 	// rows cover text and padding together).
 	char buffer[MSG_EXT_MAX_LEN + 4 * SCREEN_COLS_MAX];
 	char hint[MSG_EXT_MAX_LEN];
+	char left[MSG_EXT_MAX_LEN + 64];
+	char right[MSG_EXT_MAX_LEN];
 	char diff[sizeof(buffer) + SCREEN_COLS_MAX + 8];
 	size_t buf_size = sizeof(buffer);
 	int offset;
 	int eol;
 	int display_len;
+	int left_cols;
+	int right_cols;
+	int fill;
 	size_t old_len;
 	size_t new_len;
 	size_t first_diff = 0;
@@ -1034,14 +1039,21 @@ static void editor_draw_status(EDITOR_DATA *p_editor_data, const char *p_msg, lo
 		p_msg = hint;
 	}
 
-	snprintf(buffer, buf_size,
-			 "\033[1;44;33m[\033[32m%ld\033[33m;\033[32m%ld\033[33m] "
-			 "第\033[32m%ld\033[33m/\033[32m%ld\033[33m行 [\033[32m%s\033[33m] "
-			 "%s",
-			 row_pos, col_pos,
-			 line_cursor, p_editor_data->display_line_total,
-			 key_insert ? "插入" : "替换",
-			 p_msg);
+	snprintf(left, sizeof(left), "\033[1;44;33m[\033[32m%s\033[33m] %s",
+			 key_insert ? "插入" : "替换", p_msg);
+
+	split_line_mode(left, 2 * MSG_EXT_MAX_LEN, &eol, &left_cols, 1, p_editor_data->utf8_fixed_width);
+
+	snprintf(right, sizeof(right),
+			 " \033[33m[\033[32m%ld\033[33m,\033[32m%ld\033[33m]"
+			 " 第\033[32m%ld\033[33m/\033[32m%ld\033[33m行",
+			 row_pos, col_pos, line_cursor, p_editor_data->display_line_total);
+
+	split_line_mode(right, 2 * MSG_EXT_MAX_LEN, &eol, &right_cols, 1, p_editor_data->utf8_fixed_width);
+
+	fill = MAX(0, screen_cols - left_cols - right_cols);
+
+	snprintf(buffer, buf_size, "%s%*s%s", left, fill, "", right);
 
 	offset = split_line_mode(buffer, screen_cols, &eol, &display_len, 1, p_editor_data->utf8_fixed_width);
 	buffer[offset] = '\0';

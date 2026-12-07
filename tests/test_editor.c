@@ -283,6 +283,23 @@ static const char *status_row_text(void)
 	return out;
 }
 
+// Whether the bottom row's last painted column carries this text, ignoring the blanks the
+// untouched cells render as. The row is laid out as "[mode] message ... [row,col] 第line/total行",
+// so a field that closes the row has to sit at the very end of it.
+static int status_row_ends_with(const char *p_suffix)
+{
+	const char *row = status_row_text();
+	size_t n = strlen(row);
+	size_t suffix_len = strlen(p_suffix);
+
+	while (n > 0 && row[n - 1] == ' ')
+	{
+		n--;
+	}
+
+	return (n >= suffix_len && strncmp(row + n - suffix_len, p_suffix, suffix_len) == 0);
+}
+
 static char printed_last[2 * LINE_BUFFER_LEN];
 static char printed_all[64 * 1024];
 static size_t printed_all_len;
@@ -2831,7 +2848,7 @@ static void test_display_navigation(void)
 	check_true(strstr(status_row_text(), "插入") != NULL, "the status line names the insert mode");
 	check_true(strstr(status_row_text(), "定宽") != NULL, "the status line names the fixed width mode");
 	check_true(strstr(status_row_text(), "Ctrl-W") != NULL, "the status line offers Ctrl-W as the exit key");
-	check_true(strstr(status_row_text(), "[1;3]") != NULL,
+	check_true(strstr(status_row_text(), "[1,3]") != NULL,
 			   "the status line reports the cursor at the first row, third column");
 	check_model(p_ed, "after typing into the empty document");
 
@@ -4072,7 +4089,8 @@ static void test_status_row_growth(void)
 
 	check_true(row[0] == '[', "#23 the row still starts with the position bracket");
 	check_true(strstr(row, "] 第") != NULL, "#23 the position bracket and the line counter stay adjacent");
-	check_true(strstr(row, "行 [") != NULL, "#23 the line counter is followed by the mode field");
+	check_true(strncmp(row, "[插入]", 8) == 0, "#23 the mode field opens the row");
+	check_true(status_row_ends_with("行"), "#23 the line counter closes the row");
 	check_true(strstr(row, "| 退出[Ctrl-W]") != NULL, "#23 the exit hint survives the partial repaint");
 
 	editor_data_cleanup(p_ed);
@@ -4137,7 +4155,11 @@ static void test_status_row_scroll(void)
 
 	check_true(status_row_text()[0] == '[', "#24 column one itself is there after scrolling");
 	check_true(strstr(row, "] 第") != NULL, "#24 the position and the line counter stay adjacent");
-	check_true(strstr(row, "行 [") != NULL, "#24 the line counter is followed by the mode field");
+	check_true(strncmp(row, "[插入]", 8) == 0, "#24 the mode field opens the row");
+	check_true(status_row_ends_with("行"), "#24 the line counter closes the row");
+	check_true(strncmp(&status_cells[screen_cols - 2][0], "行", 3) == 0 &&
+			   status_cells[screen_cols - 1][0] == 0x01,
+			   "#24 the line counter ends on the last column");
 	check_true(strstr(row, "| 退出[Ctrl-W]") != NULL, "#24 the exit hint survived the scroll");
 
 	editor_data_cleanup(p_ed);
