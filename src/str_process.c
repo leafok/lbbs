@@ -329,3 +329,261 @@ long split_data_lines(const char *p_buf, int max_display_len, long *p_line_offse
 	return split_data_lines_mode(p_buf, max_display_len, p_line_offsets, line_offsets_count, skip_ctrl_seq,
 								 p_line_widths, UTF8_fixed_width);
 }
+
+// Measure a string that carries colour sequences, so a caller that has to write only part of it can
+// start at an atom boundary and still leave the terminal with the attributes the skipped prefix had
+// established. The status row of the editor is one such caller; nothing here knows about it.
+
+// Walk p_text in display atoms -- one escape sequence, or one codepoint measured with the same width
+// rule split_line_mode uses -- up to byte_pos, and folds the SGR sequences strictly before the atom
+// that holds byte_pos. A later parameter overrides an earlier one, so they collapse into one state.
+// The sequence that byte_pos falls inside of is not folded: it belongs to what the caller writes.
+// Walking atoms, rather than scanning for the next ESC, is what keeps a colour sequence whole.
+// Returns 0 when the text uses something outside the modelled subset (reset, bold and its off form,
+// and the eight foreground and background colours) or holds a truncated character, so the caller can
+// fall back to writing the whole string.
+int str_sgr_scan(const char *p_text, size_t byte_pos, int utf8_fixed_width, str_sgr_t *p_sgr)
+{
+	size_t i = 0;
+	size_t text_len = strlen(p_text);
+
+	p_sgr->fg = STR_SGR_DEFAULT;
+	p_sgr->bg = STR_SGR_DEFAULT;
+	p_sgr->bold = STR_SGR_DEFAULT;
+
+	while (i < byte_pos && i < text_len)
+	{
+		size_t atom = 1;
+		int width = 1;
+
+		if ((unsigned char)p_text[i] == 0x1b)
+		{
+			int params[STR_SGR_PARAMS_MAX];
+			int count = 0;
+			int value = 0;
+			int have = 0;
+			size_t j = i + 1;
+			int k;
+
+			if (p_text[j] != '[')
+			{
+				return 0;
+			}
+
+			j++;
+
+			while (p_text[j] != '\0' && p_text[j] != 'm' && ((p_text[j] >= '0' && p_text[j] <= '9') || p_text[j] == ';'))
+			{
+				if (p_text[j] == ';')
+				{
+					if (count >= STR_SGR_PARAMS_MAX)
+					{
+						return 0;
+					}
+
+					// an empty field between semicolons means 0
+					params[count++] = have ? value : 0;
+					value = 0;
+					have = 0;
+					j++;
+					continue;
+				}
+
+				value = value * 10 + (p_text[j] - '0');
+				have = 1;
+				j++;
+			}
+
+			if (p_text[j] != 'm')
+			{
+				return 0;
+			}
+
+			j++;
+
+			if (have)
+			{
+				if (count >= STR_SGR_PARAMS_MAX)
+				{
+					return 0;
+				}
+
+				params[count++] = value;
+			}
+
+			if (count == 0)
+			{
+				params[count++] = 0; // "\033[m" is a reset
+			}
+
+			atom = j - i;
+
+			if (i + atom > byte_pos)
+			{
+				break;
+			}
+
+			for (k = 0; k < count; k++)
+			{
+				int v = params[k];
+
+				if (v == 0)
+				{
+					p_sgr->fg = STR_SGR_DEFAULT;
+					p_sgr->bg = STR_SGR_DEFAULT;
+					p_sgr->bold = STR_SGR_DEFAULT;
+				}
+				else if (v == 1)
+				{
+					p_sgr->bold = 1;
+				}
+				else if (v == 22)
+				{
+					p_sgr->bold = STR_SGR_DEFAULT;
+				}
+				else if (v >= 30 && v <= 37)
+				{
+					p_sgr->fg = v - 30;
+				}
+				else if (v == 39)
+				{
+					p_sgr->fg = STR_SGR_DEFAULT;
+				}
+				else if (v >= 40 && v <= 47)
+				{
+					p_sgr->bg = v - 40;
+				}
+				else if (v == 49)
+				{
+					p_sgr->bg = STR_SGR_DEFAULT;
+				}
+				else
+				{
+					return 0;
+				}
+			}
+
+			i += atom;
+			continue;
+		}
+
+		if ((p_text[i] & 0xf8) == 0xf0)
+		{
+			atom = 4;
+		}
+		else if ((p_text[i] & 0xf0) == 0xe0)
+		{
+			atom = 3;
+		}
+		else if ((p_text[i] & 0xe0) == 0xc0)
+		{
+			atom = 2;
+		}
+
+		if (i + atom > byte_pos || i + atom > text_len)
+		{
+			break;
+		}
+
+		if (atom > 1)
+		{
+			wchar_t wc = (wchar_t)(p_text[i] & (0xff >> (atom + 1)));
+			size_t b;
+
+			for (b = 1; b < atom; b++)
+			{
+				if (((unsigned char)p_text[i + b] & 0xc0) != 0x80)
+				{
+					return 0;
+				}
+
+				wc = (wc << 6) | (wchar_t)((unsigned char)p_text[i + b] & 0x3f);
+			}
+
+			width = str_char_width(utf8_fixed_width, wc);
+			if (width < 1 || width > 2)
+			{
+				return 0;
+			}
+		}
+
+		i += atom;
+	}
+
+	return 1;
+}
+
+// Write the single sequence that leaves the terminal in p_sgr, or an empty string when it asks for
+// nothing the default state does not already give. Returns the byte count, excluding the terminator,
+// or -1 when p_out is too small.
+int str_sgr_prefix(const str_sgr_t *p_sgr, char *p_out, size_t out_size)
+{
+	size_t n = 0;
+	int written;
+
+	if (out_size < 2)
+	{
+		return -1;
+	}
+
+	p_out[0] = '\0';
+
+	if (p_sgr->fg == STR_SGR_DEFAULT && p_sgr->bg == STR_SGR_DEFAULT && p_sgr->bold != 1)
+	{
+		return 0;
+	}
+
+	written = snprintf(p_out, out_size, "\033[");
+	if (written < 0 || (size_t)written >= out_size)
+	{
+		return -1;
+	}
+
+	n = (size_t)written;
+
+	if (p_sgr->bold == 1)
+	{
+		written = snprintf(p_out + n, out_size - n, "1;");
+		if (written < 0 || (size_t)written >= out_size - n)
+		{
+			return -1;
+		}
+
+		n += (size_t)written;
+	}
+
+	if (p_sgr->bg != STR_SGR_DEFAULT)
+	{
+		written = snprintf(p_out + n, out_size - n, "4%d;", p_sgr->bg);
+		if (written < 0 || (size_t)written >= out_size - n)
+		{
+			return -1;
+		}
+
+		n += (size_t)written;
+	}
+
+	if (p_sgr->fg != STR_SGR_DEFAULT)
+	{
+		written = snprintf(p_out + n, out_size - n, "3%d", p_sgr->fg);
+		if (written < 0 || (size_t)written >= out_size - n)
+		{
+			return -1;
+		}
+
+		n += (size_t)written;
+	}
+
+	if (n > 0 && p_out[n - 1] == ';')
+	{
+		p_out[--n] = '\0';
+	}
+
+	written = snprintf(p_out + n, out_size - n, "m");
+	if (written < 0 || (size_t)written >= out_size - n)
+	{
+		return -1;
+	}
+
+	return (int)(n + (size_t)written);
+}

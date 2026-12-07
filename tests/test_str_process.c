@@ -414,6 +414,168 @@ static void test_str_filter(void)
 	check_int(str_length(buf, 1), len, "str_filter: filtered text measures its own length");
 }
 
+static void test_str_sgr_scan(void)
+{
+	const char *labelled = "\033[1;44;33m[1;2]";
+	const char *after_text = "AB\033[32mC";
+	const char *inside_escape = "\033[32mX";
+	const char *reset_mid = "\033[1;44;33mA\033[m" "B";
+	const char *underlined = "\033[4mX";
+	const char *wide = "ab\xe6\xa8\xa1" "cd";
+	const char *wide_then_colour = "a\xe6\xa8\xa1" "\033[32m" "b";
+	const char *combining = "a\xcc\x81" "\033[32m" "b";
+	const char *truncated = "a\xe6";
+	const char *empty_field = "\033[1;;32mX";
+	const char *too_many = "\033[1;2;3;4;5;6;7;8;9mX";
+	const char *unterminated = "\033[32X";
+	const char *bare_esc = "\033M" "X";
+	str_sgr_t sgr;
+	int ret;
+
+	printf("Testing #7: str_sgr_scan ...\n");
+
+	ret = str_sgr_scan(labelled, (size_t)(strchr(labelled, '2') - labelled), 1, &sgr);
+	check_int(ret, 1, "#7 the labelled row is modelled");
+	check_int(sgr.bold, 1, "#7 bold folded from the prefix");
+	check_int(sgr.bg, 4, "#7 background folded from the prefix");
+	check_int(sgr.fg, 3, "#7 foreground folded from the prefix");
+
+	ret = str_sgr_scan(after_text, 7, 1, &sgr);
+	check_int(ret, 1, "#7 text before the sequence is modelled");
+	check_int(sgr.fg, 2, "#7 the colour after the text is folded");
+	check_int(sgr.bold, STR_SGR_DEFAULT, "#7 nothing else was asked for");
+
+	// a stop inside a colour sequence: that sequence belongs to the caller, so nothing is folded
+	ret = str_sgr_scan(inside_escape, 2, 1, &sgr);
+	check_int(ret, 1, "#7 a stop inside a sequence is still modelled");
+	check_int(sgr.fg, STR_SGR_DEFAULT, "#7 the containing sequence is not folded");
+	check_int(sgr.bg, STR_SGR_DEFAULT, "#7 and neither is its background part");
+	check_int(sgr.bold, STR_SGR_DEFAULT, "#7 nor its bold part");
+
+	// reaching the end of the row folds everything it established
+	sgr.fg = 7;
+	ret = str_sgr_scan(labelled, strlen(labelled), 1, &sgr);
+	check_int(ret, 1, "#7 the end of the row is modelled");
+	check_int(sgr.fg, 3, "#7 everything before the end is folded");
+
+	// a reset in the middle clears what was folded before it
+	ret = str_sgr_scan(reset_mid, (size_t)(strchr(reset_mid, 'B') - reset_mid), 1, &sgr);
+	check_int(ret, 1, "#7 a mid-row reset is modelled");
+	check_int(sgr.fg, STR_SGR_DEFAULT, "#7 the reset cleared the folded foreground");
+	check_int(sgr.bg, STR_SGR_DEFAULT, "#7 the reset cleared the folded background");
+	check_int(sgr.bold, STR_SGR_DEFAULT, "#7 the reset cleared the folded bold");
+
+	// an empty field between semicolons is parameter zero, that is a reset
+	sgr.fg = 7;
+	ret = str_sgr_scan(empty_field, (size_t)(strchr(empty_field, 'X') - empty_field), 1, &sgr);
+	check_int(ret, 1, "#7 an empty field is modelled as zero");
+	check_int(sgr.fg, 2, "#7 so the sequence resets and then sets the foreground");
+	check_int(sgr.bold, STR_SGR_DEFAULT, "#7 the empty field reset the bold that came before it");
+
+	// UTF-8 continuation bytes are all >= 0x80, so the walk never mistakes one for ESC
+	ret = str_sgr_scan(wide, 5, 1, &sgr);
+	check_int(ret, 1, "#7 a wide glyph is walked over");
+
+	ret = str_sgr_scan(wide_then_colour, (size_t)(strchr(wide_then_colour, 'b') - wide_then_colour), 1, &sgr);
+	check_int(ret, 1, "#7 the colour after a wide glyph is modelled");
+	check_int(sgr.fg, 2, "#7 and folded");
+
+	// the walk still measures widths: a combining mark is zero columns in variable mode, and the walk
+	// refuses that, while fixed mode charges it two columns and accepts
+	ret = str_sgr_scan(combining, (size_t)(strchr(combining, 'b') - combining), 1, &sgr);
+	check_int(ret, 1, "#7 a combining mark is walked in fixed mode");
+	check_int(sgr.fg, 2, "#7 and the colour after it is folded");
+
+	ret = str_sgr_scan(combining, (size_t)(strchr(combining, 'b') - combining), 0, &sgr);
+	check_int(ret, 0, "#7 the same mark is refused in variable mode, so widths are really checked");
+
+	// outside what is modelled, or malformed
+	ret = str_sgr_scan(underlined, 4, 1, &sgr);
+	check_int(ret, 0, "#7 an unmodelled parameter is refused");
+
+	ret = str_sgr_scan(too_many, (size_t)(strchr(too_many, 'X') - too_many), 1, &sgr);
+	check_int(ret, 0, "#7 more parameters than fit are refused");
+
+	ret = str_sgr_scan(unterminated, 5, 1, &sgr);
+	check_int(ret, 0, "#7 an unterminated sequence is refused");
+
+	ret = str_sgr_scan(bare_esc, 4, 1, &sgr);
+	check_int(ret, 0, "#7 a sequence that is not CSI is refused");
+
+	// a truncated codepoint ends the walk without refusing it
+	ret = str_sgr_scan(truncated, 3, 1, &sgr);
+	check_int(ret, 1, "#7 a truncated codepoint is walked up to");
+
+	// nothing to fold
+	sgr.fg = 7;
+	sgr.bg = 7;
+	sgr.bold = 1;
+	ret = str_sgr_scan(labelled, 0, 1, &sgr);
+	check_int(ret, 1, "#7 stop zero is modelled");
+	check_int(sgr.fg, STR_SGR_DEFAULT, "#7 stop zero clears the foreground");
+	check_int(sgr.bg, STR_SGR_DEFAULT, "#7 stop zero clears the background");
+	check_int(sgr.bold, STR_SGR_DEFAULT, "#7 stop zero clears bold");
+
+	printf("Completed testing #7: %d of %d checks passed\n", check_count - failed_count, check_count);
+}
+
+static void test_str_sgr_prefix(void)
+{
+	str_sgr_t sgr;
+	char out[16];
+	int n;
+
+	printf("Testing #8: str_sgr_prefix ...\n");
+
+	sgr.bold = 1;
+	sgr.bg = 4;
+	sgr.fg = 2;
+	n = str_sgr_prefix(&sgr, out, sizeof(out));
+	check_true(strcmp(out, "\033[1;44;32m") == 0, "#8 all three attributes in one sequence");
+	check_int(n, (int)strlen("\033[1;44;32m"), "#8 the length matches");
+
+	sgr.bold = STR_SGR_DEFAULT;
+	sgr.bg = STR_SGR_DEFAULT;
+	sgr.fg = 3;
+	n = str_sgr_prefix(&sgr, out, sizeof(out));
+	check_true(strcmp(out, "\033[33m") == 0, "#8 a lone foreground needs no semicolon");
+	check_int(n, 5, "#8 four bytes plus the terminator count");
+
+	sgr.bold = STR_SGR_DEFAULT;
+	sgr.bg = 1;
+	sgr.fg = STR_SGR_DEFAULT;
+	n = str_sgr_prefix(&sgr, out, sizeof(out));
+	check_true(strcmp(out, "\033[41m") == 0, "#8 a lone background");
+
+	sgr.bold = 1;
+	sgr.bg = STR_SGR_DEFAULT;
+	sgr.fg = STR_SGR_DEFAULT;
+	n = str_sgr_prefix(&sgr, out, sizeof(out));
+	check_true(strcmp(out, "\033[1m") == 0, "#8 bold alone");
+
+	sgr.bold = STR_SGR_DEFAULT;
+	sgr.bg = STR_SGR_DEFAULT;
+	sgr.fg = STR_SGR_DEFAULT;
+	out[0] = 'x';
+	n = str_sgr_prefix(&sgr, out, sizeof(out));
+	check_int(n, 0, "#8 the default state writes nothing");
+	check_int(out[0], 0, "#8 and leaves an empty string");
+
+	sgr.bold = 0;
+	sgr.bg = STR_SGR_DEFAULT;
+	sgr.fg = STR_SGR_DEFAULT;
+	n = str_sgr_prefix(&sgr, out, sizeof(out));
+	check_int(n, 0, "#8 turning bold off is the default state");
+
+	sgr.bold = 1;
+	sgr.bg = 4;
+	sgr.fg = 2;
+	n = str_sgr_prefix(&sgr, out, 6);
+	check_int(n, -1, "#8 a buffer that cannot hold the sequence is refused");
+
+	printf("Completed testing #8: %d of %d checks passed\n", check_count - failed_count, check_count);
+}
+
 int main(int argc, char *argv[])
 {
 	(void)argc;
@@ -455,6 +617,8 @@ int main(int argc, char *argv[])
 
 	printf("Testing #5: str_filter ...\n");
 	test_str_filter();
+	test_str_sgr_scan();
+	test_str_sgr_prefix();
 	printf("Completed testing #5: %d of %d checks passed\n", check_count - failed_count, check_count);
 
 	log_end();

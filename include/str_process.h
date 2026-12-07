@@ -11,6 +11,7 @@
 
 #include <stdio.h>
 #include <wchar.h>
+#include <stddef.h>
 
 enum str_process_constant_t
 {
@@ -37,6 +38,25 @@ extern int str_length_mode(const char *str, int skip_ctrl_seq, int utf8_fixed_wi
 extern int split_line_mode(const char *buffer, int max_display_len, int *p_eol, int *p_display_len, int skip_ctrl_seq, int utf8_fixed_width);
 extern long split_data_lines_mode(const char *p_buf, int max_display_len, long *p_line_offsets, long line_offsets_count,
 								  int skip_ctrl_seq, int *p_line_widths, int utf8_fixed_width);
+
+// A string that carries SGR colour sequences can be written only in part, as long as the writer
+// starts at an atom boundary and restores the attributes that the skipped prefix established.
+enum
+{
+	// no opinion: the terminal sits at its default because a writer ended with a reset
+	STR_SGR_DEFAULT = -1,
+	STR_SGR_PARAMS_MAX = 8,
+};
+
+typedef struct
+{
+	int fg;	  // 0..7, or STR_SGR_DEFAULT
+	int bg;	  // 0..7, or STR_SGR_DEFAULT
+	int bold; // 1 for bold, otherwise STR_SGR_DEFAULT
+} str_sgr_t;
+
+extern int str_sgr_scan(const char *p_text, size_t byte_pos, int utf8_fixed_width, str_sgr_t *p_sgr);
+extern int str_sgr_prefix(const str_sgr_t *p_sgr, char *p_out, size_t out_size);
 
 extern int str_length(const char *str, int skip_ctrl_seq);
 
