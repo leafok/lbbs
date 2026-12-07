@@ -1220,7 +1220,8 @@ static int bbsnet_connect(int n)
 					ret = ssh_channel_write(outbound_channel, input_conv + input_conv_offset, (uint32_t)(input_conv_len - input_conv_offset));
 					if (ret == SSH_ERROR)
 					{
-						log_debug("ssh_channel_write() error: %s", ssh_get_error(outbound_session));
+						log_error("ssh_channel_write(remote, pending=%d) error: %s",
+								  input_conv_len - input_conv_offset, ssh_get_error(outbound_session));
 						loop = 0;
 						break;
 					}
@@ -1242,16 +1243,28 @@ static int bbsnet_connect(int n)
 					}
 					else
 					{
-						log_debug("write(socket) error (%d)", errno);
+						log_error("write(socket, pending=%d) error (%d)",
+								  input_conv_len - input_conv_offset, errno);
 						loop = 0;
 						break;
 					}
 				}
-				else if (ret == 0) // broken pipe
+				else if (ret == 0)
 				{
-					log_debug("write(socket) EOF");
+					int remote_ssh = (bbsnet_conf[n].tunnel != BBSNET_TUNNEL_TELNET);
+					int remote_eof = (remote_ssh != 0) ? ssh_channel_is_eof(outbound_channel) : 0;
+					int remote_closed = (remote_ssh != 0) ? ssh_channel_is_closed(outbound_channel) : 0;
+
 					sock_write_wait = 0;
-					loop = 0;
+
+					// An SSH tunnel with a full remote window also writes nothing, and that is flow
+					// control rather than a disconnect: keep the queue and wait to be writable again
+					if (io_write_peer_gone(remote_ssh, remote_eof, remote_closed) != 0)
+					{
+						log_error("write to the remote wrote nothing with %d bytes pending (eof=%d, closed=%d)",
+								  input_conv_len - input_conv_offset, remote_eof, remote_closed);
+						loop = 0;
+					}
 					break;
 				}
 				else
@@ -1350,7 +1363,8 @@ static int bbsnet_connect(int n)
 					ret = ssh_channel_write(SSH_channel, output_conv + output_conv_offset, (uint32_t)(output_conv_len - output_conv_offset));
 					if (ret == SSH_ERROR)
 					{
-						log_debug("ssh_channel_write() error: %s", ssh_get_error(SSH_session));
+						log_error("ssh_channel_write(client, pending=%d) error: %s",
+								  output_conv_len - output_conv_offset, ssh_get_error(SSH_session));
 						loop = 0;
 						break;
 					}
@@ -1372,16 +1386,28 @@ static int bbsnet_connect(int n)
 					}
 					else
 					{
-						log_debug("write(STDOUT) error (%d)", errno);
+						log_error("write(STDOUT, pending=%d) error (%d)",
+								  output_conv_len - output_conv_offset, errno);
 						loop = 0;
 						break;
 					}
 				}
-				else if (ret == 0) // broken pipe
+				else if (ret == 0)
 				{
-					log_debug("write(STDOUT) EOF");
+					int client_eof = (SSH_v2 != 0) ? ssh_channel_is_eof(SSH_channel) : 0;
+					int client_closed = (SSH_v2 != 0) ? ssh_channel_is_closed(SSH_channel) : 0;
+
 					stdout_write_wait = 0;
-					loop = 0;
+
+					// A client that cannot drain the relay renders its window full, which is exactly the
+					// case the session side waits through: ending the relay here would drop a slow
+					// reader for flow control rather than for a lost peer
+					if (io_write_peer_gone(SSH_v2, client_eof, client_closed) != 0)
+					{
+						log_error("write(STDOUT, pending=%d) wrote nothing: the client is gone (ssh=%d, eof=%d, closed=%d)",
+								  output_conv_len - output_conv_offset, SSH_v2, client_eof, client_closed);
+						loop = 0;
+					}
 					break;
 				}
 				else
