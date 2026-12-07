@@ -84,6 +84,205 @@ static int moveto_count;
 static int moveto_row;
 static int moveto_col;
 static int prints_count;
+// The editor is allowed to repaint only the columns that changed, so the status-line assertions ask
+// what the bottom row shows instead of what the last write contained. This keeps the cursor of the
+// emitted stream and the cells of row screen_rows.
+static char status_cells[SCREEN_COLS_MAX][5];
+static int status_scroll_count = 0;
+static int status_model_row = -1;
+static int status_model_col = 1;
+
+static void status_model_reset(void)
+{
+	int i;
+
+	for (i = 0; i < SCREEN_COLS_MAX; i++)
+	{
+		status_cells[i][0] = '\0';
+	}
+
+	status_model_row = 1;
+	status_model_col = 1;
+}
+
+static void status_model_feed(const char *p_text)
+{
+	const char *p = p_text;
+
+	while (*p != '\0')
+	{
+		unsigned char ch = (unsigned char)(*p);
+
+		if (ch == 0x1b && p[1] == '[')
+		{
+			int nums[2] = { 0, 0 };
+			int ni = 0;
+			const char *q = p + 2;
+
+			while ((*q >= '0' && *q <= '9') || *q == ';')
+			{
+				if (*q == ';')
+				{
+					if (ni < 1)
+					{
+						ni++;
+					}
+				}
+				else
+				{
+					nums[ni] = nums[ni] * 10 + (*q - '0');
+				}
+
+				q++;
+			}
+
+			if (*q == 'H')
+			{
+				status_model_row = nums[0] > 0 ? nums[0] : 1;
+				status_model_col = nums[1] > 0 ? nums[1] : 1;
+			}
+			else if (*q == 'K' && status_model_row == screen_rows)
+			{
+				int c = status_model_col - 1;
+
+				for (; c < SCREEN_COLS_MAX; c++)
+				{
+					status_cells[c][0] = '\0';
+				}
+			}
+
+			p = (*q != '\0') ? q + 1 : q;
+			continue;
+		}
+
+		if (ch == 0x1b)
+		{
+			p++;
+			continue;
+		}
+
+		if (ch == '\r')
+		{
+			status_model_col = 1;
+			p++;
+			continue;
+		}
+
+		if (ch == '\n')
+		{
+			status_model_row++;
+			status_model_col = 1;
+
+			if (status_model_row > screen_rows)
+			{
+				// the screen scrolled, so whatever was on the bottom row moved up with it
+				int c;
+
+				for (c = 0; c < SCREEN_COLS_MAX; c++)
+				{
+					status_cells[c][0] = '\0';
+				}
+
+				status_scroll_count++;
+				status_model_row = screen_rows;
+			}
+
+			p++;
+			continue;
+		}
+
+		{
+			int bytes = 1;
+			int width = 1;
+
+			if ((ch & 0xf8) == 0xf0)
+			{
+				bytes = 4;
+			}
+			else if ((ch & 0xf0) == 0xe0)
+			{
+				bytes = 3;
+			}
+			else if ((ch & 0xe0) == 0xc0)
+			{
+				bytes = 2;
+			}
+
+			if (bytes > 1)
+			{
+				wchar_t wc = (wchar_t)(ch & (0xff >> (bytes + 1)));
+				int i;
+
+				for (i = 1; i < bytes; i++)
+				{
+					wc = (wc << 6) | (wchar_t)((unsigned char)p[i] & 0x3f);
+				}
+
+				width = str_char_width(1, wc);
+				if (width < 1)
+				{
+					width = 1;
+				}
+			}
+
+			if (status_model_row == screen_rows
+				&& status_model_col >= 1 && status_model_col <= SCREEN_COLS_MAX)
+			{
+				int c = status_model_col - 1;
+
+				if (bytes < (int)sizeof(status_cells[c]))
+				{
+					memcpy(status_cells[c], p, (size_t)bytes);
+					status_cells[c][bytes] = '\0';
+				}
+
+				if (width == 2 && c + 1 < SCREEN_COLS_MAX)
+				{
+					status_cells[c + 1][0] = 0x01;   // right half of a wide glyph
+				}
+			}
+
+			status_model_col += width;
+			p += bytes;
+		}
+	}
+}
+
+static const char *status_row_text(void)
+{
+	static char out[SCREEN_COLS_MAX * 5 + 1];
+	size_t n = 0;
+	int i;
+
+	for (i = 0; i < SCREEN_COLS_MAX; i++)
+	{
+		char *g = status_cells[i];
+		size_t room = sizeof(out) - n;
+
+		if (room < 2)
+		{
+			break;
+		}
+
+		if ((unsigned char)g[0] == 0x01)
+		{
+			continue;
+		}
+
+		if (g[0] == '\0')
+		{
+			out[n++] = ' ';
+			continue;
+		}
+
+		n += (size_t)snprintf(out + n, room, "%s", g);
+	}
+
+	out[n] = '\0';
+
+	return out;
+}
+
 static char printed_last[2 * LINE_BUFFER_LEN];
 static char printed_all[64 * 1024];
 static size_t printed_all_len;
@@ -104,19 +303,47 @@ void moveto(int row, int col)
 	moveto_count++;
 	moveto_row = row;
 	moveto_col = col;
+
+	// the stub keeps coordinates rather than bytes, so the bottom-row model follows them directly
+	if (row >= 0)
+	{
+		status_model_row = row;
+		status_model_col = col > 0 ? col : 1;
+	}
+	else
+	{
+		status_model_col = 1;
+	}
 }
 
 void clrtoeol(void)
 {
 	clrtoeol_count++;
+
+	if (status_model_row == screen_rows)
+	{
+		int c = status_model_col - 1;
+
+		for (; c < SCREEN_COLS_MAX; c++)
+		{
+			status_cells[c][0] = '\0';
+		}
+	}
 }
 
 void clrline(int line_begin, int line_end)
 {
-	(void)line_begin;
-	(void)line_end;
-
 	clrline_count++;
+
+	if (line_begin <= screen_rows && screen_rows <= line_end)
+	{
+		int c;
+
+		for (c = 0; c < SCREEN_COLS_MAX; c++)
+		{
+			status_cells[c][0] = '\0';
+		}
+	}
 }
 
 static int clearscr_count;
@@ -124,6 +351,8 @@ static int clearscr_count;
 void clearscr(void)
 {
 	clearscr_count++;
+
+	status_model_reset();
 }
 
 static int wait_min_size_count;
@@ -146,6 +375,7 @@ int prints(const char *format, ...)
 	va_end(ap);
 
 	len = (int)strlen(printed_last);
+	status_model_feed(printed_last);
 	if (printed_all_len + (size_t)len < sizeof(printed_all))
 	{
 		memcpy(printed_all + printed_all_len, printed_last, (size_t)len);
@@ -327,6 +557,8 @@ int igetch_t(int sec)
 static void reset_screen_log(void)
 {
 	moveto_count = 0;
+	status_model_reset();
+	status_scroll_count = 0;
 	moveto_row = -1;
 	moveto_col = -1;
 	prints_count = 0;
@@ -2291,7 +2523,7 @@ static void test_display_typing(void)
 	check_int(ret, Ctrl('W'), "editor_display() typing in overwrite mode");
 	check_str(save_joined(p_ed, "the text typed in overwrite mode"), "aXcd", "the text typed in overwrite mode");
 	check_int(moveto_col, 3, "the cursor moves one column past the overwritten character");
-	check_true(strstr(printed_last, "替换") != NULL, "the status line names the overwrite mode");
+	check_true(strstr(status_row_text(), "替换") != NULL, "the status line names the overwrite mode");
 	check_model(p_ed, "overwrite typing");
 	editor_data_cleanup(p_ed);
 
@@ -2595,11 +2827,11 @@ static void test_display_navigation(void)
 	check_int(ret, Ctrl('W'), "editor_display() typing into the empty document");
 	check_str(save_joined(p_ed, "the text typed into the empty document"), "ab",
 			  "the text typed into the empty document");
-	check_true(strstr(printed_last, "第") != NULL, "the status line counts the lines");
-	check_true(strstr(printed_last, "插入") != NULL, "the status line names the insert mode");
-	check_true(strstr(printed_last, "定宽") != NULL, "the status line names the fixed width mode");
-	check_true(strstr(printed_last, "Ctrl-W") != NULL, "the status line offers Ctrl-W as the exit key");
-	check_true(strstr(printed_last, "\033[32m1\033[33m;\033[32m3\033[33m]") != NULL,
+	check_true(strstr(status_row_text(), "第") != NULL, "the status line counts the lines");
+	check_true(strstr(status_row_text(), "插入") != NULL, "the status line names the insert mode");
+	check_true(strstr(status_row_text(), "定宽") != NULL, "the status line names the fixed width mode");
+	check_true(strstr(status_row_text(), "Ctrl-W") != NULL, "the status line offers Ctrl-W as the exit key");
+	check_true(strstr(status_row_text(), "[1;3]") != NULL,
 			   "the status line reports the cursor at the first row, third column");
 	check_model(p_ed, "after typing into the empty document");
 
@@ -2614,7 +2846,7 @@ static void test_display_navigation(void)
 	push_key(Ctrl('W'));
 	ret = editor_display(p_var);
 	check_int(ret, Ctrl('W'), "editor_display() of the variable width document");
-	check_true(strstr(printed_last, "变宽") != NULL, "the status line names the variable width mode");
+	check_true(strstr(status_row_text(), "变宽") != NULL, "the status line names the variable width mode");
 	restore_fixed_width();
 	editor_data_cleanup(p_var);
 
@@ -3723,6 +3955,196 @@ static void test_line_limit_refusal(void)
 	printf("Completed testing #21: %d of %d checks passed\n", check_count - failed_count, check_count);
 }
 
+// A navigation key clears down to the status row. The next draw then has to repaint the row even
+// when its text is identical to what was drawn before the clear, which is the only moment where the
+// cache invalidation is observable.
+static void test_status_row_cleared(void)
+{
+	EDITOR_DATA *p_ed = NULL;
+	char text[4096];
+	int i;
+	int ret;
+
+	text[0] = '\0';
+
+	printf("Testing #22 ...");
+
+	for (i = 0; i < 200; i++)
+	{
+		strcat(text, "line\r\n");
+	}
+
+	p_ed = editor_data_load(text);
+	check_true(p_ed != NULL, "#22 editor_data_load() for the cleared status row");
+
+	if (p_ed == NULL)
+	{
+		printf("Completed testing #22: %d of %d checks passed\n", check_count - failed_count, check_count);
+
+		return;
+	}
+
+	check_true(p_ed->display_line_total > screen_rows,
+			   "#22 the document is taller than the screen so HOME moves the view");
+
+	reset_keys();
+	reset_screen_log();
+	push_key(0);
+	push_key(KEY_HOME);
+	push_key(KEY_HOME);
+	push_key(KEY_END);
+	push_key(KEY_END);
+	push_key(Ctrl('W'));
+
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#22 editor_display() returns the exit key");
+
+	check_true(strstr(status_row_text(), "Ctrl-W") != NULL,
+			   "#22 the hints are back after a key that cleared the status row");
+
+	{
+		const char *row = status_row_text();
+
+		while (*row == ' ')
+		{
+			row++;
+		}
+
+		check_true(status_row_text()[0] == '[', "#22 column one itself is repainted, not skipped");
+		check_true(strstr(row, "] 第") != NULL, "#22 and the fields stay adjacent after the clear");
+	}
+	check_true(strstr(status_row_text(), "\u7b2c") != NULL || strstr(status_row_text(), "\347\254\254") != NULL,
+			   "#22 the row counter is present after the clears");
+
+	editor_data_cleanup(p_ed);
+
+	printf("Completed testing #22: %d of %d checks passed\n", check_count - failed_count, check_count);
+}
+
+// The position and line-counter fields grow a digit as the document gets longer, which shifts every
+// column after them. That is where a partial repaint goes wrong if it trusts byte offsets, so the row
+// has to stay contiguous through a growth and a shrink.
+static void test_status_row_growth(void)
+{
+	EDITOR_DATA *p_ed = NULL;
+	char text[2048];
+	const char *row;
+	int i;
+	int ret;
+
+	text[0] = '\0';
+
+	printf("Testing #23 ...");
+
+	for (i = 0; i < 12; i++)
+	{
+		strcat(text, "x\r\n");
+	}
+
+	p_ed = editor_data_load(text);
+	check_true(p_ed != NULL, "#23 editor_data_load() for the growing status fields");
+
+	if (p_ed == NULL)
+	{
+		printf("Completed testing #23: %d of %d checks passed\n", check_count - failed_count, check_count);
+
+		return;
+	}
+
+	check_true(p_ed->display_line_total > 10, "#23 the document is long enough to grow the counter");
+
+	reset_keys();
+	reset_screen_log();
+	push_key(0);
+	push_key(KEY_END);
+	push_key(KEY_HOME);
+	push_key(KEY_END);
+	push_key(Ctrl('W'));
+
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#23 editor_display() returns the exit key");
+
+	row = status_row_text();
+	while (*row == ' ')
+	{
+		row++;
+	}
+
+	check_true(row[0] == '[', "#23 the row still starts with the position bracket");
+	check_true(strstr(row, "] 第") != NULL, "#23 the position bracket and the line counter stay adjacent");
+	check_true(strstr(row, "行 [") != NULL, "#23 the line counter is followed by the mode field");
+	check_true(strstr(row, "| 退出[Ctrl-W]") != NULL, "#23 the exit hint survives the partial repaint");
+
+	editor_data_cleanup(p_ed);
+
+	printf("Completed testing #23: %d of %d checks passed\n", check_count - failed_count, check_count);
+}
+
+// Typing or KEY_DOWN on the second to last row scrolls the screen, which carries the status row away
+// without any clear call. The row cache has to be dropped there, or the next repaint only writes the
+// columns it thinks changed and leaves the scrolled-in bottom row half empty.
+static void test_status_row_scroll(void)
+{
+	EDITOR_DATA *p_ed = NULL;
+	char text[8192];
+	const char *row;
+	int i;
+	int ret;
+
+	text[0] = '\0';
+
+	printf("Testing #24 ...");
+
+	for (i = 0; i < screen_rows + 8; i++)
+	{
+		strcat(text, "line\r\n");
+	}
+
+	p_ed = editor_data_load(text);
+	check_true(p_ed != NULL, "#24 editor_data_load() for the scrolling status row");
+
+	if (p_ed == NULL)
+	{
+		printf("Completed testing #24: %d of %d checks passed\n", check_count - failed_count, check_count);
+
+		return;
+	}
+
+	check_true(p_ed->display_line_total > screen_rows, "#24 the document is taller than the screen");
+
+	reset_keys();
+	reset_screen_log();
+	push_key(0);
+
+	// walking the caret down past the last text row is what makes the screen scroll
+	for (i = 0; i < screen_rows; i++)
+	{
+		push_key(KEY_DOWN);
+	}
+
+	push_key('z');
+	push_key(Ctrl('W'));
+
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#24 editor_display() returns the exit key");
+	check_true(status_scroll_count > 0, "#24 the walk really scrolled the screen");
+
+	row = status_row_text();
+	while (*row == ' ')
+	{
+		row++;
+	}
+
+	check_true(status_row_text()[0] == '[', "#24 column one itself is there after scrolling");
+	check_true(strstr(row, "] 第") != NULL, "#24 the position and the line counter stay adjacent");
+	check_true(strstr(row, "行 [") != NULL, "#24 the line counter is followed by the mode field");
+	check_true(strstr(row, "| 退出[Ctrl-W]") != NULL, "#24 the exit hint survived the scroll");
+
+	editor_data_cleanup(p_ed);
+
+	printf("Completed testing #24: %d of %d checks passed\n", check_count - failed_count, check_count);
+}
+
 int main(void)
 {
 	if (log_begin("~test_editor.log", "~test_editor_error.log") < 0)
@@ -3760,6 +4182,9 @@ int main(void)
 	test_width_snapshot();
 	test_render_flush();
 	test_line_limit_refusal();
+	test_status_row_cleared();
+	test_status_row_growth();
+	test_status_row_scroll();
 
 	// Every document of the suite is closed above, so this releases the pools themselves and
 	// LeakSanitizer only has the log files left to complain about

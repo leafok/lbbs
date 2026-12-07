@@ -992,6 +992,16 @@ static int editor_igetch_t(int sec)
 _Static_assert(4 * SCREEN_COLS_MAX >= 91 + 32 + 12 + SCREEN_COLS_MAX + 8,
 			   "the status buffer must hold the labels, the message and a row of padding spaces");
 
+// The status row as the client last saw it. A width of zero means the row is not known: before the
+// first draw, after a resize, and after anything that cleared down to the status row.
+static char editor_status_text[MSG_EXT_MAX_LEN + 4 * SCREEN_COLS_MAX];
+static int editor_status_width = 0;
+
+static void editor_status_row_dirty(void)
+{
+	editor_status_width = 0;
+}
+
 static void editor_draw_status(EDITOR_DATA *p_editor_data, const char *p_msg, long line_cursor,
 							   int key_insert, long row_pos, long col_pos)
 {
@@ -999,21 +1009,32 @@ static void editor_draw_status(EDITOR_DATA *p_editor_data, const char *p_msg, lo
 	// the status message, plus one row of padding spaces, plus the bytes an escape sequence costs
 	// while contributing no column at all to split_line() (a column holds up to four bytes, so four
 	// rows cover text and padding together).
-	char p_buffer[MSG_EXT_MAX_LEN + 4 * SCREEN_COLS_MAX];
-	char p_hint[MSG_EXT_MAX_LEN];
-	size_t buf_size = sizeof(p_buffer);
-	int len;
-	int eol, display_len;
+	char buffer[MSG_EXT_MAX_LEN + 4 * SCREEN_COLS_MAX];
+	char hint[MSG_EXT_MAX_LEN];
+	char diff[sizeof(buffer) + SCREEN_COLS_MAX + 8];
+	size_t buf_size = sizeof(buffer);
+	int offset;
+	int eol;
+	int display_len;
+	size_t old_len;
+	size_t new_len;
+	size_t first_diff = 0;
+	int col = 1;
+	char prefix[16];
+	str_sgr_t sgr;
+	int pad;
+	int i;
+	char c;
 
 	if (p_msg[0] == '\0')
 	{
-		snprintf(p_hint, sizeof(p_hint),
+		snprintf(hint, sizeof(hint),
 				 "| 退出[\033[32mCtrl-W\033[33m] | [\033[32m%s\033[33m]",
 				 (p_editor_data->utf8_fixed_width ? "定宽" : "变宽"));
-		p_msg = p_hint;
+		p_msg = hint;
 	}
 
-	snprintf(p_buffer, buf_size,
+	snprintf(buffer, buf_size,
 			 "\033[1;44;33m[\033[32m%ld\033[33m;\033[32m%ld\033[33m] "
 			 "第\033[32m%ld\033[33m/\033[32m%ld\033[33m行 [\033[32m%s\033[33m] "
 			 "%s",
@@ -1022,16 +1043,64 @@ static void editor_draw_status(EDITOR_DATA *p_editor_data, const char *p_msg, lo
 			 key_insert ? "插入" : "替换",
 			 p_msg);
 
-	len = split_line_mode(p_buffer, screen_cols, &eol, &display_len, 1, p_editor_data->utf8_fixed_width);
-	for (; display_len < screen_cols; display_len++)
-	{
-		p_buffer[len++] = ' ';
-	}
-	p_buffer[len] = '\0';
-	strncat(p_buffer, "\033[m", buf_size - 1 - strnlen(p_buffer, buf_size));
+	offset = split_line_mode(buffer, screen_cols, &eol, &display_len, 1, p_editor_data->utf8_fixed_width);
+	buffer[offset] = '\0';
 
-	moveto(screen_rows, 0);
-	prints("%s", p_buffer);
+	if (editor_status_width > 0)
+	{
+		old_len = strlen(editor_status_text);
+		new_len = (size_t)offset;
+
+		while (first_diff < old_len && first_diff < new_len && editor_status_text[first_diff] == buffer[first_diff])
+		{
+			first_diff++;
+		}
+
+		if (first_diff == old_len && first_diff == new_len)
+		{
+			// nothing on the row changed, but the caller still expects the caret put back
+			moveto((int)row_pos, (int)col_pos);
+			iflush();
+
+			return;
+		}
+
+		pad = MAX(0, editor_status_width - display_len);
+
+		c = buffer[first_diff];
+		buffer[first_diff] = '\0';
+		offset = split_line_mode(buffer, screen_cols, &eol, &col, 1, p_editor_data->utf8_fixed_width);
+		buffer[first_diff] = c;
+
+		first_diff = (size_t)offset;
+		col++;
+
+		if (!str_sgr_scan(buffer, first_diff, p_editor_data->utf8_fixed_width, &sgr) ||
+			str_sgr_prefix(&sgr, prefix, sizeof(prefix)) < 0)
+		{
+			goto full_paint;
+		}
+
+		i = snprintf(diff, sizeof(diff), "%s%*s%*s\033[m",
+					 prefix, (int)(new_len - first_diff), buffer + first_diff, pad, "");
+		if (i < 0 || (size_t)i >= sizeof(diff))
+		{
+			goto full_paint;
+		}
+
+		goto paint_and_update;
+	}
+
+full_paint:
+	snprintf(diff, sizeof(diff), "%s%*s\033[m", buffer, screen_cols - display_len, "");
+	col = 1;
+
+paint_and_update:
+	snprintf(editor_status_text, sizeof(editor_status_text), "%s", buffer);
+	editor_status_width = display_len;
+
+	moveto(screen_rows, col);
+	prints("%s", diff);
 	moveto((int)row_pos, (int)col_pos);
 	iflush();
 }
@@ -1450,6 +1519,7 @@ static void editor_move_row_down(const EDITOR_DATA *p_editor_data, EDITOR_VIEW *
 	clrtoeol();
 	// prints("\033[S"); // Scroll up 1 line
 	prints("\n"); // Legacy Cterm only works with this line
+	editor_status_row_dirty();
 	return;
 }
 
@@ -1533,6 +1603,7 @@ static int editor_handle_resize(EDITOR_DATA *p_editor_data, EDITOR_VIEW *p_view,
 
 	editor_view_place_line(p_view, p_editor_data, *p_screen_row_total, i);
 	clearscr();
+	editor_status_row_dirty();
 
 	return 0;
 }
@@ -1621,6 +1692,7 @@ int editor_display(EDITOR_DATA *p_editor_data)
 	msg[0] = '\0';
 
 	clrline(view.paint_row, screen_rows);
+	editor_status_row_dirty();
 
 	for (loop = 1; !SYS_server_exit && loop;)
 	{
@@ -1756,6 +1828,7 @@ int editor_display(EDITOR_DATA *p_editor_data)
 							{
 								// prints("\033[S"); // Scroll up 1 line
 								prints("\n"); // Legacy Cterm only works with this line
+								editor_status_row_dirty();
 							}
 
 							view.paint_row -= scroll_rows;
@@ -1967,6 +2040,7 @@ int editor_display(EDITOR_DATA *p_editor_data)
 					view.paint_line = 0;
 					editor_anchor_top(&view);
 					clrline(view.paint_row, screen_rows);
+					editor_status_row_dirty();
 					break;
 				case KEY_END:
 					if (p_editor_data->display_line_total < screen_row_total)
@@ -1980,6 +2054,7 @@ int editor_display(EDITOR_DATA *p_editor_data)
 					view.row_pos = screen_rows - 1;
 					view.col_pos = p_editor_data->display_line_widths[editor_cursor_line(&view)] + 1;
 					clrline(view.paint_row, screen_rows);
+					editor_status_row_dirty();
 					break;
 				case KEY_LEFT:
 					if (!editor_step_left(p_editor_data, &view))
@@ -2014,6 +2089,7 @@ int editor_display(EDITOR_DATA *p_editor_data)
 					editor_anchor_top(&view);
 					editor_clamp_column(&view, p_editor_data);
 					clrline(view.paint_row, screen_rows);
+					editor_status_row_dirty();
 					break;
 				case KEY_PGDN:
 					if (view.paint_line + screen_row_total - (view.paint_row - screen_begin_row) >= p_editor_data->display_line_total) // Reach end
@@ -2030,6 +2106,7 @@ int editor_display(EDITOR_DATA *p_editor_data)
 					editor_anchor_top(&view);
 					editor_clamp_column(&view, p_editor_data);
 					clrline(view.paint_row, screen_rows);
+					editor_status_row_dirty();
 					break;
 				case KEY_RESIZE:
 					if (editor_handle_resize(p_editor_data, &view, &screen_row_total) < 0)
@@ -2057,8 +2134,13 @@ int editor_display(EDITOR_DATA *p_editor_data)
 					offset_in = view.paint_line + (view.row_pos - screen_begin_row);
 					editor_view_place_line(&view, p_editor_data, screen_row_total, offset_in);
 					clrline(view.paint_row, screen_rows);
+					editor_status_row_dirty();
 					break;
-				case 0: // Refresh bottom line
+				case 0:
+					// A NUL byte arriving from the terminal asks for the bottom row to be shown
+					// again. Dropping the cache makes the next draw of that row a whole-row write;
+					// the row itself is drawn by the redraw gate at the top of the loop.
+					editor_status_row_dirty();
 					break;
 				default:
 					input_ok = 0;
