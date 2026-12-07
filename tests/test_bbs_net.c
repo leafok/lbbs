@@ -689,6 +689,27 @@ static void test_connect_timeout(void)
 	check_int(bar_filled(record[1]), PROGRESS_BAR_LEN, "overdue bar is full");
 }
 
+// The relay and the session side share one question after a write hands back nothing: is the peer
+// gone, or is the transport refusing more data for now. Both call sites depend on the answer being
+// the same, so it is pinned here as a table. Getting it wrong on the SSH rows ends a session whose
+// client is merely slow to drain, and getting it wrong on the socket row spins against a dead peer.
+static void test_write_peer_gone_rule(void)
+{
+	printf("Testing #8: a write of nothing is flow control on a channel, gone on a socket ...\n");
+
+	// A socket that accepts nothing has no reader left, whatever the flags say
+	check_int(io_write_peer_gone(0, 0, 0), 1, "a socket writing nothing is gone");
+	check_int(io_write_peer_gone(0, 1, 0), 1, "the channel flags do not soften a socket");
+
+	// An SSH channel with a full window writes nothing without being closed at all
+	check_int(io_write_peer_gone(1, 0, 0), 0, "a channel with no room is not a lost peer");
+
+	// Either flag on its own is the peer being gone
+	check_int(io_write_peer_gone(1, 1, 0), 1, "an EOF channel is a lost peer");
+	check_int(io_write_peer_gone(1, 0, 1), 1, "a closed channel is a lost peer");
+	check_int(io_write_peer_gone(1, 1, 1), 1, "both flags are a lost peer");
+}
+
 int main(int argc, char *argv[])
 {
 	(void)argc;
@@ -710,6 +731,7 @@ int main(int argc, char *argv[])
 	test_naws_frames();
 	test_progress_bar();
 	test_connect_timeout();
+	test_write_peer_gone_rule();
 
 	if (failed_count > 0)
 	{
