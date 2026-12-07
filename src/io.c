@@ -1837,6 +1837,17 @@ int io_buf_conv(iconv_t cd, char *p_buf, int *p_buf_len, int *p_buf_offset, char
 		return -1;
 	}
 
+	// Both sizes below are subtracted as size_t, so an inconsistent pair of lengths would wrap into
+	// a huge room and let the copy run past the end of the buffer. The current callers always pass
+	// sizeof(their own buffer), so this is the invariant written down, not a live failure.
+	if (*p_conv_len > (int)conv_size || *p_buf_len < *p_buf_offset)
+	{
+		log_error("io_buf_conv() buffer inconsistency, buf_len=%d buf_offset=%d conv_len=%d conv_size=%zu",
+				  *p_buf_len, *p_buf_offset, *p_conv_len, conv_size);
+
+		return -1;
+	}
+
 	in_buf = p_buf + *p_buf_offset;
 	in_bytes = (size_t)(*p_buf_len - *p_buf_offset);
 	out_buf = p_conv + *p_conv_len;
@@ -1848,6 +1859,14 @@ int io_buf_conv(iconv_t cd, char *p_buf, int *p_buf_len, int *p_buf_offset, char
 		{
 			if (in_control == 0)
 			{
+				// A control pair is the marker plus the byte behind it, and in_control and i are
+				// locals of this call, so a resumed call has to meet the marker again: two free bytes
+				// or none of the pair, otherwise half of it reaches the terminal without its payload
+				if (out_bytes < 2)
+				{
+					break;
+				}
+
 				in_control = 1;
 				i = 0;
 			}
@@ -1859,8 +1878,10 @@ int io_buf_conv(iconv_t cd, char *p_buf, int *p_buf_len, int *p_buf_offset, char
 
 			if (out_bytes <= 0)
 			{
-				log_error("No enough free space in p_conv, conv_len=%d, conv_size=%zu", *p_conv_len, conv_size);
-				return -2;
+				// Nothing has been taken from the source for this byte yet, so stop and let the
+				// caller flush p_conv and come back; returning an error here made the caller drop
+				// the whole source buffer
+				break;
 			}
 
 			*out_buf = *in_buf;
@@ -1912,8 +1933,13 @@ int io_buf_conv(iconv_t cd, char *p_buf, int *p_buf_len, int *p_buf_offset, char
 			{
 				if (in_bytes > out_bytes || out_bytes <= 0)
 				{
-					log_error("iconv(inbytes=%zu, outbytes=%zu) error: EILSEQ", in_bytes, out_bytes);
-					return -2;
+					// The verbatim byte this branch exists to copy does not fit any more, which is a
+					// space condition and not a bad sequence: keep what was converted, leave the rest
+					// of the source in place and let the caller flush p_conv and come back
+					*p_buf_offset = (int)(in_buf - p_buf);
+					*p_conv_len = (int)(conv_size - out_bytes);
+
+					break;
 				}
 
 				// reset in_bytes when "//IGNORE" is applied
