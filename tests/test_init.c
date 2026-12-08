@@ -30,6 +30,7 @@ char BBS_address[BBS_address_max_len + 1];
 in_port_t BBS_port[2];
 int BBS_max_client;
 int BBS_max_client_per_ip;
+int BBS_editor_scroll_region;
 char BBS_start_dt[BBS_start_dt_max_len + 1];
 int BBS_sys_id;
 
@@ -143,6 +144,7 @@ static void test_happy_path(void)
 		"bbs_ssh_port  2223\n"
 		"bbs_max_client 500\n"
 		"bbs_max_client_per_ip 100\n"
+		"bbs_editor_scroll_region 1\n"
 		"bbs_sys_id    7\n"
 		"db_host       db.internal\n"
 		"db_username   bbsadmin\n"
@@ -161,6 +163,7 @@ static void test_happy_path(void)
 	check_int(BBS_port[1], 2223, "bbs_ssh_port populated BBS_port[1]");
 	check_int(BBS_max_client, 500, "bbs_max_client populated");
 	check_int(BBS_max_client_per_ip, 100, "bbs_max_client_per_ip populated");
+	check_int(BBS_editor_scroll_region, 1, "bbs_editor_scroll_region populated");
 	check_int(BBS_sys_id, 7, "bbs_sys_id populated");
 	check_str(DB_host, "db.internal", "db_host populated DB_host");
 	check_str(DB_username, "bbsadmin", "db_username populated");
@@ -269,6 +272,10 @@ static void test_client_limits_clamp(void)
 	reset_globals();
 
 	// Anything outside (0, MAX_CLIENT_LIMIT] resets to MAX_CLIENT_LIMIT
+	write_conf("bbs_editor_scroll_region 7\n");
+	check_int(load_conf(CONF_FILE), 0, "load_conf() reads an out-of-range toggle");
+	check_int(BBS_editor_scroll_region, 0, "bbs_editor_scroll_region beyond 1 falls back to off");
+
 	write_conf("bbs_max_client 20000\n");
 	load_conf(CONF_FILE);
 	check_int(BBS_max_client, MAX_CLIENT_LIMIT, "bbs_max_client above the cap resets to the cap");

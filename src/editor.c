@@ -1309,6 +1309,36 @@ static long editor_cursor_line(const EDITOR_VIEW *p_view)
 // The text area always begins on this screen row; the rows around it carry the status hints
 #define EDITOR_TEXT_ROW_FIRST 1
 
+// 0 while the status row is still inside the scrolling area, otherwise the last row the terminal
+// scrolls on a line feed
+static int editor_region_bottom = 0;
+
+// Keep the status row out of the scrolling text area. With the region ending at the last text row,
+// a line feed there scrolls the text and leaves screen_rows untouched, which is what lets the status
+// cache survive a scroll instead of repainting the whole row for every line that comes in.
+static void editor_scroll_region_apply(void)
+{
+	if (BBS_editor_scroll_region == 0 || screen_rows <= EDITOR_TEXT_ROW_FIRST + 1)
+	{
+		editor_region_bottom = 0;
+		return;
+	}
+
+	prints("\033[1;%dr", screen_rows - 1);
+	editor_region_bottom = screen_rows - 1;
+}
+
+static void editor_scroll_region_reset(void)
+{
+	if (editor_region_bottom == 0)
+	{
+		return;
+	}
+
+	prints("\033[r");
+	editor_region_bottom = 0;
+}
+
 // Point the paint position back at the top text row, after paint_line moved elsewhere
 static void editor_anchor_top(EDITOR_VIEW *p_view)
 {
@@ -1527,6 +1557,13 @@ static void editor_move_row_down(const EDITOR_DATA *p_editor_data, EDITOR_VIEW *
 	p_view->paint_row = screen_row_total;
 	p_view->paint_end_row = screen_rows - 1;
 	editor_clamp_column(p_view, p_editor_data);
+	if (editor_region_bottom > 0)
+	{
+		moveto(editor_region_bottom, 1);
+		prints("\n");
+		return;
+	}
+
 	moveto(screen_rows, 0);
 	clrtoeol();
 	// prints("\033[S"); // Scroll up 1 line
@@ -1616,6 +1653,7 @@ static int editor_handle_resize(EDITOR_DATA *p_editor_data, EDITOR_VIEW *p_view,
 	editor_view_place_line(p_view, p_editor_data, *p_screen_row_total, i);
 	clearscr();
 	editor_status_row_dirty();
+	editor_scroll_region_apply();
 
 	return 0;
 }
@@ -1705,6 +1743,7 @@ int editor_display(EDITOR_DATA *p_editor_data)
 
 	clrline(view.paint_row, screen_rows);
 	editor_status_row_dirty();
+	editor_scroll_region_apply();
 
 	for (loop = 1; !SYS_server_exit && loop;)
 	{
@@ -1834,13 +1873,24 @@ int editor_display(EDITOR_DATA *p_editor_data)
 
 						if (scroll_rows > 0)
 						{
-							moveto(screen_rows, 0);
-							clrtoeol();
-							for (i = 0; i < scroll_rows; i++)
+							if (editor_region_bottom > 0)
 							{
-								// prints("\033[S"); // Scroll up 1 line
-								prints("\n"); // Legacy Cterm only works with this line
+								moveto(editor_region_bottom, 1);
+								for (i = 0; i < scroll_rows; i++)
+								{
+									prints("\n");
+								}
+							}
+							else
+							{
+								moveto(screen_rows, 0);
+								clrtoeol();
 								editor_status_row_dirty();
+								for (i = 0; i < scroll_rows; i++)
+								{
+									// prints("\033[S"); // Scroll up 1 line
+									prints("\n"); // Legacy Cterm only works with this line
+								}
 							}
 
 							view.paint_row -= scroll_rows;
@@ -2182,5 +2232,7 @@ int editor_display(EDITOR_DATA *p_editor_data)
 	}
 
 cleanup:
+	editor_scroll_region_reset();
+
 	return ch;
 }

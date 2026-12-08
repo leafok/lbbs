@@ -162,7 +162,8 @@ static int pty_request(ssh_session session, ssh_channel channel, const char *ter
 
 	(void)session;
 	(void)channel;
-	(void)term;
+
+	io_client_term_set(term);
 
 	cdata->winsize->ws_row = (unsigned short int)rows;
 	cdata->winsize->ws_col = (unsigned short int)cols;

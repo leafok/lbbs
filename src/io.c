@@ -50,6 +50,8 @@ enum _io_constant_t
 	TELNET_SB = 250,
 	TELNET_SE = 240,
 	TELNET_OPT_NAWS = 31,
+	TELNET_OPT_TERMINAL_TYPE = 24,
+	TELNET_SB_IS = 0,
 
 	TELNET_SB_DATA_MAX = 32,
 };
@@ -241,6 +243,11 @@ int io_telnet_input_filter(unsigned char *buf, int len)
 					io_screen_set_size((telnet_sb_data[2] << 8) | telnet_sb_data[3],
 									   (telnet_sb_data[0] << 8) | telnet_sb_data[1]);
 				}
+				else if (telnet_sb_option == TELNET_OPT_TERMINAL_TYPE && telnet_sb_len >= 2 &&
+						 telnet_sb_data[0] == TELNET_SB_IS)
+				{
+					io_client_term_set((const char *)telnet_sb_data + 1);
+				}
 				telnet_state = TELNET_STATE_DATA;
 			}
 			else if (ch == TELNET_IAC) // Escaped 0xff inside the subnegotiation
@@ -281,6 +288,37 @@ static int stdin_buf_len = 0;
 static int stdout_buf_len = 0;
 static int stdin_buf_offset = 0;
 static int stdout_buf_offset = 0;
+
+char io_client_term[TERMINAL_NAME_MAX] = "";
+
+// The announced terminal type is the only capability signal available: SecureCRT sends no
+// TERMINAL-TYPE subnegotiation over telnet (verified on the wire), and legacy BBS terminals are
+// documented as "basic ANSI" only, so whatever does arrive has to be kept and reported once.
+void io_client_term_set(const char *p_name)
+{
+	size_t n;
+
+	if (p_name == NULL || p_name[0] == '\0')
+	{
+		return;
+	}
+
+	n = strlen(p_name);
+	if (n >= sizeof(io_client_term))
+	{
+		n = sizeof(io_client_term) - 1;
+	}
+
+	if (strncmp(io_client_term, p_name, n) == 0 && io_client_term[n] == '\0')
+	{
+		return;
+	}
+
+	memcpy(io_client_term, p_name, n);
+	io_client_term[n] = '\0';
+
+	log_common("Client terminal type: %s", io_client_term);
+}
 
 static char stdin_conv[LINE_BUFFER_LEN * 2];
 static char stdout_conv[OUTPUT_BUF_SIZE * 2];

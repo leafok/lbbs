@@ -71,6 +71,7 @@ static void check_str(const char *actual, const char *expected, const char *what
 // is asked to do and hand back a scripted sequence of keystrokes.
 volatile int SYS_server_exit = 0;
 time_t BBS_last_access_tm = 0;
+int BBS_editor_scroll_region = 0;
 const char DATA_EDITOR_HELP[] = "data/editor_help.txt";
 
 // src/io.c owns this global; editor.c reads it for the escaped byte of an ESC pair
@@ -89,6 +90,11 @@ static int prints_count;
 // emitted stream and the cells of row screen_rows.
 static char status_cells[SCREEN_COLS_MAX][5];
 static int status_scroll_count = 0;
+static int status_region_bottom = 0;
+static unsigned long status_out_bytes;
+static unsigned long body_out_bytes;
+static int region_set_count;
+static int region_reset_count;
 static int status_model_row = -1;
 static int status_model_col = 1;
 
@@ -103,6 +109,7 @@ static void status_model_reset(void)
 
 	status_model_row = 1;
 	status_model_col = 1;
+	status_region_bottom = 0;
 }
 
 static void status_model_feed(const char *p_text)
@@ -141,6 +148,19 @@ static void status_model_feed(const char *p_text)
 				status_model_row = nums[0] > 0 ? nums[0] : 1;
 				status_model_col = nums[1] > 0 ? nums[1] : 1;
 			}
+			else if (*q == 'r')
+			{
+				if (nums[1] > 0)
+				{
+					status_region_bottom = nums[1];
+					region_set_count++;
+				}
+				else
+				{
+					status_region_bottom = 0;
+					region_reset_count++;
+				}
+			}
 			else if (*q == 'K' && status_model_row == screen_rows)
 			{
 				int c = status_model_col - 1;
@@ -170,21 +190,31 @@ static void status_model_feed(const char *p_text)
 
 		if (ch == '\n')
 		{
-			status_model_row++;
+			int bottom = status_region_bottom > 0 ? status_region_bottom : screen_rows;
+
 			status_model_col = 1;
 
-			if (status_model_row > screen_rows)
+			if (status_model_row >= bottom)
 			{
-				// the screen scrolled, so whatever was on the bottom row moved up with it
-				int c;
-
-				for (c = 0; c < SCREEN_COLS_MAX; c++)
+				// The region scrolled. Only a region that reaches the last screen row takes the
+				// status row with it, which is what an unscrolled region is there to prevent.
+				if (bottom == screen_rows)
 				{
-					status_cells[c][0] = '\0';
+					int c;
+
+					for (c = 0; c < SCREEN_COLS_MAX; c++)
+					{
+						status_cells[c][0] = '\0';
+					}
+
+					status_model_row = screen_rows;
 				}
 
 				status_scroll_count++;
-				status_model_row = screen_rows;
+			}
+			else
+			{
+				status_model_row++;
 			}
 
 			p++;
@@ -392,6 +422,16 @@ int prints(const char *format, ...)
 	va_end(ap);
 
 	len = (int)strlen(printed_last);
+
+	if (moveto_row == screen_rows)
+	{
+		status_out_bytes += (unsigned long)len;
+	}
+	else
+	{
+		body_out_bytes += (unsigned long)len;
+	}
+
 	status_model_feed(printed_last);
 	if (printed_all_len + (size_t)len < sizeof(printed_all))
 	{
@@ -589,6 +629,10 @@ static void reset_screen_log(void)
 	prompt_restored = 0;
 	clrline_count = 0;
 	clrtoeol_count = 0;
+	status_out_bytes = 0;
+	body_out_bytes = 0;
+	region_set_count = 0;
+	region_reset_count = 0;
 	clearscr_count = 0;
 	wait_min_size_count = 0;
 	iflush_count = 0;
@@ -4167,6 +4211,82 @@ static void test_status_row_scroll(void)
 	printf("Completed testing #24: %d of %d checks passed\n", check_count - failed_count, check_count);
 }
 
+// Keeping the status row out of the scroll region is what lets the cached-row path survive a
+// scroll: with the switch off every line typed repaints the whole row, with it on the row is
+// untouched by the scroll and only the changed tail goes out. The same key script is run both ways
+// so the difference is measured rather than asserted in the abstract.
+static void test_scroll_region_savings(void)
+{
+	char text[512];
+	EDITOR_DATA *p_ed;
+	unsigned long status_off = 0;
+	unsigned long status_on = 0;
+	int scroll_off = 0;
+	int scroll_on = 0;
+	int set_off = 0;
+	int set_on = 0;
+	int reset_on = 0;
+	int ret;
+	int i;
+
+	printf("Testing #25 ...\n");
+
+	memset(text, 0, sizeof(text));
+	for (i = 0; i < 40; i++)
+	{
+		strcat(text, "xy\r\n");
+	}
+
+	p_ed = editor_data_load("");
+	check_true(p_ed != NULL, "#25 editor_data_load() for the scroll region run");
+
+	if (p_ed == NULL)
+	{
+		printf("Completed testing #25: %d of %d checks passed\n", check_count - failed_count, check_count);
+
+		return;
+	}
+
+	BBS_editor_scroll_region = 0;
+	reset_keys();
+	reset_screen_log();
+	push_keys(text);
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#25 the plain run left the editor");
+	status_off = status_out_bytes;
+	scroll_off = status_scroll_count;
+	set_off = region_set_count;
+
+	editor_data_cleanup(p_ed);
+	p_ed = editor_data_load("");
+
+	BBS_editor_scroll_region = 1;
+	reset_keys();
+	reset_screen_log();
+	push_keys(text);
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#25 the region run left the editor");
+	status_on = status_out_bytes;
+	scroll_on = status_scroll_count;
+	set_on = region_set_count;
+	reset_on = region_reset_count;
+
+	BBS_editor_scroll_region = 0;
+	editor_data_cleanup(p_ed);
+
+	check_true(scroll_off > 10, "#25 the plain run really scrolled");
+	check_true(scroll_on > 10, "#25 the region run really scrolled as well");
+	check_int(set_off, 0, "#25 the plain run sets no scroll region");
+	check_int(set_on, 1, "#25 the region is set exactly once");
+	check_int(reset_on, 1, "#25 the region is reset exactly once on the way out");
+	check_true(status_off > status_on, "#25 the region cuts the status row traffic");
+	check_true(status_on * 2 < status_off, "#25 the saving is at least half of the status row bytes");
+
+	printf("Completed testing #25: %d of %d checks passed\n", check_count - failed_count, check_count);
+}
+
 int main(void)
 {
 	if (log_begin("~test_editor.log", "~test_editor_error.log") < 0)
@@ -4207,6 +4327,7 @@ int main(void)
 	test_status_row_cleared();
 	test_status_row_growth();
 	test_status_row_scroll();
+	test_scroll_region_savings();
 
 	// Every document of the suite is closed above, so this releases the pools themselves and
 	// LeakSanitizer only has the log files left to complain about

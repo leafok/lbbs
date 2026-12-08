@@ -8,6 +8,7 @@ bbs_server localhost
 # bbs_address 0.0.0.0
 bbs_port 23
 bbs_ssh_port 22
+bbs_editor_scroll_region 0 # Keep the editor status row out of the scroll region (DECSTBM); unverified in Cterm/Fterm
 bbs_max_client 1000 # Keep it as low as possible for better performance
 bbs_max_client_per_ip 2
 bbs_start_dt 2003-12-31

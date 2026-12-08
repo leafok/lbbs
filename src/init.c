@@ -133,6 +133,15 @@ int load_conf(const char *conf_file)
 		{
 			BBS_port[1] = (in_port_t)atoi(q);
 		}
+		else if (strcasecmp(p, "bbs_editor_scroll_region") == 0)
+		{
+			BBS_editor_scroll_region = atoi(q);
+			if (BBS_editor_scroll_region != 0 && BBS_editor_scroll_region != 1)
+			{
+				log_error("Ignore config bbs_editor_scroll_region with incorrect value %d", BBS_editor_scroll_region);
+				BBS_editor_scroll_region = 0;
+			}
+		}
 		else if (strcasecmp(p, "bbs_max_client") == 0)
 		{
 			BBS_max_client = atoi(q);
