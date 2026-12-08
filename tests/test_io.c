@@ -1031,9 +1031,13 @@ static void test_buffer_geometry(void)
 // Once the peer is known gone, printing must stop rendering into a buffer nobody will read, and a
 // flush must not re-attempt a closed transport once per round. The latch is set inside iflush(), so
 // this drives the socket side: the parent closes its end of the pair, the child fills the buffer
-// until that death shows up as a dropped print, and the child's later calls are then checked for
-// both the values they return and the error lines they add. Closing a client's window is ordinary
-// behaviour and has to produce one report, not one per attempt.
+// until that death shows up as a print that did not reach the buffer, and the child's later calls
+// are then checked for both the values they return and the error lines they add. Closing a client's
+// window is ordinary behaviour and has to produce one report, not one per attempt.
+//
+// Which report that one is depends on how a hung-up descriptor is noticed: Linux answers POLLHUP, so
+// iflush() latches before it writes, while Cygwin answers neither HUP nor ERR for a socketpair whose
+// peer is closed, so the latch comes from the first write that answers EPIPE.
 static void test_peer_gone_quiet_producer(void)
 {
 	enum
@@ -1043,7 +1047,8 @@ static void test_peer_gone_quiet_producer(void)
 		BURST = 20,
 		CAPTURE = 16 * 1024,
 	};
-	const char *marker = "STDOUT error events";
+	static const char *const reports[] = { "STDOUT error events", "write(STDOUT) error" };
+	const size_t report_count = sizeof(reports) / sizeof(reports[0]);
 	const char *capture_file = "~test_io_peer.log";
 	char ack[64];
 	char payload[CHUNK];
@@ -1169,7 +1174,9 @@ static void test_peer_gone_quiet_producer(void)
 
 		for (i = 0; i < FILL; i++)
 		{
-			if (prints("%.*s", CHUNK, payload) < 0)
+			// Not buffered is the death showing up: negative when the buffer overflowed on the way to
+			// the latch, 0 when the latch was already set by the time this print was asked for
+			if (prints("%.*s", CHUNK, payload) != CHUNK)
 			{
 				first_drop = i;
 				break;
@@ -1229,10 +1236,14 @@ static void test_peer_gone_quiet_producer(void)
 
 		for (size_t k = 0; k < used; k++)
 		{
-			if (strncmp(&capture[k], marker, strlen(marker)) == 0)
+			for (size_t m = 0; m < report_count; m++)
 			{
-				found++;
-				k += strlen(marker) - 1;
+				if (strncmp(&capture[k], reports[m], strlen(reports[m])) == 0)
+				{
+					found++;
+					k += strlen(reports[m]) - 1;
+					break;
+				}
 			}
 		}
 	}
@@ -1242,7 +1253,7 @@ static void test_peer_gone_quiet_producer(void)
 
 	check_true(status == 0, "the child exited cleanly after the peer vanished");
 	check_true(used > 0, "the child log capture holds a report");
-	check_true(dropped_at >= 0, "the dead peer did show up as a dropped print");
+	check_true(dropped_at >= 0, "the dead peer did show up as a print that was not buffered");
 	check_int(zeros, BURST, "every print after the latch returns 0 instead of buffering more");
 	check_int(found, 1, "the vanished peer is reported once, not once per flush round");
 
