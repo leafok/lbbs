@@ -102,6 +102,9 @@ enum io_iconv_t
 extern const char BBS_default_charset[CHARSET_MAX_LEN + 1];
 extern char stdio_charset[CHARSET_MAX_LEN + 1];
 
+// Send a telnet sub-negotiation, and only on the telnet path.
+extern int io_telnet_negotiate(const unsigned char *p_buf, size_t len);
+
 extern int prints(const char *format, ...);
 extern int outc(char c);
 extern int iflush(void);
