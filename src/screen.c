@@ -154,15 +154,22 @@ int press_any_key_no_prompt(int sec)
 
 void set_input_echo(int echo)
 {
+	// RFC 857: WILL ECHO is the server offering to do the echoing, which is what the application
+	// level echo in str_input() assumes, so the client has to stop echoing locally. WONT ECHO hands
+	// echoing back to the client. WILL SGA travels with the offer because the server also suppresses
+	// the go-ahead, and it is not undone here: who echoes and who sends GA are separate questions.
+	static const unsigned char telnet_server_echoes[] = { 0xff, 0xfb, 0x01, 0xff, 0xfb, 0x03 };
+	static const unsigned char telnet_client_echoes[] = { 0xff, 0xfc, 0x01 };
+
 	if (echo)
 	{
-		outc('\x83'); // ASCII code 131
+		io_telnet_negotiate(telnet_client_echoes, sizeof(telnet_client_echoes));
 	}
 	else
 	{
-		// outc ('\x85'); // ASCII code 133
-		prints("\xff\xfb\x01\xff\xfb\x03");
+		io_telnet_negotiate(telnet_server_echoes, sizeof(telnet_server_echoes));
 	}
+
 	iflush();
 }
 

@@ -10,6 +10,7 @@
 #include "config.h"
 #endif
 
+#include "common.h"
 #include "io.h"
 #include "log.h"
 #include <errno.h>
@@ -1260,6 +1261,164 @@ static void test_peer_gone_quiet_producer(void)
 	section_report(19);
 }
 
+// Telnet sub-negotiation is protocol, not data: on an SSH channel those bytes arrive as ordinary
+// text and a UTF-8 client renders the invalid 0xff as a bad glyph. io_telnet_negotiate() is the only
+// place allowed to send one, so both transports are pinned here - the SSH path must emit nothing,
+// the telnet path must emit the option unchanged.
+static void test_telnet_negotiate_transport(void)
+{
+	const unsigned char option[6] = { 0xff, 0xfb, 0x01, 0xff, 0xfb, 0x03 };
+	const char *out_file = "~test_io_negot.bin";
+	char ack[64];
+	unsigned char got[16];
+	int pf[2];
+	pid_t pid;
+	long rc_ssh = -1;
+	long size_ssh = -1;
+	long rc_tel = -1;
+	long size_tel = -1;
+	int status = 0;
+	ssize_t r;
+	int fd;
+
+	printf("Testing #20 ...\n");
+
+	if (pipe(pf) != 0)
+	{
+		printf("SKIP: pipe error (%d)\n", errno);
+		section_report(20);
+
+		return;
+	}
+
+	unlink(out_file);
+	fd = open(out_file, O_RDWR | O_CREAT | O_TRUNC, 0600);
+
+	if (fd < 0)
+	{
+		close(pf[0]);
+		close(pf[1]);
+		printf("SKIP: open(%s) error (%d)\n", out_file, errno);
+		section_report(20);
+
+		return;
+	}
+
+	pid = fork();
+
+	if (pid < 0)
+	{
+		close(pf[0]);
+		close(pf[1]);
+		close(fd);
+		unlink(out_file);
+		printf("SKIP: fork error (%d)\n", errno);
+		section_report(20);
+
+		return;
+	}
+
+	if (pid == 0)
+	{
+		long n_ssh;
+		long n_tel;
+
+		close(pf[0]);
+
+		if (dup2(fd, STDOUT_FILENO) == -1)
+		{
+			_exit(9);
+		}
+
+		close(fd);
+
+		// Only teardown: the negotiation writes past the buffered path, and io_init() would try to
+		// register this regular file in epoll, which is what it refuses. Without the registration the
+		// wrapper writes straight out and the file offset measures exactly what it wrote.
+		io_cleanup();
+
+		SSH_v2 = 1;
+		n_ssh = io_telnet_negotiate(option, sizeof(option));
+
+		snprintf(ack, sizeof(ack), "%ld %ld", n_ssh, (long)lseek(STDOUT_FILENO, 0, SEEK_END));
+
+		if (write(pf[1], ack, strlen(ack)) < 0)
+		{
+			// The parent reads this as a failure to match
+		}
+
+		SSH_v2 = 0;
+		n_tel = io_telnet_negotiate(option, sizeof(option));
+
+		snprintf(ack, sizeof(ack), "|%ld %ld\n", n_tel, (long)lseek(STDOUT_FILENO, 0, SEEK_END));
+
+		if (write(pf[1], ack, strlen(ack)) < 0)
+		{
+			// The parent reads this as a failure to match
+		}
+
+		close(pf[1]);
+		_exit(0);
+	}
+
+	close(pf[1]);
+
+	// Two writes from the child can arrive split, so collect until the terminator or EOF
+	r = 0;
+	while ((size_t)r < sizeof(ack) - 1)
+	{
+		ssize_t n = read(pf[0], ack + r, sizeof(ack) - 1 - (size_t)r);
+
+		if (n <= 0)
+		{
+			break;
+		}
+
+		r += (int)n;
+		if (memchr(ack, '\n', (size_t)r) != NULL)
+		{
+			break;
+		}
+	}
+
+	if (r > 0)
+	{
+		ack[r] = '\0';
+		if (sscanf(ack, "%ld %ld|%ld %ld", &rc_ssh, &size_ssh, &rc_tel, &size_tel) != 4)
+		{
+			rc_ssh = -1;
+			size_ssh = -1;
+			rc_tel = -1;
+			size_tel = -1;
+		}
+	}
+
+	close(pf[0]);
+
+	if (waitpid(pid, &status, 0) < 0)
+	{
+		status = -1;
+	}
+
+	r = pread(fd, got, sizeof(got), 0);
+	if (r < (ssize_t)sizeof(option))
+	{
+		memset(got, 0, sizeof(got));
+	}
+
+	close(fd);
+	unlink(out_file);
+
+	check_true(status == 0, "the negotiating child exited cleanly");
+	check_int(rc_ssh, 0, "the SSH path reports success for a negotiation");
+	check_int(size_ssh, 0, "the SSH path writes no negotiation bytes");
+	check_int(rc_tel, 0, "the telnet path reports success for a negotiation");
+	check_int(size_tel, (long)sizeof(option), "the telnet path writes the option bytes");
+	check_true(memcmp(got, option, sizeof(option)) == 0, "the telnet option reaches the stream unchanged");
+
+	section_report(20);
+}
+
 int main(void)
 {
 	if (log_begin("~test_io.log", "~test_io_error.log") < 0)
@@ -1292,6 +1451,7 @@ int main(void)
 	test_control_pair_atomicity();
 	test_buffer_geometry();
 	test_peer_gone_quiet_producer();
+	test_telnet_negotiate_transport();
 
 	if (failed_count > 0)
 	{
