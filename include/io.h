@@ -104,6 +104,9 @@
 
 extern char stdio_charset[20];
 
+// Send a telnet sub-negotiation, and only on the telnet path.
+extern int io_telnet_negotiate(const unsigned char *p_buf, size_t len);
+
 extern int prints(const char *format, ...);
 extern int outc(char c);
 extern int iflush(void);
