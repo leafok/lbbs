@@ -226,6 +226,7 @@ int menu_control(MENU_SET *p_menu_set, int key)
 // Globals the module expects from src/bbs.c, src/common.c, src/io.c and src/screen.c
 volatile int SYS_server_exit = 0;
 int SSH_v2 = 0;
+ssh_session SSH_session = NULL;
 ssh_channel SSH_channel = NULL;
 ssh_event SSH_event = NULL;
 char BBS_address[BBS_address_max_len + 1] = "fenglin.test";
