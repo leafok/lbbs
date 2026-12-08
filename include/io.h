@@ -99,6 +99,9 @@
 #define DOECHO (1)
 #define NOECHO (0)
 
+// Send a telnet sub-negotiation, and only on the telnet path.
+extern int io_telnet_negotiate(const unsigned char *p_buf, size_t len);
+
 extern int prints(const char *format, ...);
 
 extern int outc(char c);
