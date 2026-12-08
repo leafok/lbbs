@@ -492,10 +492,8 @@ static int fork_server(void)
 	{
 		// Ask the client to report its window size and every later change (RFC 1073)
 		static const unsigned char telnet_do_naws[] = {0xff, 0xfd, 0x1f};
-		if (write(STDOUT_FILENO, telnet_do_naws, sizeof(telnet_do_naws)) != (ssize_t)sizeof(telnet_do_naws))
-		{
-			log_error("write(telnet DO NAWS) error (%d)", errno);
-		}
+
+		(void)io_telnet_negotiate(telnet_do_naws, sizeof(telnet_do_naws));
 	}
 
 	if (io_init() < 0)

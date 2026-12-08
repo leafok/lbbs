@@ -525,6 +525,45 @@ static int io_stdout_wait_room(int need)
 	return 0;
 }
 
+// Telnet sub-negotiation is protocol, not data. It must not reach an SSH channel, where those bytes
+// arrive as ordinary text and a UTF-8 client renders the invalid 0xff as a bad glyph, and it must
+// not go through the charset conversion either: 0xff is not valid UTF-8, so an //IGNORE conversion
+// would silently drop the negotiation. Anything already buffered goes out first so the negotiation
+// cannot overtake the screen text it belongs to.
+int io_telnet_negotiate(const unsigned char *p_buf, size_t len)
+{
+	ssize_t written;
+
+	if (p_buf == NULL || len == 0)
+	{
+		return -1;
+	}
+
+	if (SSH_v2)
+	{
+		return 0;
+	}
+
+#ifdef HAVE_SYS_EPOLL_H
+	if (stdout_epollfd != -1 && (stdout_buf_len > stdout_buf_offset || stdout_conv_len > stdout_conv_offset))
+#else
+	if (stdout_flags != 0 && (stdout_buf_len > stdout_buf_offset || stdout_conv_len > stdout_conv_offset))
+#endif
+	{
+		// Only when the buffered path is live: otherwise the raw write below is already in order
+		iflush();
+	}
+
+	written = write(STDOUT_FILENO, p_buf, len);
+	if (written != (ssize_t)len)
+	{
+		log_error("write(telnet option, %zu of %zu bytes) error (%d)", (size_t)(written > 0 ? (size_t)written : 0), len, errno);
+		return -1;
+	}
+
+	return 0;
+}
+
 int prints(const char *format, ...)
 {
 	char buf[OUTPUT_BUF_SIZE];

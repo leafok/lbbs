@@ -130,6 +130,9 @@ extern void io_screen_get_client_size(int *rows, int *cols);
 // An SB NAWS subnegotiation updates the screen size through io_screen_set_size().
 extern int io_telnet_input_filter(unsigned char *buf, int len);
 
+// Send a telnet sub-negotiation, and only on the telnet path.
+extern int io_telnet_negotiate(const unsigned char *p_buf, size_t len);
+
 extern int io_init(void);
 extern void io_cleanup(void);
 
