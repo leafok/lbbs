@@ -94,6 +94,7 @@ static int status_region_bottom = 0;
 static unsigned long status_out_bytes;
 static unsigned long body_out_bytes;
 static int region_set_count;
+static int body_lf_at_region_bottom;
 static int region_reset_count;
 static int status_model_row = -1;
 static int status_model_col = 1;
@@ -423,6 +424,14 @@ int prints(const char *format, ...)
 
 	len = (int)strlen(printed_last);
 
+	// A row paint ending with the line's own newline, issued on the region's bottom row, would scroll
+	// the text area. The deliberate scroll emits a lone newline, so length >= 2 tells them apart.
+	if (status_region_bottom > 0 && moveto_row == status_region_bottom && len >= 2 &&
+		printed_last[len - 1] == '\n')
+	{
+		body_lf_at_region_bottom++;
+	}
+
 	if (moveto_row == screen_rows)
 	{
 		status_out_bytes += (unsigned long)len;
@@ -633,6 +642,7 @@ static void reset_screen_log(void)
 	body_out_bytes = 0;
 	region_set_count = 0;
 	region_reset_count = 0;
+	body_lf_at_region_bottom = 0;
 	clearscr_count = 0;
 	wait_min_size_count = 0;
 	iflush_count = 0;
@@ -4287,6 +4297,55 @@ static void test_scroll_region_savings(void)
 	printf("Completed testing #25: %d of %d checks passed\n", check_count - failed_count, check_count);
 }
 
+// A stored display line ends with its own newline, so each row paint put one more line feed on the
+// scroll region's bottom row - and a line feed there scrolls the whole text area up by one. One
+// repaint therefore shifted every row a line, and repeating the navigation piled it up.
+static void test_region_bottom_no_scroll(void)
+{
+	char text[512];
+	EDITOR_DATA *p_ed;
+	int ret;
+	int i;
+
+	printf("Testing #26 ...\n");
+
+	memset(text, 0, sizeof(text));
+	for (i = 0; i < 60; i++)
+	{
+		strcat(text, "ab\r\n");
+	}
+
+	p_ed = editor_data_load(text);
+	check_true(p_ed != NULL, "#26 editor_data_load() for the region bottom row");
+
+	if (p_ed == NULL)
+	{
+		printf("Completed testing #26: %d of %d checks passed\n", check_count - failed_count, check_count);
+
+		return;
+	}
+
+	BBS_editor_scroll_region = 1;
+	reset_keys();
+	reset_screen_log();
+	push_keys("x\r\n");
+	push_key(KEY_PGUP);
+	push_key(KEY_PGUP);
+	push_key(KEY_PGUP);
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	BBS_editor_scroll_region = 0;
+
+	check_int(ret, Ctrl('W'), "#26 editor_display() exits after the repeated PgUp");
+	check_int(body_lf_at_region_bottom, 0, "#26 no row paint put a newline on the region bottom row");
+	check_true(region_set_count == 1, "#26 the region was set once");
+	check_true(region_reset_count == 1, "#26 the region was reset once");
+
+	editor_data_cleanup(p_ed);
+
+	printf("Completed testing #26: %d of %d checks passed\n", check_count - failed_count, check_count);
+}
+
 int main(void)
 {
 	if (log_begin("~test_editor.log", "~test_editor_error.log") < 0)
@@ -4328,6 +4387,7 @@ int main(void)
 	test_status_row_growth();
 	test_status_row_scroll();
 	test_scroll_region_savings();
+	test_region_bottom_no_scroll();
 
 	// Every document of the suite is closed above, so this releases the pools themselves and
 	// LeakSanitizer only has the log files left to complain about

@@ -1696,8 +1696,24 @@ static void editor_render_line(const EDITOR_DATA *p_editor_data, const EDITOR_VI
 
 	if (j > 0)
 	{
-		buffer[j] = '\0';
-		prints("%s", buffer);
+		// A stored line carries its own end-of-line, so every row paint ends with a line feed. On
+		// the scroll region's bottom row that feed scrolls the whole text area up by one line, which
+		// is how a page redraw shifted every row and piled up with repeated navigation. Each row is
+		// addressed with an absolute move anyway, so the newline has nothing left to do here. Only
+		// with a region: without one the last text row is not a region boundary, and the byte stays.
+		if (editor_region_bottom > 0 && p_view->paint_row >= editor_region_bottom)
+		{
+			while (j > 0 && (buffer[j - 1] == '\n' || buffer[j - 1] == '\r'))
+			{
+				j--;
+			}
+		}
+
+		if (j > 0)
+		{
+			buffer[j] = '\0';
+			prints("%s", buffer);
+		}
 	}
 }
 
