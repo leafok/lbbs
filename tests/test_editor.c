@@ -92,6 +92,7 @@ static char status_cells[SCREEN_COLS_MAX][5];
 static int status_scroll_count = 0;
 static int status_region_bottom = 0;
 static unsigned long status_out_bytes;
+static int status_paint_count;
 static unsigned long body_out_bytes;
 static int region_set_count;
 static int body_lf_at_region_bottom;
@@ -435,6 +436,7 @@ int prints(const char *format, ...)
 	if (moveto_row == screen_rows)
 	{
 		status_out_bytes += (unsigned long)len;
+		status_paint_count++;
 	}
 	else
 	{
@@ -639,6 +641,7 @@ static void reset_screen_log(void)
 	clrline_count = 0;
 	clrtoeol_count = 0;
 	status_out_bytes = 0;
+	status_paint_count = 0;
 	body_out_bytes = 0;
 	region_set_count = 0;
 	region_reset_count = 0;
@@ -4292,14 +4295,23 @@ static void test_scroll_region_savings(void)
 	check_int(set_on, 1, "#25 the region is set exactly once");
 	check_int(reset_on, 1, "#25 the region is reset exactly once on the way out");
 	check_true(status_off > status_on, "#25 the region cuts the status row traffic");
-	check_true(status_on * 2 < status_off, "#25 the saving is at least half of the status row bytes");
+	/* The ratio was larger before the line-change break went away: without a break both modes
+	   already paint only at drained input, so what the region still buys is the fewer row-24
+	   operations, not a halved byte count. The byte-level win of painting is measured on the wire. */
+	check_true(status_on < status_off, "#25 the region still writes fewer status row bytes");
 
 	printf("Completed testing #25: %d of %d checks passed\n", check_count - failed_count, check_count);
 }
 
-// A stored display line ends with its own newline, so each row paint put one more line feed on the
-// scroll region's bottom row - and a line feed there scrolls the whole text area up by one. One
-// repaint therefore shifted every row a line, and repeating the navigation piled it up.
+// With the scroll region in place the status row is no longer erased by a scroll, so a draining
+// paste needs no repaint of it at all. The point of this test is that the bytes go away while the
+// row still ends up showing the same thing: the merged run must not be allowed to hide a stale
+// head, because nothing repaints it as a safety net any more.
+
+// A stored display line ends with its own newline, so each row paint used to put one more line feed
+// on the scroll region's bottom row - and a line feed there scrolls the whole text area up by one.
+// One repaint therefore shifted every row a line, and repeating the navigation piled it up.
+
 static void test_region_bottom_no_scroll(void)
 {
 	char text[512];
@@ -4346,6 +4358,122 @@ static void test_region_bottom_no_scroll(void)
 	printf("Completed testing #26: %d of %d checks passed\n", check_count - failed_count, check_count);
 }
 
+static void test_status_paint_merged(void)
+{
+	char text[512];
+	char row_plain[SCREEN_COLS_MAX * 5 + 1];
+	char row_merged[SCREEN_COLS_MAX * 5 + 1];
+	EDITOR_DATA *p_ed;
+	unsigned long bytes_plain = 0;
+	unsigned long bytes_merged = 0;
+	int paints_plain = 0;
+	int paints_merged = 0;
+	int ret;
+	int i;
+
+	printf("Testing #27 ...\n");
+
+	memset(text, 0, sizeof(text));
+	for (i = 0; i < 60; i++)
+	{
+		strcat(text, "ab\r\n");
+	}
+
+	p_ed = editor_data_load("");
+	check_true(p_ed != NULL, "#27 editor_data_load() for the unmerged run");
+
+	BBS_editor_scroll_region = 0;
+	reset_keys();
+	reset_screen_log();
+	push_keys(text);
+	push_key(0); // both runs end on a quiescent repaint, not on a draw during teardown
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#27 the unmerged run exits on the exit key");
+	bytes_plain = status_out_bytes;
+	paints_plain = status_paint_count;
+	snprintf(row_plain, sizeof(row_plain), "%s", status_row_text());
+	editor_data_cleanup(p_ed);
+
+	p_ed = editor_data_load("");
+	check_true(p_ed != NULL, "#27 editor_data_load() for the merged run");
+
+	BBS_editor_scroll_region = 1;
+	reset_keys();
+	reset_screen_log();
+	push_keys(text);
+	push_key(0); // both runs end on a quiescent repaint, not on a draw during teardown
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#27 the merged run exits on the exit key");
+	bytes_merged = status_out_bytes;
+	paints_merged = status_paint_count;
+	snprintf(row_merged, sizeof(row_merged), "%s", status_row_text());
+	BBS_editor_scroll_region = 0;
+	editor_data_cleanup(p_ed);
+
+	check_true(bytes_plain > 0, "#27 the unmerged run really wrote the status row");
+	check_true(paints_plain > 20, "#27 the plain run paints the row many more times");
+
+	check_true(bytes_merged > 0, "#27 the merged run still writes the row at least once");
+	check_true(bytes_merged <= bytes_plain, "#27 merging does not write more status bytes than before");
+	check_true(paints_merged <= 5, "#27 the merged run paints the row only a handful of times");
+	check_true(paints_merged < paints_plain, "#27 fewer status paints than without the region");
+	check_str(row_merged, row_plain, "#27 the row still shows the same thing after merging");
+
+	printf("Completed testing #27: %d of %d checks passed\n", check_count - failed_count, check_count);
+}
+
+// One keystroke at a time is how interactive typing arrives, especially over telnet where each key
+// is its own segment. A burst of separately drained keys must not be treated as a bulk change: the
+// page re-anchor (and with it a whole-page clear) belongs to rounds that actually moved a display
+// line. Without that, every keystroke cleared and repainted the page.
+static void test_single_key_no_page_clear(void)
+{
+	char text[512];
+	EDITOR_DATA *p_ed;
+	int i;
+
+	printf("Testing #28 ...\n");
+
+	memset(text, 0, sizeof(text));
+	for (i = 0; i < 10; i++)
+	{
+		strcat(text, "hello\r\n");
+	}
+
+	p_ed = editor_data_load(text);
+	check_true(p_ed != NULL, "#28 editor_data_load() for single key arrival");
+
+	if (p_ed == NULL)
+	{
+		printf("Completed testing #28: %d of %d checks passed\n", check_count - failed_count, check_count);
+
+		return;
+	}
+
+	BBS_editor_scroll_region = 1;
+	reset_keys();
+	reset_screen_log();
+	push_key(KEY_END);
+	for (i = 0; i < 20; i++)
+	{
+		push_key('z');
+		push_key(KEY_NULL); // the key is handled alone, as a single typed character would be
+	}
+	push_key(Ctrl('W'));
+	editor_display(p_ed);
+	BBS_editor_scroll_region = 0;
+
+	check_true(status_paint_count > 10, "#28 each drained key still updates the row");
+	check_true(clrline_count <= 5, "#28 a single key does not clear the page");
+	check_true(clrtoeol_count <= 60, "#28 a single key repaints its own row only");
+
+	editor_data_cleanup(p_ed);
+
+	printf("Completed testing #28: %d of %d checks passed\n", check_count - failed_count, check_count);
+}
+
 int main(void)
 {
 	if (log_begin("~test_editor.log", "~test_editor_error.log") < 0)
@@ -4388,6 +4516,8 @@ int main(void)
 	test_status_row_scroll();
 	test_scroll_region_savings();
 	test_region_bottom_no_scroll();
+	test_status_paint_merged();
+	test_single_key_no_page_clear();
 
 	// Every document of the suite is closed above, so this releases the pools themselves and
 	// LeakSanitizer only has the log files left to complain about

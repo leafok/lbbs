@@ -1090,6 +1090,12 @@ static void editor_draw_status(EDITOR_DATA *p_editor_data, const char *p_msg, lo
 		if (!str_sgr_scan(buffer, first_diff, p_editor_data->utf8_fixed_width, &sgr) ||
 			str_sgr_prefix(&sgr, prefix, sizeof(prefix)) < 0)
 		{
+			// The colour run around the divergence could not be reconstructed, so no prefix can be
+			// put in front of a partial write: the whole row goes out instead. Saying so keeps a
+			// silent return to full-row output visible.
+			log_error("editor_draw_status() falls back to a whole row: the SGR run at byte %zu could not"
+					  " be reconstructed",
+					  first_diff);
 			goto full_paint;
 		}
 
@@ -1097,6 +1103,11 @@ static void editor_draw_status(EDITOR_DATA *p_editor_data, const char *p_msg, lo
 					 prefix, (int)(new_len - first_diff), buffer + first_diff, pad, "");
 		if (i < 0 || (size_t)i >= sizeof(diff))
 		{
+			// The tail plus its padding did not fit the scratch buffer; a whole row still fits the
+			// real one, so fall back rather than truncate what the client would see.
+			log_error("editor_draw_status() falls back to a whole row: the tail needs %d of %zu bytes"
+					  " (first diff at byte %zu)",
+					  i, sizeof(diff), first_diff);
 			goto full_paint;
 		}
 
@@ -1309,34 +1320,20 @@ static long editor_cursor_line(const EDITOR_VIEW *p_view)
 // The text area always begins on this screen row; the rows around it carry the status hints
 #define EDITOR_TEXT_ROW_FIRST 1
 
-// 0 while the status row is still inside the scrolling area, otherwise the last row the terminal
-// scrolls on a line feed
-static int editor_region_bottom = 0;
+// The last text row: the bottom row of the scroll region, and the row a bulk repaint clears down to
+#define EDITOR_REGION_BOTTOM (screen_rows - 1)
 
 // Keep the status row out of the scrolling text area. With the region ending at the last text row,
 // a line feed there scrolls the text and leaves screen_rows untouched, which is what lets the status
 // cache survive a scroll instead of repainting the whole row for every line that comes in.
 static void editor_scroll_region_apply(void)
 {
-	if (BBS_editor_scroll_region == 0 || screen_rows <= EDITOR_TEXT_ROW_FIRST + 1)
-	{
-		editor_region_bottom = 0;
-		return;
-	}
-
-	prints("\033[1;%dr", screen_rows - 1);
-	editor_region_bottom = screen_rows - 1;
-}
-
-static void editor_scroll_region_reset(void)
-{
-	if (editor_region_bottom == 0)
+	if (BBS_editor_scroll_region == 0)
 	{
 		return;
 	}
 
-	prints("\033[r");
-	editor_region_bottom = 0;
+	prints("\033[1;%dr", EDITOR_REGION_BOTTOM);
 }
 
 // Point the paint position back at the top text row, after paint_line moved elsewhere
@@ -1557,9 +1554,9 @@ static void editor_move_row_down(const EDITOR_DATA *p_editor_data, EDITOR_VIEW *
 	p_view->paint_row = screen_row_total;
 	p_view->paint_end_row = screen_rows - 1;
 	editor_clamp_column(p_view, p_editor_data);
-	if (editor_region_bottom > 0)
+	if (BBS_editor_scroll_region != 0)
 	{
-		moveto(editor_region_bottom, 1);
+		moveto(EDITOR_REGION_BOTTOM, 1);
 		prints("\n");
 		return;
 	}
@@ -1698,10 +1695,10 @@ static void editor_render_line(const EDITOR_DATA *p_editor_data, const EDITOR_VI
 	{
 		// A stored line carries its own end-of-line, so every row paint ends with a line feed. On
 		// the scroll region's bottom row that feed scrolls the whole text area up by one line, which
-		// is how a page redraw shifted every row and piled up with repeated navigation. Each row is
-		// addressed with an absolute move anyway, so the newline has nothing left to do here. Only
-		// with a region: without one the last text row is not a region boundary, and the byte stays.
-		if (editor_region_bottom > 0 && p_view->paint_row >= editor_region_bottom)
+		// is how a repaint shifted every row. Each row is addressed with an absolute move anyway, so
+		// the newline has nothing left to do here. Only with a region: without one the last text row
+		// is not a region boundary and the byte stays, keeping the old output byte for byte.
+		if (BBS_editor_scroll_region != 0 && p_view->paint_row >= EDITOR_REGION_BOTTOM)
 		{
 			while (j > 0 && (buffer[j - 1] == '\n' || buffer[j - 1] == '\r'))
 			{
@@ -1744,6 +1741,7 @@ int editor_display(EDITOR_DATA *p_editor_data)
 	int esc_err = 0;
 	int esc_action;
 	int insert_ret;
+	int view_bulk = 0;
 
 	EDITOR_VIEW view;
 
@@ -1889,9 +1887,9 @@ int editor_display(EDITOR_DATA *p_editor_data)
 
 						if (scroll_rows > 0)
 						{
-							if (editor_region_bottom > 0)
+							if (BBS_editor_scroll_region != 0)
 							{
-								moveto(editor_region_bottom, 1);
+								moveto(EDITOR_REGION_BOTTOM, 1);
 								for (i = 0; i < scroll_rows; i++)
 								{
 									prints("\n");
@@ -1941,7 +1939,14 @@ int editor_display(EDITOR_DATA *p_editor_data)
 
 					if (display_line_out != display_line_in) // Output on line change
 					{
-						break;
+						if (BBS_editor_scroll_region == 0)
+						{
+							break;
+						}
+						else
+						{
+							view_bulk = 1;
+						}
 					}
 
 					if (ch == ' ' && tab_width > 0)
@@ -2040,7 +2045,14 @@ int editor_display(EDITOR_DATA *p_editor_data)
 
 					if (display_line_out != display_line_in) // Output on line change
 					{
-						break;
+						if (BBS_editor_scroll_region == 0)
+						{
+							break;
+						}
+						else
+						{
+							view_bulk = 1;
+						}
 					}
 
 					ch = editor_igetch(0);
@@ -2239,6 +2251,18 @@ int editor_display(EDITOR_DATA *p_editor_data)
 				ch = editor_igetch_t(BBS_max_user_idle_time);
 			}
 
+			if (view_bulk == 1)
+			{
+				// Refresh view after bulk operations
+				screen_row_total = screen_rows - screen_begin_row;
+				view.paint_line -= (view.paint_row - screen_begin_row);
+				offset_in = view.paint_line + (view.row_pos - screen_begin_row);
+				editor_view_place_line(&view, p_editor_data, screen_row_total, offset_in);
+				clrline(view.paint_row, EDITOR_REGION_BOTTOM);
+
+				view_bulk = 0;
+			}
+
 			continue;
 		}
 
@@ -2248,7 +2272,11 @@ int editor_display(EDITOR_DATA *p_editor_data)
 	}
 
 cleanup:
-	editor_scroll_region_reset();
+	// Give the whole screen back to the caller: the region was set for the text area only
+	if (BBS_editor_scroll_region != 0)
+	{
+		prints("\033[r");
+	}
 
 	return ch;
 }
