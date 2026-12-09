@@ -36,6 +36,7 @@ extern void moveto(int row, int col);
 extern void clrtoeol(void);
 extern void clrline(int line_begin, int line_end);
 extern void clrtobot(int line_begin);
+extern void clrregion(int line_begin, int line_end);
 extern void clearscr(void);
 extern int screen_wait_min_size(void);
 extern int screen_list_rows(void);

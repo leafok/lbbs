@@ -85,6 +85,22 @@ void clrtobot(int line_begin)
 	moveto(line_begin, 0);
 }
 
+// Blank line_begin..line_end with one Delete Line. line_end is the bottom row of the active DECSTBM
+// region, which is what bounds the blanking: unlike clrtobot() this cannot reach the row below the
+// region, and unlike clrline() it costs one sequence no matter how many rows it clears.
+void clrregion(int line_begin, int line_end)
+{
+	int lines = line_end - line_begin + 1;
+
+	if (lines <= 0)
+	{
+		return;
+	}
+
+	moveto(line_begin, 0);
+	prints("\033[%dM", lines);
+}
+
 void clearscr(void)
 {
 	prints("\033[2J");
