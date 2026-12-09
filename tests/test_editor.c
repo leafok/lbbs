@@ -341,6 +341,9 @@ static int prompt_bad_count;
 static int prompt_row;
 static int prompt_restored;
 static int clrline_count;
+static int clrregion_count;
+static int clrregion_rows;
+static int clrregion_overrun;
 static int clrtoeol_count;
 static int iflush_count;
 static int display_file_count;
@@ -392,6 +395,20 @@ void clrline(int line_begin, int line_end)
 		{
 			status_cells[c][0] = '\0';
 		}
+	}
+}
+
+// The Delete Line primitive: the model has no body grid, so the stub records the range instead of
+// drawing it. Reaching the status row is the mistake worth catching — the whole point of this
+// primitive over clrtobot() is that the region bounds keep the hint line alive.
+void clrregion(int line_begin, int line_end)
+{
+	clrregion_count++;
+	clrregion_rows += line_end - line_begin + 1;
+
+	if (line_end >= screen_rows)
+	{
+		clrregion_overrun++;
 	}
 }
 
@@ -639,6 +656,9 @@ static void reset_screen_log(void)
 	prompt_row = -1;
 	prompt_restored = 0;
 	clrline_count = 0;
+	clrregion_count = 0;
+	clrregion_rows = 0;
+	clrregion_overrun = 0;
 	clrtoeol_count = 0;
 	status_out_bytes = 0;
 	status_paint_count = 0;
@@ -4368,6 +4388,7 @@ static void test_status_paint_merged(void)
 	unsigned long bytes_merged = 0;
 	int paints_plain = 0;
 	int paints_merged = 0;
+	int region_calls_plain = 0;
 	int ret;
 	int i;
 
@@ -4392,6 +4413,7 @@ static void test_status_paint_merged(void)
 	check_int(ret, Ctrl('W'), "#27 the unmerged run exits on the exit key");
 	bytes_plain = status_out_bytes;
 	paints_plain = status_paint_count;
+	region_calls_plain = clrregion_count;
 	snprintf(row_plain, sizeof(row_plain), "%s", status_row_text());
 	editor_data_cleanup(p_ed);
 
@@ -4420,6 +4442,15 @@ static void test_status_paint_merged(void)
 	check_true(paints_merged <= 5, "#27 the merged run paints the row only a handful of times");
 	check_true(paints_merged < paints_plain, "#27 fewer status paints than without the region");
 	check_str(row_merged, row_plain, "#27 the row still shows the same thing after merging");
+
+	// The tail clear is the part that must stay region-bounded: no call at all without the switch,
+	// and with it none of the ranges may reach the status row. Both would be silent regressions in
+	// the byte budget, and the second one would blank the hint line the whole feature exists to keep.
+	check_true(region_calls_plain == 0, "#27 the unmerged run never calls the region clear");
+	check_true(clrregion_count > 0, "#27 the merged run does clear a tail");
+	check_true(clrregion_overrun == 0, "#27 no region clear reaches the status row");
+	check_true(clrregion_rows * 2 < clrregion_count * (screen_rows - 1),
+			   "#27 the average clear is well under half the text area");
 
 	printf("Completed testing #27: %d of %d checks passed\n", check_count - failed_count, check_count);
 }

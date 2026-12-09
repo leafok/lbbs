@@ -1763,6 +1763,15 @@ int editor_display(EDITOR_DATA *p_editor_data)
 	{
 		if (view.paint_line >= p_editor_data->display_line_total || view.paint_row > view.paint_end_row)
 		{
+			if (view_bulk == 2)
+			{
+				// Deferred from the arming site, where paint_row is still the top anchor:
+				// this pass stops at the first row it did not paint, and only below it can
+				// older text survive. A pass that filled the region gives an empty range.
+				view_bulk = 0;
+				clrregion(view.paint_row, EDITOR_REGION_BOTTOM);
+			}
+
 			editor_draw_status(p_editor_data, msg, editor_cursor_line(&view) + 1, key_insert,
 							   view.row_pos, view.col_pos);
 
@@ -2258,9 +2267,8 @@ int editor_display(EDITOR_DATA *p_editor_data)
 				view.paint_line -= (view.paint_row - screen_begin_row);
 				offset_in = view.paint_line + (view.row_pos - screen_begin_row);
 				editor_view_place_line(&view, p_editor_data, screen_row_total, offset_in);
-				clrline(view.paint_row, EDITOR_REGION_BOTTOM);
 
-				view_bulk = 0;
+				view_bulk = 2;
 			}
 
 			continue;
@@ -2278,5 +2286,7 @@ cleanup:
 		prints("\033[r");
 	}
 
+	// Exit keys can drop a bulk refresh before its tail clear, leaving rows below the last
+	// paint stale; every caller clears the screen before drawing its own next prompt.
 	return ch;
 }
