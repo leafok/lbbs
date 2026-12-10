@@ -126,11 +126,26 @@ static void test_split_lines(const char *tag, const char *text, int max_display_
 		}
 	}
 
-	// unless the caller ran out of room, every byte of the text is accounted for
+	// unless the caller ran out of room, the text is accounted for: every byte is covered, or
+	// what is left is one unterminated control sequence, which renders as nothing and belongs
+	// to no line
 	if (lines < count - 1)
 	{
-		snprintf(msg, sizeof(msg), "%s: covers the whole text", tag);
-		check_int(p_offsets[lines], text_len, msg);
+		int tail_ok = p_offsets[lines] == text_len;
+
+		if (!tail_ok && text[p_offsets[lines]] == '\033' && text[p_offsets[lines] + 1] == '[')
+		{
+			long k = p_offsets[lines] + 2;
+
+			while (k < text_len && ((text[k] >= '0' && text[k] <= '9') || text[k] == ';' || text[k] == '?'))
+			{
+				k++;
+			}
+			tail_ok = (k == text_len);
+		}
+
+		snprintf(msg, sizeof(msg), "%s: covers the whole text or leaves one unterminated sequence", tag);
+		check_true(tail_ok, msg);
 	}
 }
 
@@ -247,6 +262,19 @@ static void test_split_capacity(void)
 	test_split_lines("wrapped, capped", "aaaaaaaaaa", 4, 3, 1, 1, 2,
 					 (const long[]){0, 4, 8}, (const int[]){4, 4});
 
+	// an unterminated sequence renders as nothing and belongs to no line: it leaves one blank
+	// (zero-length) line behind, like the line a trailing line feed leaves
+	test_split_lines("unterminated tail", "ab\ncd\033[12;3", 80, 4, 1, 1, 3,
+					 (const long[]){0, 3, 5, 5}, (const int[]){3, 2, 0});
+	test_split_lines("only unterminated", "\033[12;3", 80, 4, 1, 1, 1,
+					 (const long[]){0, 0}, (const int[]){0});
+	test_split_lines("unterminated after a line feed", "ab\n\033[12;3", 80, 4, 1, 1, 2,
+					 (const long[]){0, 3, 3}, (const int[]){3, 0});
+	test_split_lines("unterminated appended", "abc\033[12;3", 80, 4, 1, 1, 2,
+					 (const long[]){0, 3, 3}, (const int[]){3, 0});
+	test_split_lines("blank line then unterminated", "ab\n\n\033[12;3", 80, 4, 1, 1, 3,
+					 (const long[]){0, 3, 4, 4}, (const int[]){3, 1, 0});
+
 	// no widths array to maintain
 	test_split_lines("without widths", "hello\nworld", 80, 4, 1, 0, 2,
 					 (const long[]){0, 6, 11}, NULL);
@@ -359,8 +387,11 @@ static void test_split_line(void)
 	check_split_one("erase display", "abc\033[2Jdef", 80, 1, 10, 0, 6);
 	check_split_one("cursor position", "abc\033[10Hdef", 80, 1, 11, 0, 6);
 	check_split_one("private sequence", "a\033[?25lb", 80, 1, 8, 0, 2);
-	check_split_one("unterminated sequence", "abc\033[", 80, 1, 5, 0, 3);
-	check_split_one("unterminated with params", "abc\033[12;3", 80, 1, 9, 0, 3);
+	// an unterminated sequence at the end belongs to no line: its bytes are not counted
+	check_split_one("unterminated sequence", "abc\033[", 80, 1, 3, 0, 3);
+	check_split_one("unterminated with params", "abc\033[12;3", 80, 1, 3, 0, 3);
+	check_split_one("unterminated after colour", "\033[32mab\033[", 80, 1, 7, 0, 2);
+	check_split_one("closed by an alpha", "abc\033[12Jdef", 80, 1, 11, 0, 6);
 }
 
 static void check_str_filter(const char *tag, const char *text, int skip_ctrl_seq, int expected_len,
