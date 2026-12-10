@@ -13,7 +13,8 @@
 
 enum editor_constant_t
 {
-	MAX_EDITOR_DATA_LINES = 65536,
+	MAX_EDITOR_DATA_LINES = 65536, // display lines after wrapping, not input lines: a line longer than the
+								   // screen width consumes one entry per wrapped row
 	MAX_EDITOR_DATA_LINE_LENGTH = 1024,
 };
 
