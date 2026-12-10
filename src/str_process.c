@@ -159,6 +159,13 @@ int split_line_mode(const char *buffer, int max_display_len, int *p_eol, int *p_
 			{
 				i = k; // The whole sequence costs no display width
 			}
+			else if (buffer[k] == '\0')
+			{
+				// The string ends inside the sequence. An unterminated sequence is not part
+				// of the line: its bytes are not counted, so a caller that emits the
+				// returned slice never sends a sequence it cannot complete
+				break;
+			}
 			else
 			{
 				// Not a sequence after all: drop the scanned prefix only, so the byte
@@ -260,7 +267,7 @@ long split_data_lines_mode(const char *p_buf, int max_display_len, long *p_line_
 		p_line_offsets[line_cnt + 1] = p_line_offsets[line_cnt] + len;
 		line_cnt++;
 		p_buf += len;
-	} while (p_buf[0] != '\0' || end_of_line);
+	} while (len > 0 && (p_buf[0] != '\0' || end_of_line));
 
 	return line_cnt;
 }
