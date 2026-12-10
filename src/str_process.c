@@ -123,11 +123,22 @@ int split_line(const char *buffer, int max_display_len, int *p_eol, int *p_displ
 
 		if (skip_ctrl_seq && c == '\033' && buffer[i + 1] == '[') // Skip control sequence
 		{
-			i += 2;
-			while (buffer[i] != '\0' && buffer[i] != 'm')
+			int k = i + 2;
+
+			while (buffer[k] != '\0' && buffer[k] != 'm')
 			{
-				i++;
+				k++;
 			}
+
+			if (buffer[k] == '\0')
+			{
+				// The string ends inside the sequence. An unterminated sequence is not part
+				// of the line: its bytes are not counted, so a caller that emits the
+				// returned slice never sends a sequence it cannot complete
+				break;
+			}
+
+			i = k; // The whole sequence costs no display width
 			continue;
 		}
 
@@ -216,7 +227,7 @@ long split_data_lines(const char *p_buf, int max_display_len, long *p_line_offse
 		p_line_offsets[line_cnt + 1] = p_line_offsets[line_cnt] + len;
 		line_cnt++;
 		p_buf += len;
-	} while (p_buf[0] != '\0' || end_of_line);
+	} while (len > 0 && (p_buf[0] != '\0' || end_of_line));
 
 	return line_cnt;
 }
