@@ -391,6 +391,9 @@ int editor_data_insert(EDITOR_DATA *p_editor_data, long *p_display_line, long *p
 	int eol;
 	int display_len;
 	int lf_ending = 0;
+	// Both cap branches below refuse to grow the document, and every key after them meets the same wall,
+	// so one shared clock reports once a second rather than once per keystroke.
+	static time_t limit_report_tm = 0;
 
 	if (p_editor_data == NULL || p_last_updated_line == NULL)
 	{
@@ -432,9 +435,7 @@ int editor_data_insert(EDITOR_DATA *p_editor_data, long *p_display_line, long *p
 	{
 		if (p_editor_data->display_line_total >= MAX_EDITOR_DATA_LINES)
 		{
-			// This is the only branch that refuses to grow the document, and every key after it meets
-			// the same wall, so it says so once a second rather than once per keystroke
-			static time_t limit_report_tm = 0;
+			// One of the two walls; the other breaks out of the display-line insertion below.
 			time_t now_tm = time(NULL);
 
 			if (now_tm != limit_report_tm)
@@ -568,7 +569,18 @@ int editor_data_insert(EDITOR_DATA *p_editor_data, long *p_display_line, long *p
 			// Insert blank display line after last_display_line
 			if (p_editor_data->display_line_total >= MAX_EDITOR_DATA_LINES)
 			{
-				log_debug("display_line_total over limit %ld >= %d", p_editor_data->display_line_total, MAX_EDITOR_DATA_LINES);
+				// The tail of the re-split line is dropped here, so it has to be as loud as the other wall:
+				// a document that is short by a few display lines is otherwise invisible in a release build.
+				time_t now_tm = time(NULL);
+
+				if (now_tm != limit_report_tm)
+				{
+					limit_report_tm = now_tm;
+					log_error("Insert truncated at limit, display_line_total(%ld) of %d drops %ld of %ld"
+							  " split lines at display_line(%ld)",
+							  p_editor_data->display_line_total, MAX_EDITOR_DATA_LINES,
+							  split_line_total - i, split_line_total, display_line);
+				}
 
 				// Terminate prior display line with \n, to avoid error on cleanup
 				if (display_line + i - 1 >= 0 && p_editor_data->display_line_lengths[display_line + i - 1] > 0)
