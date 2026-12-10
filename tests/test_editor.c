@@ -17,6 +17,8 @@
 #include "log.h"
 #include "screen.h"
 #include "str_process.h"
+#include <errno.h>
+#include <fcntl.h>
 #include <locale.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -4505,6 +4507,198 @@ static void test_single_key_no_page_clear(void)
 	printf("Completed testing #28: %d of %d checks passed\n", check_count - failed_count, check_count);
 }
 
+// The error stream of the tester is redirected onto stderr by main(), so a capture of stderr is a
+// capture of log_error(). log_printf() flushes every line, which is what lets a test read the
+// stream back while it runs instead of waiting for log_end().
+static int log_lines_with(const char *path, const char *needle)
+{
+	char line[LINE_BUFFER_LEN + 2];
+	FILE *fp;
+	int count = 0;
+
+	fp = fopen(path, "r");
+
+	if (fp == NULL)
+	{
+		return -1;
+	}
+
+	while (fgets(line, sizeof(line), fp) != NULL)
+	{
+		if (strstr(line, needle) != NULL)
+		{
+			count++;
+		}
+	}
+
+	fclose(fp);
+
+	return count;
+}
+
+// Both cap reports share one clock keyed on whole seconds of clock time, so a test that has to be
+// heard waits for the next second rather than for a fixed delay
+static void wait_for_next_second(void)
+{
+	struct timespec nap;
+	time_t now_tm;
+	int i;
+
+	nap.tv_sec = 0;
+	nap.tv_nsec = 20 * 1000 * 1000;
+	now_tm = time(NULL);
+
+	for (i = 0; i < 60 && time(NULL) == now_tm; i++)
+	{
+		nanosleep(&nap, NULL);
+	}
+}
+
+// editor_data_insert() has two walls at MAX_EDITOR_DATA_LINES: the one in front of the data line
+// split answers -2 and the one inside the display line loop keeps the document but drops the tail
+// of the re-wrapped line. Both report at error level, and the report of the second wall used to be
+// log_debug, so a release build lost characters from a full document with nothing to show for it.
+static long refuse_cr_at_limit(void)
+{
+	EDITOR_DATA *p_ed;
+	long line_total_saved;
+	long display_line = 0;
+	long offset = 1;
+	long last_updated = 0;
+	long ret;
+
+	// The pool of the documents holds one EDITOR_DATA at a time, so a refusal of the first wall has
+	// to be its own document: publishing the count is enough to stand at the edge, since the wall
+	// returns before it touches any line
+	p_ed = editor_data_load("abcd");
+
+	if (p_ed == NULL)
+	{
+		return -1;
+	}
+
+	line_total_saved = p_ed->display_line_total;
+	p_ed->display_line_total = MAX_EDITOR_DATA_LINES;
+	ret = editor_data_insert(p_ed, &display_line, &offset, "\r", 1, &last_updated);
+	p_ed->display_line_total = line_total_saved;
+	editor_data_cleanup(p_ed);
+
+	return ret;
+}
+
+static void test_line_limit_logging(void)
+{
+	static char text[MAX_EDITOR_DATA_LINES + (int)SCREEN_COLS + 2];
+	const char *capture_file = "~test_editor_limit.log";
+	char needle_reach[160];
+	char needle_trunc[160];
+	EDITOR_DATA *p_full = NULL;
+	long display_line = 0;
+	long offset = 0;
+	long last_updated = 0;
+	long i;
+	long ret;
+	int stderr_saved = -1;
+	int capture_fd = -1;
+	int reach_before = 0;
+	int burst_count = 0;
+
+	printf("Testing #29 ...\n");
+
+	unlink(capture_file);
+	capture_fd = open(capture_file, O_RDWR | O_CREAT | O_TRUNC, 0600);
+
+	if (capture_fd < 0)
+	{
+		printf("SKIP: open(%s) error (%d)\n", capture_file, errno);
+		printf("Completed testing #29: %d of %d checks passed\n", check_count - failed_count, check_count);
+
+		return;
+	}
+
+	// main() put the error log on stderr, so moving stderr onto the capture file moves the error log
+	// with it, and log_printf() flushes every line, so nothing has to be closed to read it back
+	stderr_saved = dup(STDERR_FILENO);
+
+	if (stderr_saved < 0 || dup2(capture_fd, STDERR_FILENO) < 0)
+	{
+		printf("SKIP: dup2(%s) error (%d)\n", capture_file, errno);
+		close(capture_fd);
+		unlink(capture_file);
+		printf("Completed testing #29: %d of %d checks passed\n", check_count - failed_count, check_count);
+
+		return;
+	}
+
+	log_error_redir(STDERR_FILENO);
+
+	snprintf(needle_reach, sizeof(needle_reach), "Split line error, display_line_total(%ld) reach limit(%d)",
+			 (long)MAX_EDITOR_DATA_LINES, (int)MAX_EDITOR_DATA_LINES);
+	snprintf(needle_trunc, sizeof(needle_trunc),
+			 "Insert truncated at limit, display_line_total(%ld) of %d drops 1 of 2 split lines at display_line(%ld)",
+			 (long)MAX_EDITOR_DATA_LINES, (int)MAX_EDITOR_DATA_LINES, (long)MAX_EDITOR_DATA_LINES - 1);
+
+	// Anything an earlier test reported belongs to a second before this one now that the clock has
+	// advanced, so the refusal below is the only one that can be counted. Without the wait, the
+	// refusal of testing #21 swallows it in the same second, which is what the plain run does.
+	wait_for_next_second();
+	ret = refuse_cr_at_limit();
+	check_int(ret, -2, "#29 a CR at the line limit is refused");
+	check_int(log_lines_with(capture_file, needle_reach), 1, "#29 the first wall reports the refusal at error level");
+
+	// 65535 breaks and one screen wide line: the model is full and its last display line still fills
+	// the screen, so a keystroke at its edge needs a display line the model does not have
+	for (i = 0; i < MAX_EDITOR_DATA_LINES - 1; i++)
+	{
+		text[i] = '\n';
+	}
+
+	fill_chars(text + MAX_EDITOR_DATA_LINES - 1, (size_t)SCREEN_COLS, 'x');
+	wait_for_next_second();
+	p_full = editor_data_load(text);
+	check_true(p_full != NULL, "#29 editor_data_load() of a screen wide last line");
+	check_int(dl_total(p_full), MAX_EDITOR_DATA_LINES, "#29 the model of the second wall is full");
+
+	display_line = MAX_EDITOR_DATA_LINES - 1;
+	offset = (int)SCREEN_COLS;
+	last_updated = 0;
+	ret = editor_data_insert(p_full, &display_line, &offset, "y", 1, &last_updated);
+	check_int(ret, 0, "#29 a keystroke past the second wall is answered with 0");
+	check_int(dl_len(p_full, MAX_EDITOR_DATA_LINES - 1), (int)SCREEN_COLS - 1,
+			  "#29 the keystroke costs the document its last column");
+
+	// 81 characters over an 80 column screen are two split lines and the second one has nowhere to
+	// go, so the report names the tail it dropped instead of only saying the model is full
+	check_int(log_lines_with(capture_file, needle_trunc), 1, "#29 the second wall reports the dropped tail at error level");
+
+	// One clock serves both walls, so the truncation report also silences the refusals that follow it
+	// in the same second: one line a second for the limit as a whole, not one per wall. The full
+	// model is released first because the pool of the documents hands out one EDITOR_DATA at a time.
+	reach_before = log_lines_with(capture_file, needle_reach);
+	editor_data_cleanup(p_full);
+
+	for (i = 0; i < 40; i++)
+	{
+		if (refuse_cr_at_limit() == -2)
+		{
+			burst_count++;
+		}
+	}
+
+	check_int(burst_count, 40, "#29 every refusal of the burst met the wall");
+	check_true(log_lines_with(capture_file, needle_reach) - reach_before <= 1,
+			   "#29 the shared clock holds the reports to one line a second");
+	check_int(log_lines_with(capture_file, needle_trunc), 1, "#29 a burst of refusals adds no truncation report");
+
+	dup2(stderr_saved, STDERR_FILENO);
+	log_error_redir(STDERR_FILENO);
+	close(stderr_saved);
+	close(capture_fd);
+	unlink(capture_file);
+
+	printf("Completed testing #29: %d of %d checks passed\n", check_count - failed_count, check_count);
+}
+
 int main(void)
 {
 	if (log_begin("~test_editor.log", "~test_editor_error.log") < 0)
@@ -4549,6 +4743,7 @@ int main(void)
 	test_region_bottom_no_scroll();
 	test_status_paint_merged();
 	test_single_key_no_page_clear();
+	test_line_limit_logging();
 
 	// Every document of the suite is closed above, so this releases the pools themselves and
 	// LeakSanitizer only has the log files left to complain about
