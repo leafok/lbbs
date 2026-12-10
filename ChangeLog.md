@@ -2,6 +2,12 @@
 
 The Chinese version of this changelog is available at [ChangeLog.zh_CN.md](ChangeLog.zh_CN.md).
 
+## 2026-12-10 v1.11
+
+### Major Features Added
+
+1. Editor add preview with ANSI color / LML render effects
+
 ## 2026-12-01 v1.10
 
 ### Major Features Added
