@@ -29,7 +29,8 @@ test_str_process_SOURCES = ${SRC}/log.c ${SRC}/str_process.c test_str_process.c
 test_user_stat_SOURCES = ${SRC}/bbs.c ${SRC}/common.c ${SRC}/database.c ${SRC}/log.c ${SRC}/section_list.c test_user_stat.c \
 						 ${SRC}/trie_dict.c ${SRC}/user_list.c ${SRC}/user_priv.c ${SRC}/user_stat.c
 test_menu_SOURCES = ${SRC}/log.c ${SRC}/menu.c test_menu.c ${SRC}/trie_dict.c ${SRC}/user_priv.c
-test_editor_SOURCES = ${SRC}/editor.c ${SRC}/log.c ${SRC}/memory_pool.c ${SRC}/str_process.c test_editor.c
+test_editor_SOURCES = ${SRC}/editor.c ${SRC}/lml.c ${SRC}/log.c ${SRC}/memory_pool.c ${SRC}/str_process.c test_editor.c \
+					  ${SRC}/trie_dict.c
 test_article_cache_SOURCES = ${SRC}/article_cache.c ${SRC}/lml.c ${SRC}/log.c ${SRC}/str_process.c test_article_cache.c ${SRC}/trie_dict.c
 test_common_SOURCES = ${SRC}/common.c test_common.c
 test_bbs_cmd_SOURCES = ${SRC}/bbs_cmd.c ${SRC}/common.c ${SRC}/log.c test_bbs_cmd.c ${SRC}/trie_dict.c

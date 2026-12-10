@@ -14,9 +14,11 @@
 #include "common.h"
 #include "editor.h"
 #include "io.h"
+#include "lml.h"
 #include "log.h"
 #include "screen.h"
 #include "str_process.h"
+#include "trie_dict.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <locale.h>
@@ -75,6 +77,10 @@ volatile int SYS_server_exit = 0;
 time_t BBS_last_access_tm = 0;
 int BBS_editor_scroll_region = 0;
 const char DATA_EDITOR_HELP[] = "data/editor_help.txt";
+const char DATA_READ_HELP[] = "data/read_help.txt";
+
+// Backing file of the LML tag dictionary, removed when the suite ends
+static const char TRIE_SHM_FILE[] = "~test_editor_trie.dat";
 
 // src/io.c owns this global; editor.c reads it for the escaped byte of an ESC pair
 int KEY_ESC_arg = 0;
@@ -351,6 +357,16 @@ static int iflush_count;
 static int display_file_count;
 static char display_file_name[FILE_NAME_LEN];
 static int online_update_count;
+// The preview pager: how many times it was entered and with what layout, plus the top line and
+// bytes of the last call, and the scripted KEY_RESIZE the caller has to survive
+static int pager_count;
+static long pager_total;
+static long pager_start;
+static int pager_resize_left;
+static long pager_resize_to;
+static char pager_head[256];
+static char pager_data[4096];
+static const char *pager_help;
 
 void moveto(int row, int col)
 {
@@ -516,6 +532,76 @@ int display_file(const char *filename, int eof_exit)
 	return 0;
 }
 
+// The real handler fills the pager's bottom-line hint; the stub only has to link
+int display_file_key_handler(int *p_key, DISPLAY_CTX *p_ctx)
+{
+	(void)p_key;
+	(void)p_ctx;
+
+	return 0;
+}
+
+// The pager of src/screen.c is not linked in. The preview hands it the rendered text and its
+// line table, so the stub records the layout and the bytes of the first page, and can answer
+// KEY_RESIZE with a scripted top line to drive the re-render loop.
+int display_data_ex(const void *p_data, long display_line_total, const long *p_line_offsets, int eof_exit,
+					display_data_key_handler key_handler, const char *help_filename, long *p_line_start)
+{
+	long top = (p_line_start != NULL) ? *p_line_start : 0;
+	size_t len;
+
+	(void)eof_exit;
+	(void)key_handler;
+
+	if (display_line_total <= 0)
+	{
+		return 0;
+	}
+
+	pager_count++;
+	pager_total = display_line_total;
+	pager_help = help_filename;
+
+	if (top < 0)
+	{
+		top = 0;
+	}
+	if (top >= display_line_total)
+	{
+		top = display_line_total - 1;
+	}
+	pager_start = top;
+
+	len = (size_t)(p_line_offsets[top + 1] - p_line_offsets[top]);
+	if (len >= sizeof(pager_head))
+	{
+		len = sizeof(pager_head) - 1;
+	}
+	memcpy(pager_head, (const char *)p_data + p_line_offsets[top], len);
+	pager_head[len] = '\0';
+
+	len = (size_t)p_line_offsets[display_line_total];
+	if (len >= sizeof(pager_data))
+	{
+		len = sizeof(pager_data) - 1;
+	}
+	memcpy(pager_data, p_data, len);
+	pager_data[len] = '\0';
+
+	if (pager_resize_left > 0)
+	{
+		pager_resize_left--;
+		if (p_line_start != NULL)
+		{
+			*p_line_start = pager_resize_to;
+		}
+
+		return KEY_RESIZE;
+	}
+
+	return 0;
+}
+
 int user_online_update(const char *action)
 {
 	(void)action;
@@ -674,6 +760,14 @@ static void reset_screen_log(void)
 	display_file_count = 0;
 	memset(display_file_name, 0, sizeof(display_file_name));
 	online_update_count = 0;
+	pager_count = 0;
+	pager_total = 0;
+	pager_start = -1;
+	pager_resize_left = 0;
+	pager_resize_to = 0;
+	pager_head[0] = '\0';
+	pager_data[0] = '\0';
+	pager_help = ""; // Not NULL: a check on a pager that never ran must report, not crash
 }
 
 static int utf8_fixed_width_saved;
@@ -3586,6 +3680,27 @@ static void test_display_esc(void)
 	check_int(prompt_restored, 1, "the standard hints come back after the refusal is dismissed");
 	editor_data_cleanup(p_ed);
 
+	// The refusal differs from the question inside a colour sequence (the digit of 32m/31m), so the
+	// row has to be repainted from the sequence's ESC, not from the differing digit: otherwise the
+	// digits behind the boundary reach the screen as text ("1m选项错误"). Leaving the queue empty
+	// behind the wrong answer makes the refusal the last row painted, which is the frame to read.
+	p_ed = editor_data_load("");
+	reset_keys();
+	reset_screen_log();
+	push_esc('b');
+	push_key('9');
+	ret = editor_display(p_ed);
+	check_int(ret, KEY_NULL, "editor_display() returns when the input ends on a refusal");
+	check_true(strstr(status_row_text(), "| 选项错误") != NULL,
+			   "the refusal is on the status bar");
+	check_true(strstr(status_row_text(), "[1,1] 第1/1行") != NULL,
+			   "the right part of the row survives the repaint");
+	check_true(strstr(status_row_text(), "1m") == NULL,
+			   "the digits of the diverging sequence do not reach the row as text");
+	check_str(save_joined(p_ed, "the text after a refused background colour"), "",
+			  "a refused background colour inserts nothing");
+	editor_data_cleanup(p_ed);
+
 	// ESC ESC inserts an ESC byte of its own, and typing goes on behind it
 	p_ed = editor_data_load("ab");
 	reset_keys();
@@ -5485,6 +5600,180 @@ static void test_cap_burst_names_the_caret_row(void)
 	printf("Completed testing #33: %d of %d checks passed\n", check_count - failed_count, check_count);
 }
 
+// ESC P previews the buffer the way the article reader will show it: LML rendered into ANSI,
+// escape sequences not counted as columns, through the same pager the reader uses. The pager
+// has to start three rows above the line the caret is on, and the document must be untouched.
+static void test_ansi_preview(void)
+{
+	static char text[4096];
+	char before[4096];
+	char after[4096];
+	EDITOR_DATA *p_ed;
+	long before_len;
+	int ret;
+	int i, n;
+
+	printf("Testing #34 ...\n");
+
+	// 30 lines, the eleventh carrying an LML colour tag, so the rendered text is not the source
+	n = 0;
+	for (i = 1; i <= 30; i++)
+	{
+		if (i == 11)
+		{
+			n += snprintf(text + n, sizeof(text) - (size_t)n, "[color red]red line[/color]\n");
+		}
+		else
+		{
+			n += snprintf(text + n, sizeof(text) - (size_t)n, "line %02d\n", i);
+		}
+	}
+
+	// The preview mirrors the editor's window: with the caret ten rows down but the window still
+	// at the top of the document, the pager starts at the first line and the whole first page is
+	// the same text the editor was showing
+	p_ed = editor_data_load(text);
+	check_true(p_ed != NULL, "#34 the preview fixture loads");
+	before_len = editor_data_save(p_ed, before, sizeof(before));
+	check_true(before_len > 0, "#34 the preview fixture serializes");
+
+	reset_keys();
+	reset_screen_log();
+	for (i = 0; i < 10; i++)
+	{
+		push_key(KEY_DOWN);
+	}
+	push_esc('P');
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#34 editor_display() exits after the preview");
+	check_int(pager_count, 1, "#34 ESC P enters the pager once");
+	check_str(pager_help, DATA_READ_HELP, "#34 the preview uses the article reader's help page");
+	check_int(pager_total, 31, "#34 the rendered text keeps 30 lines and the empty tail");
+	check_int(pager_start, 0, "#34 the pager starts at the top of the editor's window");
+	check_str(pager_head, "line 01\n", "#34 the first page begins with the first line");
+	check_true(strstr(pager_data, "\033[1;31m") != NULL, "#34 the LML colour tag is rendered to ANSI");
+	check_true(strstr(pager_data, "[color red]") == NULL, "#34 the tag itself does not reach the pager");
+	check_int(editor_data_save(p_ed, after, sizeof(after)), before_len, "#34 the preview keeps the document length");
+	check_str(after, before, "#34 the preview does not change the document");
+	editor_data_cleanup(p_ed);
+
+	// A caret at the top starts the preview at the top instead of a negative row
+	p_ed = editor_data_load(text);
+	reset_keys();
+	reset_screen_log();
+	push_esc('P');
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#34 editor_display() exits after a preview from the top");
+	check_int(pager_start, 0, "#34 a caret on the first rows starts the preview at the top");
+	editor_data_cleanup(p_ed);
+
+	// A scrolled window previews from the line the editor is showing, not from the caret: page
+	// down moves the window to the last page (top line 8 of 31) and leaves the caret on its first row
+	p_ed = editor_data_load(text);
+	reset_keys();
+	reset_screen_log();
+	push_key(KEY_PGDN);
+	push_esc('P');
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#34 editor_display() exits after previewing a scrolled window");
+	check_int(pager_start, 8, "#34 a scrolled window starts the pager at its first line");
+	check_str(pager_head, "line 09\n", "#34 the first page is the window's first line");
+	editor_data_cleanup(p_ed);
+
+	// With the scrolling region set, a full first page ends with a line feed on the region's
+	// bottom margin; that scrolls the region and pushes the first line off the screen, so the
+	// pager has to run with the region off and the editor re-applies it afterwards
+	p_ed = editor_data_load(text);
+	BBS_editor_scroll_region = 1;
+	reset_keys();
+	reset_screen_log();
+	push_esc('P');
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#34 editor_display() exits after a preview with the region on");
+	check_int(pager_count, 1, "#34 a region-on preview still enters the pager");
+	check_int(region_reset_count, 2, "#34 the pager opens with the region reset, and the exit resets it");
+	check_int(region_set_count, 2, "#34 the editor re-applies the region after the pager");
+	BBS_editor_scroll_region = 0;
+	editor_data_cleanup(p_ed);
+
+	// A resize inside the preview re-renders and resumes at the line the pager reported
+	p_ed = editor_data_load(text);
+	reset_keys();
+	reset_screen_log();
+	for (i = 0; i < 10; i++)
+	{
+		push_key(KEY_DOWN);
+	}
+	pager_resize_left = 1;
+	pager_resize_to = 5;
+	push_esc('P');
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#34 editor_display() exits after a resized preview");
+	check_int(pager_count, 2, "#34 a resize inside the preview re-enters the pager");
+	check_int(pager_start, 5, "#34 the re-render resumes at the line the pager reported");
+	editor_data_cleanup(p_ed);
+
+	// The same command when the escaped key arrives in a later read
+	p_ed = editor_data_load(text);
+	reset_keys();
+	reset_screen_log();
+	push_esc(0);
+	push_key('P');
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#34 editor_display() exits after a split ESC P");
+	check_int(pager_count, 1, "#34 a split ESC P previews too");
+	editor_data_cleanup(p_ed);
+
+	// An empty document still previews, and typing behind the preview goes on
+	p_ed = editor_data_load("");
+	reset_keys();
+	reset_screen_log();
+	push_esc('P');
+	push_keys("X");
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#34 editor_display() exits after previewing an empty document");
+	check_int(pager_count, 1, "#34 an empty document still previews");
+	check_int(pager_start, 0, "#34 an empty document starts at its only line");
+	check_str(save_joined(p_ed, "typed after the preview"), "X", "#34 typing continues after the preview");
+	editor_data_cleanup(p_ed);
+
+	// ANSI sequences take no columns in the preview layout: 8 bytes of sequence plus 78 columns of
+	// text is one line here, while the editor's own layout (which counts them) already wrapped it
+	{
+		char ansi_text[256];
+		int m;
+
+		m = snprintf(ansi_text, sizeof(ansi_text), "\033[1;31m");
+		for (i = 0; i < 78; i++)
+		{
+			ansi_text[m + i] = 'x';
+		}
+		ansi_text[m + 78] = '\n';
+		ansi_text[m + 79] = '\0';
+
+		p_ed = editor_data_load(ansi_text);
+		check_true(p_ed != NULL, "#34 the ANSI fixture loads");
+		reset_keys();
+		reset_screen_log();
+		push_esc('P');
+		push_key(Ctrl('W'));
+		ret = editor_display(p_ed);
+		check_int(ret, Ctrl('W'), "#34 editor_display() exits after previewing an ANSI line");
+		check_int(pager_total, 2, "#34 escape sequences take no columns in the preview layout");
+		check_true(strncmp(pager_head, "\033[1;31m", 7) == 0, "#34 the sequence reaches the pager as is");
+		editor_data_cleanup(p_ed);
+	}
+
+	printf("Completed testing #34: %d of %d checks passed\n", check_count - failed_count, check_count);
+}
+
 int main(void)
 {
 	if (log_begin("~test_editor.log", "~test_editor_error.log") < 0)
@@ -5499,6 +5788,34 @@ int main(void)
 	if (setlocale(LC_ALL, "en_US.UTF-8") == NULL)
 	{
 		printf("WARNING: setlocale(LC_ALL, en_US.UTF-8) failed, wide character tests may differ\n");
+	}
+
+	// The preview renders through the real LML, whose tag dictionary lives in a trie pool: an
+	// empty file is the backing store, as in test_article_cache
+	{
+		FILE *fp = fopen(TRIE_SHM_FILE, "w");
+
+		if (fp == NULL)
+		{
+			printf("fopen(%s) error\n", TRIE_SHM_FILE);
+
+			return -1;
+		}
+		fclose(fp);
+	}
+
+	if (trie_dict_init(TRIE_SHM_FILE, TRIE_NODE_PER_POOL) < 0)
+	{
+		printf("trie_dict_init() failed\n");
+
+		return -1;
+	}
+
+	if (lml_init() < 0)
+	{
+		printf("lml_init() error\n");
+
+		return -1;
 	}
 
 	test_pool_lifecycle();
@@ -5534,10 +5851,14 @@ int main(void)
 	test_cap_above_last_line();
 	test_overwrite_enter_at_cap();
 	test_cap_burst_names_the_caret_row();
+	test_ansi_preview();
 
 	// Every document of the suite is closed above, so this releases the pools themselves and
 	// LeakSanitizer only has the log files left to complain about
 	editor_memory_pool_cleanup();
+	lml_cleanup();
+	trie_dict_cleanup();
+	unlink(TRIE_SHM_FILE);
 
 	if (failed_count > 0)
 	{

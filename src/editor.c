@@ -10,10 +10,12 @@
 #include "config.h"
 #endif
 
+#include "article_cache.h"
 #include "bbs.h"
 #include "common.h"
 #include "editor.h"
 #include "io.h"
+#include "lml.h"
 #include "log.h"
 #include "login.h"
 #include "memory_pool.h"
@@ -34,12 +36,14 @@ enum _editor_constant_t
 };
 
 // ESC commands of the Firebird BBS editor that this editor handles. F / B ask for the colour
-// of the text to follow, R restores the default colour, and E is the refusal of a bad answer
+// of the text to follow, R restores the default colour, P previews the text with its colours,
+// and E is the refusal of a bad answer
 enum _editor_esc_t
 {
 	EDITOR_ESC_NONE = 0,
 	EDITOR_ESC_FG = 'F',
 	EDITOR_ESC_BG = 'B',
+	EDITOR_ESC_PREVIEW = 'P',
 	EDITOR_ESC_ERR = 'E',
 };
 
@@ -49,6 +53,7 @@ enum _editor_esc_action_t
 	EDITOR_ESC_CONTINUE = 0, // The key is no ESC input: handle it as a normal key
 	EDITOR_ESC_BREAK,		 // A question or its refusal changed: redraw the status bar
 	EDITOR_ESC_SWALLOW,		 // The key belongs to no ESC command: throw it away
+	EDITOR_ESC_RUN_PREVIEW,	 // Show the preview now, then repaint the editor behind it
 };
 
 static const char EDITOR_ESC_DISPLAY_STR[] = "\033[32m*\033[m";
@@ -1180,6 +1185,9 @@ static int editor_esc_command(int key)
 	case 'r':
 		editor_ins_put("\033[0m", 4);
 		return EDITOR_ESC_NONE;
+	case 'P':
+	case 'p':
+		return EDITOR_ESC_PREVIEW;
 	default:
 		// The remaining Firebird BBS editor ESC keys (block, clipboard, signature,
 		// search, ...) have no counterpart in this editor
@@ -1213,6 +1221,11 @@ static int editor_esc_start(char *p_msg, int key, int *p_esc_cmd)
 	if (*p_esc_cmd == EDITOR_ESC_NONE)
 	{
 		return EDITOR_ESC_SWALLOW;
+	}
+
+	if (*p_esc_cmd == EDITOR_ESC_PREVIEW) // No question: the command runs on this key
+	{
+		return EDITOR_ESC_RUN_PREVIEW;
 	}
 
 	editor_msg_ask(p_msg, *p_esc_cmd);
@@ -1750,6 +1763,145 @@ static void editor_render_line(const EDITOR_DATA *p_editor_data, const EDITOR_VI
 	}
 }
 
+// Show the text the way the article reader will show it: LML rendered into ANSI, escape
+// sequences not counted as columns, split by the same function and width the article cache
+// uses. The pager opens on the line at the top of the editor's window, so the first page holds
+// the text the user was looking at and the line under the caret keeps its screen row. A resize
+// re-renders at the new width and keeps the top line's relative position, the way the article
+// list does across its width buckets.
+static void editor_preview(const EDITOR_DATA *p_editor_data, const EDITOR_VIEW *p_view)
+{
+	char *p_src = NULL;
+	char *p_render = NULL;
+	long *p_offsets = NULL;
+	long src_len = 0;
+	long first_line;
+	long cut;
+	long rendered_top = 0;
+	long line_total = 0;
+	long top_total = 0;
+	long line_start = 0;
+	long i;
+	char saved;
+	int first = 1;
+	int ret;
+
+	for (i = 0; i < p_editor_data->display_line_total; i++)
+	{
+		src_len += p_editor_data->display_line_lengths[i];
+	}
+
+	p_src = malloc((size_t)src_len + 1);
+	p_render = malloc(ARTICLE_CONTENT_MAX_LEN);
+	p_offsets = malloc(sizeof(long) * MAX_SPLIT_FILE_LINES);
+
+	if (p_src == NULL || p_render == NULL || p_offsets == NULL)
+	{
+		log_error("editor_preview() out of memory");
+		goto cleanup;
+	}
+
+	if (editor_data_save(p_editor_data, p_src, (size_t)src_len + 1) < 0)
+	{
+		log_error("editor_preview() serialize error");
+		goto cleanup;
+	}
+
+	// The window's first line in the rendered text. A tag never spans a line end, so the
+	// prefix that ends just after the previous line feed renders to a prefix of the full
+	// rendering, and its length is the offset the pager has to start at.
+	first_line = editor_top_line(p_view) + EDITOR_TEXT_ROW_FIRST;
+	if (first_line < 0)
+	{
+		first_line = 0;
+	}
+	if (first_line >= p_editor_data->display_line_total)
+	{
+		first_line = p_editor_data->display_line_total - 1;
+	}
+
+	cut = 0;
+	for (i = 0; i < first_line; i++)
+	{
+		cut += p_editor_data->display_line_lengths[i];
+	}
+	// Walk back to the start of the logical line: cut is already just past its line feed
+	while (cut > 0 && p_src[cut - 1] != '\n')
+	{
+		cut--;
+	}
+
+	if (cut > 0)
+	{
+		saved = p_src[cut];
+		p_src[cut] = '\0';
+		rendered_top = lml_render(p_src, p_render, ARTICLE_CONTENT_MAX_LEN, screen_cols, 0);
+		p_src[cut] = saved;
+	}
+
+	// A full first page ends with a line feed on the region's bottom margin, which would scroll
+	// the region and push the first line off the screen: the pager is an ordinary window
+	if (BBS_editor_scroll_region != 0)
+	{
+		prints("\033[r");
+	}
+
+	for (;;)
+	{
+		if (lml_render(p_src, p_render, ARTICLE_CONTENT_MAX_LEN, screen_cols, 0) < 0)
+		{
+			log_error("editor_preview() lml_render error");
+			break;
+		}
+
+		line_total = split_data_lines_mode(p_render, screen_cols + 1, p_offsets, MAX_SPLIT_FILE_LINES,
+										   1, NULL, STR_WIDTH_MODE_WIDEST);
+		if (line_total <= 0)
+		{
+			log_error("editor_preview() split error: %ld lines", line_total);
+			break;
+		}
+
+		if (first)
+		{
+			// The first pager row showing the window's first logical line
+			for (i = 0; i < line_total && p_offsets[i] < rendered_top; i++)
+				;
+			if (i >= line_total)
+			{
+				i = line_total - 1;
+			}
+			line_start = i;
+			first = 0;
+		}
+		else
+		{
+			line_start = (top_total > 0) ? line_start * line_total / top_total : 0;
+			line_start = MIN(MAX(line_start, 0), line_total - 1);
+		}
+
+		top_total = line_total;
+		ret = display_data_ex(p_render, line_total, p_offsets, 0,
+							  display_file_key_handler, DATA_READ_HELP, &line_start);
+
+		if (ret != KEY_RESIZE || SYS_server_exit)
+		{
+			break;
+		}
+	}
+
+cleanup:
+	// The editor keeps the region it entered with, whether or not the pager ran
+	if (BBS_editor_scroll_region != 0)
+	{
+		editor_scroll_region_apply();
+	}
+
+	free(p_offsets);
+	free(p_render);
+	free(p_src);
+}
+
 int editor_display(EDITOR_DATA *p_editor_data)
 {
 	char msg[MSG_EXT_MAX_LEN];
@@ -1824,6 +1976,13 @@ int editor_display(EDITOR_DATA *p_editor_data)
 				// Editor dedicated ESC sequence; a question or its refusal lives in the message
 				// part of the status bar, so every change of it breaks out to redraw the bar
 				esc_action = editor_esc_key_handler(msg, ch, &in_esc, &esc_cmd, &esc_err);
+				if (esc_action == EDITOR_ESC_RUN_PREVIEW)
+				{
+					esc_cmd = EDITOR_ESC_NONE; // The command consumed its ESC sequence
+					editor_preview(p_editor_data, &view);
+					// The preview was a full-screen sub-window: repaint as after the help screen
+					ch = KEY_F5;
+				}
 				if (esc_action == EDITOR_ESC_BREAK)
 				{
 					break; // Redraw the status bar with the question or its refusal
