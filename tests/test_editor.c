@@ -4554,10 +4554,11 @@ static void wait_for_next_second(void)
 	}
 }
 
-// editor_data_insert() has two walls at MAX_EDITOR_DATA_LINES: the one in front of the data line
-// split answers -2 and the one inside the display line loop keeps the document but drops the tail
-// of the re-wrapped line. Both report at error level, and the report of the second wall used to be
-// log_debug, so a release build lost characters from a full document with nothing to show for it.
+// editor_data_insert() has two walls at MAX_EDITOR_DATA_LINES: the one in front of the data line split
+// answers -2 and names the limit it hit, the one inside the display line loop answers 0 and keeps the
+// document but drops the tail of the re-wrapped line, so only its own report can show that a full
+// document lost characters. It used to be log_debug, invisible in a release build, and both walls used to
+// share one clock, which let whichever spoke first swallow the other.
 static long refuse_cr_at_limit(void)
 {
 	EDITOR_DATA *p_ed;
@@ -4586,21 +4587,165 @@ static long refuse_cr_at_limit(void)
 	return ret;
 }
 
-static void test_line_limit_logging(void)
+// A model of 65535 breaks and a last display line of last_width columns, so the document is full and the
+// caller's cursor is where it is told. Typed at the edge of the last line the keystroke needs a display
+// line the model does not have (the second wall cuts the line and drops the tail) or one it has left to
+// the over-length clamp (one column short, the clamp throws the byte away); away from the last line it
+// loses nothing and the limit only has to keep its grid. Neither loss is re-enterable on the same
+// document -- the keystroke leaves the last line one column short -- so every attempt gets a fresh model,
+// which also releases the single EDITOR_DATA the pool hands out.
+static long event_at_cap(long *p_ret, long display_line, long offset, long last_width, const char *p_str,
+						 long str_len)
 {
 	static char text[MAX_EDITOR_DATA_LINES + (int)SCREEN_COLS + 2];
-	const char *capture_file = "~test_editor_limit.log";
-	char needle_reach[160];
-	char needle_trunc[160];
-	EDITOR_DATA *p_full = NULL;
-	long display_line = 0;
-	long offset = 0;
+	EDITOR_DATA *p_ed;
 	long last_updated = 0;
+	long len_after = -1;
+	long i;
+
+	for (i = 0; i < MAX_EDITOR_DATA_LINES - 1; i++)
+	{
+		text[i] = '\n';
+	}
+
+	fill_chars(text + MAX_EDITOR_DATA_LINES - 1, (size_t)last_width, 'x');
+	text[MAX_EDITOR_DATA_LINES - 1 + last_width] = '\0';
+
+	p_ed = editor_data_load(text);
+
+	if (p_ed == NULL)
+	{
+		*p_ret = -1;
+
+		return -1;
+	}
+
+	*p_ret = editor_data_insert(p_ed, &display_line, &offset, p_str, (int)str_len, &last_updated);
+	len_after = dl_len(p_ed, MAX_EDITOR_DATA_LINES - 1);
+	editor_data_cleanup(p_ed);
+
+	return len_after;
+}
+
+static long keystroke_at_cap(long *p_ret, long display_line, long offset, long last_width, char ch)
+{
+	return event_at_cap(p_ret, display_line, offset, last_width, &ch, 1);
+}
+
+// Count how many bytes of a display line are `ch`, which says what a wall kept without trusting the bytes
+// past the line's own length: a display line that continues into the next one is not NUL-terminated at
+// display_line_lengths[i], so a text read of it runs on.
+static long dl_count(const EDITOR_DATA *p_ed, long i, char ch)
+{
+	const char *p = dl_ptr(p_ed, i);
+	long len = dl_len(p_ed, i);
+	long count = 0;
+	long k;
+
+	if (p == NULL || len < 0)
+	{
+		return -1;
+	}
+
+	for (k = 0; k < len; k++)
+	{
+		if (p[k] == ch)
+		{
+			count++;
+		}
+	}
+
+	return count;
+}
+
+// A document that sits exactly on MAX_EDITOR_DATA_LINES with one row carrying row_text and every other line
+// empty. The text goes in front of the break that ends its line, so the row is mid-document and the lines
+// below it stay where they are. A row of SCREEN_COLS characters costs two display lines, its own text and
+// the break that ends it, so the loaded document is one line longer than the cap and the tail is cut back
+// to MAX_EDITOR_DATA_LINES: the last line of the model is empty and every row up to it is a line of its own.
+// The pool holds one EDITOR_DATA at a time, so the caller cleans up before loading the next one.
+static EDITOR_DATA *load_cap_document(long row_line, const char *row_text)
+{
+	static char text[MAX_EDITOR_DATA_LINES + MAX_EDITOR_DATA_LINE_LENGTH + 2];
+	size_t row_len = strlen(row_text);
+	char *p = text;
+	long i;
+
+	if (row_line < 0 || row_line >= MAX_EDITOR_DATA_LINES - 1 || row_len >= MAX_EDITOR_DATA_LINE_LENGTH
+		|| MAX_EDITOR_DATA_LINES - 1 + (long)row_len >= (long)sizeof(text))
+	{
+		return NULL;
+	}
+
+	for (i = 0; i < MAX_EDITOR_DATA_LINES - 1; i++)
+	{
+		if (i == row_line)
+		{
+			memcpy(p, row_text, row_len);
+			p += row_len;
+		}
+
+		*p++ = '\n';
+	}
+
+	*p = '\0';
+
+	return editor_data_load(text);
+}
+
+// The same cap built the other way round: `tail_rows` rows of row_text at the very end of the document, the
+// last of them with no break after it. load_cap_document() ends its text with a break, so a row wide enough
+// to need a line of its own pushes the load past the cap and the tail is cut back to an empty last line --
+// which is what a pasted document is NOT. Here every row above the tail is a lone break costing one display
+// line each, so the model holds exactly MAX_EDITOR_DATA_LINES and its last line is a row the clamp has to cut.
+static EDITOR_DATA *load_cap_tail(long tail_rows, const char *row_text)
+{
+	static char text[MAX_EDITOR_DATA_LINES + MAX_EDITOR_DATA_LINE_LENGTH + 2];
+	size_t row_len = strlen(row_text);
+	char *p = text;
+	long i;
+
+	if (tail_rows < 1 || tail_rows > MAX_EDITOR_DATA_LINES - 1
+		|| MAX_EDITOR_DATA_LINES - tail_rows + tail_rows * ((long)row_len + 1) > (long)sizeof(text))
+	{
+		return NULL;
+	}
+
+	for (i = 0; i < MAX_EDITOR_DATA_LINES - tail_rows; i++)
+	{
+		*p++ = '\n';
+	}
+
+	for (i = 0; i < tail_rows; i++)
+	{
+		memcpy(p, row_text, row_len);
+		p += row_len;
+
+		if (i + 1 < tail_rows)
+		{
+			*p++ = '\n';
+		}
+	}
+
+	*p = '\0';
+
+	return editor_data_load(text);
+}
+
+static void test_line_limit_logging(void)
+{
+	const char *capture_file = "~test_editor_limit.log";
+	const char *needle_split = "Split line error";
+	char needle_trunc[160];
+	long burst_len = -1;
 	long i;
 	long ret;
+	time_t second_of_pair = 0;
 	int stderr_saved = -1;
 	int capture_fd = -1;
-	int reach_before = 0;
+	int trunc_before = 0;
+	int split_before = 0;
+	int refused_count = 0;
 	int burst_count = 0;
 
 	printf("Testing #29 ...\n");
@@ -4632,63 +4777,67 @@ static void test_line_limit_logging(void)
 
 	log_error_redir(STDERR_FILENO);
 
-	snprintf(needle_reach, sizeof(needle_reach), "Split line error, display_line_total(%ld) reach limit(%d)",
-			 (long)MAX_EDITOR_DATA_LINES, (int)MAX_EDITOR_DATA_LINES);
 	snprintf(needle_trunc, sizeof(needle_trunc),
 			 "Insert truncated at limit, display_line_total(%ld) of %d drops 1 of 2 split lines at display_line(%ld)",
 			 (long)MAX_EDITOR_DATA_LINES, (int)MAX_EDITOR_DATA_LINES, (long)MAX_EDITOR_DATA_LINES - 1);
 
 	// Anything an earlier test reported belongs to a second before this one now that the clock has
-	// advanced, so the refusal below is the only one that can be counted. Without the wait, the
-	// refusal of testing #21 swallows it in the same second, which is what the plain run does.
+	// advanced, so the keystroke below is the only one that can be counted. Without the wait, the
+	// truncation of the last-line reserve test shares the second with it, which is what the plain run does.
 	wait_for_next_second();
+	second_of_pair = time(NULL);
 	ret = refuse_cr_at_limit();
 	check_int(ret, -2, "#29 a CR at the line limit is refused");
-	check_int(log_lines_with(capture_file, needle_reach), 1, "#29 the first wall reports the refusal at error level");
+	check_int(log_lines_with(capture_file, needle_split), 1,
+			  "#29 the refusal branch names the limit it hit at error level");
 
-	// 65535 breaks and one screen wide line: the model is full and its last display line still fills
-	// the screen, so a keystroke at its edge needs a display line the model does not have
-	for (i = 0; i < MAX_EDITOR_DATA_LINES - 1; i++)
-	{
-		text[i] = '\n';
-	}
-
-	fill_chars(text + MAX_EDITOR_DATA_LINES - 1, (size_t)SCREEN_COLS, 'x');
-	wait_for_next_second();
-	p_full = editor_data_load(text);
-	check_true(p_full != NULL, "#29 editor_data_load() of a screen wide last line");
-	check_int(dl_total(p_full), MAX_EDITOR_DATA_LINES, "#29 the model of the second wall is full");
-
-	display_line = MAX_EDITOR_DATA_LINES - 1;
-	offset = (int)SCREEN_COLS;
-	last_updated = 0;
-	ret = editor_data_insert(p_full, &display_line, &offset, "y", 1, &last_updated);
+	burst_len = keystroke_at_cap(&ret, MAX_EDITOR_DATA_LINES - 1, SCREEN_COLS, SCREEN_COLS, 'y');
+	check_int((long)time(NULL), (long)second_of_pair,
+			  "#29 the refusal and the truncation fell in the same second worth comparing");
 	check_int(ret, 0, "#29 a keystroke past the second wall is answered with 0");
-	check_int(dl_len(p_full, MAX_EDITOR_DATA_LINES - 1), (int)SCREEN_COLS - 1,
-			  "#29 the keystroke costs the document its last column");
+	check_int(burst_len, (int)SCREEN_COLS - 1, "#29 the keystroke costs the document its last column");
 
 	// 81 characters over an 80 column screen are two split lines and the second one has nowhere to
 	// go, so the report names the tail it dropped instead of only saying the model is full
 	check_int(log_lines_with(capture_file, needle_trunc), 1, "#29 the second wall reports the dropped tail at error level");
 
-	// One clock serves both walls, so the truncation report also silences the refusals that follow it
-	// in the same second: one line a second for the limit as a whole, not one per wall. The full
-	// model is released first because the pool of the documents hands out one EDITOR_DATA at a time.
-	reach_before = log_lines_with(capture_file, needle_reach);
-	editor_data_cleanup(p_full);
+	// the two cap events do not share a clock, so neither one is the line a paste at the limit never sees
+	check_int(log_lines_with(capture_file, needle_split), 1,
+			  "#29 the refusal report survives a truncation in the same second");
 
-	for (i = 0; i < 40; i++)
+	// one line a second for the refusal as well, because every following byte of a paste meets this wall too
+	wait_for_next_second();
+	split_before = log_lines_with(capture_file, needle_split);
+
+	for (i = 0; i < 12; i++)
 	{
 		if (refuse_cr_at_limit() == -2)
+		{
+			refused_count++;
+		}
+	}
+
+	check_int(refused_count, 12, "#29 every refusal of the burst hit the same wall");
+	check_true(log_lines_with(capture_file, needle_split) - split_before <= 1,
+			   "#29 the refusal clock holds it to one line a second");
+
+	// Each attempt brings its own full model, so one line a second here is the clock and not the fact
+	// that a cut document cannot be cut again
+	wait_for_next_second();
+	trunc_before = log_lines_with(capture_file, needle_trunc);
+
+	for (i = 0; i < 12; i++)
+	{
+		if (keystroke_at_cap(&ret, MAX_EDITOR_DATA_LINES - 1, SCREEN_COLS, SCREEN_COLS, 'y')
+			== (int)SCREEN_COLS - 1 && ret == 0)
 		{
 			burst_count++;
 		}
 	}
 
-	check_int(burst_count, 40, "#29 every refusal of the burst met the wall");
-	check_true(log_lines_with(capture_file, needle_reach) - reach_before <= 1,
-			   "#29 the shared clock holds the reports to one line a second");
-	check_int(log_lines_with(capture_file, needle_trunc), 1, "#29 a burst of refusals adds no truncation report");
+	check_int(burst_count, 12, "#29 every truncation of the burst met the wall");
+	check_true(log_lines_with(capture_file, needle_trunc) - trunc_before <= 1,
+			   "#29 the clock holds the truncation reports to one line a second");
 
 	dup2(stderr_saved, STDERR_FILENO);
 	log_error_redir(STDERR_FILENO);
@@ -4697,6 +4846,643 @@ static void test_line_limit_logging(void)
 	unlink(capture_file);
 
 	printf("Completed testing #29: %d of %d checks passed\n", check_count - failed_count, check_count);
+}
+
+// The over-length clamp throws away the byte it just accepted, and nothing said so. It has its own clock
+// because it is a third event: a keystroke at the screen edge loses a column to the clamp without ever
+// asking for a display line, and the keystroke the second wall cuts in half loses one to both. One clock
+// for two events is how the quieter of them went unheard, so these checks pin that a single keystroke can
+// report twice -- and that a document sitting at the limit without losing a character reports nothing.
+static void test_clamp_logging(void)
+{
+	const char *capture_file = "~test_editor_limit.log";
+	const char *needle_clamp_any = "Last line clamped at limit";
+	char needle_clamp[200];
+	char needle_clamp_cjk[200];
+	char needle_trunc[160];
+	long last_len = -1;
+	long clamp_before = 0;
+	long trunc_before = 0;
+	long i;
+	long ret;
+	int stderr_saved = -1;
+	int capture_fd = -1;
+	int burst_count = 0;
+
+	printf("Testing #30 ...\n");
+
+	unlink(capture_file);
+	capture_fd = open(capture_file, O_RDWR | O_CREAT | O_TRUNC, 0600);
+
+	if (capture_fd < 0)
+	{
+		printf("SKIP: open(%s) error (%d)\n", capture_file, errno);
+		printf("Completed testing #30: %d of %d checks passed\n", check_count - failed_count, check_count);
+
+		return;
+	}
+
+	stderr_saved = dup(STDERR_FILENO);
+
+	if (stderr_saved < 0 || dup2(capture_fd, STDERR_FILENO) < 0)
+	{
+		printf("SKIP: dup2(%s) error (%d)\n", capture_file, errno);
+		close(capture_fd);
+		unlink(capture_file);
+		printf("Completed testing #30: %d of %d checks passed\n", check_count - failed_count, check_count);
+
+		return;
+	}
+
+	log_error_redir(STDERR_FILENO);
+
+	snprintf(needle_clamp, sizeof(needle_clamp),
+			 "Last line clamped at limit, display_line_total(%ld) of %d cut display_line(%ld) to %d"
+			 " columns, 1 bytes dropped (bound %d columns)",
+			 (long)MAX_EDITOR_DATA_LINES, (int)MAX_EDITOR_DATA_LINES, (long)MAX_EDITOR_DATA_LINES - 1,
+			 (int)SCREEN_COLS - 1, (int)SCREEN_COLS - 1);
+	snprintf(needle_trunc, sizeof(needle_trunc),
+			 "Insert truncated at limit, display_line_total(%ld) of %d drops 1 of 2 split lines at display_line(%ld)",
+			 (long)MAX_EDITOR_DATA_LINES, (int)MAX_EDITOR_DATA_LINES, (long)MAX_EDITOR_DATA_LINES - 1);
+	snprintf(needle_clamp_cjk, sizeof(needle_clamp_cjk),
+			 "Last line clamped at limit, display_line_total(%ld) of %d cut display_line(%ld) to %d"
+			 " columns, %d bytes dropped (bound %d columns)",
+			 (long)MAX_EDITOR_DATA_LINES, (int)MAX_EDITOR_DATA_LINES, (long)MAX_EDITOR_DATA_LINES - 1,
+			 (int)SCREEN_COLS - 2, 3, (int)SCREEN_COLS - 1);
+
+	wait_for_next_second();
+	last_len = keystroke_at_cap(&ret, MAX_EDITOR_DATA_LINES - 1, SCREEN_COLS - 1, SCREEN_COLS - 1, 'z');
+	check_int(ret, 0, "#30 a clamped keystroke is answered with 0");
+	check_int(last_len, (int)SCREEN_COLS - 1, "#30 the clamp puts the last line back one column short");
+	check_int(log_lines_with(capture_file, needle_clamp), 1, "#30 the clamp reports the byte it threw away");
+	check_int(log_lines_with(capture_file, needle_clamp_any), 1,
+			  "#30 the clamp names itself once for the one loss");
+	check_int(log_lines_with(capture_file, needle_trunc), 0,
+			  "#30 a keystroke whose line still fits the screen leaves the second wall out");
+
+	// the keystroke the second wall cuts in half loses its last column to the clamp too, and the two
+	// reports both appear because the events do not share a clock
+	wait_for_next_second();
+	clamp_before = log_lines_with(capture_file, needle_clamp_any);
+	trunc_before = log_lines_with(capture_file, needle_trunc);
+	keystroke_at_cap(&ret, MAX_EDITOR_DATA_LINES - 1, SCREEN_COLS, SCREEN_COLS, 'y');
+	check_int(log_lines_with(capture_file, needle_trunc) - trunc_before, 1,
+			  "#30 the second wall still reports its own tail");
+	check_int(log_lines_with(capture_file, needle_clamp_any) - clamp_before, 1,
+			  "#30 the clamp reports its byte from the same keystroke and the same second");
+
+	// a document at the limit that loses no character is not an event worth a line
+	wait_for_next_second();
+	clamp_before = log_lines_with(capture_file, needle_clamp_any);
+	trunc_before = log_lines_with(capture_file, needle_trunc);
+	last_len = keystroke_at_cap(&ret, MAX_EDITOR_DATA_LINES - 1, 0, (long)SCREEN_COLS / 2, 'w');
+	check_int(ret, 0, "#30 an insert away from the screen edge is answered with 0");
+	check_int(last_len, (int)SCREEN_COLS / 2 + 1, "#30 the insert away from the screen edge is kept");
+	check_int(log_lines_with(capture_file, needle_clamp_any) - clamp_before, 0,
+			  "#30 the clamp says nothing when it had nothing to drop");
+	check_int(log_lines_with(capture_file, needle_trunc) - trunc_before, 0,
+			  "#30 the second wall says nothing when the line needs no new display line");
+
+	// the other order in one second: the quieter event goes first, so it cannot be the one left standing
+	wait_for_next_second();
+	clamp_before = log_lines_with(capture_file, needle_clamp_any);
+	trunc_before = log_lines_with(capture_file, needle_trunc);
+	keystroke_at_cap(&ret, MAX_EDITOR_DATA_LINES - 1, SCREEN_COLS - 1, SCREEN_COLS - 1, 'z');
+	keystroke_at_cap(&ret, MAX_EDITOR_DATA_LINES - 1, SCREEN_COLS, SCREEN_COLS, 'y');
+	check_int(log_lines_with(capture_file, needle_clamp_any) - clamp_before, 1,
+			  "#30 the clamp report survives the same second as the truncation report");
+	check_int(log_lines_with(capture_file, needle_trunc) - trunc_before, 1,
+			  "#30 the truncation report survives the same second as the clamp report");
+
+	// one line a second for the clamp on its own
+	clamp_before = log_lines_with(capture_file, needle_clamp_any);
+
+	for (i = 0; i < 12; i++)
+	{
+		if (keystroke_at_cap(&ret, MAX_EDITOR_DATA_LINES - 1, SCREEN_COLS - 1, SCREEN_COLS - 1, 'z')
+			== (int)SCREEN_COLS - 1 && ret == 0)
+		{
+			burst_count++;
+		}
+	}
+
+	check_int(burst_count, 12, "#30 every clamp of the burst lost its byte");
+	check_true(log_lines_with(capture_file, needle_clamp_any) - clamp_before <= 1,
+			   "#30 the clamp clock holds it to one line a second");
+
+	// The live shape, where the two column numbers in the message differ: a full width character cannot
+	// start at the bound, so the line stops one column short of it and the whole character is the loss.
+	// Every event above is single width, so kept columns equals the bound there and only this one tells a
+	// message that reports the kept width apart from one that repeats the bound.
+	wait_for_next_second();
+	last_len = event_at_cap(&ret, MAX_EDITOR_DATA_LINES - 1, (long)SCREEN_COLS - 2, (long)SCREEN_COLS - 2,
+							"车", 3);
+	check_int(ret, 0, "#30 a double width keystroke at the cap is answered with 0");
+	check_int(last_len, (int)SCREEN_COLS - 2, "#30 the double width character is the part that does not fit");
+	check_int(log_lines_with(capture_file, needle_clamp_cjk), 1,
+			  "#30 the clamp reports the columns it kept and the bytes it dropped");
+
+	dup2(stderr_saved, STDERR_FILENO);
+	log_error_redir(STDERR_FILENO);
+	close(stderr_saved);
+	close(capture_fd);
+	unlink(capture_file);
+
+	printf("Completed testing #30: %d of %d checks passed\n", check_count - failed_count, check_count);
+}
+
+// The cap is a property of the document, not of its last line. Both walls are reached from an upper row too:
+// the second one cuts a row that needs a display line the full document does not have, and the first one
+// answers every CR, wherever in the row it is typed, because the split guard fires on the character rather
+// than on the length. #29 and #30 drive their events at display_line == MAX-1, which is also where the
+// over-length clamp lives, so neither of those facts was on record.
+static void test_cap_above_last_line(void)
+{
+	const char *capture_file = "~test_editor_cap.log";
+	const char *needle_split = "Split line error";
+	const char *needle_clamp = "Last line clamped at limit";
+	char needle_trunc[170];
+	static char snap_before[JOIN_BUF_LEN];
+	char wide_row[SCREEN_COLS + 1];
+	char full_row[SCREEN_COLS];
+	char short_row[SCREEN_COLS];
+	EDITOR_DATA *p_ed;
+	long row_line = 100;
+	long last_updated = 0;
+	long display_line;
+	long offset;
+	long ret;
+	int stderr_saved = -1;
+	int capture_fd = -1;
+	int split_before = 0;
+	int trunc_before = 0;
+	int clamp_before = 0;
+
+	printf("Testing #31 ...\n");
+
+	unlink(capture_file);
+	capture_fd = open(capture_file, O_RDWR | O_CREAT | O_TRUNC, 0600);
+
+	if (capture_fd < 0)
+	{
+		printf("SKIP: open(%s) error (%d)\n", capture_file, errno);
+		printf("Completed testing #31: %d of %d checks passed\n", check_count - failed_count, check_count);
+
+		return;
+	}
+
+	stderr_saved = dup(STDERR_FILENO);
+
+	if (stderr_saved < 0 || dup2(capture_fd, STDERR_FILENO) < 0)
+	{
+		printf("SKIP: dup2(%s) error (%d)\n", capture_file, errno);
+		close(capture_fd);
+		unlink(capture_file);
+		printf("Completed testing #31: %d of %d checks passed\n", check_count - failed_count, check_count);
+
+		return;
+	}
+
+	log_error_redir(STDERR_FILENO);
+
+	fill_chars(wide_row, (size_t)SCREEN_COLS, 'x');
+	fill_chars(full_row, (size_t)SCREEN_COLS - 1, 'x');
+	fill_chars(short_row, (size_t)SCREEN_COLS - 2, 'x');
+
+	snprintf(needle_trunc, sizeof(needle_trunc),
+			 "Insert truncated at limit, display_line_total(%ld) of %d drops 1 of 2 split lines at display_line(%ld)",
+			 (long)MAX_EDITOR_DATA_LINES, (int)MAX_EDITOR_DATA_LINES, row_line);
+
+	wait_for_next_second();
+
+	// Phase A: a row of SCREEN_COLS characters spends its whole display line on the text and hands its own break
+	// to the line below, so a character typed after the last column has somewhere to go a hundred rows above the
+	// end of the document. Nothing has to grow, so neither wall speaks and the keystroke is kept.
+	trunc_before = log_lines_with(capture_file, needle_trunc);
+	p_ed = load_cap_document(row_line, wide_row);
+	check_true(p_ed != NULL, "#31 a full document with an upper wide row loads");
+
+	if (p_ed != NULL)
+	{
+		check_int(dl_len(p_ed, row_line), SCREEN_COLS, "#31 A the wide row fills its display line");
+		check_int(dl_len(p_ed, row_line + 1), 1, "#31 A the break of that row owns the display line below");
+
+		display_line = row_line;
+		offset = SCREEN_COLS;
+		ret = editor_data_insert(p_ed, &display_line, &offset, "y", 1, &last_updated);
+		check_int(ret, 0, "#31 A the character above the last line is accepted");
+		check_int(dl_len(p_ed, row_line), SCREEN_COLS, "#31 A the row keeps the columns it had");
+		check_int(dl_count(p_ed, row_line, 'y'), 0, "#31 A the character does not push into the row");
+		check_int(dl_len(p_ed, row_line + 1), 2, "#31 A the break line takes the character in front of its break");
+		check_int(dl_count(p_ed, row_line + 1, 'y'), 1, "#31 A the character is kept in the document");
+		check_int(dl_total(p_ed), MAX_EDITOR_DATA_LINES, "#31 A the document stays on the cap");
+		check_int(log_lines_with(capture_file, needle_trunc) - trunc_before, 0,
+				  "#31 A an edit landing on an existing display line is not the second wall");
+		check_int(display_line, row_line + 1, "#31 A the caller is told the cursor moved onto the break line");
+		check_int(offset, 1, "#31 A and one column past the character it typed there");
+		check_model(p_ed, "A full document with one character moved onto a break line");
+		editor_data_cleanup(p_ed);
+	}
+
+	// Phase B: one character short of that, the row carries its break inside its own display line, so the typed
+	// character makes it need a line the full document does not have anywhere. The second wall answers with a
+	// success, re-terminates the row at the bound and drops the tail: the character is gone and the report at
+	// :647 is the only trace of it, naming the row it cut rather than the last line of the document.
+	trunc_before = log_lines_with(capture_file, needle_trunc);
+	clamp_before = log_lines_with(capture_file, needle_clamp);
+	p_ed = load_cap_document(row_line, full_row);
+	check_true(p_ed != NULL, "#31 a full document with an upper full row loads");
+
+	if (p_ed != NULL)
+	{
+		check_int(dl_len(p_ed, row_line), SCREEN_COLS, "#31 B the row and its break share one display line");
+		check_int(dl_count(p_ed, row_line, 'x'), SCREEN_COLS - 1, "#31 B the last column of that line is the break");
+		strcpy(snap_before, save_joined(p_ed, "#31 B the document before the cut"));
+
+		display_line = row_line;
+		offset = SCREEN_COLS - 1;
+		ret = editor_data_insert(p_ed, &display_line, &offset, "y", 1, &last_updated);
+		check_int(ret, 0, "#31 B the second wall is a success the caller cannot see");
+		check_int(dl_len(p_ed, row_line), SCREEN_COLS, "#31 B the cut row keeps the width it had");
+		check_int(dl_count(p_ed, row_line, 'x'), SCREEN_COLS - 1, "#31 B the cut row keeps the text it had");
+		check_int(dl_count(p_ed, row_line, 'y'), 0, "#31 B the typed character is the one that was dropped");
+		check_int(dl_len(p_ed, row_line + 1), 1, "#31 B the row below the cut is untouched");
+		check_int(dl_count(p_ed, row_line + 1, 'y'), 0, "#31 B nothing of the drop moved down either");
+		check_int(dl_total(p_ed), MAX_EDITOR_DATA_LINES, "#31 B the document stays on the cap");
+		check_str(save_joined(p_ed, "#31 B the document after the cut"), snap_before,
+				  "#31 B the drop leaves the document byte for byte what the load produced");
+		check_int(log_lines_with(capture_file, needle_trunc) - trunc_before, 1,
+				  "#31 B the second wall names the row it cut above the last line");
+		check_int(log_lines_with(capture_file, needle_clamp) - clamp_before, 0,
+				  "#31 B the clamp stays out of a cut that is not the last line's");
+		check_int(display_line, row_line, "#31 B the cursor of the cut row cannot follow the drop");
+		check_int(offset, SCREEN_COLS - 1, "#31 B it is pulled back onto the break that closes the row");
+		check_model(p_ed, "B full document with one row cut mid-way");
+		editor_data_cleanup(p_ed);
+	}
+
+	// Phase C: the same keystroke with a column to spare reaches neither wall, so what B lost is the missing
+	// display line and not merely an edit above the last row.
+	trunc_before = log_lines_with(capture_file, needle_trunc);
+	p_ed = load_cap_document(row_line, short_row);
+	check_true(p_ed != NULL, "#31 a full document with an upper short row loads");
+
+	if (p_ed != NULL)
+	{
+		check_int(dl_len(p_ed, row_line), SCREEN_COLS - 1, "#31 C the short row leaves a column free");
+
+		display_line = row_line;
+		offset = SCREEN_COLS - 2;
+		ret = editor_data_insert(p_ed, &display_line, &offset, "y", 1, &last_updated);
+		check_int(ret, 0, "#31 C the character with room to spare is accepted");
+		check_int(dl_len(p_ed, row_line), SCREEN_COLS, "#31 C the row grows into the free column");
+		check_int(dl_count(p_ed, row_line, 'x'), SCREEN_COLS - 2, "#31 C the row keeps the text it had");
+		check_int(dl_count(p_ed, row_line, 'y'), 1, "#31 C the character stays where it was typed");
+		check_int(dl_len(p_ed, row_line + 1), 1, "#31 C the row below the edit is untouched");
+		check_int(dl_total(p_ed), MAX_EDITOR_DATA_LINES, "#31 C the document stays on the cap");
+		check_int(log_lines_with(capture_file, needle_trunc) - trunc_before, 0,
+				  "#31 C the second wall stays quiet when the row has room for the character");
+		check_int(display_line, row_line, "#31 C the cursor of a row with room stays on its row");
+		check_int(offset, SCREEN_COLS - 1, "#31 C and one column past the character it typed");
+		check_model(p_ed, "C full document with one row grown inside its grid");
+		editor_data_cleanup(p_ed);
+	}
+
+	// Both ends of the same row, each in its own second so each one has to speak for itself: the guard
+	// branches on the CR, so the refusal is the answer at offset 0 and at the row's end alike, and it
+	// returns before the document or the caller's cursor is written to.
+	p_ed = load_cap_document(row_line, wide_row);
+	check_true(p_ed != NULL, "#31 a full document for the refusal pair loads");
+
+	if (p_ed != NULL)
+	{
+		// save_joined() is sized for the whole document pool, so the text of a full document fits the snapshot
+		strcpy(snap_before, save_joined(p_ed, "#31 the document before the refusals"));
+
+		wait_for_next_second();
+		split_before = log_lines_with(capture_file, needle_split);
+		display_line = row_line;
+		offset = 0;
+		ret = editor_data_insert(p_ed, &display_line, &offset, "\r", 1, &last_updated);
+		check_int(ret, -2, "#31 a CR at the head of a row in a full document is refused");
+		check_int(display_line, row_line, "#31 the refusal leaves the caller's display line where it was");
+		check_int(offset, 0, "#31 the refusal leaves the caller's offset where it was");
+		check_str(save_joined(p_ed, "#31 the document after the head refusal"), snap_before,
+				  "#31 the refusal from the head of the row changes no byte");
+
+		wait_for_next_second();
+		display_line = row_line;
+		offset = dl_len(p_ed, row_line);
+		ret = editor_data_insert(p_ed, &display_line, &offset, "\r", 1, &last_updated);
+		check_int(ret, -2, "#31 the same CR at the tail of the row meets the same wall");
+		check_str(save_joined(p_ed, "#31 the document after the tail refusal"), snap_before,
+				  "#31 the refusal from the tail of the row changes no byte either");
+		check_int(log_lines_with(capture_file, needle_split) - split_before, 2,
+				  "#31 each position reported once in its own second");
+		check_model(p_ed, "a full document that refused two newlines");
+		editor_data_cleanup(p_ed);
+	}
+
+	dup2(stderr_saved, STDERR_FILENO);
+	log_error_redir(STDERR_FILENO);
+	close(stderr_saved);
+	close(capture_fd);
+	unlink(capture_file);
+
+	printf("Completed testing #31: %d of %d checks passed\n", check_count - failed_count, check_count);
+}
+
+// editor_display() deletes before it inserts when the user is in 替换 mode (KEY_INS flips it), so a CR that
+// the first wall then refuses has already taken the character under the cursor with it. The same keystroke
+// in insert mode, which is what the editor opens in, loses nothing. These two halves are pinned together so
+// the difference cannot be reduced to one of them by an accident of the harness.
+static void test_overwrite_enter_at_cap(void)
+{
+	const char *capture_file = "~test_editor_cap.log";
+	const char *needle_split = "Split line error";
+	EDITOR_DATA *p_ed;
+	long ret;
+	int stderr_saved = -1;
+	int capture_fd = -1;
+	int split_before = 0;
+
+	printf("Testing #32 ...\n");
+
+	unlink(capture_file);
+	capture_fd = open(capture_file, O_RDWR | O_CREAT | O_TRUNC, 0600);
+
+	if (capture_fd < 0)
+	{
+		printf("SKIP: open(%s) error (%d)\n", capture_file, errno);
+		printf("Completed testing #32: %d of %d checks passed\n", check_count - failed_count, check_count);
+
+		return;
+	}
+
+	stderr_saved = dup(STDERR_FILENO);
+
+	if (stderr_saved < 0 || dup2(capture_fd, STDERR_FILENO) < 0)
+	{
+		printf("SKIP: dup2(%s) error (%d)\n", capture_file, errno);
+		close(capture_fd);
+		unlink(capture_file);
+		printf("Completed testing #32: %d of %d checks passed\n", check_count - failed_count, check_count);
+
+		return;
+	}
+
+	log_error_redir(STDERR_FILENO);
+
+	wait_for_next_second();
+	split_before = log_lines_with(capture_file, needle_split);
+
+	// insert mode: the Enter is refused and the row is what it was
+	p_ed = load_cap_document(0, "ab");
+	check_true(p_ed != NULL, "#32 a full document whose first row has text loads");
+
+	if (p_ed != NULL)
+	{
+		reset_keys();
+		push_key(CR);
+		push_key(Ctrl('W'));
+		ret = editor_display(p_ed);
+		check_int(ret, Ctrl('W'), "#32 editor_display() on an insert-mode Enter at the cap");
+		check_str(dl_text(p_ed, 0), "ab\n", "#32 the insert-mode Enter leaves the row alone");
+		check_int(log_lines_with(capture_file, needle_split) - split_before, 1,
+				  "#32 the insert-mode refusal reports the limit it hit");
+		check_model(p_ed, "a full document that refused an insert-mode Enter");
+		editor_data_cleanup(p_ed);
+	}
+
+	// 替换 mode: the character under the cursor goes first and the split it was meant to make never arrives
+	wait_for_next_second();
+	split_before = log_lines_with(capture_file, needle_split);
+	p_ed = load_cap_document(0, "ab");
+	check_true(p_ed != NULL, "#32 the document for the overwrite Enter loads");
+
+	if (p_ed != NULL)
+	{
+		reset_keys();
+		push_key(KEY_INS);
+		push_key(CR);
+		push_key(Ctrl('W'));
+		ret = editor_display(p_ed);
+		check_int(ret, Ctrl('W'), "#32 editor_display() on an overwrite-mode Enter at the cap");
+		check_str(dl_text(p_ed, 0), "b\n", "#32 the overwrite Enter loses the character under the cursor");
+		check_int(dl_total(p_ed), MAX_EDITOR_DATA_LINES, "#32 the lost character does not shorten the document");
+		check_int(log_lines_with(capture_file, needle_split) - split_before, 1,
+				  "#32 the overwrite refusal reports the same wall and nothing about the character");
+		check_model(p_ed, "a full document that refused an overwrite Enter");
+		editor_data_cleanup(p_ed);
+	}
+
+	dup2(stderr_saved, STDERR_FILENO);
+	log_error_redir(STDERR_FILENO);
+	close(stderr_saved);
+	close(capture_fd);
+	unlink(capture_file);
+
+	printf("Completed testing #32: %d of %d checks passed\n", check_count - failed_count, check_count);
+}
+
+// Which of the two walls a lost character reports says where the caret was, and only that: the over-length
+// clamp names display_line_total - 1 whatever the caller asked about, while the truncation branch can only
+// name the row the insert edited, because the allocation branch that could name another row returns at :537
+// once the document is full. So a burst typed on the last line has to speak the clamp and never the
+// truncation, and the same burst two rows higher -- where every row of a pasted document is a full one, which
+// is the shape of a live ":647 at display_line(65533)" -- has to speak the truncation naming that row.
+// The status bar confirms the placement once the burst settles, but not during it: editor_draw_status() has
+// one call site (:1811), behind the repaint gate at :1800, and a keystroke that stays on its own line never
+// opens that gate. That is why these phases read the reports rather than the bar mid-burst.
+static void test_cap_burst_names_the_caret_row(void)
+{
+	const char *capture_file = "~test_editor_cap.log";
+	const char *needle_split = "Split line error";
+	const char *needle_clamp = "Last line clamped at limit";
+	const char *needle_wall2 = "Insert truncated at limit";
+	char needle_trunc[170];
+	char tail_row[SCREEN_COLS];
+	EDITOR_DATA *p_ed;
+	long last_row = (long)MAX_EDITOR_DATA_LINES - 1;
+	long row_up = (long)MAX_EDITOR_DATA_LINES - 3;
+	long ret;
+	int stderr_saved = -1;
+	int capture_fd = -1;
+	int clamp_before = 0;
+	int trunc_before = 0;
+	int split_before = 0;
+	int i;
+
+	printf("Testing #33 ...\n");
+
+	unlink(capture_file);
+	capture_fd = open(capture_file, O_RDWR | O_CREAT | O_TRUNC, 0600);
+
+	if (capture_fd < 0)
+	{
+		printf("SKIP: open(%s) error (%d)\n", capture_file, errno);
+		printf("Completed testing #33: %d of %d checks passed\n", check_count - failed_count, check_count);
+
+		return;
+	}
+
+	stderr_saved = dup(STDERR_FILENO);
+
+	if (stderr_saved < 0 || dup2(capture_fd, STDERR_FILENO) < 0)
+	{
+		printf("SKIP: dup2(%s) error (%d)\n", capture_file, errno);
+		close(capture_fd);
+		unlink(capture_file);
+		printf("Completed testing #33: %d of %d checks passed\n", check_count - failed_count, check_count);
+
+		return;
+	}
+
+	log_error_redir(STDERR_FILENO);
+
+	fill_chars(tail_row, (size_t)SCREEN_COLS - 1, 'x');
+
+	snprintf(needle_trunc, sizeof(needle_trunc),
+			 "Insert truncated at limit, display_line_total(%ld) of %d drops 1 of 2 split lines at display_line(%ld)",
+			 (long)MAX_EDITOR_DATA_LINES, (int)MAX_EDITOR_DATA_LINES, row_up);
+
+	// Phase A: KEY_END puts the caret one column past the last row, which is the only row of the document that
+	// has no break to give away. Every keystroke there makes that row one column too wide, so the clamp cuts it
+	// back and the typed character is gone -- and because the row never needs a display line of its own, the
+	// truncation branch is silent. Twelve keystrokes on one line, so twelve characters lost to one report.
+	wait_for_next_second();
+	clamp_before = log_lines_with(capture_file, needle_clamp);
+	trunc_before = log_lines_with(capture_file, needle_wall2);
+	split_before = log_lines_with(capture_file, needle_split);
+	p_ed = load_cap_tail(4, tail_row);
+	check_true(p_ed != NULL, "#33 a cap document with a full-width tail loads");
+
+	if (p_ed != NULL)
+	{
+		check_int(dl_total(p_ed), MAX_EDITOR_DATA_LINES, "#33 the tail document sits exactly on the cap");
+		check_int(dl_len(p_ed, last_row), SCREEN_COLS - 1, "#33 its last row is one column short of a line");
+
+		reset_keys();
+		reset_screen_log();
+		push_key(KEY_END);
+
+		for (i = 0; i < 12; i++)
+		{
+			push_key('a');
+		}
+
+		push_key(Ctrl('W'));
+		ret = editor_display(p_ed);
+		check_int(ret, Ctrl('W'), "#33 editor_display() on a burst at the last row of a full document");
+		check_int(dl_total(p_ed), MAX_EDITOR_DATA_LINES, "#33 the burst never grows the document");
+		check_int(dl_len(p_ed, last_row), SCREEN_COLS - 1, "#33 the last row keeps the columns the bound allows");
+		check_int(dl_count(p_ed, last_row, 'a'), 0, "#33 and none of the twelve characters survives in it");
+		check_int(dl_len(p_ed, row_up), SCREEN_COLS, "#33 the row two above stays a full row");
+		check_int(log_lines_with(capture_file, needle_clamp) - clamp_before, 1,
+				  "#33 A the clamp reports the burst on the last row once");
+		check_int(log_lines_with(capture_file, needle_wall2) - trunc_before, 0,
+				  "#33 A no truncation of any row, which is what a caret that walked up would confess");
+		check_int(log_lines_with(capture_file, needle_split) - split_before, 0,
+				  "#33 A and the refusal has no part in a burst of printable characters");
+		check_true(strstr(status_row_text(), "[23,80] 第65536/65536行") != NULL,
+				   "#33 A the settled bar keeps the caret on the last line at the column KEY_END left it");
+		check_model(p_ed, "a cap document typed over its last row");
+		editor_data_cleanup(p_ed);
+	}
+
+	// Phase B: two rows up, on a row that carries its break inside its own display line. The same keystroke now
+	// needs a line the full document does not have, so the truncation branch speaks -- naming this row rather
+	// than the last line of the document, which is what makes a live display_line(65533) a caret position and
+	// not a shortened document. The clamp is quiet here even though it still runs on every insert: the last row
+	// is unchanged, so it has nothing to cut.
+	wait_for_next_second();
+	clamp_before = log_lines_with(capture_file, needle_clamp);
+	trunc_before = log_lines_with(capture_file, needle_wall2);
+	split_before = log_lines_with(capture_file, needle_split);
+	p_ed = load_cap_tail(4, tail_row);
+	check_true(p_ed != NULL, "#33 the document for the raised caret loads");
+
+	if (p_ed != NULL)
+	{
+		reset_keys();
+		reset_screen_log();
+		push_key(KEY_END);
+		push_key(KEY_UP);
+		push_key(KEY_UP);
+
+		for (i = 0; i < 12; i++)
+		{
+			push_key('b');
+		}
+
+		push_key(Ctrl('W'));
+		ret = editor_display(p_ed);
+		check_int(ret, Ctrl('W'), "#33 editor_display() on a burst two rows above the end");
+		check_int(dl_total(p_ed), MAX_EDITOR_DATA_LINES, "#33 the burst does not shorten the document either");
+		check_int(dl_len(p_ed, row_up), SCREEN_COLS, "#33 the cut row keeps the width it had");
+		check_int(dl_count(p_ed, row_up, 'x'), SCREEN_COLS - 1, "#33 the cut row keeps the text it had");
+		check_int(dl_count(p_ed, row_up, 'b'), 0, "#33 the typed character is the one the cut dropped");
+		check_int(dl_count(p_ed, row_up + 1, 'b'), 0, "#33 nothing of the drop moved down either");
+		check_int(dl_len(p_ed, last_row), SCREEN_COLS - 1, "#33 the last row of the document is untouched");
+		check_int(log_lines_with(capture_file, needle_wall2) - trunc_before, 1,
+				  "#33 B the truncation is the only one this burst reports");
+		check_int(log_lines_with(capture_file, needle_trunc), 1,
+				  "#33 B and it names the row the caret is on, twelve keystrokes to one report");
+		check_int(log_lines_with(capture_file, needle_clamp) - clamp_before, 0,
+				  "#33 B the clamp is quiet while a cut happens two rows above it");
+		check_int(log_lines_with(capture_file, needle_split) - split_before, 0,
+				  "#33 B the refusal stays out of this wall as well");
+		check_true(strstr(status_row_text(), "[21,80] 第65534/65536行") != NULL,
+				   "#33 B the bar reads one past the display line the truncation reported, two rows up");
+		check_model(p_ed, "a cap document typed two rows above its end");
+		editor_data_cleanup(p_ed);
+	}
+
+	// Phase C: KEY_END again after that. If the placement came up short the burst below would fall into the
+	// truncation of phase B, so this is the half that says a live ":647" cannot be what KEY_END leaves behind.
+	wait_for_next_second();
+	clamp_before = log_lines_with(capture_file, needle_clamp);
+	trunc_before = log_lines_with(capture_file, needle_wall2);
+	p_ed = load_cap_tail(4, tail_row);
+	check_true(p_ed != NULL, "#33 the document for the second placement loads");
+
+	if (p_ed != NULL)
+	{
+		reset_keys();
+		reset_screen_log();
+		push_key(KEY_END);
+		push_key(KEY_UP);
+		push_key(KEY_UP);
+		push_key(KEY_END);
+
+		for (i = 0; i < 12; i++)
+		{
+			push_key('c');
+		}
+
+		push_key(Ctrl('W'));
+		ret = editor_display(p_ed);
+		check_int(ret, Ctrl('W'), "#33 editor_display() after the caret was put back with KEY_END");
+		check_int(dl_len(p_ed, last_row), SCREEN_COLS - 1, "#33 the last row is the one cut again");
+		check_int(dl_count(p_ed, last_row, 'c'), 0, "#33 and it keeps none of what was typed there");
+		check_int(dl_count(p_ed, row_up, 'c'), 0, "#33 nothing of the burst reached the row two above it");
+		check_int(log_lines_with(capture_file, needle_wall2) - trunc_before, 0,
+				  "#33 C KEY_END ends on the last line, which is the only way into the clamp");
+		check_int(log_lines_with(capture_file, needle_clamp) - clamp_before, 1,
+				  "#33 C and the burst is back to the clamp alone");
+		check_true(strstr(status_row_text(), "[23,80] 第65536/65536行") != NULL,
+				   "#33 C the bar agrees that the second KEY_END came back to the last line");
+		check_model(p_ed, "a cap document placed at its end twice");
+		editor_data_cleanup(p_ed);
+	}
+
+	dup2(stderr_saved, STDERR_FILENO);
+	log_error_redir(STDERR_FILENO);
+	close(stderr_saved);
+	close(capture_fd);
+	unlink(capture_file);
+
+	printf("Completed testing #33: %d of %d checks passed\n", check_count - failed_count, check_count);
 }
 
 int main(void)
@@ -4744,6 +5530,10 @@ int main(void)
 	test_status_paint_merged();
 	test_single_key_no_page_clear();
 	test_line_limit_logging();
+	test_clamp_logging();
+	test_cap_above_last_line();
+	test_overwrite_enter_at_cap();
+	test_cap_burst_names_the_caret_row();
 
 	// Every document of the suite is closed above, so this releases the pools themselves and
 	// LeakSanitizer only has the log files left to complain about

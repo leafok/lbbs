@@ -516,9 +516,11 @@ int editor_data_insert(EDITOR_DATA *p_editor_data, long *p_display_line, long *p
 	int eol;
 	int display_len;
 	int lf_ending = 0;
-	// Both cap branches below refuse to grow the document, and every key after them meets the same wall,
-	// so one shared clock reports once a second rather than once per keystroke.
-	static time_t limit_report_tm = 0;
+	// One line a second rather than one per keystroke: every key after a cap breach meets the same wall.
+	// This clock belongs to the truncation branch below, which returns 0 and so leaves no other trace of the
+	// tail it drops. The refusal above and the over-length clamp at the end each keep their own, because one
+	// clock for two events lets whichever spoke first swallow the other.
+	static time_t trunc_report_tm = 0;
 
 	if (p_editor_data == NULL || p_last_updated_line == NULL)
 	{
@@ -535,11 +537,12 @@ int editor_data_insert(EDITOR_DATA *p_editor_data, long *p_display_line, long *p
 		if (p_editor_data->display_line_total >= MAX_EDITOR_DATA_LINES)
 		{
 			// One of the two walls; the other breaks out of the display-line insertion below.
+			static time_t reach_report_tm = 0;
 			time_t now_tm = time(NULL);
 
-			if (now_tm != limit_report_tm)
+			if (now_tm != reach_report_tm)
 			{
-				limit_report_tm = now_tm;
+				reach_report_tm = now_tm;
 				log_error("Split line error, display_line_total(%ld) reach limit(%d)",
 						  p_editor_data->display_line_total, MAX_EDITOR_DATA_LINES);
 			}
@@ -633,13 +636,14 @@ int editor_data_insert(EDITOR_DATA *p_editor_data, long *p_display_line, long *p
 			// Insert blank display line after last_display_line
 			if (p_editor_data->display_line_total >= MAX_EDITOR_DATA_LINES)
 			{
-				// The tail of the re-split line is dropped here, so it has to be as loud as the other wall:
-				// a document that is short by a few display lines is otherwise invisible in a release build.
+				// The tail of the re-split line is dropped here and the caller sees a success, so this
+				// report is the only trace: a document that is short by a few display lines is otherwise
+				// invisible in a release build.
 				time_t now_tm = time(NULL);
 
-				if (now_tm != limit_report_tm)
+				if (now_tm != trunc_report_tm)
 				{
-					limit_report_tm = now_tm;
+					trunc_report_tm = now_tm;
 					log_error("Insert truncated at limit, display_line_total(%ld) of %d drops %ld of %ld"
 							  " split lines at display_line(%ld)",
 							  p_editor_data->display_line_total, MAX_EDITOR_DATA_LINES,
@@ -715,6 +719,8 @@ int editor_data_insert(EDITOR_DATA *p_editor_data, long *p_display_line, long *p
 	// Prevent the last display line from being over-length
 	if (p_editor_data->display_line_total == MAX_EDITOR_DATA_LINES)
 	{
+		long len_saved = p_editor_data->display_line_lengths[p_editor_data->display_line_total - 1];
+
 		len = split_line_mode(p_editor_data->p_display_lines[p_editor_data->display_line_total - 1], screen_cols - 1, &eol, &display_len, 0,
 							  p_editor_data->utf8_fixed_width);
 		p_editor_data->p_display_lines[p_editor_data->display_line_total - 1][len] = '\0';
@@ -724,6 +730,24 @@ int editor_data_insert(EDITOR_DATA *p_editor_data, long *p_display_line, long *p
 		{
 			*p_offset = MIN(*p_offset, len);
 			*p_display_line = p_editor_data->display_line_total - 1;
+		}
+
+		// A byte clamped off here is a third event of the cap with a report of its own. Only the loss is
+		// named, so a session that sits at the limit without losing a character stays silent.
+		if ((long)len < len_saved)
+		{
+			static time_t clamp_report_tm = 0;
+			time_t now_tm = time(NULL);
+
+			if (now_tm != clamp_report_tm)
+			{
+				clamp_report_tm = now_tm;
+				log_error("Last line clamped at limit, display_line_total(%ld) of %d cut"
+						  " display_line(%ld) to %d columns, %ld bytes dropped (bound %d columns)",
+						  p_editor_data->display_line_total, MAX_EDITOR_DATA_LINES,
+						  p_editor_data->display_line_total - 1, display_len,
+						  len_saved - (long)len, screen_cols - 1);
+			}
 		}
 	}
 
