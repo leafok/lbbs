@@ -284,6 +284,9 @@ static int stdout_conv_len = 0;
 static int stdin_conv_offset = 0;
 static int stdout_conv_offset = 0;
 
+// A CR that ended the last converted buffer: the LF of the same CRLF pair may open the next one
+static int stdin_cr_pending = 0;
+
 // How much display text could not be buffered even after waiting, counted between two reports
 // Set when a flush meets a peer that is gone rather than merely slow, so the producer stops
 // waiting instead of spinning to its deadline against a closed connection
@@ -1267,10 +1270,31 @@ int igetch(int timeout)
 	{
 		unsigned char c = (unsigned char)stdin_conv[stdin_conv_offset++];
 
-		// Convert \r\n to \r
-		if (c == CR && stdin_conv_offset < stdin_conv_len && stdin_conv[stdin_conv_offset] == LF)
+		// Convert \r\n to \r. The pair can be cut between two converted buffers - the CR
+		// ending one and the LF opening the next - so a CR at the end of the buffer is
+		// remembered instead of being decided by a lookahead that cannot see the next one.
+		if (c == CR)
 		{
-			stdin_conv_offset++;
+			if (stdin_conv_offset < stdin_conv_len)
+			{
+				if (stdin_conv[stdin_conv_offset] == LF)
+				{
+					stdin_conv_offset++;
+				}
+				stdin_cr_pending = 0;
+			}
+			else
+			{
+				stdin_cr_pending = 1;
+			}
+		}
+		else if (stdin_cr_pending)
+		{
+			stdin_cr_pending = 0;
+			if (c == LF) // The LF that completes the CR which ended the previous buffer
+			{
+				continue;
+			}
 		}
 
 		// Convert single \n to \r
@@ -1873,6 +1897,8 @@ void igetch_reset(void)
 
 	key_seq_clear();
 	key_seq_discard_clear();
+	// A half CRLF pair belongs to the input being discarded, not to the next screen
+	stdin_cr_pending = 0;
 
 	if (resize_seen)
 	{

@@ -1184,6 +1184,65 @@ static void test_telnet_negotiate_transport(void)
 
 	section_report(19);
 }
+
+// A CRLF pair can be cut between two converted buffers: the CR ends one and the LF opens the
+// next. The pair must still become one line break; a lookahead confined to its own buffer turns
+// it into two, which inserts a blank line into whatever text the user typed or pasted.
+static void test_igetch_crlf_split(void)
+{
+	int fd;
+
+	printf("Testing #20 ...\n");
+
+	if (igetch_pipe_open(&fd) < 0)
+	{
+		section_report(20);
+
+		return;
+	}
+
+	igetch_pipe_write(fd, "a\r\nb", 4);
+	check_int(igetch(100), 'a', "a character before a CRLF comes through");
+	check_int(igetch(100), CR, "CR LF inside one buffer is a single line break");
+	check_int(igetch(100), 'b', "the character after a CRLF comes through");
+
+	// The second write opens with the LF of the first write's CR
+	igetch_pipe_write(fd, "c\r", 2);
+	check_int(igetch(100), 'c', "a character before a split CRLF comes through");
+	check_int(igetch(100), CR, "the CR that ends a buffer is returned at once");
+	igetch_pipe_write(fd, "\nd", 2);
+	check_int(igetch(100), 'd', "the LF that opens the next buffer completes the CRLF instead of making a second break");
+
+	// CR CR LF is two breaks, and the pair belongs to the second CR
+	igetch_pipe_write(fd, "\r\r\n", 3);
+	check_int(igetch(100), CR, "the first CR of CR CR LF is a break of its own");
+	check_int(igetch(100), CR, "the CR LF behind it is the second break");
+
+	igetch_pipe_write(fd, "\n", 1);
+	check_int(igetch(100), CR, "a lone LF is converted to a break");
+
+	// A byte that is not LF ends the pairing, so the LF behind it is a break again
+	igetch_pipe_write(fd, "e\r", 2);
+	check_int(igetch(100), 'e', "a character before a trailing CR comes through");
+	check_int(igetch(100), CR, "a trailing CR is returned at once");
+	igetch_pipe_write(fd, "h\n", 2);
+	check_int(igetch(100), 'h', "a character opening the next buffer is not swallowed");
+	check_int(igetch(100), CR, "the LF behind a non-LF byte is a break of its own");
+
+	// The pair must not survive the flush between screens either: the drain below consumes this
+	// CR as the last byte of a buffer, so only the reset behind the drain can end the pair
+	igetch_pipe_write(fd, "g\r", 2);
+	igetch_reset();
+	igetch_pipe_write(fd, "\ni", 2);
+	check_int(igetch(100), CR, "a flush ends a pair left pending by its drain, so the LF is a break");
+	check_int(igetch(100), 'i', "input after the flushed pair continues");
+
+	close(fd);
+	igetch_pipe_teardown();
+
+	section_report(20);
+}
+
 int main(void)
 {
 	if (log_begin("~test_io.log", "~test_io_error.log") < 0)
@@ -1216,6 +1275,7 @@ int main(void)
 	test_control_pair_atomicity();
 	test_buffer_geometry();
 	test_telnet_negotiate_transport();
+	test_igetch_crlf_split();
 
 	if (failed_count > 0)
 	{
