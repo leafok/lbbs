@@ -2859,6 +2859,21 @@ static void test_display_navigation(void)
 	ret = editor_display(p_ed);
 	check_int(ret, Ctrl('W'), "editor_display() with the help and refresh keys");
 	check_int(display_file_count, 2, "F1 and Ctrl-Q each read the help screen");
+
+	// The help screen is a pager too: with the scrolling region on, its last line feed on the
+	// page's bottom margin would scroll the first row away, so the region has to be off while
+	// it runs and re-applied afterwards
+	BBS_editor_scroll_region = 1;
+	reset_keys();
+	reset_screen_log();
+	push_key(KEY_F1);
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "editor_display() exits after help with the region on");
+	check_int(display_file_count, 1, "the help screen is read once");
+	check_int(region_reset_count, 2, "the help pager opens with the region reset, and the exit resets it");
+	check_int(region_set_count, 2, "the editor re-applies the region after the help screen");
+	BBS_editor_scroll_region = 0;
 	check_str(display_file_name, DATA_EDITOR_HELP, "the help screen asked for the editor help file");
 	check_model(p_ed, "after the help keys");
 

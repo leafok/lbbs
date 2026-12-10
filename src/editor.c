@@ -2256,9 +2256,19 @@ int editor_display(EDITOR_DATA *p_editor_data)
 					{
 						break;
 					}
-					// Display help information
+					// Display help information. The pager fills the screen, so the editor's
+					// scrolling region has to be off while it runs or its last line feed would
+					// scroll the first row away
 					show_help = 0;
+					if (BBS_editor_scroll_region != 0)
+					{
+						prints("\033[r");
+					}
 					display_file(DATA_EDITOR_HELP, 1);
+					if (BBS_editor_scroll_region != 0)
+					{
+						editor_scroll_region_apply();
+					}
 					show_help = 1;
 				case KEY_F5:
 					// Refresh after display help information, which may have absorbed a resize
