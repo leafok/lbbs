@@ -10,7 +10,6 @@
 #include "config.h"
 #endif
 
-#include "article_cache.h"
 #include "bbs.h"
 #include "common.h"
 #include "editor.h"
@@ -1876,7 +1875,9 @@ static void editor_preview(const EDITOR_DATA *p_editor_data, const EDITOR_VIEW *
 		}
 		else
 		{
-			line_start = (top_total > 0) ? line_start * line_total / top_total : 0;
+			// The product can exceed a 32-bit long on a 65535-line document: the remap has to
+			// survive the smallest long the project targets
+			line_start = (top_total > 0) ? (long)((long long)line_start * line_total / top_total) : 0;
 			line_start = MIN(MAX(line_start, 0), line_total - 1);
 		}
 
@@ -2415,9 +2416,19 @@ int editor_display(EDITOR_DATA *p_editor_data)
 					{
 						break;
 					}
-					// Display help information
+					// Display help information. The pager fills the screen, so the editor's
+					// scrolling region has to be off while it runs or its last line feed would
+					// scroll the first row away
 					show_help = 0;
+					if (BBS_editor_scroll_region != 0)
+					{
+						prints("\033[r");
+					}
 					display_file(DATA_EDITOR_HELP, 1);
+					if (BBS_editor_scroll_region != 0)
+					{
+						editor_scroll_region_apply();
+					}
 					show_help = 1;
 				case KEY_F5:
 					// Refresh after display help information, which may have absorbed a resize

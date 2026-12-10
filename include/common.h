@@ -19,6 +19,9 @@ enum common_constant_t
     FILE_PATH_LEN = 4096,
     FILE_NAME_LEN = 256,
 
+    // Largest article content the editor and the article cache handle, in bytes
+    ARTICLE_CONTENT_MAX_LEN = 1024 * 1024 * 4, // 4MB
+
     // Screen
     SCREEN_ROWS = 24,
     SCREEN_COLS = 80,
