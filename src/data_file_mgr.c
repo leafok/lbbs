@@ -17,7 +17,6 @@
 #include "editor.h"
 #include "log.h"
 #include "screen.h"
-#include "str_process.h"
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -63,11 +62,9 @@ int data_file_mgr(void *param)
 	EDITOR_DATA *p_editor_data = NULL;
 	long len_data_new = 0;
 	char *p_data_new = NULL;
-	long line_total;
-	long line_offsets[MAX_SPLIT_FILE_LINES];
+	ssize_t written;
 	char buf[3] = "";
 	int ch = 0;
-	int previewed = 0;
 	int i;
 
 	clearscr();
@@ -144,19 +141,11 @@ int data_file_mgr(void *param)
 		if (ch == 'E')
 		{
 			editor_display(p_editor_data);
-			previewed = 0;
 		}
 
 		clearscr();
 		moveto(1, 1);
-		if (previewed)
-		{
-			prints("(S)保存, (P)预览, (C)取消 or (E)再编辑? [P]: ");
-		}
-		else
-		{
-			prints("(P)预览, (C)取消 or (E)再编辑? [P]: ");
-		}
+		prints("(S)保存, (C)取消 or (E)再编辑? [E]: ");
 		iflush();
 
 		ch = igetch_t(BBS_max_user_idle_time);
@@ -165,49 +154,7 @@ int data_file_mgr(void *param)
 		case KEY_NULL:
 		case KEY_TIMEOUT:
 			goto cleanup;
-		case CR:
-		case 'P':
-			len_data_new = editor_data_save(p_editor_data, p_data_new, DATA_FILE_MAX_LEN);
-			if (len_data_new < 0)
-			{
-				log_error("editor_data_save() error");
-				goto cleanup;
-			}
-			{
-				long line_start = 0;
-				long line_start_offset = 0;
-				int ret_display;
-
-				do
-				{
-					line_total = split_data_lines(p_data_new, screen_cols, line_offsets, MAX_SPLIT_FILE_LINES, 1, NULL);
-
-					// Resume at the line that held the byte the previous view started on
-					if (line_start_offset > 0)
-					{
-						for (line_start = 0; line_start + 1 < line_total && line_offsets[line_start + 1] <= line_start_offset; line_start++)
-						{
-						}
-						line_start_offset = 0;
-					}
-					line_start = MIN(line_start, MAX(0, line_total - 1));
-
-					ret_display = display_data_ex(p_data_new, line_total, line_offsets, 1,
-												  display_file_key_handler, DATA_READ_HELP, &line_start);
-
-					if (ret_display == KEY_RESIZE)
-					{
-						line_start_offset = line_offsets[line_start];
-					}
-				} while (ret_display == KEY_RESIZE && !SYS_server_exit);
-			}
-			previewed = 1;
-			continue;
 		case 'S':
-			if (!previewed)
-			{
-				continue;
-			}
 			break;
 		case 'C':
 			clearscr();
@@ -215,6 +162,7 @@ int data_file_mgr(void *param)
 			prints("取消更改...");
 			press_any_key();
 			goto cleanup;
+		case CR:
 		case 'E':
 			ch = 'E';
 			continue;
@@ -230,15 +178,22 @@ int data_file_mgr(void *param)
 		goto cleanup;
 	}
 
+	len_data_new = editor_data_save(p_editor_data, p_data_new, DATA_FILE_MAX_LEN);
+	if (len_data_new < 0)
+	{
+		log_error("editor_data_save() error: %ld", len_data_new);
+		goto cleanup;
+	}
+
 	if ((fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0640)) < 0)
 	{
 		log_error("open(%s) error (%d)", path, errno);
 		goto cleanup;
 	}
 
-	if (write(fd, p_data_new, (size_t)len_data_new) < 0)
+	if ((written = write(fd, p_data_new, (size_t)len_data_new)) != (ssize_t)len_data_new)
 	{
-		log_error("write(len=%ld) error (%d)", len_data_new, errno);
+		log_error("write(%ld of %ld) error (%d)", (long)written, len_data_new, errno);
 		goto cleanup;
 	}
 
@@ -256,9 +211,9 @@ int data_file_mgr(void *param)
 		goto cleanup;
 	}
 
-	if (write(fd, p_data_new, (size_t)len_data_new) < 0)
+	if ((written = write(fd, p_data_new, (size_t)len_data_new)) != (ssize_t)len_data_new)
 	{
-		log_error("write(len=%ld) error (%d)", len_data_new, errno);
+		log_error("write(%ld of %ld) error (%d)", (long)written, len_data_new, errno);
 		goto cleanup;
 	}
 
