@@ -6059,6 +6059,16 @@ static void test_recovery(void)
 	unlink(path_tmp);
 	unlink(path_bak);
 
+	// Opening a text and losing the connection without an edit writes no draft: there is
+	// nothing to recover that the caller did not already have
+	p_ed = editor_data_load("untouched\n");
+	reset_keys();
+	reset_screen_log();
+	ret = editor_display(p_ed);
+	check_int(ret, KEY_NULL, "#36 an abnormal end without an edit returns when the input ends");
+	editor_data_cleanup(p_ed);
+	check_int(access(path, F_OK), -1, "#36 an abnormal end without an edit writes no draft");
+
 	// An abnormal end (the input simply stops) promotes the buffer into the draft file
 	p_ed = editor_data_load("hello\nworld\n");
 	check_true(p_ed != NULL, "#36 the recovery fixture loads");
@@ -6124,6 +6134,7 @@ static void test_recovery(void)
 	p_ed = editor_data_load("second\n");
 	reset_keys();
 	reset_screen_log();
+	push_keys("Y");
 	ret = editor_display(p_ed);
 	check_int(ret, KEY_NULL, "#36 a second abnormal end returns when the input ends");
 	editor_data_cleanup(p_ed);
@@ -6144,6 +6155,7 @@ static void test_recovery(void)
 	p_ed = editor_data_load("rec\n");
 	reset_keys();
 	reset_screen_log();
+	push_keys("X");
 	ret = editor_display(p_ed);
 	check_int(ret, KEY_NULL, "#36 a third abnormal end returns when the input ends");
 	editor_data_cleanup(p_ed);
@@ -6157,7 +6169,7 @@ static void test_recovery(void)
 	push_key(Ctrl('W'));
 	ret = editor_display(p_ed);
 	check_int(ret, Ctrl('W'), "#36 editor_display() exits after loading the draft");
-	check_str(save_joined(p_ed, "#36 offer in editor"), "Zrec\n",
+	check_str(save_joined(p_ed, "#36 offer in editor"), "ZXrec\n",
 			  "#36 an empty editor loads the draft and keeps typing on it");
 	check_int(access(path, F_OK), -1, "#36 the loaded draft is gone");
 	editor_data_cleanup(p_ed);

@@ -2483,6 +2483,7 @@ int editor_display(EDITOR_DATA *p_editor_data)
 	long paint_block_offset = 0;
 	long paint_block_line = -1;
 	int overwritten;
+	int edited = 0;
 
 	EDITOR_VIEW view;
 
@@ -2691,6 +2692,8 @@ int editor_display(EDITOR_DATA *p_editor_data)
 					}
 					else
 					{
+						edited = 1;
+
 						editor_anchor_cursor_row(&view, last_updated_line);
 
 						scroll_rows = MAX(0, (int)(display_line_out - display_line_in) - (view.paint_end_row - view.paint_row));
@@ -2830,6 +2833,11 @@ int editor_display(EDITOR_DATA *p_editor_data)
 					}
 					else
 					{
+						if (str_len > 0)
+						{
+							edited = 1;
+						}
+
 						view.col_pos = display_len + 1; // Set col_pos to accurate pos
 
 						editor_anchor_cursor_row(&view, last_updated_line);
@@ -3115,11 +3123,12 @@ cleanup:
 		prints("\033[r");
 	}
 
-	// A session that ends without the caller's confirmation leaves its draft behind; a normal exit
-	// only clears an intermediate file a killed earlier run may have left
+	// A session that ends without the caller's confirmation leaves its draft behind, but only
+	// when this session actually changed the document; a normal exit only clears an intermediate
+	// file a killed earlier run may have left
 	if (ch == KEY_NULL || ch == KEY_TIMEOUT || ch == 0)
 	{
-		if (p_editor_data->display_line_total > 1 || p_editor_data->display_line_lengths[0] > 0)
+		if (edited && (p_editor_data->display_line_total > 1 || p_editor_data->display_line_lengths[0] > 0))
 		{
 			editor_recovery_write(p_editor_data);
 		}
