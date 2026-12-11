@@ -8,6 +8,7 @@ The Chinese version of this changelog is available at [ChangeLog.zh_CN.md](Chang
 
 1. Editor add preview with ANSI color / LML render effects
 2. Editor add block mark (reverse video), block copy and paste
+3. Editor keeps the draft of a session that ends abnormally and offers it back in a new article
 
 ## 2026-12-01 v1.10
 

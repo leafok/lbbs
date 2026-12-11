@@ -62,6 +62,9 @@ static void section_report(int n)
 
 // The screen half of the editor and of the manager. Nothing is drawn, so every case reads the
 // files it wrote and the values the module returns instead of the screen.
+// editor.c names its recovery files after the logged-in user; empty keeps the tester off the disk
+char BBS_username[BBS_username_max_len + 1] = "";
+
 int screen_rows = SCREEN_ROWS;
 int screen_cols = SCREEN_COLS;
 time_t BBS_last_access_tm = 0;
@@ -268,8 +271,27 @@ static void remove_files(void)
 
 int main(void)
 {
+	// The module opens the file names of its table relative to the working directory, and one of
+	// them (data/read_help.txt) is a tracked file of this repository: a run from the top of the
+	// tree would overwrite and delete it. Everything happens in a private temporary directory.
+	char workdir[] = "/tmp/test_data_file_mgr.XXXXXX";
+	char orig_cwd[FILE_PATH_LEN];
 	char content[256];
 	long ret;
+
+	if (getcwd(orig_cwd, sizeof(orig_cwd)) == NULL)
+	{
+		printf("getcwd() error (%d)\n", errno);
+
+		return -1;
+	}
+
+	if (mkdtemp(workdir) == NULL || chdir(workdir) < 0)
+	{
+		printf("mkdtemp()/chdir() error (%d)\n", errno);
+
+		return -1;
+	}
 
 	if (log_begin("~test_data_file_mgr.log", "~test_data_file_mgr_error.log") < 0)
 	{
@@ -370,6 +392,9 @@ int main(void)
 	log_end();
 	unlink("~test_data_file_mgr.log");
 	unlink("~test_data_file_mgr_error.log");
+
+	chdir(orig_cwd);
+	rmdir(workdir);
 
 	return 0;
 }

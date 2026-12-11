@@ -195,7 +195,7 @@ int main(int argc, char *argv[])
 	int notify_loader_exit = 0;
 	time_t tm_notify_loader_exit = 0;
 	int startup_failed = 1; // Flipped once the server actually runs; every goto cleanup below is a refusal
-	int server_status = 0; // net_server's code, kept because ret is reused as the waitpid status below
+	int server_status = 0;	// net_server's code, kept because ret is reused as the waitpid status below
 
 	// Parse args
 	for (i = 1; i < argc; i++)
@@ -313,6 +313,14 @@ int main(int argc, char *argv[])
 	if (ret == -1 && errno != EEXIST)
 	{
 		log_error("mkdir(%s) error (%d)", VAR_SECTION_AID_LOC_DIR, errno);
+		goto cleanup;
+	}
+
+	// Check the editor draft dir
+	ret = mkdir(VAR_EDIT_TEMP_DIR, 0750);
+	if (ret == -1 && errno != EEXIST)
+	{
+		log_error("mkdir(%s) error (%d)", VAR_EDIT_TEMP_DIR, errno);
 		goto cleanup;
 	}
 
@@ -457,7 +465,8 @@ int main(int argc, char *argv[])
 	if ((ret = set_last_article_op_log_from_db()) < 0)
 	{
 		log_error("set_last_article_op_log_from_db() error (%d): the op-log watermark stays at 0, "
-				  "the section list loader will replay bbs_article_op from the beginning", ret);
+				  "the section list loader will replay bbs_article_op from the beginning",
+				  ret);
 	}
 	else
 	{

@@ -73,6 +73,7 @@ const char VAR_USER_LIST_SHM[] = "var/user_list_shm.~";
 const char VAR_BBSD_LOCK[] = "var/bbsd.lock";
 
 const char VAR_ARTICLE_CACHE_DIR[] = "var/articles";
+const char VAR_EDIT_TEMP_DIR[] = "var/edit_temp";
 const char VAR_GEN_EX_MENU_DIR[] = "var/gen_ex";
 const char VAR_SECTION_AID_LOC_DIR[] = "var/section_aid_loc";
 

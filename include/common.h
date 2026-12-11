@@ -76,6 +76,7 @@ extern const char VAR_USER_LIST_SHM[];
 extern const char VAR_BBSD_LOCK[];
 
 extern const char VAR_ARTICLE_CACHE_DIR[];
+extern const char VAR_EDIT_TEMP_DIR[];
 extern const char VAR_GEN_EX_MENU_DIR[];
 extern const char VAR_SECTION_AID_LOC_DIR[];
 

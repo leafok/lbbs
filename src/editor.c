@@ -19,9 +19,13 @@
 #include "login.h"
 #include "memory_pool.h"
 #include "str_process.h"
+#include <ctype.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 #include <wchar.h>
 #include <sys/param.h>
 
@@ -2255,6 +2259,196 @@ static void editor_block_command(int cmd, EDITOR_DATA *p_editor_data, EDITOR_VIE
 	}
 }
 
+// Names of the draft files of the logged-in user. A guest has no draft, which also keeps the
+// testers (empty BBS_username) away from the disk.
+static int editor_recovery_path(char *p_path, size_t path_len, const char *p_suffix)
+{
+	int n;
+
+	if (BBS_username[0] == '\0')
+	{
+		return -1;
+	}
+
+	n = snprintf(p_path, path_len, "%s/%s%s", VAR_EDIT_TEMP_DIR, BBS_username, p_suffix);
+	if (n < 0 || (size_t)n >= path_len)
+	{
+		log_error("editor recovery: path too long");
+		return -1;
+	}
+
+	return 0;
+}
+
+// Write the buffer to the draft file through a temporary name, so the file the next session
+// offers is never a half-written one
+static long editor_recovery_write(const EDITOR_DATA *p_editor_data)
+{
+	char path[FILE_PATH_LEN];
+	char path_tmp[FILE_PATH_LEN];
+	char path_bak[FILE_PATH_LEN];
+	char *p_text = NULL;
+	long len = 0;
+	long i;
+	int fd = -1;
+	ssize_t written;
+
+	if (editor_recovery_path(path, sizeof(path), "") < 0 ||
+		editor_recovery_path(path_tmp, sizeof(path_tmp), ".tmp") < 0 ||
+		editor_recovery_path(path_bak, sizeof(path_bak), ".bak") < 0)
+	{
+		return -1;
+	}
+
+	for (i = 0; i < p_editor_data->display_line_total; i++)
+	{
+		len += p_editor_data->display_line_lengths[i];
+	}
+
+	p_text = malloc((size_t)len + 1);
+	if (p_text == NULL)
+	{
+		log_error("editor recovery: out of memory (%ld bytes)", len);
+		return -1;
+	}
+
+	if (editor_data_save(p_editor_data, p_text, (size_t)len + 1) < 0)
+	{
+		log_error("editor recovery: serialize error");
+		free(p_text);
+		return -1;
+	}
+
+	if ((fd = open(path_tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600)) < 0)
+	{
+		log_error("open(%s) error (%d)", path_tmp, errno);
+		free(p_text);
+		return -1;
+	}
+
+	written = write(fd, p_text, (size_t)len);
+	if (close(fd) < 0 || written != (ssize_t)len)
+	{
+		log_error("write(%s) error (%d)", path_tmp, errno);
+		unlink(path_tmp);
+		free(p_text);
+		return -1;
+	}
+	free(p_text);
+
+	unlink(path_bak); // One generation of history is enough
+	if (rename(path, path_bak) < 0 && errno != ENOENT)
+	{
+		log_error("rename(%s) error (%d)", path, errno);
+	}
+
+	if (rename(path_tmp, path) < 0)
+	{
+		log_error("rename(%s) error (%d)", path_tmp, errno);
+		return -1;
+	}
+
+	return len;
+}
+
+// Throw away the throttled copy; a draft already offered to the user is left alone
+static void editor_recovery_discard_tmp(void)
+{
+	char path[FILE_PATH_LEN];
+
+	if (editor_recovery_path(path, sizeof(path), ".tmp") == 0)
+	{
+		unlink(path);
+	}
+}
+
+static void editor_recovery_clear(void)
+{
+	char path[FILE_PATH_LEN];
+
+	if (editor_recovery_path(path, sizeof(path), "") == 0)
+	{
+		unlink(path);
+	}
+
+	editor_recovery_discard_tmp();
+
+	if (editor_recovery_path(path, sizeof(path), ".bak") == 0)
+	{
+		unlink(path);
+	}
+}
+
+// When an editor starts with an empty document, offer the draft an abnormal end left behind.
+// Returns the length of the text loaded into p_buf, or 0 for none. The prompt follows the other
+// menus of the session: a default in brackets, CR takes it, and a key outside the choices is ignored.
+static long editor_recovery_offer(char *p_buf, size_t buf_len)
+{
+	char path[FILE_PATH_LEN];
+	int fd;
+	int ch;
+	long len;
+	ssize_t n;
+
+	if (p_buf == NULL || buf_len < 2 || editor_recovery_path(path, sizeof(path), "") < 0)
+	{
+		return 0;
+	}
+
+	if ((fd = open(path, O_RDONLY)) < 0)
+	{
+		return 0; // No draft: no question
+	}
+	close(fd);
+
+	clearscr();
+	moveto(screen_rows, 1);
+	clrtoeol();
+	prints("(L)载入, (D)丢弃 or (N)下次再询问? [N]: ");
+	iflush();
+
+	for (ch = 0; !SYS_server_exit; ch = igetch_t(BBS_max_user_idle_time))
+	{
+		switch (toupper(ch))
+		{
+		case KEY_NULL:
+		case KEY_TIMEOUT:
+			return 0;
+		case CR:
+		case 'N':
+			return 0; // Keep the draft for the next time
+		case 'L':
+			if ((fd = open(path, O_RDONLY)) < 0)
+			{
+				return 0;
+			}
+
+			n = read(fd, p_buf, buf_len - 1);
+			close(fd);
+
+			if (n < 0)
+			{
+				log_error("read(%s) error (%d)", path, errno);
+				return 0;
+			}
+
+			len = (long)n;
+			p_buf[len] = '\0';
+
+			editor_recovery_clear(); // The draft has been taken
+
+			return len;
+		case 'D':
+			editor_recovery_clear();
+			return 0;
+		default: // Invalid selection
+			continue;
+		}
+	}
+
+	return 0;
+}
+
 int editor_display(EDITOR_DATA *p_editor_data)
 {
 	char msg[MSG_EXT_MAX_LEN];
@@ -2291,6 +2485,38 @@ int editor_display(EDITOR_DATA *p_editor_data)
 	int overwritten;
 
 	EDITOR_VIEW view;
+
+	// An empty buffer has not been typed in yet: offer the draft an abnormal end left behind
+	if (p_editor_data->display_line_total == 1 && p_editor_data->display_line_lengths[0] == 0)
+	{
+		char *p_recovery = malloc(ARTICLE_CONTENT_MAX_LEN);
+
+		if (p_recovery != NULL)
+		{
+			if (editor_recovery_offer(p_recovery, ARTICLE_CONTENT_MAX_LEN) > 0)
+			{
+				editor_data_free_lines(p_editor_data);
+
+				if (editor_data_load_into(p_editor_data, p_recovery, p_editor_data->cols) == NULL)
+				{
+					log_error("Loading the draft failed, starting with an empty document");
+
+					if (editor_data_load_into(p_editor_data, "", p_editor_data->cols) == NULL)
+					{
+						log_error("Reloading an empty document failed as well");
+
+						// Unrecoverable empty editor data, fill it with NULL instead
+						memset(p_editor_data->p_display_lines, 0, sizeof(p_editor_data->p_display_lines));
+						p_editor_data->display_line_total = 0;
+
+						free(p_recovery);
+						return KEY_NULL;
+					}
+				}
+			}
+			free(p_recovery);
+		}
+	}
 
 	view.paint_line = 0;
 	editor_anchor_top(&view);
@@ -2887,6 +3113,20 @@ cleanup:
 	if (BBS_editor_scroll_region != 0)
 	{
 		prints("\033[r");
+	}
+
+	// A session that ends without the caller's confirmation leaves its draft behind; a normal exit
+	// only clears an intermediate file a killed earlier run may have left
+	if (ch == KEY_NULL || ch == KEY_TIMEOUT || ch == 0)
+	{
+		if (p_editor_data->display_line_total > 1 || p_editor_data->display_line_lengths[0] > 0)
+		{
+			editor_recovery_write(p_editor_data);
+		}
+	}
+	else
+	{
+		editor_recovery_discard_tmp();
 	}
 
 	// Exit keys can drop a bulk refresh before its tail clear, leaving rows below the last

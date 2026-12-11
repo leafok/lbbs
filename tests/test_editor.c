@@ -28,6 +28,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 static int check_count = 0;
@@ -76,7 +77,11 @@ static void check_str(const char *actual, const char *expected, const char *what
 volatile int SYS_server_exit = 0;
 time_t BBS_last_access_tm = 0;
 int BBS_editor_scroll_region = 0;
+// The recovery files are named after the logged-in user; empty keeps every test off the disk
+char BBS_username[BBS_username_max_len + 1] = "";
+
 const char DATA_EDITOR_HELP[] = "data/editor_help.txt";
+const char VAR_EDIT_TEMP_DIR[] = "var/edit_temp";
 const char DATA_READ_HELP[] = "data/read_help.txt";
 
 // Backing file of the LML tag dictionary, removed when the suite ends
@@ -6032,6 +6037,153 @@ static void test_block_edit(void)
 	printf("Completed testing #35: %d of %d checks passed\n", check_count - failed_count, check_count);
 }
 
+
+// The draft an abnormal end leaves behind: it is written to var/edit_temp/<user>, offered before
+// a new article, loaded by L, discarded by D and kept by any other key.
+static void test_recovery(void)
+{
+	static const char path[] = "var/edit_temp/tst_recov";
+	static const char path_tmp[] = "var/edit_temp/tst_recov.tmp";
+	static const char path_bak[] = "var/edit_temp/tst_recov.bak";
+	static char text[256];
+	EDITOR_DATA *p_ed;
+	int ret;
+	int n;
+
+	printf("Testing #36 ...\n");
+
+	snprintf(BBS_username, sizeof(BBS_username), "%s", "tst_recov");
+	mkdir("var", 0755);
+	mkdir("var/edit_temp", 0755); // The server creates it at start-up
+	unlink(path);
+	unlink(path_tmp);
+	unlink(path_bak);
+
+	// An abnormal end (the input simply stops) promotes the buffer into the draft file
+	p_ed = editor_data_load("hello\nworld\n");
+	check_true(p_ed != NULL, "#36 the recovery fixture loads");
+	reset_keys();
+	reset_screen_log();
+	push_keys("X");
+	ret = editor_display(p_ed);
+	check_int(ret, KEY_NULL, "#36 editor_display() returns when the input ends");
+	editor_data_cleanup(p_ed);
+	n = 0;
+	{
+		FILE *fp = fopen(path, "rb");
+
+		if (fp != NULL)
+		{
+			n = (int)fread(text, 1, sizeof(text) - 1, fp);
+			fclose(fp);
+			text[n] = '\0';
+		}
+	}
+	check_str(text, "Xhello\nworld\n", "#36 the draft holds the text an abnormal end left");
+	check_int(access(path_tmp, F_OK), -1, "#36 no temporary copy is left behind");
+
+	// The offer belongs to the editor: every choice is made by entering an empty document. N
+	// keeps the draft, and CR takes the default N
+	p_ed = editor_data_load("");
+	reset_keys();
+	reset_screen_log();
+	push_keys("n");
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#36 editor_display() exits after N");
+	check_str(save_joined(p_ed, "#36 N"), "", "#36 N leaves the editor empty");
+	check_int(access(path, F_OK), 0, "#36 N keeps the draft");
+	editor_data_cleanup(p_ed);
+
+	p_ed = editor_data_load("");
+	reset_keys();
+	reset_screen_log();
+	push_key(CR);
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#36 editor_display() exits after the default N");
+	check_str(save_joined(p_ed, "#36 default"), "", "#36 CR leaves the editor empty");
+	check_int(access(path, F_OK), 0, "#36 CR keeps the draft");
+	editor_data_cleanup(p_ed);
+
+	// An invalid key is ignored and the question comes back: the L behind it still loads, and
+	// taking the draft removes it
+	p_ed = editor_data_load("");
+	reset_keys();
+	reset_screen_log();
+	push_keys("xl");
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#36 editor_display() exits after an invalid key and L");
+	check_str(save_joined(p_ed, "#36 invalid then L"), "Xhello\nworld\n",
+			  "#36 an invalid key is ignored and L still loads the draft");
+	check_int(access(path, F_OK), -1, "#36 L removes the draft it took");
+	editor_data_cleanup(p_ed);
+
+	// D discards a draft without loading it
+	p_ed = editor_data_load("second\n");
+	reset_keys();
+	reset_screen_log();
+	ret = editor_display(p_ed);
+	check_int(ret, KEY_NULL, "#36 a second abnormal end returns when the input ends");
+	editor_data_cleanup(p_ed);
+	check_int(access(path, F_OK), 0, "#36 the second draft is written");
+
+	p_ed = editor_data_load("");
+	reset_keys();
+	reset_screen_log();
+	push_keys("d");
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#36 editor_display() exits after D");
+	check_str(save_joined(p_ed, "#36 D"), "", "#36 D leaves the editor empty");
+	check_int(access(path, F_OK), -1, "#36 D removes the draft");
+	editor_data_cleanup(p_ed);
+
+	// An empty editor offers the draft on its own: L replaces the empty buffer, typing goes on
+	p_ed = editor_data_load("rec\n");
+	reset_keys();
+	reset_screen_log();
+	ret = editor_display(p_ed);
+	check_int(ret, KEY_NULL, "#36 a third abnormal end returns when the input ends");
+	editor_data_cleanup(p_ed);
+	check_int(access(path, F_OK), 0, "#36 the third draft is written");
+
+	p_ed = editor_data_load("");
+	reset_keys();
+	reset_screen_log();
+	push_keys("l");
+	push_keys("Z");
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#36 editor_display() exits after loading the draft");
+	check_str(save_joined(p_ed, "#36 offer in editor"), "Zrec\n",
+			  "#36 an empty editor loads the draft and keeps typing on it");
+	check_int(access(path, F_OK), -1, "#36 the loaded draft is gone");
+	editor_data_cleanup(p_ed);
+
+	// A normal exit writes nothing and leaves no temporary copy
+	p_ed = editor_data_load("abc\n");
+	reset_keys();
+	reset_screen_log();
+	push_key('Y');
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#36 editor_display() exits normally");
+	editor_data_cleanup(p_ed);
+	check_int(access(path, F_OK), -1, "#36 a normal exit writes no draft");
+	check_int(access(path_tmp, F_OK), -1, "#36 a normal exit leaves no temporary copy");
+
+	unlink(path);
+	unlink(path_tmp);
+	unlink(path_bak);
+	rmdir("var/edit_temp");
+	rmdir("var");
+	BBS_username[0] = '\0';
+
+	printf("Completed testing #36: %d of %d checks passed\n", check_count - failed_count, check_count);
+}
+
 int main(void)
 {
 	if (log_begin("~test_editor.log", "~test_editor_error.log") < 0)
@@ -6111,6 +6263,7 @@ int main(void)
 	test_cap_burst_names_the_caret_row();
 	test_ansi_preview();
 	test_block_edit();
+	test_recovery();
 
 	// Every document of the suite is closed above, so this releases the pools themselves and
 	// LeakSanitizer only has the log files left to complain about
