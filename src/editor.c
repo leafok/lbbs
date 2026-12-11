@@ -33,6 +33,8 @@ enum _editor_constant_t
 	// Room for the ANSI sequence of an ESC colour command, the longest being ESC[3?m / ESC[4?m
 	EDITOR_ESC_SEQ_LEN = 8,
 
+	// One copied block, and the keyboard queue a paste is fed through
+	EDITOR_CLIP_MAX_LEN = 64 * 1024,
 };
 
 // ESC commands of the Firebird BBS editor that this editor handles. F / B ask for the colour
@@ -47,6 +49,8 @@ enum _editor_esc_t
 	EDITOR_ESC_BLOCK_BEGIN = 'H',
 	EDITOR_ESC_BLOCK_END = 'T',
 	EDITOR_ESC_BLOCK_CLEAR = 'K',
+	EDITOR_ESC_BLOCK_COPY = 'C',
+	EDITOR_ESC_BLOCK_PASTE = 'V',
 	EDITOR_ESC_ERR = 'E',
 };
 
@@ -994,9 +998,13 @@ static int editor_col_at_byte(const char *p_line, long byte_pos, int width, int 
 // The help text is shown at most once per editor invocation and display_file() can
 // come back into the editor, so the flag outlives a single editor_display() call
 static int show_help = 1;
-static unsigned char editor_ins_buf[EDITOR_ESC_SEQ_LEN];
+static unsigned char editor_ins_buf[EDITOR_CLIP_MAX_LEN];
 static int editor_ins_len = 0;
 static int editor_ins_pos = 0;
+
+// The block copied by the last ESC C, pasted back by ESC V
+static char editor_clip[EDITOR_CLIP_MAX_LEN];
+static long editor_clip_len = 0;
 
 static void editor_ins_put(const char *p_seq, int len)
 {
@@ -1206,6 +1214,12 @@ static int editor_esc_command(int key)
 	case 'K':
 	case 'k':
 		return EDITOR_ESC_BLOCK_CLEAR;
+	case 'C':
+	case 'c':
+		return EDITOR_ESC_BLOCK_COPY;
+	case 'V':
+	case 'v':
+		return EDITOR_ESC_BLOCK_PASTE;
 	default:
 		// The remaining Firebird BBS editor ESC keys (signature, search, ...) have no
 		// counterpart in this editor
@@ -1251,6 +1265,8 @@ static int editor_esc_start(char *p_msg, int key, int *p_esc_cmd)
 	case EDITOR_ESC_BLOCK_BEGIN:
 	case EDITOR_ESC_BLOCK_END:
 	case EDITOR_ESC_BLOCK_CLEAR:
+	case EDITOR_ESC_BLOCK_COPY:
+	case EDITOR_ESC_BLOCK_PASTE:
 		return EDITOR_ESC_RUN_BLOCK;
 	}
 
@@ -2033,8 +2049,17 @@ static void editor_block_command(int cmd, EDITOR_DATA *p_editor_data, EDITOR_VIE
 	long line = editor_cursor_line(p_view);
 	long offset_in;
 	long abs_offset;
+	long lo, hi;
+	long len = 0;
+	long i;
+	long line_start;
+	long from;
+	long to;
 	int eol;
 	int width;
+	long lines;
+	long bytes;
+	const char *p;
 	long t;
 
 	if (line < 0)
@@ -2078,6 +2103,78 @@ static void editor_block_command(int cmd, EDITOR_DATA *p_editor_data, EDITOR_VIE
 	case EDITOR_ESC_BLOCK_CLEAR:
 		*p_begin = -1;
 		*p_end = -1;
+		break;
+
+	case EDITOR_ESC_BLOCK_COPY:
+		if (*p_begin < 0 || *p_end <= *p_begin)
+		{
+			log_debug("Copy refused: no block marked");
+			break;
+		}
+
+		if (*p_end - *p_begin > EDITOR_CLIP_MAX_LEN)
+		{
+			log_error("Copy refused: block of %ld bytes exceeds %d", *p_end - *p_begin, EDITOR_CLIP_MAX_LEN);
+			snprintf(p_msg, MSG_EXT_MAX_LEN, "| \033[31m块过大\033[33m");
+			break;
+		}
+
+		lo = *p_begin;
+		hi = *p_end;
+		line_start = 0;
+		for (i = 0; i < p_editor_data->display_line_total && line_start < hi; i++)
+		{
+			long line_len = p_editor_data->display_line_lengths[i];
+
+			if (line_start + line_len > lo)
+			{
+				from = MAX(lo - line_start, 0);
+				to = MIN(hi - line_start, line_len);
+				memcpy(editor_clip + len, p_editor_data->p_display_lines[i] + from, (size_t)(to - from));
+				len += to - from;
+			}
+
+			line_start += line_len;
+		}
+		editor_clip_len = len;
+		break;
+
+	case EDITOR_ESC_BLOCK_PASTE:
+		if (editor_clip_len <= 0)
+		{
+			log_debug("Paste refused: nothing copied");
+			break;
+		}
+
+		// How many display lines the clipboard would add at the document's width
+		lines = 0;
+		p = editor_clip;
+		do
+		{
+			bytes = split_line_mode(p, p_editor_data->cols, &eol, &width, 0, p_editor_data->utf8_fixed_width);
+			lines++;
+			if (bytes <= 0)
+			{
+				break;
+			}
+			p += bytes;
+		} while (p[0] != '\0' || eol);
+
+		if (p_editor_data->display_line_total + lines > MAX_EDITOR_DATA_LINES)
+		{
+			log_error("Paste refused: %ld lines over the cap (total %ld of %d)",
+					  lines, p_editor_data->display_line_total, MAX_EDITOR_DATA_LINES);
+			snprintf(p_msg, MSG_EXT_MAX_LEN, "| \033[31m空间不足，粘贴取消\033[33m");
+			break;
+		}
+
+		// A line feed is typed as the CR the input layer uses for a line break
+		for (i = 0; i < editor_clip_len; i++)
+		{
+			editor_ins_buf[i] = (unsigned char)(editor_clip[i] == '\n' ? CR : editor_clip[i]);
+		}
+		editor_ins_len = (int)editor_clip_len;
+		editor_ins_pos = 0;
 		break;
 	}
 }
@@ -2234,6 +2331,8 @@ int editor_display(EDITOR_DATA *p_editor_data)
 				if ((ch >= 32 && ch < 127) || str_len >= 2 ||			   // Printable character or multi-byte character
 					ch == CR || (ch == KEY_ESC && KEY_ESC_arg == KEY_ESC)) // Special character
 				{
+					editor_msg_reset(msg); // A block command's notice is one key old
+
 					// Refresh current action while user input
 					if (user_online_update(NULL) < 0)
 					{
@@ -2376,6 +2475,8 @@ int editor_display(EDITOR_DATA *p_editor_data)
 				}
 				else if (ch == KEY_DEL || ch == BACKSPACE || ch == Ctrl('K') || ch == Ctrl('Y')) // Del
 				{
+					editor_msg_reset(msg); // A block command's notice is one key old
+
 					// Refresh current action while user input
 					if (user_online_update(NULL) < 0)
 					{

@@ -27,6 +27,7 @@ ESC R               插入默认颜色
 ESC P               预览当前内容 (含颜色)，上下翻页
 ESC H, ESC T        标记块首/块尾 (反显显示)
 ESC K               清除块标记
+ESC C, ESC V        复制块/粘贴块
 
 F1, Ctrl-Q          显示帮助信息
 F5                  刷新屏幕

@@ -5790,12 +5790,18 @@ static void test_ansi_preview(void)
 }
 
 
-// ESC block marking: H and T record the caret's byte offsets and the marked bytes are drawn in
-// reverse video. Copy and paste are a later change on top of this one.
+// ESC block editing: the head is the caret (with any SGR sequence right in front of it), the
+// tail is the character before the caret, so a block is the byte range [head, tail). Marked
+// bytes are drawn in reverse video; C copies the range and V types it back through the input
+// queue, so the paste takes the same path as a terminal paste. A paste that would cross the
+// line cap is refused whole and says so on the status bar.
 static void test_block_edit(void)
 {
+	static char cap_text[MAX_EDITOR_DATA_LINES + (int)SCREEN_COLS + 2];
 	EDITOR_DATA *p_ed;
+	long last_len;
 	int ret;
+	long i;
 
 	printf("Testing #35 ...\n");
 
@@ -5813,6 +5819,157 @@ static void test_block_edit(void)
 	check_str(save_joined(p_ed, "#35 marking"), "aaa\nbbb\nccc\n", "#35 marking changes nothing");
 	check_true(strstr(printed_all, "\033[7m") != NULL, "#35 the marked bytes are drawn in reverse video");
 	check_true(strstr(printed_all, "\033[27m") != NULL, "#35 reverse video is switched off again");
+	editor_data_cleanup(p_ed);
+
+	// Copy that range and paste it at the end of the document
+	p_ed = editor_data_load("aaa\nbbb\nccc\n");
+	reset_keys();
+	reset_screen_log();
+	push_esc('h');
+	push_key(KEY_DOWN);
+	push_esc('t');
+	push_esc('c');
+	push_key(KEY_END);
+	push_esc('v');
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#35 editor_display() exits after copy and paste");
+	check_str(save_joined(p_ed, "#35 paste"), "aaa\nbbb\nccc\naaa\n",
+			  "#35 the copied range is typed back at the caret");
+	check_model(p_ed, "#35 after pasting the block");
+	editor_data_cleanup(p_ed);
+
+	// The tail is the character before the caret: stopping at column 2 of the second line keeps
+	// its first character and leaves the second one out
+	p_ed = editor_data_load("aaa\nbbb\nccc\n");
+	reset_keys();
+	reset_screen_log();
+	push_esc('h');
+	push_key(KEY_DOWN);
+	push_key(KEY_RIGHT);
+	push_esc('t');
+	push_esc('c');
+	push_key(KEY_END);
+	push_esc('v');
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#35 editor_display() exits after a tail before the caret");
+	check_str(save_joined(p_ed, "#35 tail"), "aaa\nbbb\nccc\naaa\nb",
+			  "#35 the range ends at the character before the caret");
+	editor_data_cleanup(p_ed);
+
+	// The head is exactly the caret: a colour sequence in front of it is not pulled in — the
+	// caret can be put on the sequence's own '*' column when the copy is to start with it
+	p_ed = editor_data_load("ab\033[31mcd");
+	reset_keys();
+	reset_screen_log();
+	for (i = 0; i < 7; i++)
+	{
+		push_key(KEY_RIGHT); // Column of 'c': a b ESC [ 3 1 m c
+	}
+	push_esc('h');
+	push_key(KEY_END);
+	push_esc('t');
+	push_esc('c');
+	push_key(KEY_END);
+	push_esc('v');
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#35 editor_display() exits after a block copy");
+	check_str(save_joined(p_ed, "#35 head"), "ab\033[31mcdcd",
+			  "#35 the block head is the caret and does not swallow the sequence before it");
+	editor_data_cleanup(p_ed);
+
+	// Both ends are the caret itself: a sequence is part of the block exactly when the caret is
+	// put on its own column, no scan absorbs one from either side
+	p_ed = editor_data_load("ab\033[0m\033[0mcd");
+	reset_keys();
+	reset_screen_log();
+	for (i = 0; i < 2; i++)
+	{
+		push_key(KEY_RIGHT); // Column of the first ESC: a b ESC
+	}
+	push_esc('h');
+	push_key(KEY_END);
+	push_esc('t');
+	push_esc('c');
+	push_key(KEY_END);
+	push_esc('v');
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#35 editor_display() exits after a block that starts on a sequence");
+	check_str(save_joined(p_ed, "#35 sgr caret"), "ab\033[0m\033[0mcd\033[0m\033[0mcd",
+			  "#35 the block covers the sequence from the caret column on, with no scan");
+	check_true(strstr(printed_all, "\033[32m*\033[m\033[7m") != NULL,
+			   "#35 the '*' substitution of an ESC inside the block re-arms reverse video after its reset");
+	editor_data_cleanup(p_ed);
+
+	// A resize reflows the display lines, but the block is a byte range: it survives, and a tail
+	// set after the reflow extends it over the whole document
+	p_ed = editor_data_load("aaa\nbbb\nccc\nddd\n");
+	reset_keys();
+	reset_screen_log();
+	push_esc('h');
+	push_key(KEY_RESIZE);
+	queue_resize(SCREEN_ROWS, SCREEN_COLS);
+	push_key(KEY_END);
+	push_esc('t');
+	push_esc('c');
+	push_key(KEY_END);
+	push_esc('v');
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#35 editor_display() exits after a resize inside a block");
+	check_str(save_joined(p_ed, "#35 resize"), "aaa\nbbb\nccc\nddd\naaa\nbbb\nccc\nddd\n",
+			  "#35 the mark survives a reflow and grows with the later tail");
+	editor_data_cleanup(p_ed);
+
+	// Marks follow an insertion before them, so a copy still reads the text that was marked
+	p_ed = editor_data_load("aaa\nbbb\nccc\n");
+	reset_keys();
+	reset_screen_log();
+	push_key(KEY_DOWN);
+	push_esc('h');
+	push_key(KEY_DOWN);
+	push_esc('t');
+	push_key(KEY_HOME);
+	push_keys("X");
+	push_esc('c');
+	push_key(KEY_END);
+	push_esc('v');
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#35 editor_display() exits after an edit inside a marked document");
+	check_str(save_joined(p_ed, "#35 shift"), "Xaaa\nbbb\nccc\nbbb\n",
+			  "#35 an insertion before the block moves the marks with the text");
+	editor_data_cleanup(p_ed);
+
+	// A paste that would take the document past the display line cap is refused whole
+	for (i = 0; i < MAX_EDITOR_DATA_LINES - 1; i++)
+	{
+		cap_text[i] = '\n';
+	}
+	fill_chars(cap_text + MAX_EDITOR_DATA_LINES - 1, (size_t)SCREEN_COLS, 'x');
+	p_ed = editor_data_load(cap_text);
+	check_true(p_ed != NULL, "#35 the cap fixture loads");
+	last_len = dl_len(p_ed, MAX_EDITOR_DATA_LINES - 1);
+	reset_keys();
+	reset_screen_log();
+	push_key(KEY_END);
+	push_esc('h');
+	push_key(KEY_LEFT);
+	push_esc('t');
+	push_esc('c');
+	push_key(KEY_END);
+	push_esc('v');
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#35 editor_display() exits after a refused paste");
+	check_int(dl_total(p_ed), MAX_EDITOR_DATA_LINES, "#35 the refused paste adds no line");
+	check_int(dl_len(p_ed, MAX_EDITOR_DATA_LINES - 1), last_len,
+			  "#35 the refused paste leaves the last line alone");
+	check_true(strstr(status_row_text(), "空间不足") != NULL,
+			   "#35 the refusal is reported on the status bar");
 	editor_data_cleanup(p_ed);
 
 	printf("Completed testing #35: %d of %d checks passed\n", check_count - failed_count, check_count);

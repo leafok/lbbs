@@ -7,6 +7,7 @@ The Chinese version of this changelog is available at [ChangeLog.zh_CN.md](Chang
 ### Major Features Added
 
 1. Editor add preview with ANSI color / LML render effects
+2. Editor add block mark (reverse video), block copy and paste
 
 ## 2026-12-01 v1.10
 
