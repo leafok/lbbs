@@ -87,21 +87,21 @@ int article_post(const SECTION_LIST *p_section, ARTICLE *p_article_new)
 	for (ch = 'T'; !SYS_server_exit;)
 	{
 		clearscr();
-		moveto(21, 1);
+		moveto(screen_rows - 3, 1);
 		prints("发表文章于 %s[%s] 讨论区，类型: %s，回复通知: %s",
 			   p_section->stitle, p_section->sname,
 			   (p_article_new->transship ? "转载" : "原创"),
 			   (reply_note ? "开启" : "关闭"));
-		moveto(22, 1);
+		moveto(screen_rows - 2, 1);
 		prints("标题: %s", (p_article_new->title[0] == '\0' ? "[无]" : p_article_new->title));
-		moveto(23, 1);
+		moveto(screen_rows - 1, 1);
 		prints("使用第 [1;32m%d[m 个签名", sign_id);
 
 		if (toupper(ch) != 'T')
 		{
 			prints("    按[1;32m0[m~[1;32m3[m选签名档(0表示不使用)");
 
-			moveto(24, 1);
+			moveto(screen_rows, 1);
 			prints("[1;32mT[m改标题, [1;32mC[m取消, [1;32mZ[m设为%s, [1;32mN[m%s, [1;32mEnter[m继续: ",
 				   (p_article_new->transship ? "原创" : "转载"),
 				   (reply_note ? "关闭回复通知" : "开启回复通知"));
@@ -119,7 +119,7 @@ int article_post(const SECTION_LIST *p_section, ARTICLE *p_article_new)
 			case CR:
 				break;
 			case 'T':
-				len = get_data(24, 1, "标题: ", title_input, sizeof(title_input), TITLE_INPUT_MAX_LEN);
+				len = get_data(screen_rows, 1, "标题: ", title_input, sizeof(title_input), TITLE_INPUT_MAX_LEN);
 				for (p = title_input; *p == ' '; p++)
 					;
 				for (q = title_input + len; q > p && *(q - 1) == ' '; q--)
@@ -922,21 +922,21 @@ int article_reply(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTIC
 	for (ch = 'T'; !SYS_server_exit;)
 	{
 		clearscr();
-		moveto(21, 1);
+		moveto(screen_rows - 3, 1);
 		prints("回复文章于 %s[%s] 讨论区, 回复通知: %s, 引用模式: %s",
 			   p_section->stitle, p_section->sname,
 			   (reply_note ? "开启" : "关闭"),
 			   (full_quote ? "完整" : "精简"));
-		moveto(22, 1);
+		moveto(screen_rows - 2, 1);
 		prints("标题: %s", (p_article_new->title[0] == '\0' ? "[无]" : p_article_new->title));
-		moveto(23, 1);
+		moveto(screen_rows - 1, 1);
 		prints("使用第 [1;32m%d[m 个签名", sign_id);
 
 		if (toupper(ch) != 'T')
 		{
 			prints("    按[1;32m0[m~[1;32m3[m选签名档(0表示不使用)");
 
-			moveto(24, 1);
+			moveto(screen_rows, 1);
 			prints("[1;32mT[m改标题, [1;32mC[m取消, [1;32mN[m%s, [1;32mQ[m%s, [1;32mEnter[m继续: ",
 				   (reply_note ? "关闭回复通知" : "开启回复通知"), (full_quote ? "精简引用" : "完整引用"));
 			iflush();
@@ -953,7 +953,7 @@ int article_reply(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTIC
 			case CR:
 				break;
 			case 'T':
-				len = get_data(24, 1, "标题: ", title_input, sizeof(title_input), TITLE_INPUT_MAX_LEN);
+				len = get_data(screen_rows, 1, "标题: ", title_input, sizeof(title_input), TITLE_INPUT_MAX_LEN);
 				for (p = title_input; *p == ' '; p++)
 					;
 				for (q = title_input + len; q > p && *(q - 1) == ' '; q--)
