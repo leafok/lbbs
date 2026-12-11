@@ -272,6 +272,9 @@ int lml_render(const char *str_in, char *str_out, int buf_len, int width, int qu
 
 	lml_tag_disabled = 0;
 	lml_tag_quote_level = 0;
+	// A closing tag renders the parameter its opening tag carried; until a tag carries one
+	// there is no parameter, and the buffer must not be read at all
+	tag_param_buf[0] = '\0';
 
 	if (width <= 0)
 	{
@@ -491,7 +494,17 @@ int lml_render(const char *str_in, char *str_out, int buf_len, int width, int qu
 						tag_param_buf[LML_TAG_PARAM_BUF_LEN - 1] = '\0';
 					}
 					tag_output_len = 0;
-					if (!quote_mode)
+					// The format of a closing tag wraps the parameter its opening tag carried.
+					// Without one (e.g. a render whose first tag is [/url]) there is nothing to
+					// wrap, so the empty parameter must not produce a bare "（链接: ）". A tag
+					// with a default parameter has already filled the buffer above
+					if (tag_param_pos == -1 && lml_tag_def[k].default_param == NULL &&
+						tag_param_buf[0] == '\0' &&
+						lml_tag_def[k].tag_output != NULL && strstr(lml_tag_def[k].tag_output, "%s") != NULL)
+					{
+						// tag_output_len stays 0
+					}
+					else if (!quote_mode)
 					{
 						if (lml_tag_def[k].tag_output != NULL)
 						{
@@ -516,7 +529,9 @@ int lml_render(const char *str_in, char *str_out, int buf_len, int width, int qu
 						}
 					}
 
-					if (line_width + tag_output_len > width)
+					// Wrapping is only worth trying when the line already holds something: at
+					// column 0 a break adds an empty line and the output is still too wide for it
+					if (line_width > 0 && line_width + tag_output_len > width)
 					{
 						if (i > last_i)
 						{
@@ -527,13 +542,20 @@ int lml_render(const char *str_in, char *str_out, int buf_len, int width, int qu
 							i--; // redo at current i
 							continue;
 						}
-						else
-						{
-							continue; // Output current tag in plain text if line width exceeded
-						}
+						// The tag output is wider than a whole line on its own (a long URL). Emit it
+						// anyway: the caller wraps lines by its own width, while dropping it would
+						// lose the content
 					}
 
 					CHECK_AND_APPEND_OUTPUT(str_out, buf_len, j, tag_output_buf, tag_output_len, line_width);
+
+					// A closing tag renders the parameter its opening tag left behind; once it has
+					// been wrapped it is spent, or a later dangling closing tag prints it again
+					if (lml_tag_def[k].tag_name[0] == '/' &&
+						lml_tag_def[k].tag_output != NULL && strstr(lml_tag_def[k].tag_output, "%s") != NULL)
+					{
+						tag_param_buf[0] = '\0';
+					}
 					break;
 				default:
 					log_error("Bug: tag name not match");

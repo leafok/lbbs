@@ -74,6 +74,118 @@ const char *str_in[] = {
 
 const int str_cnt = sizeof(str_in) / sizeof(const char *);
 
+// A tag output that is wider than a whole line on its own (a long URL) must still be emitted:
+// the caller wraps lines by its own width, and dropping the output would lose the link
+static int test_wide_tag_output(void)
+{
+	static const char url[] =
+		"http://012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789";
+	static char input[512];
+	char out[STR_OUT_BUF_SIZE];
+	int len;
+
+	snprintf(input, sizeof(input), "[url %s]click[/url]", url);
+
+	printf("Test #3: a tag output wider than the line\n");
+	len = lml_render(input, out, sizeof(out), 80, 0);
+
+	if (len != (int)strlen(out))
+	{
+		printf("Output len(%ld) != ret(%d)\n", (long)strlen(out), len);
+		return -1;
+	}
+
+	if (strstr(out, url) == NULL || strstr(out, "（链接: ") == NULL)
+	{
+		printf("The wide URL is missing from the render: [%s]\n", out);
+		return -1;
+	}
+
+	if (strstr(out, "[/url]") != NULL)
+	{
+		printf("The unrendered closing tag leaked into the render: [%s]\n", out);
+		return -1;
+	}
+
+	// At column 0 the output is emitted without a break: a break there would only add an
+	// empty line in front of a link that is still too wide for the line
+	snprintf(input, sizeof(input), "[image %s]", url);
+	len = lml_render(input, out, sizeof(out), 80, 1);
+
+	if (strstr(out, url) == NULL)
+	{
+		printf("A wide image URL was dropped in quote mode: [%s]\n", out);
+		return -1;
+	}
+
+	if (out[0] == '\n')
+	{
+		printf("A wide output at column 0 opened with an empty line: [%s]\n", out);
+		return -1;
+	}
+
+	printf("Test #3: Done\n\n");
+
+	return 0;
+}
+
+// A closing tag with no parameter of its own (a dangling [/url]) renders nothing: the parameter
+// it would wrap belongs to an opening tag that never appeared, and the buffer starts empty
+static int test_dangling_close_tag(void)
+{
+	char out[STR_OUT_BUF_SIZE];
+	int len;
+
+	printf("Test #4: a closing tag without a parameter\n");
+
+	len = lml_render("[/url]", out, sizeof(out), 80, 0);
+	if (len != 0 || out[0] != '\0')
+	{
+		printf("A dangling [/url] rendered [%s] (len=%d)\n", out, len);
+		return -1;
+	}
+
+	len = lml_render("[url http://test.example.com]click[/url]", out, sizeof(out), 80, 0);
+	if (strstr(out, "（链接: http://test.example.com）") == NULL)
+	{
+		printf("A parameterized [url] lost its link: [%s]\n", out);
+		return -1;
+	}
+
+	len = lml_render("[b]x[/b]", out, sizeof(out), 80, 0);
+	if (strstr(out, "\033[22m") == NULL)
+	{
+		printf("A closing tag without a %%s format lost its output: [%s]\n", out);
+		return -1;
+	}
+
+	// A closing tag spends the parameter it wraps; the next dangling one has nothing of its
+	// own and must not print the earlier tag's value as its link
+	len = lml_render("[user 12]x[/user][/url]", out, sizeof(out), 80, 0);
+	if (strcmp(out, "x（用户: 12）") != 0)
+	{
+		printf("A dangling [/url] reused a consumed parameter: [%s] (len=%d)\n", out, len);
+		return -1;
+	}
+
+	// Two nested [url]s cannot both be recovered from one slot, but the inner close must not
+	// leave its parameter behind for the outer one to print twice
+	len = lml_render("[url http://a.example][url http://b.example]x[/url][/url]", out, sizeof(out), 80, 0);
+	{
+		const char *first = strstr(out, "（链接: ");
+
+		if (first == NULL || strstr(first + 1, "（链接: ") != NULL)
+		{
+			printf("Nested [/url]s printed their link more than once: [%s]\n", out);
+			return -1;
+		}
+	}
+
+	printf("Test #4: Done\n\n");
+
+	return 0;
+}
+
 int main(int argc, char *argv[])
 {
 	clock_t clock_begin;
@@ -153,6 +265,16 @@ int main(int argc, char *argv[])
 		}
 	}
 	printf("Test #2: Done\n\n");
+
+	if (test_wide_tag_output() != 0)
+	{
+		return -1;
+	}
+
+	if (test_dangling_close_tag() != 0)
+	{
+		return -1;
+	}
 
 	clock_end = clock();
 	prog_time_spent = (double)(clock_end - clock_begin) / (CLOCKS_PER_SEC / 1000);
