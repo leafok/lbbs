@@ -3,7 +3,7 @@ unit_TESTS = test_trie_dict test_file_loader test_section_list test_lml test_art
 			 test_memory_pool test_bbs test_bwf test_hash_dict test_ip_mask test_user_priv test_str_process \
 			 test_user_stat test_menu test_editor test_article_cache test_common test_bbs_cmd test_init test_io test_log \
 			 test_section_list_loader test_user_list test_bbs_net test_section_list_display test_database test_lru_cache \
-			 test_article_op
+			 test_article_op test_data_file_mgr
 
 TESTS = $(unit_TESTS)
 check_PROGRAMS = $(unit_TESTS) test_ssh_server
@@ -31,6 +31,10 @@ test_user_stat_SOURCES = ${SRC}/bbs.c ${SRC}/common.c ${SRC}/database.c ${SRC}/l
 test_menu_SOURCES = ${SRC}/log.c ${SRC}/menu.c test_menu.c ${SRC}/trie_dict.c ${SRC}/user_priv.c
 test_editor_SOURCES = ${SRC}/editor.c ${SRC}/lml.c ${SRC}/log.c ${SRC}/memory_pool.c ${SRC}/str_process.c test_editor.c \
 					  ${SRC}/trie_dict.c
+# test_data_file_mgr.c takes data_file_mgr.c in as source for its file table, so the module is
+# not compiled a second time here; the editor, its pools and the screen stubs carry the rest
+test_data_file_mgr_CPPFLAGS = -I${top_srcdir}/src
+test_data_file_mgr_SOURCES = ${SRC}/common.c ${SRC}/editor.c ${SRC}/log.c ${SRC}/memory_pool.c ${SRC}/str_process.c test_data_file_mgr.c
 test_article_cache_SOURCES = ${SRC}/article_cache.c ${SRC}/lml.c ${SRC}/log.c ${SRC}/str_process.c test_article_cache.c ${SRC}/trie_dict.c
 test_common_SOURCES = ${SRC}/common.c test_common.c
 test_bbs_cmd_SOURCES = ${SRC}/bbs_cmd.c ${SRC}/common.c ${SRC}/log.c test_bbs_cmd.c ${SRC}/trie_dict.c
