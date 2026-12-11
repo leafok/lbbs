@@ -5839,6 +5839,32 @@ static void test_block_edit(void)
 	check_model(p_ed, "#35 after pasting the block");
 	editor_data_cleanup(p_ed);
 
+	// The clipboard is process state, not editor state: a block copied while editing one text
+	// pastes into the next editor call of the same session
+	p_ed = editor_data_load("one\ntwo\n");
+	reset_keys();
+	reset_screen_log();
+	push_esc('h');
+	push_key(KEY_DOWN);
+	push_esc('t');
+	push_esc('c');
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#35 editor_display() exits after copying in a first call");
+	editor_data_cleanup(p_ed);
+
+	p_ed = editor_data_load("THREE\n");
+	reset_keys();
+	reset_screen_log();
+	push_key(KEY_END);
+	push_esc('v');
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#35 editor_display() exits after pasting in a second call");
+	check_str(save_joined(p_ed, "#35 cross call"), "THREE\none\n",
+			  "#35 the clipboard survives from one editor call to the next");
+	editor_data_cleanup(p_ed);
+
 	// The tail is the character before the caret: stopping at column 2 of the second line keeps
 	// its first character and leaves the second one out
 	p_ed = editor_data_load("aaa\nbbb\nccc\n");
