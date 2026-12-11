@@ -5789,6 +5789,35 @@ static void test_ansi_preview(void)
 	printf("Completed testing #34: %d of %d checks passed\n", check_count - failed_count, check_count);
 }
 
+
+// ESC block marking: H and T record the caret's byte offsets and the marked bytes are drawn in
+// reverse video. Copy and paste are a later change on top of this one.
+static void test_block_edit(void)
+{
+	EDITOR_DATA *p_ed;
+	int ret;
+
+	printf("Testing #35 ...\n");
+
+	// From line 0 column 1 to line 1 column 1 the tail is the line feed, so the range is "aaa\n"
+	p_ed = editor_data_load("aaa\nbbb\nccc\n");
+	check_true(p_ed != NULL, "#35 the block fixture loads");
+	reset_keys();
+	reset_screen_log();
+	push_esc('h');
+	push_key(KEY_DOWN);
+	push_esc('t');
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#35 editor_display() exits after marking a block");
+	check_str(save_joined(p_ed, "#35 marking"), "aaa\nbbb\nccc\n", "#35 marking changes nothing");
+	check_true(strstr(printed_all, "\033[7m") != NULL, "#35 the marked bytes are drawn in reverse video");
+	check_true(strstr(printed_all, "\033[27m") != NULL, "#35 reverse video is switched off again");
+	editor_data_cleanup(p_ed);
+
+	printf("Completed testing #35: %d of %d checks passed\n", check_count - failed_count, check_count);
+}
+
 int main(void)
 {
 	if (log_begin("~test_editor.log", "~test_editor_error.log") < 0)
@@ -5867,6 +5896,7 @@ int main(void)
 	test_overwrite_enter_at_cap();
 	test_cap_burst_names_the_caret_row();
 	test_ansi_preview();
+	test_block_edit();
 
 	// Every document of the suite is closed above, so this releases the pools themselves and
 	// LeakSanitizer only has the log files left to complain about

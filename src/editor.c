@@ -32,17 +32,21 @@ enum _editor_constant_t
 
 	// Room for the ANSI sequence of an ESC colour command, the longest being ESC[3?m / ESC[4?m
 	EDITOR_ESC_SEQ_LEN = 8,
+
 };
 
 // ESC commands of the Firebird BBS editor that this editor handles. F / B ask for the colour
 // of the text to follow, R restores the default colour, P previews the text with its colours,
-// and E is the refusal of a bad answer
+// H / T / K / C / V mark, clear, copy and paste a block, and E is the refusal of a bad answer
 enum _editor_esc_t
 {
 	EDITOR_ESC_NONE = 0,
 	EDITOR_ESC_FG = 'F',
 	EDITOR_ESC_BG = 'B',
 	EDITOR_ESC_PREVIEW = 'P',
+	EDITOR_ESC_BLOCK_BEGIN = 'H',
+	EDITOR_ESC_BLOCK_END = 'T',
+	EDITOR_ESC_BLOCK_CLEAR = 'K',
 	EDITOR_ESC_ERR = 'E',
 };
 
@@ -53,9 +57,15 @@ enum _editor_esc_action_t
 	EDITOR_ESC_BREAK,		 // A question or its refusal changed: redraw the status bar
 	EDITOR_ESC_SWALLOW,		 // The key belongs to no ESC command: throw it away
 	EDITOR_ESC_RUN_PREVIEW,	 // Show the preview now, then repaint the editor behind it
+	EDITOR_ESC_RUN_BLOCK,	 // Run a block command, then repaint the text area
 };
 
 static const char EDITOR_ESC_DISPLAY_STR[] = "\033[32m*\033[m";
+
+// The block highlight: reverse video for the marked bytes, and the attribute off again after them.
+// 27m only clears reverse, so the text's own colours stay as they were
+static const char EDITOR_REVERSE_VIDEO_ON[] = "\033[7m";
+static const char EDITOR_REVERSE_VIDEO_OFF[] = "\033[27m";
 
 static MEMORY_POOL *p_mp_data_line;
 static MEMORY_POOL *p_mp_editor_data;
@@ -1187,9 +1197,18 @@ static int editor_esc_command(int key)
 	case 'P':
 	case 'p':
 		return EDITOR_ESC_PREVIEW;
+	case 'H':
+	case 'h':
+		return EDITOR_ESC_BLOCK_BEGIN;
+	case 'T':
+	case 't':
+		return EDITOR_ESC_BLOCK_END;
+	case 'K':
+	case 'k':
+		return EDITOR_ESC_BLOCK_CLEAR;
 	default:
-		// The remaining Firebird BBS editor ESC keys (block, clipboard, signature,
-		// search, ...) have no counterpart in this editor
+		// The remaining Firebird BBS editor ESC keys (signature, search, ...) have no
+		// counterpart in this editor
 		return EDITOR_ESC_NONE;
 	}
 }
@@ -1225,6 +1244,14 @@ static int editor_esc_start(char *p_msg, int key, int *p_esc_cmd)
 	if (*p_esc_cmd == EDITOR_ESC_PREVIEW) // No question: the command runs on this key
 	{
 		return EDITOR_ESC_RUN_PREVIEW;
+	}
+
+	switch (*p_esc_cmd) // Block commands run on this key too, and redraw the text area
+	{
+	case EDITOR_ESC_BLOCK_BEGIN:
+	case EDITOR_ESC_BLOCK_END:
+	case EDITOR_ESC_BLOCK_CLEAR:
+		return EDITOR_ESC_RUN_BLOCK;
 	}
 
 	editor_msg_ask(p_msg, *p_esc_cmd);
@@ -1706,13 +1733,19 @@ static int editor_handle_resize(EDITOR_DATA *p_editor_data, EDITOR_VIEW *p_view,
 // Draw the display line the window is pointing at, on the row it is pointing at. A literal '\033' in
 // the text is replaced by a coloured '*': the expansion is up to 11 bytes per ESC, many times longer
 // than the data line, so the buffer is flushed only when the next piece would no longer fit -- a line
-// that fits is still handed to prints() as one string.
-static void editor_render_line(const EDITOR_DATA *p_editor_data, const EDITOR_VIEW *p_view)
+// that fits is still handed to prints() as one string. A marked block's rows are drawn in reverse
+// video; the text's own colours keep working because reverse is an attribute of its own.
+static void editor_render_line(const EDITOR_DATA *p_editor_data, const EDITOR_VIEW *p_view,
+							   long line_offset, long block_lo, long block_hi)
 {
 	char buffer[MAX_EDITOR_DATA_LINE_LENGTH];
 	const char *p_str;
 	long len;
 	long i;
+	long rev_lo = 0;
+	long rev_hi = 0;
+	int rev = 0;
+	int rev_on = 0;
 	int j;
 
 	len = p_editor_data->display_line_lengths[p_view->paint_line];
@@ -1722,16 +1755,52 @@ static void editor_render_line(const EDITOR_DATA *p_editor_data, const EDITOR_VI
 		len = 0;
 	}
 
+	// The block is a byte range: this row carries the part of it that falls inside the line
+	if (block_lo >= 0 && block_hi > block_lo && line_offset < block_hi && line_offset + len > block_lo)
+	{
+		rev_lo = MIN(MAX(block_lo - line_offset, 0), len);
+		rev_hi = MIN(MAX(block_hi - line_offset, 0), len);
+		rev = (rev_lo < rev_hi);
+	}
+
 	moveto(p_view->paint_row, 0);
 	clrtoeol();
 
 	p_str = p_editor_data->p_display_lines[p_view->paint_line];
 	for (i = 0, j = 0; i < len; i++)
 	{
+		if (rev && (i == rev_lo || i == rev_hi))
+		{
+			if (j > 0)
+			{
+				buffer[j] = '\0';
+				prints("%s", buffer);
+				j = 0;
+			}
+
+			if (i == rev_lo)
+			{
+				prints("%s", EDITOR_REVERSE_VIDEO_ON);
+				rev_on = 1;
+			}
+			else
+			{
+				prints("%s", EDITOR_REVERSE_VIDEO_OFF);
+				rev_on = 0;
+			}
+		}
+
 		if (p_str[i] == '\033')
 		{
 			j = editor_render_put(buffer, (int)sizeof(buffer), j,
 								  EDITOR_ESC_DISPLAY_STR, (int)sizeof(EDITOR_ESC_DISPLAY_STR) - 1);
+
+			// The '*' expansion ends with a full reset, which clears the reverse video too
+			if (rev_on)
+			{
+				j = editor_render_put(buffer, (int)sizeof(buffer), j,
+									  EDITOR_REVERSE_VIDEO_ON, (int)sizeof(EDITOR_REVERSE_VIDEO_ON) - 1);
+			}
 		}
 		else
 		{
@@ -1759,6 +1828,11 @@ static void editor_render_line(const EDITOR_DATA *p_editor_data, const EDITOR_VI
 			buffer[j] = '\0';
 			prints("%s", buffer);
 		}
+	}
+
+	if (rev_on)
+	{
+		prints("%s", EDITOR_REVERSE_VIDEO_OFF);
 	}
 }
 
@@ -1903,6 +1977,111 @@ cleanup:
 	free(p_src);
 }
 
+// Absolute byte offset of (line, offset inside that display line)
+static long editor_abs_offset(const EDITOR_DATA *p_editor_data, long line, long offset_in_line)
+{
+	long offset = 0;
+	long i;
+
+	for (i = 0; i < line; i++)
+	{
+		offset += p_editor_data->display_line_lengths[i];
+	}
+
+	return offset + offset_in_line;
+}
+
+// A block is the byte range [begin, end) of the document. It follows the text when bytes are
+// inserted at or before it, so the marks keep pointing at what was selected.
+static void editor_block_adjust(long *p_begin, long *p_end, long at_offset, long delta)
+{
+	if (*p_begin < 0 || delta == 0)
+	{
+		return;
+	}
+
+	if (at_offset <= *p_begin)
+	{
+		*p_begin += delta;
+		*p_end += delta;
+	}
+	else if (at_offset < *p_end)
+	{
+		*p_end += delta;
+	}
+
+	if (*p_begin < 0)
+	{
+		*p_begin = 0;
+	}
+
+	if (*p_end < *p_begin)
+	{
+		*p_begin = -1;
+		*p_end = -1;
+	}
+}
+
+// ESC block commands. The head is the caret with the SGR sequences in front of it, the tail is
+// the character before the caret, so the range is [head, tail). Copy keeps the bytes in a
+// clipboard; paste feeds them back through the keyboard queue, so the editor loop types them and
+// they get the same splitting, scrolling and caret handling as a terminal paste. A paste that
+// would cross the line cap is refused whole instead of meeting the silent walls.
+static void editor_block_command(int cmd, EDITOR_DATA *p_editor_data, EDITOR_VIEW *p_view,
+								 long *p_begin, long *p_end, char *p_msg)
+{
+	long line = editor_cursor_line(p_view);
+	long offset_in;
+	long abs_offset;
+	int eol;
+	int width;
+	long t;
+
+	if (line < 0)
+	{
+		line = 0;
+	}
+	if (line >= p_editor_data->display_line_total)
+	{
+		line = p_editor_data->display_line_total - 1;
+	}
+
+	offset_in = split_line_mode(p_editor_data->p_display_lines[line], (int)p_view->col_pos - 1,
+								&eol, &width, 0, p_editor_data->utf8_fixed_width);
+	abs_offset = editor_abs_offset(p_editor_data, line, offset_in);
+
+	switch (cmd)
+	{
+	case EDITOR_ESC_BLOCK_BEGIN:
+		// Both ends are the caret itself: no sequence in front of or behind it is absorbed
+		*p_begin = abs_offset;
+		if (*p_end < *p_begin)
+		{
+			*p_end = *p_begin;
+		}
+		break;
+
+	case EDITOR_ESC_BLOCK_END:
+		if (*p_begin < 0)
+		{
+			*p_begin = abs_offset;
+		}
+		*p_end = abs_offset;
+		if (*p_end < *p_begin) // Marked upwards from the end of the block
+		{
+			t = *p_begin;
+			*p_begin = *p_end;
+			*p_end = t;
+		}
+		break;
+
+	case EDITOR_ESC_BLOCK_CLEAR:
+		*p_begin = -1;
+		*p_end = -1;
+		break;
+	}
+}
+
 int editor_display(EDITOR_DATA *p_editor_data)
 {
 	char msg[MSG_EXT_MAX_LEN];
@@ -1931,6 +2110,12 @@ int editor_display(EDITOR_DATA *p_editor_data)
 	int esc_action;
 	int insert_ret;
 	int view_bulk = 0;
+	long block_begin = -1;
+	long block_end = -1;
+	long block_at;
+	long paint_block_offset = 0;
+	long paint_block_line = -1;
+	int overwritten;
 
 	EDITOR_VIEW view;
 
@@ -1983,6 +2168,18 @@ int editor_display(EDITOR_DATA *p_editor_data)
 					editor_preview(p_editor_data, &view);
 					// The preview was a full-screen sub-window: repaint as after the help screen
 					ch = KEY_F5;
+				}
+				if (esc_action == EDITOR_ESC_RUN_BLOCK)
+				{
+					editor_block_command(esc_cmd, p_editor_data, &view, &block_begin, &block_end, msg);
+					esc_cmd = EDITOR_ESC_NONE;
+					// The marks changed what the text area shows: repaint it from the same top line
+					screen_row_total = screen_rows - screen_begin_row;
+					view.paint_line -= (view.paint_row - screen_begin_row);
+					editor_anchor_top(&view);
+					clrline(screen_begin_row, screen_rows);
+					editor_status_row_dirty();
+					break;
 				}
 				if (esc_action == EDITOR_ESC_BREAK)
 				{
@@ -2057,18 +2254,25 @@ int editor_display(EDITOR_DATA *p_editor_data)
 					offset_out = offset_in;
 
 					last_updated_line = display_line_in;
+					overwritten = 0;
 
 					if (!key_insert) // overwrite
 					{
-						if (editor_data_delete(p_editor_data, &display_line_out, &offset_out,
-											   &last_updated_line, 0, 0) < 0)
+						if ((overwritten = editor_data_delete(p_editor_data, &display_line_out, &offset_out,
+															  &last_updated_line, 0, 0)) < 0)
 						{
 							log_error("editor_data_delete() error");
+							overwritten = 0;
 						}
 					}
 
 					insert_ret = editor_data_insert(p_editor_data, &display_line_out, &offset_out,
 													input_str, str_len, &last_updated_line);
+					if (block_begin >= 0)
+					{
+						block_at = editor_abs_offset(p_editor_data, display_line_in, offset_in);
+						editor_block_adjust(&block_begin, &block_end, block_at, str_len - overwritten);
+					}
 					if (insert_ret < 0)
 					{
 						// One line per second for the same reason as the limit branch above
@@ -2246,6 +2450,12 @@ int editor_display(EDITOR_DATA *p_editor_data)
 						}
 
 						clrline(view.paint_row, view.paint_end_row);
+					}
+
+					if (block_begin >= 0)
+					{
+						block_at = editor_abs_offset(p_editor_data, display_line_in, offset_in);
+						editor_block_adjust(&block_begin, &block_end, block_at, -str_len);
 					}
 
 					if (display_line_out != display_line_in) // Output on line change
@@ -2477,10 +2687,20 @@ int editor_display(EDITOR_DATA *p_editor_data)
 				view_bulk = 2;
 			}
 
+			// The window may have moved and the text may have changed: the next paint pass
+			// works out the first row's byte offset again
+			paint_block_line = -1;
+
 			continue;
 		}
 
-		editor_render_line(p_editor_data, &view);
+		if (block_begin >= 0 && (paint_block_line < 0 || paint_block_line + 1 != view.paint_line))
+		{
+			paint_block_offset = editor_abs_offset(p_editor_data, view.paint_line, 0);
+		}
+		editor_render_line(p_editor_data, &view, paint_block_offset, block_begin, block_end);
+		paint_block_offset += p_editor_data->display_line_lengths[view.paint_line];
+		paint_block_line = view.paint_line;
 		view.paint_line++;
 		view.paint_row++;
 	}
