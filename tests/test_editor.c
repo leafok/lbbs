@@ -5972,6 +5972,37 @@ static void test_block_edit(void)
 			   "#35 the refusal is reported on the status bar");
 	editor_data_cleanup(p_ed);
 
+	// The same cap, but the last line has room: a few characters pasted at its end add no display
+	// line, so they are allowed even though the clipboard is a line of its own
+	memcpy(cap_text, "abc\n", 4);
+	for (i = 4; i < 4 + MAX_EDITOR_DATA_LINES - 2; i++)
+	{
+		cap_text[i] = '\n';
+	}
+	fill_chars(cap_text + 4 + MAX_EDITOR_DATA_LINES - 2, 10, 'x');
+	p_ed = editor_data_load(cap_text);
+	check_true(p_ed != NULL, "#35 the short-tail cap fixture loads");
+	check_int(dl_total(p_ed), MAX_EDITOR_DATA_LINES, "#35 the short-tail cap fixture is full");
+	reset_keys();
+	reset_screen_log();
+	push_esc('h');
+	push_key(KEY_RIGHT);
+	push_key(KEY_RIGHT);
+	push_key(KEY_RIGHT);
+	push_esc('t');
+	push_esc('c');
+	push_key(KEY_END);
+	push_esc('v');
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#35 editor_display() exits after a paste that fits");
+	check_int(dl_total(p_ed), MAX_EDITOR_DATA_LINES, "#35 a paste that fits adds no line");
+	check_str(dl_text(p_ed, MAX_EDITOR_DATA_LINES - 1), "xxxxxxxxxxabc",
+			  "#35 the characters are typed onto the last line");
+	check_true(strstr(status_row_text(), "空间不足") == NULL,
+			   "#35 a paste that fits is not reported as over the cap");
+	editor_data_cleanup(p_ed);
+
 	printf("Completed testing #35: %d of %d checks passed\n", check_count - failed_count, check_count);
 }
 

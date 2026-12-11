@@ -2038,6 +2038,41 @@ static void editor_block_adjust(long *p_begin, long *p_end, long at_offset, long
 	}
 }
 
+// Display lines a stretch of text occupies once it is split the way the insert splits a data
+// line. A line feed at the very end closes the data line it ends, so the empty line it would
+// open in the next data line is not counted.
+static long editor_text_display_lines(const char *p_text, long len, int cols, int mode)
+{
+	long lines = 0;
+	const char *p = p_text;
+	long left = len;
+	long bytes;
+	int eol;
+	int width;
+
+	do
+	{
+		bytes = split_line_mode(p, cols, &eol, &width, 0, mode);
+
+		if (bytes <= 0)
+		{
+			lines++;
+			break;
+		}
+
+		lines++;
+		p += bytes;
+		left -= bytes;
+	} while (left > 0 || eol);
+
+	if (len > 0 && p_text[len - 1] == '\n' && lines > 1)
+	{
+		lines--; // The line feed ends the data line; the next one starts with its own line
+	}
+
+	return lines;
+}
+
 // ESC block commands. The head is the caret with the SGR sequences in front of it, the tail is
 // the character before the caret, so the range is [head, tail). Copy keeps the bytes in a
 // clipboard; paste feeds them back through the keyboard queue, so the editor loop types them and
@@ -2053,12 +2088,14 @@ static void editor_block_command(int cmd, EDITOR_DATA *p_editor_data, EDITOR_VIE
 	long len = 0;
 	long i;
 	long line_start;
+	long line_len;
+	long old_lines;
+	long new_lines;
 	long from;
 	long to;
+	long lines;
 	int eol;
 	int width;
-	long lines;
-	long bytes;
 	const char *p;
 	long t;
 
@@ -2146,19 +2183,58 @@ static void editor_block_command(int cmd, EDITOR_DATA *p_editor_data, EDITOR_VIE
 			break;
 		}
 
-		// How many display lines the clipboard would add at the document's width
-		lines = 0;
-		p = editor_clip;
-		do
+		// The cap counts display lines, so what matters is how many this paste adds at the
+		// caret: the data line it lands on is cut into prefix + clipboard + suffix and the
+		// result is split the way the insert will split it, not the clipboard on its own
+		lo = line;
+		while (lo > 0 &&
+			   !(p_editor_data->display_line_lengths[lo - 1] > 0 &&
+				 p_editor_data->p_display_lines[lo - 1][p_editor_data->display_line_lengths[lo - 1] - 1] == '\n'))
 		{
-			bytes = split_line_mode(p, p_editor_data->cols, &eol, &width, 0, p_editor_data->utf8_fixed_width);
-			lines++;
-			if (bytes <= 0)
+			lo--;
+		}
+
+		hi = line;
+		while (hi + 1 < p_editor_data->display_line_total &&
+			   !(p_editor_data->display_line_lengths[hi] > 0 &&
+				 p_editor_data->p_display_lines[hi][p_editor_data->display_line_lengths[hi] - 1] == '\n'))
+		{
+			hi++;
+		}
+
+		line_start = 0; // Offset of the caret inside the data line
+		line_len = 0;
+		for (i = lo; i <= hi; i++)
+		{
+			line_len += p_editor_data->display_line_lengths[i];
+			if (i < line)
 			{
-				break;
+				line_start += p_editor_data->display_line_lengths[i];
 			}
-			p += bytes;
-		} while (p[0] != '\0' || eol);
+		}
+		line_start += offset_in;
+
+		old_lines = editor_text_display_lines(p_editor_data->p_display_lines[lo], line_len,
+											  p_editor_data->cols, p_editor_data->utf8_fixed_width);
+
+		p = malloc((size_t)(line_len + editor_clip_len));
+		if (p == NULL)
+		{
+			log_error("Paste refused: out of memory for the %ld byte check", line_len + editor_clip_len);
+			break;
+		}
+		memcpy((char *)p, p_editor_data->p_display_lines[lo], (size_t)line_start);
+		memcpy((char *)p + line_start, editor_clip, (size_t)editor_clip_len);
+		memcpy((char *)p + line_start + editor_clip_len, p_editor_data->p_display_lines[lo] + line_start,
+			   (size_t)(line_len - line_start));
+
+		new_lines = editor_text_display_lines(p, line_len + editor_clip_len,
+											  p_editor_data->cols, p_editor_data->utf8_fixed_width);
+		free((void *)p);
+		p = NULL;
+
+		// Each cut the insert makes at a data line boundary can add one display line of its own
+		lines = MAX(new_lines - old_lines, 0) + (line_len + editor_clip_len) / MAX_EDITOR_DATA_LINE_LENGTH;
 
 		if (p_editor_data->display_line_total + lines > MAX_EDITOR_DATA_LINES)
 		{
