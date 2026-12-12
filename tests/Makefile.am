@@ -3,7 +3,7 @@ unit_TESTS = test_trie_dict test_file_loader test_section_list test_lml test_art
 			 test_memory_pool test_bbs test_bwf test_hash_dict test_ip_mask test_user_priv test_str_process \
 			 test_user_stat test_menu test_editor test_article_cache test_common test_bbs_cmd test_init test_io test_log \
 			 test_section_list_loader test_user_list test_bbs_net test_section_list_display test_database test_lru_cache \
-			 test_article_op test_data_file_mgr
+			 test_article_op test_data_file_mgr test_ws
 
 TESTS = $(unit_TESTS)
 check_PROGRAMS = $(unit_TESTS) test_ssh_server
@@ -15,6 +15,7 @@ test_file_loader_SOURCES = ${SRC}/file_loader.c ${SRC}/log.c ${SRC}/str_process.
 test_section_list_SOURCES = ${SRC}/bbs.c ${SRC}/common.c ${SRC}/database.c ${SRC}/log.c ${SRC}/section_list.c test_section_list.c \
 							${SRC}/trie_dict.c ${SRC}/user_list.c ${SRC}/user_priv.c ${SRC}/user_stat.c
 test_lml_SOURCES = ${SRC}/lml.c ${SRC}/log.c ${SRC}/str_process.c test_lml.c ${SRC}/trie_dict.c
+test_ws_SOURCES = ${SRC}/ws.c ${SRC}/log.c test_ws.c
 test_ssh_server_SOURCES = ${SRC}/log.c test_ssh_server.c
 test_article_favor_SOURCES = ${SRC}/article_favor.c ${SRC}/bbs.c ${SRC}/common.c ${SRC}/database.c ${SRC}/log.c ${SRC}/section_list.c \
 							 test_article_favor.c ${SRC}/trie_dict.c ${SRC}/user_list.c ${SRC}/user_priv.c ${SRC}/user_stat.c
@@ -39,7 +40,7 @@ test_article_cache_SOURCES = ${SRC}/article_cache.c ${SRC}/lml.c ${SRC}/log.c ${
 test_common_SOURCES = ${SRC}/common.c test_common.c
 test_bbs_cmd_SOURCES = ${SRC}/bbs_cmd.c ${SRC}/common.c ${SRC}/log.c test_bbs_cmd.c ${SRC}/trie_dict.c
 test_init_SOURCES = ${SRC}/init.c ${SRC}/log.c test_init.c
-test_io_SOURCES = ${SRC}/common.c ${SRC}/io.c ${SRC}/log.c test_io.c
+test_io_SOURCES = ${SRC}/common.c ${SRC}/io.c ${SRC}/log.c ${SRC}/ws.c test_io.c
 test_log_SOURCES = ${SRC}/log.c test_log.c
 # test_section_list_loader.c takes section_list.c in as source for the block-pool statics, which the
 # published-empty-tail fixture has to drive by hand because no append leaves that state behind any
