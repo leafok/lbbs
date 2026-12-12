@@ -30,6 +30,12 @@ enum bbs_const_t
     BBS_address_max_len = 50,
     BBS_start_dt_max_len = 50,
 
+    // The listener set: telnet, SSH and WebSocket share one port array and one event loop
+    BBS_listener_telnet = 0,
+    BBS_listener_ssh = 1,
+    BBS_listener_ws = 2,
+    BBS_listener_count = 3,
+
     BBS_max_user_count = 100000,
     BBS_max_user_online_count = 10000,
 
@@ -45,7 +51,7 @@ extern char BBS_id[BBS_id_max_len + 1];
 extern char BBS_name[BBS_name_max_len + 1];
 extern char BBS_server[BBS_server_max_len + 1];
 extern char BBS_address[BBS_address_max_len + 1];
-extern in_port_t BBS_port[3];
+extern in_port_t BBS_port[BBS_listener_count];
 extern int BBS_editor_scroll_region;
 extern int BBS_max_client;
 extern int BBS_max_client_per_ip;

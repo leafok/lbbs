@@ -106,7 +106,11 @@ struct channel_data_struct
 	struct winsize *winsize;
 };
 
-static int socket_server[3] = {-1, -1, -1};
+static int socket_server[BBS_listener_count] = {
+	[BBS_listener_telnet] = -1,
+	[BBS_listener_ssh] = -1,
+	[BBS_listener_ws] = -1,
+};
 static int socket_client;
 
 #ifdef HAVE_SYS_EPOLL_H
@@ -371,7 +375,7 @@ static int fork_server(void)
 	}
 #endif
 
-	for (i = 0; i < 3; i++)
+	for (i = 0; i < BBS_listener_count; i++)
 	{
 		if (socket_server[i] != -1 && close(socket_server[i]) == -1)
 		{
@@ -510,7 +514,6 @@ static int fork_server(void)
 		{
 			log_error("setsockopt(socket_client, TCP_NODELAY) error (%d)", errno);
 		}
-
 	}
 
 	if (!SSH_v2 && !WS_v2)
@@ -612,14 +615,14 @@ int net_server(const char *hostaddr, in_port_t port[])
 	struct stat file_stat;
 	unsigned int addrlen;
 	int ret;
-	int flags_server[2];
+	int flags_server[BBS_listener_count];
 	struct sockaddr_in sin;
 	char local_addr[INET_ADDRSTRLEN];
 
 #ifdef HAVE_SYS_EPOLL_H
 	struct epoll_event ev, events[MAX_EVENTS];
 #else
-	struct pollfd pfds[2];
+	struct pollfd pfds[BBS_listener_count];
 #endif
 
 	int nfds;
@@ -692,10 +695,10 @@ int net_server(const char *hostaddr, in_port_t port[])
 #endif
 
 	// Server socket
-	for (int i = 0; i < 3; i++)
+	for (int i = 0; i < BBS_listener_count; i++)
 	{
 		// The WebSocket port defaults to 0, which keeps that listener closed
-		if (i == 2 && port[i] == 0)
+		if (i == BBS_listener_ws && port[i] == 0)
 		{
 			socket_server[i] = -1;
 			continue;
@@ -1073,13 +1076,13 @@ int net_server(const char *hostaddr, in_port_t port[])
 		nfds = epoll_wait(epollfd_server, events, MAX_EVENTS, 100); // 0.1 second
 		ret = nfds;
 #else
-		pfds[0].fd = socket_server[0];
-		pfds[0].events = POLLIN;
-		pfds[1].fd = socket_server[1];
-		pfds[1].events = POLLIN;
-		pfds[2].fd = socket_server[2];
-		pfds[2].events = POLLIN;
-		nfds = 3;
+		pfds[BBS_listener_telnet].fd = socket_server[BBS_listener_telnet];
+		pfds[BBS_listener_telnet].events = POLLIN;
+		pfds[BBS_listener_ssh].fd = socket_server[BBS_listener_ssh];
+		pfds[BBS_listener_ssh].events = POLLIN;
+		pfds[BBS_listener_ws].fd = socket_server[BBS_listener_ws];
+		pfds[BBS_listener_ws].events = POLLIN;
+		nfds = BBS_listener_count;
 		ret = poll(pfds, (nfds_t)nfds, 100); // 0.1 second
 #endif
 		if (ret < 0)
@@ -1105,22 +1108,23 @@ int net_server(const char *hostaddr, in_port_t port[])
 		for (int i = 0; i < nfds; i++)
 		{
 #ifdef HAVE_SYS_EPOLL_H
-			if (events[i].data.fd == socket_server[0] || events[i].data.fd == socket_server[1] ||
-				(socket_server[2] != -1 && events[i].data.fd == socket_server[2]))
+			if (events[i].data.fd == socket_server[BBS_listener_telnet] ||
+				events[i].data.fd == socket_server[BBS_listener_ssh] ||
+				(socket_server[BBS_listener_ws] != -1 && events[i].data.fd == socket_server[BBS_listener_ws]))
 #else
-			if ((pfds[i].fd == socket_server[0] || pfds[i].fd == socket_server[1] ||
-				 (socket_server[2] != -1 && pfds[i].fd == socket_server[2])) && (pfds[i].revents & POLLIN))
+			if ((pfds[i].fd == socket_server[BBS_listener_telnet] ||
+				 pfds[i].fd == socket_server[BBS_listener_ssh] ||
+				 (socket_server[BBS_listener_ws] != -1 && pfds[i].fd == socket_server[BBS_listener_ws])) &&
+				(pfds[i].revents & POLLIN))
 #endif
 			{
 #ifdef HAVE_SYS_EPOLL_H
-				int server_idx = (events[i].data.fd == socket_server[1] ? 1 :
-								  (events[i].data.fd == socket_server[2] ? 2 : 0));
+				int server_idx = (events[i].data.fd == socket_server[BBS_listener_ssh] ? BBS_listener_ssh : (events[i].data.fd == socket_server[BBS_listener_ws] ? BBS_listener_ws : BBS_listener_telnet));
 #else
-				int server_idx = (pfds[i].fd == socket_server[1] ? 1 :
-								  (pfds[i].fd == socket_server[2] ? 2 : 0));
+				int server_idx = (pfds[i].fd == socket_server[BBS_listener_ssh] ? BBS_listener_ssh : (pfds[i].fd == socket_server[BBS_listener_ws] ? BBS_listener_ws : BBS_listener_telnet));
 #endif
-				SSH_v2 = (server_idx == 1);
-				WS_v2 = (server_idx == 2);
+				SSH_v2 = (server_idx == BBS_listener_ssh);
+				WS_v2 = (server_idx == BBS_listener_ws);
 
 				while (!SYS_server_exit) // Accept all incoming connections until error
 				{
@@ -1228,7 +1232,7 @@ int net_server(const char *hostaddr, in_port_t port[])
 	}
 #endif
 
-	for (int i = 0; i < 3; i++)
+	for (int i = 0; i < BBS_listener_count; i++)
 	{
 		if (socket_server[i] != -1 && close(socket_server[i]) == -1)
 		{

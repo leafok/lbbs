@@ -168,6 +168,27 @@ static int read_reply(int fd, char *buf, size_t len)
 	return (int)n;
 }
 
+// A tester write that reports a short or failed write instead of dropping the result: with the
+// fortified headers an ignored write result is a compile error
+static void send_all(int fd, const void *buf, size_t len)
+{
+	const unsigned char *p = (const unsigned char *)buf;
+	size_t sent = 0;
+
+	while (sent < len)
+	{
+		ssize_t n = write(fd, p + sent, len - sent);
+
+		if (n <= 0)
+		{
+			printf("FAIL: write() error (%d)\n", errno);
+			failed_checks++;
+			return;
+		}
+		sent += (size_t)n;
+	}
+}
+
 static void test_handshake(void)
 {
 	int sv[2];
@@ -192,7 +213,7 @@ static void test_handshake(void)
 		return;
 	}
 
-	(void)write(sv[1], request, sizeof(request) - 1);
+	send_all(sv[1], request, sizeof(request) - 1);
 	{
 		char ip[32] = "x";
 
@@ -218,7 +239,7 @@ static void test_handshake(void)
 	{
 		static const char plain[] = "GET /wss HTTP/1.1\r\nHost: x\r\n\r\n";
 
-		(void)write(sv[1], plain, sizeof(plain) - 1);
+		send_all(sv[1], plain, sizeof(plain) - 1);
 	}
 	{
 		char ip[32] = "";
@@ -247,7 +268,7 @@ static void test_handshake(void)
 			"Sec-WebSocket-Version: 8\r\n"
 			"\r\n";
 
-		(void)write(sv[1], old_version, sizeof(old_version) - 1);
+		send_all(sv[1], old_version, sizeof(old_version) - 1);
 	}
 	{
 		char ip[32] = "";
@@ -323,7 +344,7 @@ static void test_read(void)
 	set_nonblock(sv[0]);
 
 	len = build_frame(frame, 1, 0x2, 1, (const unsigned char *)"ab", 2);
-	(void)write(sv[1], frame, len);
+	send_all(sv[1], frame, len);
 	ret = ws_read(sv[0], buf, 1);
 	CHECK(ret == 1 && buf[0] == 'a', "a short read returns the head of the message");
 	CHECK(ws_read_pending() != 0, "the rest of the message is still pending");
@@ -344,9 +365,9 @@ static void test_read(void)
 	set_nonblock(sv[0]);
 
 	len = build_frame(frame, 0, 0x1, 1, (const unsigned char *)"res", 3);
-	(void)write(sv[1], frame, len);
+	send_all(sv[1], frame, len);
 	len = build_frame(frame, 1, 0x0, 1, (const unsigned char *)"ize:100x30", 10);
-	(void)write(sv[1], frame, len);
+	send_all(sv[1], frame, len);
 	ret = ws_read(sv[0], buf, sizeof(buf));
 	CHECK(ret == 0, "a resize control message is not keystrokes");
 	CHECK(ws_take_resize(&rows, &cols) == 1 && rows == 30 && cols == 100,
@@ -366,7 +387,7 @@ static void test_read(void)
 	set_nonblock(sv[0]);
 
 	len = build_frame(frame, 1, 0x2, 0, (const unsigned char *)"x", 1);
-	(void)write(sv[1], frame, len);
+	send_all(sv[1], frame, len);
 	ret = ws_read(sv[0], buf, sizeof(buf));
 	CHECK(ret == -1, "an unmasked client frame is a protocol error");
 	close(sv[0]);
@@ -383,7 +404,7 @@ static void test_read(void)
 	set_nonblock(sv[0]);
 
 	len = build_frame(frame, 1, 0x9, 1, (const unsigned char *)"hi", 2);
-	(void)write(sv[1], frame, len);
+	send_all(sv[1], frame, len);
 	ret = ws_read(sv[0], buf, sizeof(buf));
 	CHECK(ret == 0, "a ping carries no keystrokes");
 	ret = read_exact(sv[1], buf, 4);
@@ -418,7 +439,7 @@ static void handshake_with_header(const char *extra, const char *expect, const c
 			 "\r\n",
 			 extra);
 
-	(void)write(sv[1], request, strlen(request));
+	send_all(sv[1], request, strlen(request));
 	ret = ws_handshake(sv[0], ip, sizeof(ip));
 	CHECK(ret == 0, what);
 	CHECK(strcmp(ip, expect) == 0, what);
@@ -466,10 +487,10 @@ static void test_split_frames(void)
 	set_nonblock(sv[0]);
 
 	len = build_frame(frame, 1, 0x2, 1, (const unsigned char *)"0123456789", 10);
-	(void)write(sv[1], frame, 6 + 3);
+	send_all(sv[1], frame, 6 + 3);
 	ret = ws_read(sv[0], buf, sizeof(buf));
 	CHECK(ret == 0, "a partially arrived frame is not a message yet");
-	(void)write(sv[1], frame + 6 + 3, len - (6 + 3));
+	send_all(sv[1], frame + 6 + 3, len - (6 + 3));
 	ret = ws_read(sv[0], buf, sizeof(buf));
 	CHECK(ret == 10 && memcmp(buf, "0123456789", 10) == 0,
 		  "the rest of the payload resumes the same frame");
@@ -487,10 +508,10 @@ static void test_split_frames(void)
 	set_nonblock(sv[0]);
 
 	len = build_frame(frame, 1, 0x9, 1, (const unsigned char *)"hi", 2);
-	(void)write(sv[1], frame, len - 1);
+	send_all(sv[1], frame, len - 1);
 	ret = ws_read(sv[0], buf, sizeof(buf));
 	CHECK(ret == 0, "a partially arrived ping waits for its payload");
-	(void)write(sv[1], frame + len - 1, 1);
+	send_all(sv[1], frame + len - 1, 1);
 	ret = ws_read(sv[0], buf, sizeof(buf));
 	CHECK(ret == 0, "the completed ping carries no keystrokes");
 	ret = read_exact(sv[1], buf, 4);
@@ -555,7 +576,7 @@ static void test_control_order(void)
 	drain_peer(sv[1], got, &got_len, sizeof(got));
 
 	(void)build_frame(frame, 1, 0x9, 1, (const unsigned char *)"hi", 2);
-	(void)write(sv[1], frame, 8);
+	send_all(sv[1], frame, 8);
 	ret = ws_read(sv[0], buf, sizeof(buf));
 	CHECK(ret == 0, "the ping is consumed while the data frame is open");
 
@@ -613,7 +634,7 @@ static void expect_protocol_error(const char *what, const unsigned char *frame, 
 		return;
 	}
 	set_nonblock(sv[0]);
-	(void)write(sv[1], frame, len);
+	send_all(sv[1], frame, len);
 	ret = ws_read(sv[0], buf, sizeof(buf));
 	CHECK(ret == -1, what);
 	close(sv[0]);
@@ -667,7 +688,7 @@ static void test_protocol_errors(void)
 		}
 		set_nonblock(sv[0]);
 		len = build_frame(frame, 1, 0x8, 1, (const unsigned char *)"bye", 3);
-		(void)write(sv[1], frame, len);
+		send_all(sv[1], frame, len);
 		ret = ws_read(sv[0], buf, sizeof(buf));
 		CHECK(ret == -1, "a close frame ends the stream");
 		ret = read_exact(sv[1], buf, 5);
@@ -711,7 +732,7 @@ static void test_handshake_preload(void)
 							   "\r\n");
 	frame_len = build_frame(frame, 1, 0x2, 1, (const unsigned char *)"ok", 2);
 	memcpy(all + req_len, frame, frame_len);
-	(void)write(sv[1], all, req_len + frame_len);
+	send_all(sv[1], all, req_len + frame_len);
 
 	ret = ws_handshake(sv[0], NULL, 0);
 	CHECK(ret == 0, "the handshake accepts the request with a frame behind it");
