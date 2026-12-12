@@ -378,7 +378,14 @@ int bbs_main(void)
 
 	// Set user charset. A WebSocket terminal is UTF-8 by definition, and its user cannot
 	// answer the prompt before the first screen arrives
-	if (!WS_v2 && bbs_charset_select() < 0)
+	if (WS_v2)
+	{
+		// The browser renderer measures every character by its Unicode East Asian width, which
+		// is the telnet prompt's default (V, variable). Counting every non-ASCII character as
+		// two columns would put narrow ones (accents, Greek, em dashes) one column too wide
+		UTF8_fixed_width = 0;
+	}
+	else if (bbs_charset_select() < 0)
 	{
 		goto cleanup;
 	}

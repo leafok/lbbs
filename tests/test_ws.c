@@ -16,6 +16,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -132,8 +133,18 @@ static int read_exact(int fd, void *buf, size_t len)
 
 	while (got < len)
 	{
-		ssize_t n = read(fd, (unsigned char *)buf + got, len - got);
+		struct pollfd pfd;
+		ssize_t n;
 
+		pfd.fd = fd;
+		pfd.events = POLLIN;
+		pfd.revents = 0;
+		if (poll(&pfd, 1, 2000) <= 0)
+		{
+			return -1;
+		}
+
+		n = read(fd, (unsigned char *)buf + got, len - got);
 		if (n <= 0)
 		{
 			return -1;
@@ -433,6 +444,286 @@ static void test_forwarded_ip(void)
 	handshake_with_header("", "", "no header leaves the address empty");
 }
 
+
+// A frame whose payload spans two reads must resume the same frame: its header is consumed once
+static void test_split_frames(void)
+{
+	int sv[2];
+	unsigned char frame[64];
+	unsigned char buf[64];
+	size_t len;
+	ssize_t ret;
+
+	printf("Test #5: frames split across reads\n");
+
+	ws_reset();
+	if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) < 0)
+	{
+		printf("FAIL: socketpair() error (%d)\n", errno);
+		failed_checks++;
+		return;
+	}
+	set_nonblock(sv[0]);
+
+	len = build_frame(frame, 1, 0x2, 1, (const unsigned char *)"0123456789", 10);
+	(void)write(sv[1], frame, 6 + 3);
+	ret = ws_read(sv[0], buf, sizeof(buf));
+	CHECK(ret == 0, "a partially arrived frame is not a message yet");
+	(void)write(sv[1], frame + 6 + 3, len - (6 + 3));
+	ret = ws_read(sv[0], buf, sizeof(buf));
+	CHECK(ret == 10 && memcmp(buf, "0123456789", 10) == 0,
+		  "the rest of the payload resumes the same frame");
+	close(sv[0]);
+	close(sv[1]);
+
+	// The same for a control frame
+	ws_reset();
+	if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) < 0)
+	{
+		printf("FAIL: socketpair() error (%d)\n", errno);
+		failed_checks++;
+		return;
+	}
+	set_nonblock(sv[0]);
+
+	len = build_frame(frame, 1, 0x9, 1, (const unsigned char *)"hi", 2);
+	(void)write(sv[1], frame, len - 1);
+	ret = ws_read(sv[0], buf, sizeof(buf));
+	CHECK(ret == 0, "a partially arrived ping waits for its payload");
+	(void)write(sv[1], frame + len - 1, 1);
+	ret = ws_read(sv[0], buf, sizeof(buf));
+	CHECK(ret == 0, "the completed ping carries no keystrokes");
+	ret = read_exact(sv[1], buf, 4);
+	CHECK(ret == 4 && buf[0] == 0x8a && buf[1] == 0x02 && memcmp(buf + 2, "hi", 2) == 0,
+		  "the split ping is answered with the same payload");
+	close(sv[0]);
+	close(sv[1]);
+}
+
+static void drain_peer(int fd, unsigned char *buf, size_t *len, size_t cap)
+{
+	ssize_t k;
+
+	while (*len < cap && (k = read(fd, buf + *len, cap - *len)) > 0)
+	{
+		*len += (size_t)k;
+	}
+}
+
+// A control frame may not be written inside the payload of an unfinished data frame
+static void test_control_order(void)
+{
+	int sv[2];
+	int small = 4096;
+	static unsigned char big[60000];
+	static unsigned char got[70000];
+	unsigned char frame[32];
+	unsigned char buf[64];
+	size_t got_len = 0;
+	size_t off;
+	size_t i;
+	ssize_t ret;
+	int pong_at = -1;
+
+	printf("Test #6: control frames wait for an open data frame\n");
+
+	ws_reset();
+	memset(big, 'A', sizeof(big));
+
+	if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) < 0)
+	{
+		printf("FAIL: socketpair() error (%d)\n", errno);
+		failed_checks++;
+		return;
+	}
+	(void)setsockopt(sv[0], SOL_SOCKET, SO_SNDBUF, &small, sizeof(small));
+	(void)setsockopt(sv[1], SOL_SOCKET, SO_RCVBUF, &small, sizeof(small));
+	set_nonblock(sv[0]);
+	set_nonblock(sv[1]);
+
+	ret = ws_write(sv[0], big, sizeof(big));
+	CHECK(ret >= 0 && (size_t)ret < sizeof(big), "the socket takes only part of the data frame");
+	if (ret < 0)
+	{
+		close(sv[0]);
+		close(sv[1]);
+		return;
+	}
+	off = (size_t)ret;
+
+	// Everything the socket took so far reaches the peer before the ping
+	drain_peer(sv[1], got, &got_len, sizeof(got));
+
+	(void)build_frame(frame, 1, 0x9, 1, (const unsigned char *)"hi", 2);
+	(void)write(sv[1], frame, 8);
+	ret = ws_read(sv[0], buf, sizeof(buf));
+	CHECK(ret == 0, "the ping is consumed while the data frame is open");
+
+	{
+		size_t before = got_len;
+
+		drain_peer(sv[1], got, &got_len, sizeof(got));
+		CHECK(got_len == before, "no control frame is written inside the open data frame");
+	}
+
+	// Finish the data frame, giving the socket room as the peer drains
+	while (off < sizeof(big))
+	{
+		drain_peer(sv[1], got, &got_len, sizeof(got));
+
+		ret = ws_write(sv[0], big + off, sizeof(big) - off);
+		CHECK(ret > 0, "the rest of the frame is accepted as the peer drains");
+		if (ret <= 0)
+		{
+			break;
+		}
+		off += (size_t)ret;
+	}
+
+	// A last call flushes whatever control bytes were still queued
+	(void)ws_write(sv[0], "Z", 1);
+	drain_peer(sv[1], got, &got_len, sizeof(got));
+
+	for (i = 4; i + 3 < got_len; i++)
+	{
+		if (got[i] == 0x8a && got[i + 1] == 0x02 && got[i + 2] == 'h' && got[i + 3] == 'i')
+		{
+			pong_at = (int)i;
+			break;
+		}
+	}
+	CHECK(got_len >= 4 + sizeof(big), "the whole data frame reached the peer");
+	CHECK(pong_at >= 4 + (int)sizeof(big), "the pong follows the completed data frame");
+
+	close(sv[0]);
+	close(sv[1]);
+}
+
+static void expect_protocol_error(const char *what, const unsigned char *frame, size_t len)
+{
+	int sv[2];
+	unsigned char buf[64];
+	ssize_t ret;
+
+	ws_reset();
+	if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) < 0)
+	{
+		printf("FAIL: socketpair() error (%d)\n", errno);
+		failed_checks++;
+		return;
+	}
+	set_nonblock(sv[0]);
+	(void)write(sv[1], frame, len);
+	ret = ws_read(sv[0], buf, sizeof(buf));
+	CHECK(ret == -1, what);
+	close(sv[0]);
+	close(sv[1]);
+}
+
+static void test_protocol_errors(void)
+{
+	unsigned char frame[32];
+	static const unsigned char mask[4] = {1, 2, 3, 4};
+
+	printf("Test #7: protocol errors\n");
+
+	frame[0] = 0xc2; // FIN + RSV1 + binary
+	frame[1] = 0x80;
+	memcpy(frame + 2, mask, 4);
+	expect_protocol_error("RSV without an extension is a protocol error", frame, 6);
+
+	frame[0] = 0x09; // ping with FIN cleared
+	frame[1] = 0x80;
+	memcpy(frame + 2, mask, 4);
+	expect_protocol_error("a fragmented control frame is a protocol error", frame, 6);
+
+	frame[0] = 0x89; // ping with a 16-bit length of 200
+	frame[1] = 0x80 | 126;
+	frame[2] = 0;
+	frame[3] = 200;
+	memcpy(frame + 4, mask, 4);
+	expect_protocol_error("an oversized control frame is a protocol error", frame, 8);
+
+	frame[0] = 0x82; // binary with a 64-bit length whose high bit is set
+	frame[1] = 0x80 | 127;
+	memset(frame + 2, 0, 8);
+	frame[2] = 0x80;
+	memcpy(frame + 10, mask, 4);
+	expect_protocol_error("a 64-bit length with its high bit set is a protocol error", frame, 14);
+
+	// A close frame is answered and ends the stream
+	ws_reset();
+	{
+		int sv[2];
+		unsigned char buf[16];
+		size_t len;
+		ssize_t ret;
+
+		if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) < 0)
+		{
+			printf("FAIL: socketpair() error (%d)\n", errno);
+			failed_checks++;
+			return;
+		}
+		set_nonblock(sv[0]);
+		len = build_frame(frame, 1, 0x8, 1, (const unsigned char *)"bye", 3);
+		(void)write(sv[1], frame, len);
+		ret = ws_read(sv[0], buf, sizeof(buf));
+		CHECK(ret == -1, "a close frame ends the stream");
+		ret = read_exact(sv[1], buf, 5);
+		CHECK(ret == 5 && buf[0] == 0x88 && buf[1] == 0x03 && memcmp(buf + 2, "bye", 3) == 0,
+			  "the close frame is echoed");
+		close(sv[0]);
+		close(sv[1]);
+	}
+}
+
+// Frame bytes that arrive together with the upgrade request must not be lost
+static void test_handshake_preload(void)
+{
+	int sv[2];
+	unsigned char frame[16];
+	unsigned char all[1024];
+	unsigned char buf[16];
+	char reply[512];
+	size_t req_len;
+	size_t frame_len;
+	ssize_t ret;
+
+	printf("Test #8: frames behind the handshake\n");
+
+	ws_reset();
+	if (tcp_pair(sv) < 0)
+	{
+		printf("FAIL: tcp_pair() error (%d)\n", errno);
+		failed_checks++;
+		return;
+	}
+	set_nonblock(sv[0]);
+
+	req_len = (size_t)snprintf((char *)all, sizeof(all),
+							   "GET /wss HTTP/1.1\r\n"
+							   "Host: bbs.example.com\r\n"
+							   "Upgrade: websocket\r\n"
+							   "Connection: Upgrade\r\n"
+							   "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+							   "Sec-WebSocket-Version: 13\r\n"
+							   "\r\n");
+	frame_len = build_frame(frame, 1, 0x2, 1, (const unsigned char *)"ok", 2);
+	memcpy(all + req_len, frame, frame_len);
+	(void)write(sv[1], all, req_len + frame_len);
+
+	ret = ws_handshake(sv[0], NULL, 0);
+	CHECK(ret == 0, "the handshake accepts the request with a frame behind it");
+	(void)read_reply(sv[1], reply, sizeof(reply));
+
+	ret = ws_read(sv[0], buf, sizeof(buf));
+	CHECK(ret == 2 && memcmp(buf, "ok", 2) == 0, "the frame behind the handshake is kept");
+
+	close(sv[0]);
+	close(sv[1]);
+}
+
 int main(void)
 {
 	printf("Testing WebSocket transport ...\n");
@@ -449,6 +740,10 @@ int main(void)
 	test_write();
 	test_read();
 	test_forwarded_ip();
+	test_split_frames();
+	test_control_order();
+	test_protocol_errors();
+	test_handshake_preload();
 
 	log_end();
 
