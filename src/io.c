@@ -13,6 +13,7 @@
 #include "common.h"
 #include "io.h"
 #include "log.h"
+#include "ws.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -585,7 +586,7 @@ int io_telnet_negotiate(const unsigned char *p_buf, size_t len)
 		return -1;
 	}
 
-	if (SSH_v2)
+	if (SSH_v2 || WS_v2)
 	{
 		return 0;
 	}
@@ -830,6 +831,11 @@ int iflush(void)
 							retry = 0;
 							break;
 						}
+					}
+					else if (WS_v2)
+					{
+						ret = (int)ws_write(STDOUT_FILENO, stdout_conv + stdout_conv_offset,
+											(size_t)(stdout_conv_len - stdout_conv_offset));
 					}
 					else
 					{
@@ -1139,6 +1145,11 @@ int igetch(int timeout)
 				break;
 			}
 
+			if (WS_v2 && ws_read_pending() != 0)
+			{
+				stdin_read_wait = 1;
+			}
+
 			if (SSH_v2 && !stdin_read_wait && ssh_channel_poll(SSH_channel, 0) > 0)
 			{
 				// Pumping the session (e.g. ssh_channel_write in iflush) may already
@@ -1228,6 +1239,29 @@ int igetch(int timeout)
 							break;
 						}
 						else if (ret == 0)
+						{
+							out = 0;
+							stdin_read_wait = 0;
+							loop = 0;
+							break;
+						}
+					}
+					else if (WS_v2)
+					{
+						int ws_rows = 0, ws_cols = 0;
+
+						ret = (int)ws_read(STDIN_FILENO, stdin_buf + stdin_buf_len,
+										   sizeof(stdin_buf) - (size_t)stdin_buf_len);
+						if (ws_take_resize(&ws_rows, &ws_cols))
+						{
+							io_screen_set_size(ws_rows, ws_cols);
+						}
+						if (ret > 0)
+						{
+							stdin_buf_len += ret;
+							continue;
+						}
+						if (ret == 0) // no complete message yet, or only a control message
 						{
 							out = 0;
 							stdin_read_wait = 0;
@@ -1438,6 +1472,12 @@ int igetch(int timeout)
 					break;
 				case 68:
 					out = KEY_LEFT;
+					break;
+				case 70: // End, xterm (CSI F, or SS3 F in application cursor mode)
+					out = KEY_END;
+					break;
+				case 72: // Home, xterm (CSI H, or SS3 H in application cursor mode)
+					out = KEY_HOME;
 					break;
 				default:
 					in_ascii = 1;

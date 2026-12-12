@@ -376,8 +376,9 @@ int bbs_main(void)
 		goto cleanup;
 	}
 
-	// Set user charset
-	if (bbs_charset_select() < 0)
+	// Set user charset. A WebSocket terminal is UTF-8 by definition, and its user cannot
+	// answer the prompt before the first screen arrives
+	if (!WS_v2 && bbs_charset_select() < 0)
 	{
 		goto cleanup;
 	}

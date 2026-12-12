@@ -1757,6 +1757,15 @@ int bbs_net(void)
 {
 	int ch;
 
+	if (WS_v2)
+	{
+		clearscr();
+		moveto(1, 1);
+		prints("WebSocket 模式暂不支持站际穿梭\n");
+		press_any_key();
+		return 0;
+	}
+
 	if (load_bbsnet_conf(CONF_BBSNET) < 0)
 	{
 		clearscr();

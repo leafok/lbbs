@@ -23,12 +23,14 @@
 #include "login.h"
 #include "menu.h"
 #include "net_server.h"
+#include "ws.h"
 #include "section_list.h"
 #include "section_list_loader.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
 #include <signal.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -104,7 +106,7 @@ struct channel_data_struct
 	struct winsize *winsize;
 };
 
-static int socket_server[2];
+static int socket_server[3] = {-1, -1, -1};
 static int socket_client;
 
 #ifdef HAVE_SYS_EPOLL_H
@@ -297,6 +299,11 @@ static ssh_channel channel_open(ssh_session session, void *userdata)
 	return SSH_channel;
 }
 
+static const char *transport_name(void)
+{
+	return (SSH_v2 ? "SSH" : (WS_v2 ? "WebSocket" : "telnet"));
+}
+
 static int fork_server(void)
 {
 	ssh_event event;
@@ -364,9 +371,9 @@ static int fork_server(void)
 	}
 #endif
 
-	for (i = 0; i < 2; i++)
+	for (i = 0; i < 3; i++)
 	{
-		if (close(socket_server[i]) == -1)
+		if (socket_server[i] != -1 && close(socket_server[i]) == -1)
 		{
 			log_error("Close server socket error: %d", errno);
 		}
@@ -480,13 +487,13 @@ static int fork_server(void)
 	// fail with EBADF: the descriptor number is what tells that apart from a bad fork_server() setup.
 	if (dup2(socket_client, STDIN_FILENO) == -1)
 	{
-		log_error("Redirect STDIN to %s client socket (%d) error: %d", SSH_v2 ? "SSH" : "telnet", socket_client, errno);
+		log_error("Redirect STDIN to %s client socket (%d) error: %d", transport_name(), socket_client, errno);
 		goto cleanup;
 	}
 
 	if (dup2(socket_client, STDOUT_FILENO) == -1)
 	{
-		log_error("Redirect STDOUT to %s client socket (%d) error: %d", SSH_v2 ? "SSH" : "telnet", socket_client, errno);
+		log_error("Redirect STDOUT to %s client socket (%d) error: %d", transport_name(), socket_client, errno);
 		goto cleanup;
 	}
 
@@ -504,10 +511,32 @@ static int fork_server(void)
 			log_error("setsockopt(socket_client, TCP_NODELAY) error (%d)", errno);
 		}
 
+	}
+
+	if (!SSH_v2 && !WS_v2)
+	{
 		// Ask the client to report its window size and every later change (RFC 1073)
 		static const unsigned char telnet_do_naws[] = {0xff, 0xfd, 0x1f};
 
 		(void)io_telnet_negotiate(telnet_do_naws, sizeof(telnet_do_naws));
+	}
+
+	if (WS_v2)
+	{
+		char ws_client_ip[IP_ADDR_LEN] = "";
+
+		if (ws_handshake(socket_client, ws_client_ip, sizeof(ws_client_ip)) < 0)
+		{
+			log_error("WebSocket handshake with %s:%d failed", hostaddr_client, port_client);
+			goto cleanup;
+		}
+
+		// The BBS was talking to the local proxy; the visitor it named is the real peer
+		if (ws_client_ip[0] != '\0')
+		{
+			snprintf(hostaddr_client, sizeof(hostaddr_client), "%s", ws_client_ip);
+			port_client = 0;
+		}
 	}
 
 	if (io_init() < 0)
@@ -663,8 +692,15 @@ int net_server(const char *hostaddr, in_port_t port[])
 #endif
 
 	// Server socket
-	for (int i = 0; i < 2; i++)
+	for (int i = 0; i < 3; i++)
 	{
+		// The WebSocket port defaults to 0, which keeps that listener closed
+		if (i == 2 && port[i] == 0)
+		{
+			socket_server[i] = -1;
+			continue;
+		}
+
 		socket_server[i] = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
 
 		if (socket_server[i] < 0)
@@ -1041,7 +1077,9 @@ int net_server(const char *hostaddr, in_port_t port[])
 		pfds[0].events = POLLIN;
 		pfds[1].fd = socket_server[1];
 		pfds[1].events = POLLIN;
-		nfds = 2;
+		pfds[2].fd = socket_server[2];
+		pfds[2].events = POLLIN;
+		nfds = 3;
 		ret = poll(pfds, (nfds_t)nfds, 100); // 0.1 second
 #endif
 		if (ret < 0)
@@ -1067,21 +1105,27 @@ int net_server(const char *hostaddr, in_port_t port[])
 		for (int i = 0; i < nfds; i++)
 		{
 #ifdef HAVE_SYS_EPOLL_H
-			if (events[i].data.fd == socket_server[0] || events[i].data.fd == socket_server[1])
+			if (events[i].data.fd == socket_server[0] || events[i].data.fd == socket_server[1] ||
+				(socket_server[2] != -1 && events[i].data.fd == socket_server[2]))
 #else
-			if ((pfds[i].fd == socket_server[0] || pfds[i].fd == socket_server[1]) && (pfds[i].revents & POLLIN))
+			if ((pfds[i].fd == socket_server[0] || pfds[i].fd == socket_server[1] ||
+				 (socket_server[2] != -1 && pfds[i].fd == socket_server[2])) && (pfds[i].revents & POLLIN))
 #endif
 			{
 #ifdef HAVE_SYS_EPOLL_H
-				SSH_v2 = (events[i].data.fd == socket_server[1] ? 1 : 0);
+				int server_idx = (events[i].data.fd == socket_server[1] ? 1 :
+								  (events[i].data.fd == socket_server[2] ? 2 : 0));
 #else
-				SSH_v2 = (pfds[i].fd == socket_server[1] ? 1 : 0);
+				int server_idx = (pfds[i].fd == socket_server[1] ? 1 :
+								  (pfds[i].fd == socket_server[2] ? 2 : 0));
 #endif
+				SSH_v2 = (server_idx == 1);
+				WS_v2 = (server_idx == 2);
 
 				while (!SYS_server_exit) // Accept all incoming connections until error
 				{
 					addrlen = sizeof(sin);
-					socket_client = accept(socket_server[SSH_v2], (struct sockaddr *)&sin, (socklen_t *)&addrlen);
+					socket_client = accept(socket_server[server_idx], (struct sockaddr *)&sin, (socklen_t *)&addrlen);
 					if (socket_client < 0)
 					{
 						if (errno == EAGAIN || errno == EWOULDBLOCK)
@@ -1134,7 +1178,7 @@ int net_server(const char *hostaddr, in_port_t port[])
 								{
 									// First connection from this IP
 									log_common("Accept %s connection from %s:%d",
-											   (SSH_v2 ? "SSH" : "telnet"), hostaddr_client, port_client);
+											   transport_name(), hostaddr_client, port_client);
 
 									ret = hash_dict_set(hash_dict_sockaddr_count, (uint64_t)sin.sin_addr.s_addr, 1);
 									if (ret < 0)
@@ -1146,7 +1190,7 @@ int net_server(const char *hostaddr, in_port_t port[])
 								{
 									// Increase connection count from this IP
 									log_common("Accept %s connection from %s:%d, already have %" PRId64 " connections",
-											   (SSH_v2 ? "SSH" : "telnet"), hostaddr_client, port_client, j);
+											   transport_name(), hostaddr_client, port_client, j);
 
 									ret = hash_dict_inc(hash_dict_sockaddr_count, (uint64_t)sin.sin_addr.s_addr, 1);
 									if (ret <= 0)
@@ -1159,13 +1203,13 @@ int net_server(const char *hostaddr, in_port_t port[])
 						else
 						{
 							log_error("Rejected %s connection from %s:%d over limit per IP (%" PRId64 " >= %d)",
-									  (SSH_v2 ? "SSH" : "telnet"), hostaddr_client, port_client, j, BBS_max_client_per_ip);
+									  transport_name(), hostaddr_client, port_client, j, BBS_max_client_per_ip);
 						}
 					}
 					else
 					{
 						log_error("Rejected %s connection from %s:%d over limit (%d >= %d)",
-								  (SSH_v2 ? "SSH" : "telnet"), hostaddr_client, port_client, SYS_child_process_count, BBS_max_client);
+								  transport_name(), hostaddr_client, port_client, SYS_child_process_count, BBS_max_client);
 					}
 
 					if (close(socket_client) == -1)
@@ -1184,9 +1228,9 @@ int net_server(const char *hostaddr, in_port_t port[])
 	}
 #endif
 
-	for (int i = 0; i < 2; i++)
+	for (int i = 0; i < 3; i++)
 	{
-		if (close(socket_server[i]) == -1)
+		if (socket_server[i] != -1 && close(socket_server[i]) == -1)
 		{
 			log_error("Close server socket failed");
 		}

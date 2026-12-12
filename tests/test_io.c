@@ -468,6 +468,24 @@ static void test_igetch_keys(void)
 	igetch_pipe_write(fd, "\033[2~", 4);
 	check_int(igetch(100), KEY_INS, "ESC [ 2 ~ is decoded from a single read");
 
+	igetch_pipe_write(fd, "\033[H", 3);
+	check_int(igetch(100), KEY_HOME, "ESC [ H is Home (xterm)");
+
+	igetch_pipe_write(fd, "\033[F", 3);
+	check_int(igetch(100), KEY_END, "ESC [ F is End (xterm)");
+
+	igetch_pipe_write(fd, "\033OH", 3);
+	check_int(igetch(100), KEY_HOME, "ESC O H is Home in application cursor mode");
+
+	igetch_pipe_write(fd, "\033OF", 3);
+	check_int(igetch(100), KEY_END, "ESC O F is End in application cursor mode");
+
+	igetch_pipe_write(fd, "\033[1~", 4);
+	check_int(igetch(100), KEY_HOME, "ESC [ 1 ~ stays Home (vt220)");
+
+	igetch_pipe_write(fd, "\033[4~", 4);
+	check_int(igetch(100), KEY_END, "ESC [ 4 ~ stays End (vt220)");
+
 	igetch_pipe_write(fd, "\033\033", 2);
 	check_int(igetch(100), KEY_ESC, "ESC ESC is decoded as KEY_ESC");
 	check_int(KEY_ESC_arg, KEY_ESC, "ESC ESC is carried in KEY_ESC_arg");
@@ -498,6 +516,11 @@ static void test_igetch_split_sequence(void)
 	check_int(igetch(100), KEY_TIMEOUT, "an incomplete sequence is held instead of dropped");
 	igetch_pipe_write(fd, "B", 1);
 	check_int(igetch(100), KEY_DOWN, "the continuation completes ESC [ B");
+
+	igetch_pipe_write(fd, "\033[", 2);
+	check_int(igetch(100), KEY_TIMEOUT, "a split Home is held");
+	igetch_pipe_write(fd, "H", 1);
+	check_int(igetch(100), KEY_HOME, "the continuation completes ESC [ H");
 
 	igetch_pipe_write(fd, "\033[1;", 4);
 	check_int(igetch(100), KEY_TIMEOUT, "an incomplete parameter list is held");

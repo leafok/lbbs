@@ -94,6 +94,9 @@ extern ssh_session SSH_session;
 extern ssh_channel SSH_channel;
 extern ssh_event SSH_event;
 
+// WebSocket
+extern int WS_v2;
+
 // Signal handler
 extern void sig_hup_handler(int);
 extern void sig_term_handler(int);

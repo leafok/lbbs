@@ -104,6 +104,9 @@ ssh_session SSH_session;
 ssh_channel SSH_channel;
 ssh_event SSH_event;
 
+// WebSocket
+int WS_v2 = 0;
+
 // Global declaration for system
 volatile int SYS_server_exit = 0;
 volatile int SYS_loader_process_count = 0;

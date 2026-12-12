@@ -45,7 +45,7 @@ extern char BBS_id[BBS_id_max_len + 1];
 extern char BBS_name[BBS_name_max_len + 1];
 extern char BBS_server[BBS_server_max_len + 1];
 extern char BBS_address[BBS_address_max_len + 1];
-extern in_port_t BBS_port[2];
+extern in_port_t BBS_port[3];
 extern int BBS_editor_scroll_region;
 extern int BBS_max_client;
 extern int BBS_max_client_per_ip;

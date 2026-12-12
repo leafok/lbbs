@@ -27,7 +27,7 @@ char BBS_id[BBS_id_max_len + 1];
 char BBS_name[BBS_name_max_len + 1];
 char BBS_server[BBS_server_max_len + 1];
 char BBS_address[BBS_address_max_len + 1];
-in_port_t BBS_port[2];
+in_port_t BBS_port[3];
 int BBS_max_client;
 int BBS_max_client_per_ip;
 int BBS_editor_scroll_region;
@@ -86,6 +86,7 @@ static void reset_globals(void)
 	BBS_address[0] = '\0';
 	BBS_port[0] = 0;
 	BBS_port[1] = 0;
+	BBS_port[2] = 0;
 	BBS_max_client = 0;
 	BBS_max_client_per_ip = 0;
 	BBS_start_dt[0] = '\0';
@@ -142,6 +143,7 @@ static void test_happy_path(void)
 		"bbs_address   10.0.0.1\n"
 		"bbs_port      2323\n"
 		"bbs_ssh_port  2223\n"
+		"bbs_ws_port   2424\n"
 		"bbs_max_client 500\n"
 		"bbs_max_client_per_ip 100\n"
 		"bbs_editor_scroll_region 1\n"
@@ -161,6 +163,7 @@ static void test_happy_path(void)
 	check_str(BBS_address, "10.0.0.1", "bbs_address populated BBS_address");
 	check_int(BBS_port[0], 2323, "bbs_port populated BBS_port[0]");
 	check_int(BBS_port[1], 2223, "bbs_ssh_port populated BBS_port[1]");
+	check_int(BBS_port[2], 2424, "bbs_ws_port populated BBS_port[2]");
 	check_int(BBS_max_client, 500, "bbs_max_client populated");
 	check_int(BBS_max_client_per_ip, 100, "bbs_max_client_per_ip populated");
 	check_int(BBS_editor_scroll_region, 1, "bbs_editor_scroll_region populated");

@@ -22,6 +22,7 @@ enum _bbs_port_constant_t
 {
 	BBS_port_default = 23,
 	BBS_ssh_port_default = 22,
+	BBS_ws_port_default = 0, // disabled until configured
 };
 
 // BBS enviroment
@@ -29,7 +30,7 @@ char BBS_id[BBS_id_max_len + 1] = "Example BBS";
 char BBS_name[BBS_name_max_len + 1] = "Example Site Name";
 char BBS_server[BBS_server_max_len + 1] = "bbs.example.com";
 char BBS_address[BBS_address_max_len + 1] = "0.0.0.0";
-in_port_t BBS_port[2] = {BBS_port_default, BBS_ssh_port_default};
+in_port_t BBS_port[3] = {BBS_port_default, BBS_ssh_port_default, BBS_ws_port_default};
 int BBS_editor_scroll_region = 0; // Cterm/Fterm DECSTBM support is unverified
 int BBS_max_client = MAX_CLIENT_LIMIT;
 int BBS_max_client_per_ip = MAX_CLIENT_PER_IP_LIMIT;

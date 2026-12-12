@@ -133,6 +133,10 @@ int load_conf(const char *conf_file)
 		{
 			BBS_port[1] = (in_port_t)atoi(q);
 		}
+		else if (strcasecmp(p, "bbs_ws_port") == 0)
+		{
+			BBS_port[2] = (in_port_t)atoi(q);
+		}
 		else if (strcasecmp(p, "bbs_editor_scroll_region") == 0)
 		{
 			BBS_editor_scroll_region = atoi(q);
