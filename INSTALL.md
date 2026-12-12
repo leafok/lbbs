@@ -90,6 +90,7 @@ Then edit each file to match your environment:
 Key settings to adjust:
 - `db_host`, `db_username`, `db_password`, `db_database`: MySQL connection details
 - `bbs_server`, `bbs_port`, `bbs_ssh_port`: Network settings
+- `bbs_ws_port`: WebSocket listener for the browser terminal; `0` keeps it closed
 - `bbs_name`: Your BBS name
 - `bbs_max_client`: Maximum concurrent connections (adjust based on server capacity)
 
@@ -110,6 +111,49 @@ column selects how the station is reached:
 ## 7. Copy MySQL CA Certificate
 
 Copy the MySQL server's CA certificate file to `$LBBS_HOME_DIR/conf/ca_cert.pem`.
+
+## 7.1 (Optional) Browser Terminal over WebSocket
+
+Set `bbs_ws_port` (for example `2345`) and restart bbsd. The client speaks binary frames and
+one text control message (`resize:<cols>x<rows>`); the page is leafok_bbs's `/term/` directory.
+Terminate TLS and forward `/wss` to the listener, and keep the listener itself off the public
+interface:
+
+```nginx
+location /wss {
+    proxy_pass http://127.0.0.1:2345;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_read_timeout 3600s;
+    proxy_buffering off;
+}
+```
+
+Apache 2.4.47 or later:
+
+```apache
+LoadModule proxy_wstunnel_module modules/mod_proxy_wstunnel.so
+LoadModule headers_module modules/mod_headers.so
+ProxyPass "/wss" "ws://127.0.0.1:2345/" upgrade=websocket
+RequestHeader set X-Real-IP "%{REMOTE_ADDR}s"
+ProxyTimeout 3600
+```
+
+The two `LoadModule` lines are for platforms that load modules by hand (RHEL/CentOS,
+source builds). Debian/Ubuntu enable the same modules with
+`a2enmod proxy proxy_wstunnel headers`, and then the configuration file holds only
+`ProxyPass`, `RequestHeader` and `ProxyTimeout`.
+
+When the connection comes from loopback the session takes the visitor address from
+`X-Real-IP` (or the last `X-Forwarded-For` entry), so logs, `visit_log`, article IPs and
+login-failure accounting name the visitor; the proxy has to set that header, as shown. The
+per-IP connection cap is still counted before the handshake, at the proxy address, so apply
+per-IP limits at the proxy (nginx `limit_conn`) and keep the port off the public interface.
+If Apache sits behind a CDN, configure `mod_remoteip` first so `REMOTE_ADDR` is the visitor.
+Sessions need a terminal of at least 80x24, and site shuttle (BBSNET) is not available in
+this mode.
 
 ## 8. Generate Menu Configuration Files
 

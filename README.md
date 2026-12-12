@@ -29,6 +29,7 @@ The terminal server reads the same database as the web site, and keeps the artic
 8. Bad-words filtering, configurable menus, and editing and preview of the site's data files (welcome text, help, EULA) from inside the terminal.
 9. Built-in games.
 10. systemd service, logrotate drop-in and Docker deployment.
+11. A WebSocket listener for a browser terminal (`bbs_ws_port`, closed until set), served through the site's `/wss` path; the page ships with leafok_bbs under `term/`.
 
 ## System Requirements
 

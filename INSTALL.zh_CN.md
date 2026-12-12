@@ -90,6 +90,7 @@ cp utils/conf/db_conn.conf.php.default utils/conf/db_conn.conf.php
 需要调整的关键设置：
 - `db_host`, `db_username`, `db_password`, `db_database`: MySQL 连接详情
 - `bbs_server`, `bbs_port`, `bbs_ssh_port`: 网络设置
+- `bbs_ws_port`: 浏览器终端的 WebSocket 监听端口；`0` 表示不开放
 - `bbs_name`: 您的 BBS 名称
 - `bbs_max_client`: 最大并发连接数（根据服务器容量调整）
 
@@ -109,6 +110,44 @@ cp utils/conf/db_conn.conf.php.default utils/conf/db_conn.conf.php
 ## 7. 复制 MySQL CA 证书
 
 将 MySQL 服务器的 CA 证书文件复制到 `$LBBS_HOME_DIR/conf/ca_cert.pem`。
+
+## 7.1 （可选）浏览器终端（WebSocket）
+
+在配置中设置 `bbs_ws_port`（例如 `2345`）并重启 bbsd。客户端发送二进制帧和一条文本控制消息
+（`resize:<列>x<行>`）；页面位于 leafok_bbs 的 `/term/` 目录。TLS 在 Web 服务器上终止，并把
+`/wss` 转发到该监听端口，监听本身不要暴露到公网：
+
+```nginx
+location /wss {
+    proxy_pass http://127.0.0.1:2345;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_read_timeout 3600s;
+    proxy_buffering off;
+}
+```
+
+Apache 2.4.47 及以上：
+
+```apache
+LoadModule proxy_wstunnel_module modules/mod_proxy_wstunnel.so
+LoadModule headers_module modules/mod_headers.so
+ProxyPass "/wss" "ws://127.0.0.1:2345/" upgrade=websocket
+RequestHeader set X-Real-IP "%{REMOTE_ADDR}s"
+ProxyTimeout 3600
+```
+
+两行 `LoadModule` 适用于需要手工加载模块的平台（RHEL/CentOS、源码编译等）。
+Debian/Ubuntu 用 `a2enmod proxy proxy_wstunnel headers` 启用同样的模块，
+配置文件里只写 `ProxyPass`、`RequestHeader` 和 `ProxyTimeout` 三行即可。
+
+连接来自回环地址时，会话从 `X-Real-IP`（或 `X-Forwarded-For` 的最后一段）取访客地址，
+因此日志、`visit_log`、文章 IP 与登录失败统计记录的是访客；代理需按上面的方式设置该头。
+每 IP 连接上限仍在握手之前按代理地址统计，所以每 IP 限流请在代理侧完成（如 nginx 的
+`limit_conn`），并保证该端口不直接暴露；Apache 前面还有 CDN 时，先配置 `mod_remoteip`，
+使 `REMOTE_ADDR` 就是访客地址。会话要求终端至少 80x24，此模式下暂不支持站际穿梭（BBSNET）。
 
 ## 8. 生成菜单配置文件
 
