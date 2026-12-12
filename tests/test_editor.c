@@ -512,7 +512,7 @@ int prints(const char *format, ...)
 		prompt_row = moveto_row;
 	}
 	if ((prompt_fg_count + prompt_bg_count + prompt_bad_count) > 0 &&
-		strstr(printed_last, "Ctrl-W") != NULL)
+		strstr(printed_last, "Ctrl-X") != NULL)
 	{
 		prompt_restored = 1; // The standard hints are back on the status bar
 	}
@@ -3040,7 +3040,7 @@ static void test_display_navigation(void)
 	check_true(strstr(status_row_text(), "第") != NULL, "the status line counts the lines");
 	check_true(strstr(status_row_text(), "插入") != NULL, "the status line names the insert mode");
 	check_true(strstr(status_row_text(), "定宽") != NULL, "the status line names the fixed width mode");
-	check_true(strstr(status_row_text(), "Ctrl-W") != NULL, "the status line offers Ctrl-W as the exit key");
+	check_true(strstr(status_row_text(), "Ctrl-X") != NULL, "the status line offers Ctrl-X as the exit key");
 	check_true(strstr(status_row_text(), "[1,3]") != NULL,
 			   "the status line reports the cursor at the first row, third column");
 	check_model(p_ed, "after typing into the empty document");
@@ -4230,7 +4230,7 @@ static void test_status_row_cleared(void)
 	ret = editor_display(p_ed);
 	check_int(ret, Ctrl('W'), "#22 editor_display() returns the exit key");
 
-	check_true(strstr(status_row_text(), "Ctrl-W") != NULL,
+	check_true(strstr(status_row_text(), "Ctrl-X") != NULL,
 			   "#22 the hints are back after a key that cleared the status row");
 
 	{
@@ -4305,7 +4305,7 @@ static void test_status_row_growth(void)
 	check_true(strstr(row, "] 第") != NULL, "#23 the position bracket and the line counter stay adjacent");
 	check_true(strncmp(row, "[插入]", 8) == 0, "#23 the mode field opens the row");
 	check_true(status_row_ends_with("行"), "#23 the line counter closes the row");
-	check_true(strstr(row, "| 退出[Ctrl-W]") != NULL, "#23 the exit hint survives the partial repaint");
+	check_true(strstr(row, "| 退出[Ctrl-X]") != NULL, "#23 the exit hint survives the partial repaint");
 
 	editor_data_cleanup(p_ed);
 
@@ -4374,7 +4374,7 @@ static void test_status_row_scroll(void)
 	check_true(strncmp(&status_cells[screen_cols - 2][0], "行", 3) == 0 &&
 			   status_cells[screen_cols - 1][0] == 0x01,
 			   "#24 the line counter ends on the last column");
-	check_true(strstr(row, "| 退出[Ctrl-W]") != NULL, "#24 the exit hint survived the scroll");
+	check_true(strstr(row, "| 退出[Ctrl-X]") != NULL, "#24 the exit hint survived the scroll");
 
 	editor_data_cleanup(p_ed);
 

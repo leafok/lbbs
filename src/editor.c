@@ -1096,7 +1096,7 @@ static void editor_draw_status(EDITOR_DATA *p_editor_data, const char *p_msg, lo
 	if (p_msg[0] == '\0')
 	{
 		snprintf(hint, sizeof(hint),
-				 "| 退出[\033[32mCtrl-W\033[33m] | [\033[32m%s\033[33m]",
+				 "| 退出[\033[32mCtrl-X\033[33m] | [\033[32m%s\033[33m]",
 				 (p_editor_data->utf8_fixed_width ? "定宽" : "变宽"));
 		p_msg = hint;
 	}
