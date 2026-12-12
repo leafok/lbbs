@@ -393,7 +393,12 @@ int main(void)
 	unlink("~test_data_file_mgr.log");
 	unlink("~test_data_file_mgr_error.log");
 
-	chdir(orig_cwd);
+	if (chdir(orig_cwd) < 0)
+	{
+		printf("chdir(%s) error (%d)\n", orig_cwd, errno);
+
+		return -1;
+	}
 	rmdir(workdir);
 
 	return 0;
