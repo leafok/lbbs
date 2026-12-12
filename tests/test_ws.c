@@ -537,10 +537,11 @@ static void test_control_order(void)
 	int sv[2];
 	int small = 4096;
 	static unsigned char big[60000];
-	static unsigned char got[70000];
+	static unsigned char got[400000];
 	unsigned char frame[32];
 	unsigned char buf[64];
 	size_t got_len = 0;
+	size_t pad_len = 0;
 	size_t off;
 	size_t i;
 	ssize_t ret;
@@ -561,6 +562,20 @@ static void test_control_order(void)
 	(void)setsockopt(sv[1], SOL_SOCKET, SO_RCVBUF, &small, sizeof(small));
 	set_nonblock(sv[0]);
 	set_nonblock(sv[1]);
+
+	// Cygwin reports SO_SNDBUF back but still buffers far more than that on a socketpair, so
+	// fill the transport by hand: only a full socket makes the frame stay unfinished everywhere
+	{
+		unsigned char pad[4096];
+		ssize_t n;
+
+		memset(pad, 'A', sizeof(pad));
+		while ((n = write(sv[0], pad, sizeof(pad))) > 0)
+		{
+			pad_len += (size_t)n;
+		}
+		CHECK(n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK), "the transport buffer is full");
+	}
 
 	ret = ws_write(sv[0], big, sizeof(big));
 	CHECK(ret >= 0 && (size_t)ret < sizeof(big), "the socket takes only part of the data frame");
@@ -601,7 +616,9 @@ static void test_control_order(void)
 		off += (size_t)ret;
 	}
 
-	// A last call flushes whatever control bytes were still queued
+	// A last call flushes whatever control bytes were still queued; the completed frame may
+	// have filled the transport, so the peer drains once before the flush is tried again
+	drain_peer(sv[1], got, &got_len, sizeof(got));
 	(void)ws_write(sv[0], "Z", 1);
 	drain_peer(sv[1], got, &got_len, sizeof(got));
 
@@ -613,8 +630,8 @@ static void test_control_order(void)
 			break;
 		}
 	}
-	CHECK(got_len >= 4 + sizeof(big), "the whole data frame reached the peer");
-	CHECK(pong_at >= 4 + (int)sizeof(big), "the pong follows the completed data frame");
+	CHECK(got_len >= pad_len + 4 + sizeof(big), "the whole data frame reached the peer");
+	CHECK(pong_at >= (int)(pad_len + 4 + sizeof(big)), "the pong follows the completed data frame");
 
 	close(sv[0]);
 	close(sv[1]);
