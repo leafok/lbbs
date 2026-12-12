@@ -2,6 +2,12 @@
 
 The Chinese version of this changelog is available at [ChangeLog.zh_CN.md](ChangeLog.zh_CN.md).
 
+## 2026-12-12 v1.12
+
+### Major Features Added
+
+1. A WebSocket transport lets the web page use the terminal through a reverse proxy.
+
 ## 2026-12-10 v1.11
 
 ### Major Features Added
@@ -9,7 +15,6 @@ The Chinese version of this changelog is available at [ChangeLog.zh_CN.md](Chang
 1. Editor add preview with ANSI color / LML render effects
 2. Editor add block mark (reverse video), block copy and paste
 3. Editor keeps the draft of a session that ends abnormally and offers it back in a new article
-4. A WebSocket transport lets the web page use the terminal through a reverse proxy.
 
 ## 2026-12-01 v1.10
 
