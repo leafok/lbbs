@@ -2221,7 +2221,8 @@ static void editor_block_command(int cmd, EDITOR_DATA *p_editor_data, EDITOR_VIE
 		old_lines = editor_text_display_lines(p_editor_data->p_display_lines[lo], line_len,
 											  p_editor_data->cols, p_editor_data->utf8_fixed_width);
 
-		p = malloc((size_t)(line_len + editor_clip_len));
+		// split_line_mode() stops at the terminator, so the assembled line needs one
+		p = malloc((size_t)(line_len + editor_clip_len) + 1);
 		if (p == NULL)
 		{
 			log_error("Paste refused: out of memory for the %ld byte check", line_len + editor_clip_len);
@@ -2231,6 +2232,7 @@ static void editor_block_command(int cmd, EDITOR_DATA *p_editor_data, EDITOR_VIE
 		memcpy((char *)p + line_start, editor_clip, (size_t)editor_clip_len);
 		memcpy((char *)p + line_start + editor_clip_len, p_editor_data->p_display_lines[lo] + line_start,
 			   (size_t)(line_len - line_start));
+		((char *)p)[line_len + editor_clip_len] = '\0';
 
 		new_lines = editor_text_display_lines(p, line_len + editor_clip_len,
 											  p_editor_data->cols, p_editor_data->utf8_fixed_width);
