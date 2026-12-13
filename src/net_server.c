@@ -308,6 +308,11 @@ static const char *transport_name(void)
 	return (SSH_v2 ? "SSH" : (WS_v2 ? "WebSocket" : "telnet"));
 }
 
+static const char *listener_name(int listener)
+{
+	return (listener == BBS_listener_ssh ? "SSH" : (listener == BBS_listener_ws ? "WebSocket" : "telnet"));
+}
+
 static int fork_server(void)
 {
 	ssh_event event;
@@ -748,7 +753,7 @@ int net_server(const char *hostaddr, in_port_t port[])
 			return -1;
 		}
 
-		log_common("Listening at %s:%u", local_addr, port[i]);
+		log_common("Listening at %s:%u (%s)", local_addr, port[i], listener_name(i));
 
 #ifdef HAVE_SYS_EPOLL_H
 		ev.events = EPOLLIN;
@@ -785,10 +790,21 @@ int net_server(const char *hostaddr, in_port_t port[])
 
 	// Startup complete
 #ifdef HAVE_SYSTEMD_SD_DAEMON_H
-	sd_notifyf(0, "READY=1\n"
-				  "STATUS=Listening at %s:%d (Telnet) and %s:%d (SSH2)\n"
-				  "MAINPID=%d",
-			   hostaddr, port[0], hostaddr, port[1], getpid());
+	if (port[BBS_listener_ws] != 0)
+	{
+		sd_notifyf(0, "READY=1\n"
+					  "STATUS=Listening at %s:%d (Telnet), %s:%d (SSH2) and %s:%d (WebSocket)\n"
+					  "MAINPID=%d",
+				   hostaddr, port[BBS_listener_telnet], hostaddr, port[BBS_listener_ssh],
+				   hostaddr, port[BBS_listener_ws], getpid());
+	}
+	else
+	{
+		sd_notifyf(0, "READY=1\n"
+					  "STATUS=Listening at %s:%d (Telnet) and %s:%d (SSH2)\n"
+					  "MAINPID=%d",
+				   hostaddr, port[BBS_listener_telnet], hostaddr, port[BBS_listener_ssh], getpid());
+	}
 #endif
 
 	while (!SYS_server_exit || SYS_child_process_count > 0)
