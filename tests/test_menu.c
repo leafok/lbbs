@@ -33,6 +33,7 @@
 static const char TRIE_DICT_SHM_FILE[] = "~test_menu_trie_dict_shm.dat";
 static const char MAIN_CONF_FILE[] = "~test_menu_main.conf";
 static const char FILTER_CONF_FILE[] = "~test_menu_filter.conf";
+static const char VARIANT_CONF_FILE[] = "~test_menu_variant.conf";
 
 #if !defined(__APPLE__)
 // What the object name of MAIN_CONF_FILE is expected to start with: the prefix, the file name, then
@@ -42,6 +43,9 @@ static const char MENU_SHM_NAME_HEAD[] = "/MENU_SHM_~test_menu_main.conf_";
 
 // BBS_priv comes from src/user_priv.c, whose getpriv() decides which items the user sees
 char BBS_name[BBS_name_max_len + 1] = "Test BBS";
+
+// src/str_process.c is not linked in: menu.c reads the session width mode to pick a background
+int UTF8_fixed_width = 1;
 
 // src/screen.c and src/bbs_cmd.c are not linked in: menu.c only reaches them through the
 // entry points stubbed below, which record what the display layer is asked to do.
@@ -1156,6 +1160,86 @@ static void test_filter(void)
 	unlink(FILTER_CONF_FILE);
 }
 
+// A background whose glyphs are ambiguous-width gets an "_eaw" sibling padded to the width a
+// variable-width client measures, and each width mode draws the block that fits it
+static void test_screen_variant(void)
+{
+	MENU_SET ms;
+	MENU *p_menu;
+	MENU_SCREEN *p_screen;
+	char expected[2 * LINE_BUFFER_LEN];
+
+	if (write_text_file(VARIANT_CONF_FILE,
+						"%S_V\nbase screen\n%\n"
+						"%S_V_eaw\nvariant screen\n%\n"
+						"%menu MV\n"
+						"screen 2, 0, S_V\n"
+						"!.. 0, 0, 0, 0, \"N\", \"item\"\n"
+						"%\n") != 0)
+	{
+		return;
+	}
+
+	memset(&ms, 0, sizeof(ms));
+	check_int(load_menu(&ms, VARIANT_CONF_FILE), 0, "load_menu(variant config)");
+	check_int(ms.menu_screen_count, 2, "both backgrounds are loaded");
+
+	p_screen = get_menu_screen_by_id(&ms, 1);
+	check_record(p_screen, "the variant background record");
+	check_str(rec_str(p_screen, name), "S_V_eaw", "the variant background keeps its own name");
+
+	p_menu = get_menu(&ms, "MV");
+	check_record(p_menu, "MV record");
+	check_int(rec_int(p_menu, screen_id), 0, "the menu points at the base background");
+	check_int(rec_int(p_menu, screen_id_eaw), 1, "the menu points at the _eaw background");
+
+	set_priv(P_USER, S_LIST);
+	set_cursor(&ms, 0);
+
+	UTF8_fixed_width = 0;
+	reset_screen_log();
+	check_int(display_menu(&ms), 0, "display_menu() for a variable-width client");
+	snprintf(expected, sizeof(expected), "%svariant screen\r\n", CTRL_SEQ_CLR_LINE);
+	check_str(printed_first, expected, "a variable-width client draws the _eaw background");
+
+	UTF8_fixed_width = 1;
+	reset_screen_log();
+	check_int(display_menu(&ms), 0, "display_menu() for a fixed-width client");
+	snprintf(expected, sizeof(expected), "%sbase screen\r\n", CTRL_SEQ_CLR_LINE);
+	check_str(printed_first, expected, "a fixed-width client draws the base background");
+
+	check_int(unload_menu(&ms), 0, "unload_menu() of the variant config");
+	unlink(VARIANT_CONF_FILE);
+
+	// A config without the sibling draws its only background for both widths
+	if (write_text_file(VARIANT_CONF_FILE,
+						"%S_V\nbase screen\n%\n"
+						"%menu MV\n"
+						"screen 0, 0, S_V\n"
+						"!.. 0, 0, 0, 0, \"N\", \"item\"\n"
+						"%\n") == 0)
+	{
+		memset(&ms, 0, sizeof(ms));
+		check_int(load_menu(&ms, VARIANT_CONF_FILE), 0, "load_menu() without a _eaw sibling");
+		p_menu = get_menu(&ms, "MV");
+		check_record(p_menu, "MV record without a sibling");
+		check_int(rec_int(p_menu, screen_id), 0, "the only background is the base one");
+		check_int(rec_int(p_menu, screen_id_eaw), 0, "screen_id_eaw falls back on the base id");
+
+		set_priv(P_USER, S_LIST);
+		set_cursor(&ms, 0);
+		UTF8_fixed_width = 0;
+		reset_screen_log();
+		check_int(display_menu(&ms), 0, "display_menu() without a sibling");
+		snprintf(expected, sizeof(expected), "%sbase screen\r\n", CTRL_SEQ_CLR_LINE);
+		check_str(printed_first, expected, "the base background covers both widths");
+		check_int(unload_menu(&ms), 0, "unload_menu() without a sibling");
+		unlink(VARIANT_CONF_FILE);
+	}
+
+	UTF8_fixed_width = 1;
+}
+
 static void test_syntax(void)
 {
 	MENU_SET ms;
@@ -1655,6 +1739,10 @@ int main(int argc, char *argv[])
 	printf("Testing #9: menu depth, hidden items and key ranges ...\n");
 	test_hardening();
 	printf("Completed testing #9: %d of %d checks passed\n", check_count - failed_count, check_count);
+
+	printf("Testing #10: variable-width background variants ...\n");
+	test_screen_variant();
+	printf("Completed testing #10: %d of %d checks passed\n", check_count - failed_count, check_count);
 
 	unload_menu(&ms_main);
 	unlink(MAIN_CONF_FILE);

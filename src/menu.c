@@ -19,6 +19,7 @@
 #include "menu.h"
 #include "screen.h"
 #include "shm_name.h"
+#include "str_process.h"
 #include "user_priv.h"
 #include <ctype.h>
 #include <errno.h>
@@ -73,6 +74,8 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 	MENU_ID menu_id;
 	MENU_ITEM_ID menu_item_id;
 	MENU_SCREEN_ID screen_id;
+	char screen_name_variant[MAX_MENU_SCR_NAME_LENGTH + sizeof(MENU_SCREEN_VARIANT_SUFFIX)];
+	int64_t screen_id_variant;
 
 	if (p_menu_set == NULL || conf_file == NULL)
 	{
@@ -897,6 +900,16 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 			return -1;
 		}
 
+		// A variable-width client measures by East Asian width, so it draws the "_eaw" sibling of
+		// the background when the config defines one; a menu without one keeps the base screen
+		p_menu->screen_id_eaw = p_menu->screen_id;
+		snprintf(screen_name_variant, sizeof(screen_name_variant), "%s%s",
+				 p_menu->screen_name, MENU_SCREEN_VARIANT_SUFFIX);
+		if (trie_dict_get(p_menu_set->p_menu_screen_dict, screen_name_variant, &screen_id_variant) == 1)
+		{
+			p_menu->screen_id_eaw = (MENU_SCREEN_ID)screen_id_variant;
+		}
+
 		// Set menu->filter_handler of each menu pointing to filter
 		if (p_menu->use_filter == 1)
 		{
@@ -991,6 +1004,7 @@ static int display_menu_current_page(MENU_SET *p_menu_set)
 	int16_t menu_item_pos;
 	int16_t page_id = 0;
 	MENU_SCREEN *p_menu_screen;
+	MENU_SCREEN_ID menu_screen_id;
 
 	menu_id = p_menu_set->menu_id_path[p_menu_set->choose_step];
 	p_menu = get_menu_by_id(p_menu_set, menu_id);
@@ -1017,10 +1031,11 @@ static int display_menu_current_page(MENU_SET *p_menu_set)
 
 	if (p_menu->screen_show)
 	{
-		p_menu_screen = get_menu_screen_by_id(p_menu_set, p_menu->screen_id);
+		menu_screen_id = (UTF8_fixed_width == 0 ? p_menu->screen_id_eaw : p_menu->screen_id);
+		p_menu_screen = get_menu_screen_by_id(p_menu_set, menu_screen_id);
 		if (p_menu_screen == NULL)
 		{
-			log_error("get_menu_screen_by_id(%" PRIu64 ") return NULL pointer", p_menu->screen_id);
+			log_error("get_menu_screen_by_id(%" PRIu64 ") return NULL pointer", menu_screen_id);
 			return -1;
 		}
 

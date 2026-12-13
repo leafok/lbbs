@@ -14,6 +14,11 @@
 #include "trie_dict.h"
 #include <stdint.h>
 
+// A background whose glyphs are ambiguous-width gets a sibling screen named with this suffix,
+// padded so that a variable-width client measures it like the base screen; the loader records
+// both ids and the display picks by UTF8_fixed_width
+#define MENU_SCREEN_VARIANT_SUFFIX "_eaw"
+
 enum menu_constant_t
 {
 	MAX_MENU_NAME_LENGTH = 30,
@@ -68,6 +73,7 @@ struct menu_t
 	MENU_TITLE title;
 	char screen_name[MAX_MENU_SCR_NAME_LENGTH];
 	MENU_SCREEN_ID screen_id;
+	MENU_SCREEN_ID screen_id_eaw;
 	int8_t screen_show;
 	int16_t screen_row, screen_col;
 	MENU_ITEM_ID items[MAX_ITEMS_PER_MENU];
