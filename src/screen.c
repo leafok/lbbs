@@ -993,6 +993,20 @@ int display_file_key_handler(int *p_key, DISPLAY_CTX *p_ctx)
 	return 0;
 }
 
+// A variable-width client measures by Unicode East Asian width, so it gets the ".eaw" sibling when one
+// was installed; the loader cached both because the width mode is per session
+static const char *display_file_name(const char *filename, char *p_variant, size_t variant_size)
+{
+	if (UTF8_fixed_width == 0 &&
+		file_variant_name(filename, p_variant, variant_size) == 0 &&
+		file_shm_exists(p_variant))
+	{
+		return p_variant;
+	}
+
+	return filename;
+}
+
 int display_file(const char *filename, int eof_exit)
 {
 	int ret;
@@ -1003,16 +1017,9 @@ int display_file(const char *filename, int eof_exit)
 	const long *p_line_offsets;
 	long line_start = 0;
 	char filename_variant[FILE_NAME_LEN];
-	const char *p_filename = filename;
+	const char *p_filename;
 
-	// A variable-width client measures by Unicode East Asian width, so it gets the ".eaw" sibling
-	// when one was installed; the loader cached both because the width mode is per session
-	if (UTF8_fixed_width == 0 &&
-		file_variant_name(filename, filename_variant, sizeof(filename_variant)) == 0 &&
-		file_shm_exists(filename_variant))
-	{
-		p_filename = filename_variant;
-	}
+	p_filename = display_file_name(filename, filename_variant, sizeof(filename_variant));
 
 	if ((p_shm = get_file_shm_readonly(p_filename, &data_len, &line_total, &p_data, &p_line_offsets)) == NULL)
 	{
@@ -1149,12 +1156,15 @@ int show_active_board(void)
 
 	char buffer[LINE_BUFFER_LEN];
 	long int len;
+	char filename_variant[FILE_NAME_LEN];
+	const char *p_filename;
 
 	if (p_shm == NULL)
 	{
-		if ((p_shm = get_file_shm_readonly(DATA_ACTIVE_BOARD, &data_len, &line_total, &p_data, &p_line_offsets)) == NULL)
+		p_filename = display_file_name(DATA_ACTIVE_BOARD, filename_variant, sizeof(filename_variant));
+		if ((p_shm = get_file_shm_readonly(p_filename, &data_len, &line_total, &p_data, &p_line_offsets)) == NULL)
 		{
-			log_error("get_file_shm(%s) error", DATA_ACTIVE_BOARD);
+			log_error("get_file_shm(%s) error", p_filename);
 			return KEY_NULL;
 		}
 	}
