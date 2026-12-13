@@ -19,6 +19,7 @@
 #include "menu.h"
 #include "screen.h"
 #include "str_process.h"
+#include "ws.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
@@ -1148,6 +1149,11 @@ static int bbsnet_connect(int n)
 			}
 		}
 
+		if (WS_v2 && ws_read_pending() != 0)
+		{
+			stdin_read_wait = 1;
+		}
+
 		if (bbsnet_conf[n].tunnel != BBSNET_TUNNEL_TELNET && !sock_read_wait)
 		{
 			// Pumping the session for other calls (e.g. ssh_channel_write) may already
@@ -1331,6 +1337,35 @@ static int bbsnet_connect(int n)
 						BBS_last_access_tm = time(NULL);
 						stdin_read_wait = 0;
 						break; // Check whether channel is still open
+					}
+				}
+				else if (WS_v2)
+				{
+					int ws_rows = 0;
+					int ws_cols = 0;
+
+					ret = (int)ws_read(STDIN_FILENO, input_buf + input_buf_len, sizeof(input_buf) - (size_t)input_buf_len);
+					if (ws_take_resize(&ws_rows, &ws_cols))
+					{
+						io_screen_set_size(ws_rows, ws_cols);
+					}
+					if (ret > 0)
+					{
+						input_buf_len += ret;
+						BBS_last_access_tm = time(NULL);
+
+						// Refresh current action while user input
+						if (user_online_update("BBS_NET") < 0)
+						{
+							log_error("user_online_update(BBS_NET) error");
+						}
+
+						continue;
+					}
+					if (ret == 0) // no complete message yet, or only a control message
+					{
+						stdin_read_wait = 0;
+						break;
 					}
 				}
 				else
@@ -1584,6 +1619,10 @@ static int bbsnet_connect(int n)
 						break;
 					}
 				}
+				else if (WS_v2)
+				{
+					ret = (int)ws_write(STDOUT_FILENO, output_conv + output_conv_offset, (size_t)(output_conv_len - output_conv_offset));
+				}
 				else
 				{
 					ret = (int)write(STDOUT_FILENO, output_conv + output_conv_offset, (size_t)(output_conv_len - output_conv_offset));
@@ -1756,15 +1795,6 @@ static int bbsnet_selchange(void)
 int bbs_net(void)
 {
 	int ch;
-
-	if (WS_v2)
-	{
-		clearscr();
-		moveto(1, 1);
-		prints("WebSocket 模式暂不支持站际穿梭\n");
-		press_any_key();
-		return 0;
-	}
 
 	if (load_bbsnet_conf(CONF_BBSNET) < 0)
 	{

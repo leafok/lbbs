@@ -55,7 +55,7 @@ test_user_list_SOURCES = ${SRC}/bbs.c ${SRC}/common.c ${SRC}/database.c ${SRC}/l
 # compiled a second time here. log.c, str_process.c and trie_dict.c are the real objects the
 # station list loader in that module calls into; the rest of its reach is stubbed in the test.
 test_bbs_net_CPPFLAGS = -I${top_srcdir}/src
-test_bbs_net_SOURCES = ${SRC}/log.c ${SRC}/str_process.c ${SRC}/trie_dict.c test_bbs_net.c
+test_bbs_net_SOURCES = ${SRC}/log.c ${SRC}/str_process.c ${SRC}/trie_dict.c ${SRC}/ws.c test_bbs_net.c
 # test_section_list_display.c takes section_list_display.c in as source for its static grid
 # helpers; the constants the list is built from come from the real modules below and everything
 # that would write to a terminal or read a live index is stubbed in the test.

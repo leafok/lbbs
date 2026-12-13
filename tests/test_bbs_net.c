@@ -170,6 +170,14 @@ int io_screen_take_resize(void)
 	return 0;
 }
 
+int io_screen_set_size(int rows, int cols)
+{
+	(void)rows;
+	(void)cols;
+
+	return 0;
+}
+
 void io_screen_get_client_size(int *rows, int *cols)
 {
 	*rows = SCREEN_ROWS;
