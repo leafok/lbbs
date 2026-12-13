@@ -77,7 +77,7 @@ test_article_op_CPPFLAGS = -I${top_srcdir}/src
 test_article_op_SOURCES = ${SRC}/bbs.c ${SRC}/common.c ${SRC}/hash_dict.c ${SRC}/log.c ${SRC}/lru_cache.c \
 						  ${SRC}/memory_pool.c ${SRC}/user_priv.c test_article_op.c
 
-AM_CFLAGS = -I${top_srcdir}/include -I${top_srcdir}/utils/game ${LIBSSH_CFLAGS} ${MYSQLCLIENT_CFLAGS} ${SYSTEMD_CFLAGS} ${LIBPCRE2_CFLAGS} ${ICONV_CFLAGS} \
+AM_CFLAGS = -I${top_srcdir}/include -I${top_srcdir}/utils/game \
 			-std=c17 -Wall -Werror -Wformat -Wpedantic -Wformat-security -Wconversion \
 			-Wdeprecated -finline-functions
 LIBS = ${LIBSSH_LIBS} ${MYSQLCLIENT_LIBS} ${SYSTEMD_LIBS} ${LIBPCRE2_LIBS} ${ICONV_LIBS} -ldl
