@@ -81,6 +81,55 @@ static void resolve_files(void)
 	}
 }
 
+// The ".eaw" sibling is preloaded next to its base and goes away with it, so a session of either
+// width mode reads one cache object, never the other
+static void test_file_variant(void)
+{
+	char variant[PATH_CAP];
+	void *p_shm;
+	size_t data_len;
+	long line_total;
+	long line_total_base = 0;
+	long line_total_variant = 0;
+	const void *p_data;
+	const long *p_line_offsets;
+
+	printf("Testing #5\n");
+
+	snprintf(variant, sizeof(variant), "%s%s", files[0], FILE_VARIANT_SUFFIX);
+
+	check_int(load_file(files[0]), 0, "load_file() of a file that has a .eaw sibling");
+
+	p_shm = get_file_shm_readonly(variant, &data_len, &line_total, &p_data, &p_line_offsets);
+	check_true(p_shm != NULL, "the .eaw sibling is cached under its own name");
+	if (p_shm != NULL)
+	{
+		line_total_variant = line_total;
+		check_int(detach_file_shm(p_shm), 0, "detach_file_shm(.eaw)");
+	}
+
+	p_shm = get_file_shm_readonly(files[0], &data_len, &line_total, &p_data, &p_line_offsets);
+	check_true(p_shm != NULL, "the base file is cached next to its .eaw sibling");
+	if (p_shm != NULL)
+	{
+		line_total_base = line_total;
+		check_int(detach_file_shm(p_shm), 0, "detach_file_shm(base)");
+	}
+
+	// The variant carries a glyph's second column as an ASCII pad, so it is split with the variable
+	// measure; under the widest measure every art row would grow past 80 columns and wrap
+	check_int(line_total_variant, line_total_base,
+			  "the .eaw sibling splits into the same number of lines as its base");
+
+	check_int(unload_file(files[0]), 0, "unload_file() of a file that has a .eaw sibling");
+	check_true(get_file_shm_readonly(variant, &data_len, &line_total, &p_data, &p_line_offsets) == NULL,
+			   "the .eaw shm object is gone with its base");
+	check_true(get_file_shm_readonly(files[0], &data_len, &line_total, &p_data, &p_line_offsets) == NULL,
+			   "the base shm object is gone");
+
+	section_report(5);
+}
+
 int main(int argc, char *argv[])
 {
 	int i;
@@ -211,6 +260,8 @@ int main(int argc, char *argv[])
 	}
 
 	section_report(4);
+
+	test_file_variant();
 
 	log_end();
 

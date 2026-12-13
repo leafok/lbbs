@@ -174,8 +174,8 @@ void set_input_echo(int echo)
 	// level echo in str_input() assumes, so the client has to stop echoing locally. WONT ECHO hands
 	// echoing back to the client. WILL SGA travels with the offer because the server also suppresses
 	// the go-ahead, and it is not undone here: who echoes and who sends GA are separate questions.
-	static const unsigned char telnet_server_echoes[] = { 0xff, 0xfb, 0x01, 0xff, 0xfb, 0x03 };
-	static const unsigned char telnet_client_echoes[] = { 0xff, 0xfc, 0x01 };
+	static const unsigned char telnet_server_echoes[] = {0xff, 0xfb, 0x01, 0xff, 0xfb, 0x03};
+	static const unsigned char telnet_client_echoes[] = {0xff, 0xfc, 0x01};
 
 	if (echo)
 	{
@@ -1002,10 +1002,21 @@ int display_file(const char *filename, int eof_exit)
 	const void *p_data;
 	const long *p_line_offsets;
 	long line_start = 0;
+	char filename_variant[FILE_NAME_LEN];
+	const char *p_filename = filename;
 
-	if ((p_shm = get_file_shm_readonly(filename, &data_len, &line_total, &p_data, &p_line_offsets)) == NULL)
+	// A variable-width client measures by Unicode East Asian width, so it gets the ".eaw" sibling
+	// when one was installed; the loader cached both because the width mode is per session
+	if (UTF8_fixed_width == 0 &&
+		file_variant_name(filename, filename_variant, sizeof(filename_variant)) == 0 &&
+		file_shm_exists(filename_variant))
 	{
-		log_error("get_file_shm(%s) error", filename);
+		p_filename = filename_variant;
+	}
+
+	if ((p_shm = get_file_shm_readonly(p_filename, &data_len, &line_total, &p_data, &p_line_offsets)) == NULL)
+	{
+		log_error("get_file_shm(%s) error", p_filename);
 		return KEY_NULL;
 	}
 
@@ -1024,7 +1035,7 @@ int display_file(const char *filename, int eof_exit)
 
 	if (detach_file_shm(p_shm) < 0)
 	{
-		log_error("detach_file_shm(%s) error", filename);
+		log_error("detach_file_shm(%s) error", p_filename);
 	}
 
 	return ret;

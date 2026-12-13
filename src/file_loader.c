@@ -37,7 +37,11 @@ static size_t shm_offsets_offset(size_t data_len)
 	return (sizeof(struct shm_header_t) + data_len + 1 + (sizeof(long) - 1)) / sizeof(long) * sizeof(long);
 }
 
-int load_file(const char *filename)
+// The base file must fit any reader, so it is split with the widest measure. A variant is only ever
+// read by variable-width clients and carries the second column of each ambiguous glyph as an ASCII
+// pad, which the widest measure would count as a third column and wrap every art row; a variant is
+// therefore split with the variable measure its readers use.
+static int load_file_one(const char *filename, int utf8_fixed_width)
 {
 	char shm_name[FILE_NAME_LEN];
 	int fd;
@@ -49,12 +53,6 @@ int load_file(const char *filename)
 	long line_total;
 	long line_offsets[MAX_SPLIT_FILE_LINES];
 	long *p_line_offsets;
-
-	if (filename == NULL)
-	{
-		log_error("NULL pointer error");
-		return -1;
-	}
 
 	if ((fd = open(filename, O_RDONLY)) < 0)
 	{
@@ -85,7 +83,7 @@ int load_file(const char *filename)
 	}
 
 	line_total = split_data_lines_mode(p_data, SCREEN_COLS, line_offsets, MAX_SPLIT_FILE_LINES, 1, NULL,
-									   STR_WIDTH_MODE_WIDEST);
+									   utf8_fixed_width);
 
 	// Allocate shared memory
 	size = shm_offsets_offset(data_len) + sizeof(long) * (size_t)(line_total + 1);
@@ -148,15 +146,9 @@ int load_file(const char *filename)
 	return 0;
 }
 
-int unload_file(const char *filename)
+static int unload_file_one(const char *filename)
 {
 	char shm_name[FILE_NAME_LEN];
-
-	if (filename == NULL)
-	{
-		log_error("NULL pointer error");
-		return -1;
-	}
 
 	shm_name_set(shm_name, sizeof(shm_name), "FILE_SHM", filename);
 
@@ -167,6 +159,96 @@ int unload_file(const char *filename)
 	}
 
 	return 0;
+}
+
+int file_variant_name(const char *filename, char *p_variant, size_t variant_size)
+{
+	int n;
+
+	if (filename == NULL || p_variant == NULL || variant_size == 0)
+	{
+		log_error("NULL pointer error");
+		return -1;
+	}
+
+	n = snprintf(p_variant, variant_size, "%s%s", filename, FILE_VARIANT_SUFFIX);
+	if (n < 0 || (size_t)n >= variant_size)
+	{
+		log_error("File name too long: %s", filename);
+		return -1;
+	}
+
+	return 0;
+}
+
+// Quiet on absence: this is a probe run on every display of a file without a variant
+int file_shm_exists(const char *filename)
+{
+	char shm_name[FILE_NAME_LEN];
+	int fd;
+
+	if (filename == NULL)
+	{
+		log_error("NULL pointer error");
+		return 0;
+	}
+
+	shm_name_set(shm_name, sizeof(shm_name), "FILE_SHM", filename);
+
+	if ((fd = shm_open(shm_name, O_RDONLY, 0600)) == -1)
+	{
+		return 0;
+	}
+
+	(void)close(fd);
+
+	return 1;
+}
+
+int load_file(const char *filename)
+{
+	char variant[FILE_NAME_LEN];
+
+	if (filename == NULL)
+	{
+		log_error("NULL pointer error");
+		return -1;
+	}
+
+	if (load_file_one(filename, STR_WIDTH_MODE_WIDEST) < 0)
+	{
+		return -1;
+	}
+
+	// Both renderings are cached because the cache is shared while the width mode is per session;
+	// a variant that is absent or unreadable just leaves the session on the base file
+	if (file_variant_name(filename, variant, sizeof(variant)) == 0 && access(variant, F_OK) == 0)
+	{
+		(void)load_file_one(variant, 0);
+	}
+
+	return 0;
+}
+
+int unload_file(const char *filename)
+{
+	char variant[FILE_NAME_LEN];
+	int ret;
+
+	if (filename == NULL)
+	{
+		log_error("NULL pointer error");
+		return -1;
+	}
+
+	ret = unload_file_one(filename);
+
+	if (file_variant_name(filename, variant, sizeof(variant)) == 0 && unload_file_one(variant) < 0)
+	{
+		ret = -2;
+	}
+
+	return ret;
 }
 
 void *get_file_shm_readonly(const char *filename, size_t *p_data_len, long *p_line_total, const void **pp_data, const long **pp_line_offsets)
