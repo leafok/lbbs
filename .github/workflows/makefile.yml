@@ -5,6 +5,7 @@ on:
     branches:
       - "main"
       - "v*.*"
+      - "innbbsd"
   pull_request:
     branches:
       - "main"
