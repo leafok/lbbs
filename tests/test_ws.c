@@ -785,6 +785,9 @@ int main(void)
 
 	log_end();
 
+	unlink("~test_ws.log");
+	unlink("~test_ws_error.log");
+
 	printf("%d check(s) failed\n", failed_checks);
 
 	return (failed_checks == 0 ? 0 : -1);
