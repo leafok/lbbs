@@ -42,6 +42,28 @@ enum bbs_const_t
     BBS_max_user_idle_time = 600, // 10 minutes
 
     BBS_current_action_max_len = 20,
+
+    // NNTP bridge (innbbsd)
+    NEWS_server_max_len = 255,
+    NEWS_port_default = 119,
+
+    INND_port_default = 7777,
+    INND_uid_default = 2333,
+    INND_interval_default = 60,
+    INND_interval_min = 5,
+    INND_interval_max = 3600,
+    INND_timeout_default = 8,
+    INND_timeout_min = 1,
+    INND_timeout_max = 120,
+    INND_peer_idle_default = 60,
+    INND_peer_idle_min = 5,
+    INND_peer_idle_max = 3600,
+    INND_max_article_default = 65536,
+    INND_max_article_min = 1024,
+    INND_max_article_max = 4 * 1024 * 1024,
+
+    INND_out_mode_post = 0,
+    INND_out_mode_ihave = 1,
 };
 
 // BBS
@@ -57,6 +79,17 @@ extern int BBS_max_client;
 extern int BBS_max_client_per_ip;
 extern char BBS_start_dt[BBS_start_dt_max_len + 1];
 extern int BBS_sys_id;
+
+// NNTP bridge
+extern char NEWS_server[NEWS_server_max_len + 1];
+extern in_port_t NEWS_port;
+extern in_port_t INND_port;
+extern int INND_uid;
+extern int INND_interval;
+extern int INND_out_mode;
+extern int INND_timeout;
+extern int INND_peer_idle;
+extern int INND_max_article;
 
 // User
 extern const int BBS_user_list_load_interval;

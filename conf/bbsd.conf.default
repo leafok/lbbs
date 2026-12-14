@@ -19,3 +19,14 @@ db_username user
 db_password pass
 db_database db
 db_timezone +08:00 # Keep it consistent with database setting
+
+# NNTP bridge (innbbsd). news_server empty and innd_port 0 keep it fully disabled.
+# news_server news.example.com
+news_port 119
+innd_port 7777
+innd_uid 2333
+innd_interval 60
+innd_out_mode post
+innd_timeout 8
+innd_peer_idle 60
+innd_max_article 65536

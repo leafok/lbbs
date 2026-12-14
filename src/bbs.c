@@ -37,6 +37,17 @@ int BBS_max_client_per_ip = MAX_CLIENT_PER_IP_LIMIT;
 char BBS_start_dt[BBS_start_dt_max_len + 1] = "2000年 1月 1日";
 int BBS_sys_id = 1;
 
+// NNTP bridge (innbbsd); no upstream and no listener until configured
+char NEWS_server[NEWS_server_max_len + 1] = "";
+in_port_t NEWS_port = NEWS_port_default;
+in_port_t INND_port = INND_port_default;
+int INND_uid = INND_uid_default;
+int INND_interval = INND_interval_default;
+int INND_out_mode = INND_out_mode_post;
+int INND_timeout = INND_timeout_default;
+int INND_peer_idle = INND_peer_idle_default;
+int INND_max_article = INND_max_article_default;
+
 const int BBS_section_list_load_interval = 1; // second
 
 // User
