@@ -12,6 +12,7 @@
 
 #include "article_cache.h"
 #include "article_post.h"
+#include "article_store.h"
 #include "bbs.h"
 #include "bwf.h"
 #include "database.h"
@@ -39,15 +40,10 @@ int article_post(const SECTION_LIST *p_section, ARTICLE *p_article_new)
 	MYSQL_RES *rs = NULL;
 	MYSQL_ROW row;
 	char sql[SQL_BUFFER_LEN];
-	char *sql_content = NULL;
 	EDITOR_DATA *p_editor_data = NULL;
 	char title_input[BBS_article_title_max_len + 1];
-	char title_f[BBS_article_title_max_len * 2 + 1];
 	char *content = NULL;
-	char *content_f = NULL;
 	long len_content;
-	int content_display_length;
-	char nickname_f[BBS_nickname_max_len * 2 + 1];
 	int sign_id = 0;
 	int reply_note = 1;
 	long len;
@@ -286,135 +282,43 @@ int article_post(const SECTION_LIST *p_section, ARTICLE *p_article_new)
 		rs = NULL;
 	}
 
-	// Calculate display length of content
-	content_display_length = str_length(content, 1);
+	// Persist content + article + exp + op-log in one transaction
+	article_store_req store_req;
+	article_store_res store_res;
 
-	// Begin transaction
-	if (mysql_query(db, "SET autocommit=0") != 0)
+	memset(&store_req, 0, sizeof(store_req));
+	store_req.sid = p_section->sid;
+	store_req.tid = 0;
+	store_req.parent_aid = 0;
+	store_req.uid = BBS_priv.uid;
+	store_req.sys_id = BBS_sys_id;
+	store_req.username = BBS_username;
+	store_req.nickname = BBS_nickname;
+	store_req.title = p_article_new->title;
+	store_req.content = content;
+	store_req.content_len = (int32_t)len_content;
+	store_req.transship = p_article_new->transship;
+	store_req.sub_ip = hostaddr_client;
+	store_req.reply_note = reply_note;
+	store_req.exp_snapshot = BBS_user_exp;
+	store_req.icon = 1;
+	store_req.exp_delta = (checkpriv(&BBS_priv, p_section->sid, S_GETEXP)
+							   ? (p_article_new->transship ? 5 : 15)
+							   : 0);
+	store_req.notify = 0;
+
+	if (article_store_write(db, &store_req, &store_res) != 0)
 	{
-		log_error("SET autocommit=0 error: %s", mysql_error(db));
+		log_error("article_store_write() error");
 		ret = -1;
 		goto cleanup;
 	}
 
-	if (mysql_query(db, "BEGIN") != 0)
-	{
-		log_error("Begin transaction error: %s", mysql_error(db));
-		ret = -1;
-		goto cleanup;
-	}
-
-	// Secure SQL parameters
-	content_f = malloc((size_t)len_content * 2 + 1);
-	if (content_f == NULL)
-	{
-		log_error("malloc(content_f) error: OOM");
-		ret = -1;
-		goto cleanup;
-	}
-
-	db_escape_string(db, nickname_f, sizeof(nickname_f), BBS_nickname,
-					 strnlen(BBS_nickname, sizeof(BBS_nickname)));
-	db_escape_string(db, title_f, sizeof(title_f), p_article_new->title,
-					 strnlen(p_article_new->title, sizeof(p_article_new->title)));
-	db_escape_string(db, content_f, (size_t)len_content * 2 + 1, content, (size_t)len_content);
+	p_article_new->aid = store_res.aid;
+	p_article_new->cid = store_res.cid;
 
 	free(content);
 	content = NULL;
-
-	// Add content
-	sql_content = malloc(SQL_BUFFER_LEN + (size_t)len_content * 2 + 1);
-	if (sql_content == NULL)
-	{
-		log_error("malloc(sql_content) error: OOM");
-		ret = -1;
-		goto cleanup;
-	}
-
-	snprintf(sql_content, SQL_BUFFER_LEN + (size_t)len_content * 2 + 1,
-			 "INSERT INTO bbs_content(AID, content) values(0, '%s')",
-			 content_f);
-
-	free(content_f);
-	content_f = NULL;
-
-	if (mysql_query(db, sql_content) != 0)
-	{
-		log_error("Add article content error: %s", mysql_error(db));
-		ret = -1;
-		goto cleanup;
-	}
-
-	p_article_new->cid = (int32_t)mysql_insert_id(db);
-
-	free(sql_content);
-	sql_content = NULL;
-
-	// Add article
-	snprintf(sql, sizeof(sql),
-			 "INSERT INTO bbs(SID, TID, UID, username, nickname, title, CID, transship, "
-			 "sub_dt, sub_ip, reply_note, exp, last_reply_dt, icon, length) "
-			 "VALUES(%d, 0, %d, '%s', '%s', '%s', %d, %d, NOW(), '%s', %d, %d, NOW(), 1, %d)",
-			 p_section->sid, BBS_priv.uid, BBS_username, nickname_f, title_f,
-			 p_article_new->cid, p_article_new->transship, hostaddr_client,
-			 reply_note, BBS_user_exp, content_display_length);
-
-	if (mysql_query(db, sql) != 0)
-	{
-		log_error("Add article error: %s", mysql_error(db));
-		ret = -1;
-		goto cleanup;
-	}
-
-	p_article_new->aid = (int32_t)mysql_insert_id(db);
-
-	// Link content to article
-	snprintf(sql, sizeof(sql),
-			 "UPDATE bbs_content SET AID = %d WHERE CID = %d",
-			 p_article_new->aid, p_article_new->cid);
-
-	if (mysql_query(db, sql) != 0)
-	{
-		log_error("Update content error: %s", mysql_error(db));
-		ret = -1;
-		goto cleanup;
-	}
-
-	// Add exp
-	if (checkpriv(&BBS_priv, p_section->sid, S_GETEXP)) // Except in test section
-	{
-		snprintf(sql, sizeof(sql),
-				 "UPDATE user_pubinfo SET exp = exp + %d WHERE UID = %d",
-				 (p_article_new->transship ? 5 : 15), BBS_priv.uid);
-
-		if (mysql_query(db, sql) != 0)
-		{
-			log_error("Update exp error: %s", mysql_error(db));
-			ret = -1;
-			goto cleanup;
-		}
-	}
-
-	// Add log
-	snprintf(sql, sizeof(sql),
-			 "INSERT INTO bbs_article_op(AID, UID, type, op_dt, op_ip)"
-			 "VALUES(%d, %d, 'A', NOW(), '%s')",
-			 p_article_new->aid, BBS_priv.uid, hostaddr_client);
-
-	if (mysql_query(db, sql) != 0)
-	{
-		log_error("Add log error: %s", mysql_error(db));
-		ret = -1;
-		goto cleanup;
-	}
-
-	// Commit transaction
-	if (mysql_query(db, "COMMIT") != 0)
-	{
-		log_error("Commit transaction error: %s", mysql_error(db));
-		ret = -1;
-		goto cleanup;
-	}
 
 	mysql_close(db);
 	db = NULL;
@@ -431,9 +335,7 @@ cleanup:
 	// Cleanup buffers
 	editor_data_cleanup(p_editor_data);
 
-	free(sql_content);
 	free(content);
-	free(content_f);
 
 	return (int)ret;
 }
@@ -758,15 +660,11 @@ int article_reply(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTIC
 	MYSQL_ROW row;
 	long line_offsets[MAX_EDITOR_DATA_LINES + 1];
 	char sql[SQL_BUFFER_LEN];
-	char *sql_content = NULL;
 	EDITOR_DATA *p_editor_data = NULL;
 	char title_input[BBS_article_title_max_len + sizeof("Re: ")];
-	char title_f[BBS_article_title_max_len * 2 + 1];
 	char *content = NULL;
 	char *content_f = NULL;
 	long len_content;
-	int content_display_length;
-	char nickname_f[BBS_nickname_max_len * 2 + 1];
 	int sign_id = 0;
 	int reply_note = 0;
 	int full_quote = 0;
@@ -780,9 +678,6 @@ int article_reply(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTIC
 	long i;
 	long ret = 0;
 	int topic_locked = 0;
-	char msg[BBS_msg_max_len];
-	char msg_f[BBS_msg_max_len * 2 + 1];
-	int len_msg;
 
 	if (p_section == NULL || p_article == NULL)
 	{
@@ -1161,195 +1056,42 @@ int article_reply(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTIC
 		rs = NULL;
 	}
 
-	// Calculate display length of content
-	content_display_length = str_length(content, 1);
+	// Persist content + reply + notifications + exp + op-log in one transaction
+	article_store_req store_req;
+	article_store_res store_res;
 
-	// Begin transaction
-	if (mysql_query(db, "SET autocommit=0") != 0)
+	memset(&store_req, 0, sizeof(store_req));
+	store_req.sid = p_section->sid;
+	store_req.tid = (p_article->tid == 0 ? p_article->aid : p_article->tid);
+	store_req.parent_tid = p_article->tid;
+	store_req.parent_aid = p_article->aid;
+	store_req.uid = BBS_priv.uid;
+	store_req.sys_id = BBS_sys_id;
+	store_req.username = BBS_username;
+	store_req.nickname = BBS_nickname;
+	store_req.title = p_article_new->title;
+	store_req.content = content;
+	store_req.content_len = (int32_t)len_content;
+	store_req.transship = 0;
+	store_req.sub_ip = hostaddr_client;
+	store_req.reply_note = reply_note;
+	store_req.exp_snapshot = BBS_user_exp;
+	store_req.icon = 1;
+	store_req.exp_delta = (checkpriv(&BBS_priv, p_section->sid, S_GETEXP) ? 3 : 0);
+	store_req.notify = 1;
+
+	if (article_store_write(db, &store_req, &store_res) != 0)
 	{
-		log_error("SET autocommit=0 error: %s", mysql_error(db));
+		log_error("article_store_write() error");
 		ret = -1;
 		goto cleanup;
 	}
 
-	if (mysql_query(db, "BEGIN") != 0)
-	{
-		log_error("Begin transaction error: %s", mysql_error(db));
-		ret = -1;
-		goto cleanup;
-	}
-
-	// Secure SQL parameters
-	content_f = malloc((size_t)len_content * 2 + 1);
-	if (content_f == NULL)
-	{
-		log_error("malloc(content_f) error: OOM");
-		ret = -1;
-		goto cleanup;
-	}
-
-	db_escape_string(db, nickname_f, sizeof(nickname_f), BBS_nickname,
-					 strnlen(BBS_nickname, sizeof(BBS_nickname)));
-	db_escape_string(db, title_f, sizeof(title_f), p_article_new->title,
-					 strnlen(p_article_new->title, sizeof(p_article_new->title)));
-	db_escape_string(db, content_f, (size_t)len_content * 2 + 1, content, (size_t)len_content);
+	p_article_new->aid = store_res.aid;
+	p_article_new->cid = store_res.cid;
 
 	free(content);
 	content = NULL;
-
-	// Add content
-	sql_content = malloc(SQL_BUFFER_LEN + (size_t)len_content * 2 + 1);
-	if (sql_content == NULL)
-	{
-		log_error("malloc(sql_content) error: OOM");
-		ret = -1;
-		goto cleanup;
-	}
-
-	snprintf(sql_content, SQL_BUFFER_LEN + (size_t)len_content * 2 + 1,
-			 "INSERT INTO bbs_content(AID, content) values(0, '%s')",
-			 content_f);
-
-	free(content_f);
-	content_f = NULL;
-
-	if (mysql_query(db, sql_content) != 0)
-	{
-		log_error("Add article content error: %s", mysql_error(db));
-		ret = -1;
-		goto cleanup;
-	}
-
-	p_article_new->cid = (int32_t)mysql_insert_id(db);
-
-	free(sql_content);
-	sql_content = NULL;
-
-	// Add article
-	snprintf(sql, sizeof(sql),
-			 "INSERT INTO bbs(SID, TID, UID, username, nickname, title, CID, transship, "
-			 "sub_dt, sub_ip, reply_note, exp, last_reply_dt, icon, length) "
-			 "VALUES(%d, %d, %d, '%s', '%s', '%s', %d, 0, NOW(), '%s', %d, %d, NOW(), 1, %d)",
-			 p_section->sid, (p_article->tid == 0 ? p_article->aid : p_article->tid),
-			 BBS_priv.uid, BBS_username, nickname_f, title_f,
-			 p_article_new->cid, hostaddr_client,
-			 reply_note, BBS_user_exp, content_display_length);
-
-	if (mysql_query(db, sql) != 0)
-	{
-		log_error("Add article error: %s", mysql_error(db));
-		ret = -1;
-		goto cleanup;
-	}
-
-	p_article_new->aid = (int32_t)mysql_insert_id(db);
-
-	// Update topic article
-	snprintf(sql, sizeof(sql),
-			 "UPDATE bbs SET reply_count = reply_count + 1, "
-			 "last_reply_dt = NOW(), last_reply_UID=%d, last_reply_username = '%s', "
-			 "last_reply_nickname = '%s' WHERE AID = %d",
-			 BBS_priv.uid, BBS_username, nickname_f,
-			 (p_article->tid == 0 ? p_article->aid : p_article->tid));
-
-	if (mysql_query(db, sql) != 0)
-	{
-		log_error("Update topic article error: %s", mysql_error(db));
-		ret = -1;
-		goto cleanup;
-	}
-
-	// Link content to article
-	snprintf(sql, sizeof(sql),
-			 "UPDATE bbs_content SET AID = %d WHERE CID = %d",
-			 p_article_new->aid, p_article_new->cid);
-
-	if (mysql_query(db, sql) != 0)
-	{
-		log_error("Update content error: %s", mysql_error(db));
-		ret = -1;
-		goto cleanup;
-	}
-
-	// Notify the authors of the topic / article which is replyed.
-	snprintf(sql, sizeof(sql),
-			 "SELECT DISTINCT UID FROM bbs WHERE (AID = %d OR AID = %d) "
-			 "AND visible AND reply_note AND UID <> %d",
-			 p_article->tid, p_article->aid, BBS_priv.uid);
-
-	if (mysql_query(db, sql) != 0)
-	{
-		log_error("Read reply info error: %s", mysql_error(db));
-		ret = -1;
-		goto cleanup;
-	}
-	if ((rs = mysql_store_result(db)) == NULL)
-	{
-		log_error("Get reply info failed");
-		ret = -1;
-		goto cleanup;
-	}
-
-	while ((row = mysql_fetch_row(rs)))
-	{
-		// Send notification message
-		len_msg = snprintf(msg, BBS_msg_max_len,
-						   "有人回复了您所发表/回复的文章，快来"
-						   "[article %d]看看[/article]《%s》吧！\n",
-						   p_article_new->aid, p_article_new->title);
-
-		db_escape_string(db, msg_f, sizeof(msg_f), msg, (size_t)len_msg);
-
-		snprintf(sql, sizeof(sql),
-				 "INSERT INTO bbs_msg(fromUID, toUID, content, send_dt, send_ip) "
-				 "VALUES(%d, %d, '%s', NOW(), '%s')",
-				 BBS_sys_id, atoi(row[0]), msg_f, hostaddr_client);
-
-		if (mysql_query(db, sql) != 0)
-		{
-			log_error("Insert msg error: %s", mysql_error(db));
-			ret = -1;
-			goto cleanup;
-		}
-	}
-	mysql_free_result(rs);
-	rs = NULL;
-
-	// Add exp
-	if (checkpriv(&BBS_priv, p_section->sid, S_GETEXP)) // Except in test section
-	{
-		snprintf(sql, sizeof(sql),
-				 "UPDATE user_pubinfo SET exp = exp + %d WHERE UID = %d",
-				 3, BBS_priv.uid);
-
-		if (mysql_query(db, sql) != 0)
-		{
-			log_error("Update exp error: %s", mysql_error(db));
-			ret = -1;
-			goto cleanup;
-		}
-	}
-
-	// Add log
-	snprintf(sql, sizeof(sql),
-			 "INSERT INTO bbs_article_op(AID, UID, type, op_dt, op_ip)"
-			 "VALUES(%d, %d, 'A', NOW(), '%s')",
-			 p_article_new->aid, BBS_priv.uid, hostaddr_client);
-
-	if (mysql_query(db, sql) != 0)
-	{
-		log_error("Add log error: %s", mysql_error(db));
-		ret = -1;
-		goto cleanup;
-	}
-
-	// Commit transaction
-	if (mysql_query(db, "COMMIT") != 0)
-	{
-		log_error("Commit transaction error: %s", mysql_error(db));
-		ret = -1;
-		goto cleanup;
-	}
 
 	mysql_close(db);
 	db = NULL;
@@ -1367,7 +1109,6 @@ cleanup:
 	// Cleanup buffers
 	editor_data_cleanup(p_editor_data);
 
-	free(sql_content);
 	free(content);
 	free(content_f);
 
