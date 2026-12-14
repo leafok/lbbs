@@ -2,7 +2,14 @@
 
 The Chinese version of this changelog is available at [ChangeLog.zh_CN.md](ChangeLog.zh_CN.md).
 
-## 2026-12-12 v1.12
+## Unreleased
+
+### Major Features Added
+
+1. A standalone `innbbsd` daemon brings back the BBS<->Usenet NNTP bridge: passive `IHAVE` on 7777, outbound
+   `POST`/`IHAVE` from the `bbs_article_op` log, active `GROUP/HEAD/BODY` pulls, RFC 2047 and charset conversion,
+   cancel handling, and its own systemd unit. `article_post.c` now writes through the shared `article_store`.
+
 
 ### Major Features Added
 

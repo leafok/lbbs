@@ -187,6 +187,18 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now lbbs.service
 ```
 
+### NNTP 转信桥（innbbsd）
+
+同一次 `make install` 还会安装 `lbbs-innbbsd.service` 与 `bin/innbbsd`。转信桥默认关闭：只有在 `conf/bbsd.conf` 里配置了 `innd_port`（被动监听，默认 7777）或 `news_server`（上游转信）时才会启动，两者都为空会被前置检查拒绝。先按“主修”段执行 `leafok_bbs/TODO/sql/2026-12-13_innd_tables.sql`，然后：
+
+```bash
+sudo systemctl enable --now lbbs-innbbsd.service
+/usr/local/lbbs/bin/innbbsd --check    # 配置 + 数据库前置检查，退出码即结果
+journalctl -u lbbs-innbbsd -f
+```
+
+`SIGHUP` 重载 `conf/bbsd.conf`；`innd_access` 与 `innd_conf` 都是按需现查，改授权或改组无需重启。修改 `innd_port` 或 `bbs_address` 需要重启。unit 使用 `Type=simple`，因为进程不发送 `sd_notify()`。
+
 ## 12. （可选）设置 logrotate
 
 `make install` 会将完成变量替换后的 `lbbs.logrotate` 安装为 `/etc/logrotate.d/lbbs`。如果 logrotate 使用其它路径，可通过 `--with-logrotatedir=DIR` 覆盖。

@@ -193,6 +193,18 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now lbbs.service
 ```
 
+### NNTP bridge (innbbsd)
+
+The same `make install` also installs `lbbs-innbbsd.service` and `bin/innbbsd`. The bridge stays disabled until `conf/bbsd.conf` sets `innd_port` (for a passive listener, default 7777) or `news_server` (for an upstream feed); both empty means the preflight refuses to start. Apply `leafok_bbs/TODO/sql/2026-12-13_innd_tables.sql` (the forward section only) first, then:
+
+```bash
+sudo systemctl enable --now lbbs-innbbsd.service
+/usr/local/lbbs/bin/innbbsd --check    # configuration + database preflight, exit status tells the story
+journalctl -u lbbs-innbbsd -f
+```
+
+`SIGHUP` reloads `conf/bbsd.conf`; `innd_access` and `innd_conf` are read per use, so a permission or group change takes effect without a restart. Changing `innd_port` or `bbs_address` needs a restart. The unit is `Type=simple` because the daemon does not call `sd_notify()`.
+
 ## 12. (Optional) Set Up logrotate
 
 `make install` drops the substituted `lbbs.logrotate` as `/etc/logrotate.d/lbbs`. Override with `--with-logrotatedir=DIR` if your logrotate uses a different path.
