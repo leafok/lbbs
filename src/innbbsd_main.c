@@ -38,6 +38,8 @@ struct arg_option_t
 
 static void arg_foreground(void);
 static void arg_check(void);
+static void arg_display_log(void);
+static void arg_display_error_log(void);
 static void arg_help(void);
 static void arg_version(void);
 static void arg_compile_info(void);
@@ -50,12 +52,19 @@ static const struct arg_option_t arg_options[] = {
 	{"-h", "--help", "Display help message", arg_help},
 	{"-v", "--version", "Display version information", arg_version},
 	{NULL, "--check", "Validate configuration and database, then exit", arg_check},
+	{NULL, "--display-log", "Display standard log information", arg_display_log},
+	{NULL, "--display-error-log", "Display error log information", arg_display_error_log},
 	{"-C", "--compile-config", "Display compile configuration", arg_compile_info}};
 
 static const int arg_options_count = (int)(sizeof(arg_options) / sizeof(arg_options[0]));
 
 static int daemon_service = 1;
 static int check_only = 0;
+static int std_log_redir = 0;
+static int error_log_redir = 0;
+
+static const char LOG_FILE_INNBBSD_INFO[] = "log/innbbsd.log";
+static const char LOG_FILE_INNBBSD_ERROR[] = "log/innbbsd_error.log";
 
 // Its own shm: trie_dict_init() unlinks and recreates the object, so sharing
 // bbsd's VAR_TRIE_DICT_SHM would wipe the daemon's tag/word dictionaries.
@@ -72,9 +81,19 @@ static void arg_check(void)
 	daemon_service = 0; // a check must run in the foreground so its status is ours
 }
 
+static void arg_display_log(void)
+{
+	std_log_redir = 1;
+}
+
+static void arg_display_error_log(void)
+{
+	error_log_redir = 1;
+}
+
 static void arg_usage(void)
 {
-	fprintf(stderr, "Usage: innbbsd [-fhvC] [--check]\n\n");
+	fprintf(stderr, "Usage: innbbsd [-fhvC] [--check] [--display-log] [--display-error-log]\n\n");
 
 	for (int i = 0; i < arg_options_count; i++)
 	{
@@ -289,9 +308,18 @@ int main(int argc, char *argv[])
 
 	fprintf(stderr, "%s\n", APP_INFO);
 
-	if (log_begin(LOG_FILE_INFO, LOG_FILE_ERROR) < 0)
+	if (log_begin(LOG_FILE_INNBBSD_INFO, LOG_FILE_INNBBSD_ERROR) < 0)
 	{
 		return 1;
+	}
+
+	if ((!daemon_service) && std_log_redir)
+	{
+		log_common_redir(STDERR_FILENO);
+	}
+	if ((!daemon_service) && error_log_redir)
+	{
+		log_error_redir(STDERR_FILENO);
 	}
 
 	log_common("Starting %s", APP_INFO);
