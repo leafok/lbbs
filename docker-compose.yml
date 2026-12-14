@@ -16,6 +16,22 @@ services:
       - bbsd-utils-conf:/usr/local/lbbs/utils/conf
     command: [ "/usr/local/lbbs/bin/bbsd", "-f" ]
 
+  # NNTP bridge; disabled until conf/bbsd.conf sets innd_port (7777) or news_server
+  innbbsd:
+    image: leafok/lbbs-bbsd
+    build:
+      context: .
+      dockerfile: Dockerfile/dockerfile.bbsd
+    ports:
+      - "7777:7777"
+    volumes:
+      - bbsd-conf:/usr/local/lbbs/conf
+      - bbsd-data:/usr/local/lbbs/data
+      - bbsd-var:/usr/local/lbbs/var
+      - bbsd-log:/usr/local/lbbs/log
+      - bbsd-utils-conf:/usr/local/lbbs/utils/conf
+    command: [ "/usr/local/lbbs/bin/innbbsd", "-f" ]
+
 volumes:
   bbsd-conf:
     driver: local
