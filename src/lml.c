@@ -104,11 +104,24 @@ static int lml_tag_quote_filter(const char *tag_name, const char *tag_param_buf,
 
 static int lml_tag_disabled = 0;
 
+// [plain] turns everything literal (tags and ANSI); [nolml] disables LML tag
+// parsing only, leaving ANSI colour escape sequences in effect. Both are
+// one-way for the rest of the string.
+static int ansi_color_disabled = 0;
+
 static int lml_tag_disable_filter(const char *tag_name, const char *tag_param_buf, char *tag_output_buf, size_t tag_output_buf_len, int quote_mode)
 {
 	lml_tag_disabled = 1;
+	ansi_color_disabled = 1;
 
 	return snprintf(tag_output_buf, tag_output_buf_len, "%s", (quote_mode ? "[plain]" : ""));
+}
+
+static int lml_tag_no_lml_filter(const char *tag_name, const char *tag_param_buf, char *tag_output_buf, size_t tag_output_buf_len, int quote_mode)
+{
+	lml_tag_disabled = 1;
+
+	return snprintf(tag_output_buf, tag_output_buf_len, "%s", (quote_mode ? "[nolml]" : ""));
 }
 
 typedef struct lml_tag_def_t
@@ -123,7 +136,7 @@ typedef struct lml_tag_def_t
 const LML_TAG_DEF lml_tag_def[] = {
 	// Definition of tuple: {lml_tag, lml_output, default_param, quote_mode_output, lml_filter_cb}
 	{"plain", NULL, NULL, NULL, lml_tag_disable_filter},
-	{"nolml", "", NULL, "", NULL}, // deprecated
+	{"nolml", NULL, NULL, NULL, lml_tag_no_lml_filter},
 	{"lml", "", NULL, "", NULL},   // deprecated
 	{"align", "", "", "", NULL},   // N/A
 	{"/align", "", "", "", NULL},  // N/A
@@ -271,6 +284,7 @@ int lml_render(const char *str_in, char *str_out, int buf_len, int width, int qu
 	}
 
 	lml_tag_disabled = 0;
+	ansi_color_disabled = 0;
 	lml_tag_quote_level = 0;
 	// A closing tag renders the parameter its opening tag carried; until a tag carries one
 	// there is no parameter, and the buffer must not be read at all
@@ -326,7 +340,7 @@ int lml_render(const char *str_in, char *str_out, int buf_len, int width, int qu
 			new_line = 0;
 		}
 
-		if (!quote_mode && !lml_tag_disabled && str_in[i] == '\033' && str_in[i + 1] == '[') // Escape sequence
+		if (!quote_mode && !ansi_color_disabled && str_in[i] == '\033' && str_in[i + 1] == '[') // Escape sequence
 		{
 			for (k = i + 2; isdigit((unsigned char)str_in[k]) || str_in[k] == ';' || str_in[k] == '?'; k++)
 				;
