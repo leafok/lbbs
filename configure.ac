@@ -132,6 +132,7 @@ AC_CONFIG_FILES([Makefile
                  utils/Makefile
                  utils/game/Makefile
                  conf/lbbs.service
+                 conf/lbbs-innbbsd.service
                  conf/lbbs.logrotate])
 
 AC_OUTPUT

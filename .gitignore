@@ -61,7 +61,9 @@ lt_*.c
 # Generated conf / logrotate / systemd unit files (from .in templates)
 conf/lbbs.logrotate
 conf/lbbs.service
+conf/lbbs-innbbsd.service
 conf/lbbs.service~
+conf/lbbs-innbbsd.service~
 conf/lbbs.logrotate~
 
 # Runtime state and per-user config overrides
@@ -91,6 +93,7 @@ utils/conf/db_conn.conf.php
 
 # Installed daemon binary
 src/bbsd
+src/innbbsd
 
 # Test tree: only track sources; ignore build & runtime artifacts
 /tests/*
