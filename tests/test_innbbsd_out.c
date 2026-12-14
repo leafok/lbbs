@@ -148,7 +148,6 @@ static int create_temp_schema(void)
 		"  use_post tinyint unsigned NOT NULL DEFAULT 0,"
 		"  use_ihave tinyint unsigned NOT NULL DEFAULT 0,"
 		"  control tinyint unsigned NOT NULL DEFAULT 0,"
-		"  `get` tinyint unsigned NOT NULL DEFAULT 1,"
 		"  ihave tinyint unsigned NOT NULL DEFAULT 0,"
 		"  enable tinyint unsigned NOT NULL DEFAULT 1,"
 		"  comment varchar(120) NOT NULL DEFAULT '',"

@@ -128,7 +128,6 @@ static int create_temp_schema(void)
 		"  use_post tinyint unsigned NOT NULL DEFAULT 0,"
 		"  use_ihave tinyint unsigned NOT NULL DEFAULT 0,"
 		"  control tinyint unsigned NOT NULL DEFAULT 0,"
-		"  `get` tinyint unsigned NOT NULL DEFAULT 1,"
 		"  ihave tinyint unsigned NOT NULL DEFAULT 0,"
 		"  enable tinyint unsigned NOT NULL DEFAULT 1,"
 		"  comment varchar(120) NOT NULL DEFAULT '',"
@@ -402,8 +401,8 @@ int main(int argc, char *argv[])
 
 	innbbsd_passive_set_db(db);
 
-	CHECK(run_sql("INSERT INTO innd_access (ip, control, `get`, ihave, enable) "
-				  "VALUES ('10.9.8.7', 0, 1, 1, 1)") == 0,
+	CHECK(run_sql("INSERT INTO innd_access (ip, control, ihave, enable) "
+				  "VALUES ('10.9.8.7', 0, 1, 1)") == 0,
 		  "seed innd_access");
 	CHECK(run_sql("INSERT INTO innd_conf (ID, newsgroup, SID, `in`, `out`, passive_mode) "
 				  "VALUES (1, 'test.group', 7, 1, 0, 1)") == 0,
@@ -710,8 +709,8 @@ int main(int argc, char *argv[])
 	}
 
 	// A peer may only feed groups of its own server
-	run_sql("INSERT INTO innd_access (ip, server, control, `get`, ihave, enable) "
-			"VALUES ('10.9.8.9', 'A', 0, 1, 1, 1)");
+	run_sql("INSERT INTO innd_access (ip, server, control, ihave, enable) "
+			"VALUES ('10.9.8.9', 'A', 0, 1, 1)");
 	run_sql("INSERT INTO innd_conf (ID, newsgroup, server, SID, `in`, `out`) "
 			"VALUES (4, 'other.group', 'B', 7, 1, 0)");
 	run_sql("INSERT INTO innd_conf (ID, newsgroup, server, SID, `in`, `out`) "

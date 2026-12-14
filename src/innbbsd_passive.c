@@ -573,7 +573,7 @@ int innbbsd_passive_add(int fd, const char *ip)
 
 	db_escape_string(db, ip_f, sizeof(ip_f), ip, strlen(ip));
 	snprintf(sql, sizeof(sql),
-			 "SELECT server, `get`, ihave FROM innd_access WHERE ip = '%s' AND enable = 1 LIMIT 1",
+			 "SELECT server, ihave FROM innd_access WHERE ip = '%s' AND enable = 1 LIMIT 1",
 			 ip_f);
 	if (mysql_query(db, sql) != 0 || (rs = mysql_store_result(db)) == NULL)
 	{
@@ -596,7 +596,7 @@ int innbbsd_passive_add(int fd, const char *ip)
 	{
 		strncpy(p->server, row[0], sizeof(p->server) - 1);
 	}
-	p->access_ihave = (row[2] != NULL && atoi(row[2]) != 0);
+	p->access_ihave = (row[1] != NULL && atoi(row[1]) != 0);
 	mysql_free_result(rs);
 
 	queue_str(p, "200 innbbsd ready.\r\n");
