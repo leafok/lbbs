@@ -9,6 +9,7 @@
 #include "config.h"
 #endif
 
+#include "base64.h"
 #include "ws.h"
 #include "log.h"
 #include <ctype.h>
@@ -177,42 +178,6 @@ static void ws_sha1_final(WS_SHA1_CTX *ctx, unsigned char digest[20])
 	}
 }
 
-// Base64 of a 20 byte digest is always 28 characters, without padding concerns
-static void ws_base64(const unsigned char *in, size_t len, char *out)
-{
-	static const char alphabet[] =
-		"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-	size_t i, o = 0;
-
-	for (i = 0; i + 2 < len; i += 3)
-	{
-		out[o++] = alphabet[in[i] >> 2];
-		out[o++] = alphabet[((in[i] & 0x03) << 4) | (in[i + 1] >> 4)];
-		out[o++] = alphabet[((in[i + 1] & 0x0f) << 2) | (in[i + 2] >> 6)];
-		out[o++] = alphabet[in[i + 2] & 0x3f];
-	}
-
-	if (i < len)
-	{
-		out[o++] = alphabet[in[i] >> 2];
-		if (i + 1 < len)
-		{
-			out[o++] = alphabet[((in[i] & 0x03) << 4) | (in[i + 1] >> 4)];
-			out[o++] = alphabet[(in[i + 1] & 0x0f) << 2];
-		}
-		else
-		{
-			out[o++] = alphabet[(in[i] & 0x03) << 4];
-			out[o++] = '=';
-			out[o++] = '=';
-			return;
-		}
-		out[o++] = '=';
-	}
-
-	out[o] = '\0';
-}
-
 static void ws_accept_key(const char *key, char out[29])
 {
 	static const char guid[] = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
@@ -223,7 +188,7 @@ static void ws_accept_key(const char *key, char out[29])
 	ws_sha1_update(&ctx, key, strlen(key));
 	ws_sha1_update(&ctx, guid, sizeof(guid) - 1);
 	ws_sha1_final(&ctx, digest);
-	ws_base64(digest, sizeof(digest), out);
+	(void)base64_encode(digest, sizeof(digest), out, 29);
 }
 
 static int ws_contains_ci(const char *haystack, const char *needle)
