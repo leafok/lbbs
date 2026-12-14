@@ -74,6 +74,43 @@ const char *str_in[] = {
 
 const int str_cnt = sizeof(str_in) / sizeof(const char *);
 
+static int test_nolml_mode(void)
+{
+	char buf[STR_OUT_BUF_SIZE];
+	const char *in = "[nolml][color red]Red[/color]\033[1;31mRed\033[m tail";
+	const char *expect = "[color red]Red[/color]\033[1;31mRed\033[m tail";
+	int j;
+
+	j = lml_render(in, buf, sizeof(buf), 80, 0);
+	if (j != (int)strlen(expect) || strcmp(buf, expect) != 0)
+	{
+		printf("[nolml] mismatch: len=%d [%s]\n", j, buf);
+		return -1;
+	}
+
+	// [nolml] is one-way: [lml] is literal text, not a re-enable marker
+	in = "[nolml]A[lml][color red]B[/color]";
+	expect = "A[lml][color red]B[/color]";
+	j = lml_render(in, buf, sizeof(buf), 80, 0);
+	if (j != (int)strlen(expect) || strcmp(buf, expect) != 0)
+	{
+		printf("[nolml] one-way mismatch: len=%d [%s]\n", j, buf);
+		return -1;
+	}
+
+	// [plain] suppresses ANSI as well: ESC introducer dropped, rest literal
+	in = "[plain]\033[1;31mX\033[m [color red]B[/color]";
+	expect = "[1;31mX[m [color red]B[/color]";
+	j = lml_render(in, buf, sizeof(buf), 80, 0);
+	if (j != (int)strlen(expect) || strcmp(buf, expect) != 0)
+	{
+		printf("[plain] ANSI mismatch: len=%d [%s]\n", j, buf);
+		return -1;
+	}
+
+	return 0;
+}
+
 // A tag output that is wider than a whole line on its own (a long URL) must still be emitted:
 // the caller wraps lines by its own width, and dropping the output would lose the link
 static int test_wide_tag_output(void)
@@ -265,6 +302,11 @@ int main(int argc, char *argv[])
 		}
 	}
 	printf("Test #2: Done\n\n");
+
+	if (test_nolml_mode() != 0)
+	{
+		return -1;
+	}
 
 	if (test_wide_tag_output() != 0)
 	{
