@@ -1,5 +1,5 @@
 # test_ssh_server binds a port and loops forever, so it is built but never run by check
-unit_TESTS = test_trie_dict test_file_loader test_section_list test_lml test_article_favor test_article_view_log \
+unit_TESTS = test_trie_dict test_file_loader test_section_list test_lml test_article_favor test_article_view_log test_article_store \
 			 test_memory_pool test_bbs test_bwf test_hash_dict test_ip_mask test_user_priv test_str_process \
 			 test_user_stat test_menu test_editor test_article_cache test_common test_bbs_cmd test_init test_io test_log \
 			 test_section_list_loader test_user_list test_bbs_net test_section_list_display test_database test_lru_cache \
@@ -20,6 +20,7 @@ test_ssh_server_SOURCES = ${SRC}/log.c test_ssh_server.c
 test_article_favor_SOURCES = ${SRC}/article_favor.c ${SRC}/bbs.c ${SRC}/common.c ${SRC}/database.c ${SRC}/log.c ${SRC}/section_list.c \
 							 test_article_favor.c ${SRC}/trie_dict.c ${SRC}/user_list.c ${SRC}/user_priv.c ${SRC}/user_stat.c
 test_article_view_log_SOURCES = ${SRC}/article_view_log.c ${SRC}/database.c ${SRC}/log.c test_article_view_log.c
+test_article_store_SOURCES = ${SRC}/article_store.c ${SRC}/database.c ${SRC}/log.c ${SRC}/str_process.c test_article_store.c
 test_memory_pool_SOURCES = ${SRC}/log.c ${SRC}/memory_pool.c test_memory_pool.c
 test_bbs_SOURCES = ${SRC}/bbs.c ${SRC}/log.c test_bbs.c ${SRC}/user_priv.c
 test_bwf_SOURCES = ${SRC}/bwf.c ${SRC}/log.c test_bwf.c
