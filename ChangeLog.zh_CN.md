@@ -2,14 +2,13 @@
 
 英文版本的更新日志位于 [ChangeLog.md](ChangeLog.md)。
 
-## 未发布
+## 2026-12-14 v1.13
 
 ### 新增主要功能
 
-1. 新增独立的 `innbbsd` 守护进程，复活 BBS<->Usenet 的 NNTP 转信：7777 被动 `IHAVE`、从 `bbs_article_op`
-   日志派生并主动 `POST`/`IHAVE` 发信、`GROUP/HEAD/BODY` 主动拉取、RFC 2047 与字符集转换、cancel 处理，
-   并自带 systemd unit。`article_post.c` 改为经由共享的 `article_store` 落库。
+1. 新增独立的 `innbbsd` 守护进程，复活 BBS<->Usenet 的 NNTP 转信
 
+## 2026-12-10 v1.12
 
 ### 新增主要功能
 
