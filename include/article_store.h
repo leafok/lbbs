@@ -15,25 +15,25 @@
 
 typedef struct
 {
-	int32_t sid;           // section id
-	int32_t tid;           // 0 = new topic; otherwise the root article AID
-	int32_t parent_tid;    // replied-to article's TID as the caller sees it (may be 0); notification scope
-	int32_t parent_aid;    // replied-to article AID (notification scope); 0 for a new topic
-	int32_t uid;           // author UID
-	int32_t sys_id;        // sender of the reply notification; used only when notify != 0
-	const char *username;  // author username (escaped by the store)
-	const char *nickname;  // author nickname (escaped by the store)
-	const char *title;     // article title (escaped by the store)
-	const char *content;   // article body, LML text (escaped by the store)
-	int32_t content_len;   // body bytes; negative means strlen(content)
-	int transship;         // 0/1; reply callers pass 0
-	const char *sub_ip;    // source address (escaped by the store)
-	int reply_note;        // 0/1 written to bbs.reply_note
-	int exp_snapshot;      // value written to bbs.exp (author exp at post time)
-	int icon;              // value written to bbs.icon (interactive paths use 1)
-	int exp_delta;         // 0 = do not touch user_pubinfo.exp; otherwise add this
-	int64_t sub_epoch;     // >0 = UTC epoch for sub_dt/last_reply_dt instead of NOW()
-	int notify;            // 1 = insert bbs_msg notifications for reply authors
+	int32_t sid;		  // section id
+	int32_t tid;		  // 0 = new topic; otherwise the root article AID
+	int32_t parent_tid;	  // replied-to article's TID as the caller sees it (may be 0); notification scope
+	int32_t parent_aid;	  // replied-to article AID (notification scope); 0 for a new topic
+	int32_t uid;		  // author UID
+	int32_t sys_id;		  // sender of the reply notification; used only when notify != 0
+	const char *username; // author username (escaped by the store)
+	const char *nickname; // author nickname (escaped by the store)
+	const char *title;	  // article title (escaped by the store)
+	const char *content;  // article body, LML text (escaped by the store)
+	int32_t content_len;  // body bytes; negative means strlen(content)
+	int transship;		  // 0/1; reply callers pass 0
+	const char *sub_ip;	  // source address (escaped by the store)
+	int reply_note;		  // 0/1 written to bbs.reply_note
+	int exp_snapshot;	  // value written to bbs.exp (author exp at post time)
+	int icon;			  // value written to bbs.icon (interactive paths use 1)
+	int exp_delta;		  // 0 = do not touch user_pubinfo.exp; otherwise add this
+	int64_t sub_epoch;	  // >0 = UTC epoch for sub_dt/last_reply_dt instead of NOW()
+	int notify;			  // 1 = insert bbs_msg notifications for reply authors
 } article_store_req;
 
 typedef struct
