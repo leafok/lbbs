@@ -534,8 +534,8 @@ static void register_events(MYSQL *db, long *last)
 
 							db_escape_string(db, server_f, sizeof(server_f), r3[0], strlen(r3[0]));
 							snprintf(q, sizeof(q),
-									 "INSERT INTO innd_log (msg_id, SID, server, AID, art_id, dir, code, "
-									 "attempts, dt) VALUES ('%s', %ld, '%s', %ld, 0, 'O', 0, 0, NOW()) "
+									 "INSERT INTO innd_log (msg_id, SID, server, AID, dir, code, "
+									 "attempts, dt) VALUES ('%s', %ld, '%s', %ld, 'O', 0, 0, NOW()) "
 									 "ON DUPLICATE KEY UPDATE AID = VALUES(AID)",
 									 msg_f, sid, server_f, aid);
 							exec_sql(db, q);
@@ -581,8 +581,8 @@ static void register_events(MYSQL *db, long *last)
 					db_escape_string(db, server_f, sizeof(server_f), server, strlen(server));
 
 					snprintf(q, sizeof(q),
-							 "INSERT INTO innd_log (msg_id, SID, server, AID, art_id, dir, code, "
-							 "attempts, dt) VALUES ('%s', %ld, '%s', %ld, 0, 'O', 0, 0, NOW()) "
+							 "INSERT INTO innd_log (msg_id, SID, server, AID, dir, code, "
+							 "attempts, dt) VALUES ('%s', %ld, '%s', %ld, 'O', 0, 0, NOW()) "
 							 "ON DUPLICATE KEY UPDATE AID = VALUES(AID)",
 							 msg_f, sid, server_f, aid);
 					exec_sql(db, q);

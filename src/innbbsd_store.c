@@ -466,6 +466,37 @@ int innbbsd_ingest(MYSQL *db, const char *peer_ip, const char *peer_server,
 		return INNBBSD_INGEST_SELF;
 	}
 
+	// Duplicate Message-ID for this peer or local article echoed by the feed
+	{
+		char msg_id_f[1025];
+		char server_f[128];
+		char dup_sql[2048];
+		MYSQL_RES *dup_rs;
+
+		db_escape_string(db, msg_id_f, sizeof(msg_id_f), msg_id, strlen(msg_id));
+		db_escape_string(db, server_f, sizeof(server_f), peer_server, strlen(peer_server));
+		snprintf(dup_sql, sizeof(dup_sql),
+				 "SELECT 1 FROM innd_log WHERE server = '%s' AND msg_id = '%s' LIMIT 1",
+				 server_f, msg_id_f);
+		if (mysql_query(db, dup_sql) != 0)
+		{
+			log_error("passive: duplicate lookup error: %s", mysql_error(db));
+			return INNBBSD_INGEST_STORAGE;
+		}
+		dup_rs = mysql_store_result(db);
+		if (dup_rs == NULL)
+		{
+			log_error("passive: duplicate store_result error: %s", mysql_error(db));
+			return INNBBSD_INGEST_STORAGE;
+		}
+		if (mysql_fetch_row(dup_rs) != NULL)
+		{
+			mysql_free_result(dup_rs);
+			return INNBBSD_INGEST_SELF;
+		}
+		mysql_free_result(dup_rs);
+	}
+
 	if (strncasecmp(control, "cancel", 6) == 0)
 	{
 		return cancel_article(db, peer_ip, peer_server, control);
@@ -597,8 +628,8 @@ int innbbsd_ingest(MYSQL *db, const char *peer_ip, const char *peer_server,
 		db_escape_string(db, msg_id_f, sizeof(msg_id_f), msg_id, strlen(msg_id));
 		db_escape_string(db, server_f2, sizeof(server_f2), peer_server, strlen(peer_server));
 		snprintf(sql, sizeof(sql),
-				 "INSERT INTO innd_log (msg_id, SID, server, AID, art_id, dir, code, attempts, dt) "
-				 "VALUES ('%s', %d, '%s', %d, 0, 'I', 0, 0, NOW()) "
+				 "INSERT INTO innd_log (msg_id, SID, server, AID, dir, code, attempts, dt) "
+				 "VALUES ('%s', %d, '%s', %d, 'I', 0, 0, NOW()) "
 				 "ON DUPLICATE KEY UPDATE AID = VALUES(AID)",
 				 msg_id_f, sids[i], server_f2, res.aid);
 		if (mysql_query(db, sql) != 0)

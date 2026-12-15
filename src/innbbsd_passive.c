@@ -52,6 +52,8 @@ typedef struct
 	char ip[64];
 	char server[50];
 	int access_ihave;
+	int body_takethis;
+	int body_denied;
 	char msg_id[512];
 	time_t last_active;
 	char *in;
@@ -180,6 +182,85 @@ static int queue_str(PEER *p, const char *s)
 	return queue_out(p, s, strlen(s));
 }
 
+static int set_msg_id(PEER *p, const char *arg)
+{
+	size_t n;
+
+	if (arg == NULL || arg[0] != '<')
+	{
+		return -1;
+	}
+	n = strlen(arg);
+	if (n < 3 || arg[n - 1] != '>' || n >= sizeof(p->msg_id))
+	{
+		return -1;
+	}
+	memcpy(p->msg_id, arg, n + 1);
+
+	return 0;
+}
+
+// Streaming replies carry the offered Message-ID back on the status line.
+static void queue_msgid_reply(PEER *p, const char *code, const char *reason)
+{
+	char buf[768];
+	int n;
+
+	if (reason != NULL && reason[0] != '\0')
+	{
+		n = snprintf(buf, sizeof(buf), "%s %s %s\r\n", code, p->msg_id, reason);
+	}
+	else
+	{
+		n = snprintf(buf, sizeof(buf), "%s %s\r\n", code, p->msg_id);
+	}
+	if (n > 0 && (size_t)n < sizeof(buf))
+	{
+		queue_out(p, buf, (size_t)n);
+	}
+	else
+	{
+		n = snprintf(buf, sizeof(buf), "%s\r\n", code);
+		if (n > 0 && (size_t)n < sizeof(buf))
+		{
+			queue_out(p, buf, (size_t)n);
+		}
+	}
+}
+
+static int innd_log_has_msg_id(MYSQL *db, const char *server, const char *msg_id)
+{
+	char msg_f[1025];
+	char server_f[128];
+	char sql[2048];
+	MYSQL_RES *rs;
+	int found = 0;
+
+	db_escape_string(db, msg_f, sizeof(msg_f), msg_id, strlen(msg_id));
+	db_escape_string(db, server_f, sizeof(server_f), server, strlen(server));
+	snprintf(sql, sizeof(sql),
+			 "SELECT 1 FROM innd_log WHERE server = '%s' AND msg_id = '%s' LIMIT 1",
+			 server_f, msg_f);
+	if (mysql_query(db, sql) != 0)
+	{
+		log_error("passive: innd_log lookup error: %s", mysql_error(db));
+		return -1;
+	}
+	rs = mysql_store_result(db);
+	if (rs == NULL)
+	{
+		log_error("passive: innd_log store_result error: %s", mysql_error(db));
+		return -1;
+	}
+	if (mysql_fetch_row(rs) != NULL)
+	{
+		found = 1;
+	}
+	mysql_free_result(rs);
+
+	return found;
+}
+
 static void consume_input(PEER *p, size_t n)
 {
 	if (n >= p->in_len)
@@ -249,12 +330,26 @@ int innbbsd_passive_alive(int fd)
 
 static int handle_article(PEER *p, const char *block, size_t blen)
 {
-	MYSQL *db = ensure_db();
+	MYSQL *db;
 	int r;
 
+	if (p->body_takethis && p->body_denied)
+	{
+		queue_msgid_reply(p, "439", "Transfer permission denied");
+		return -1;
+	}
+
+	db = ensure_db();
 	if (db == NULL)
 	{
-		queue_str(p, "436 Storage failure\r\n");
+		if (p->body_takethis)
+		{
+			queue_msgid_reply(p, "439", "Storage failure");
+		}
+		else
+		{
+			queue_str(p, "436 Storage failure\r\n");
+		}
 		return -1;
 	}
 
@@ -263,25 +358,74 @@ static int handle_article(PEER *p, const char *block, size_t blen)
 	switch (r)
 	{
 	case INNBBSD_INGEST_OK:
-		queue_str(p, "235 Article transferred ok\r\n");
+		if (p->body_takethis)
+		{
+			queue_msgid_reply(p, "239", "Article transferred ok");
+		}
+		else
+		{
+			queue_str(p, "235 Article transferred ok\r\n");
+		}
 		return 0;
 	case INNBBSD_INGEST_NOGROUP:
-		queue_str(p, "435 Not in a allowed newsgroup\r\n");
+		if (p->body_takethis)
+		{
+			queue_msgid_reply(p, "439", "Not in a allowed newsgroup");
+		}
+		else
+		{
+			queue_str(p, "435 Not in a allowed newsgroup\r\n");
+		}
 		break;
 	case INNBBSD_INGEST_SELF:
-		queue_str(p, "437 I already have it\r\n");
+		if (p->body_takethis)
+		{
+			queue_msgid_reply(p, "439", "I already have it");
+		}
+		else
+		{
+			queue_str(p, "437 I already have it\r\n");
+		}
 		break;
 	case INNBBSD_INGEST_EMPTY:
-		queue_str(p, "437 Empty article\r\n");
+		if (p->body_takethis)
+		{
+			queue_msgid_reply(p, "439", "Empty article");
+		}
+		else
+		{
+			queue_str(p, "437 Empty article\r\n");
+		}
 		break;
 	case INNBBSD_INGEST_CHARSET:
-		queue_str(p, "436 Unsupported charset\r\n");
+		if (p->body_takethis)
+		{
+			queue_msgid_reply(p, "439", "Unsupported charset");
+		}
+		else
+		{
+			queue_str(p, "436 Unsupported charset\r\n");
+		}
 		break;
 	case INNBBSD_INGEST_NOCANCEL:
-		queue_str(p, "437 Message-ID not found\r\n");
+		if (p->body_takethis)
+		{
+			queue_msgid_reply(p, "439", "Message-ID not found");
+		}
+		else
+		{
+			queue_str(p, "437 Message-ID not found\r\n");
+		}
 		break;
 	default:
-		queue_str(p, "436 Storage failure\r\n");
+		if (p->body_takethis)
+		{
+			queue_msgid_reply(p, "439", "Storage failure");
+		}
+		else
+		{
+			queue_str(p, "436 Storage failure\r\n");
+		}
 		break;
 	}
 
@@ -362,11 +506,12 @@ static void handle_line(PEER *p, char *line, size_t len)
 		return;
 	}
 
-	if (strcasecmp(cmd, "IHAVE") == 0)
+	if (strcasecmp(cmd, "CHECK") == 0)
 	{
-		size_t n;
+		MYSQL *db;
+		int has;
 
-		if (arg == NULL || arg[0] != '<')
+		if (set_msg_id(p, arg) != 0)
 		{
 			queue_str(p, "501 Message-ID\r\n");
 			return;
@@ -376,17 +521,60 @@ static void handle_line(PEER *p, char *line, size_t len)
 			queue_str(p, "480 Transfer permission denied\r\n");
 			return;
 		}
-		n = strlen(arg);
-		if (n < 3 || arg[n - 1] != '>')
+		db = ensure_db();
+		if (db == NULL)
+		{
+			queue_msgid_reply(p, "431", "Try again later");
+			return;
+		}
+		has = innd_log_has_msg_id(db, p->server, p->msg_id);
+		if (has < 0)
+		{
+			queue_msgid_reply(p, "431", "Try again later");
+		}
+		else if (has)
+		{
+			queue_msgid_reply(p, "438", NULL);
+		}
+		else
+		{
+			queue_msgid_reply(p, "238", NULL);
+		}
+		return;
+	}
+
+	if (strcasecmp(cmd, "IHAVE") == 0)
+	{
+		if (set_msg_id(p, arg) != 0)
 		{
 			queue_str(p, "501 Message-ID\r\n");
 			return;
 		}
-		strncpy(p->msg_id, arg, sizeof(p->msg_id) - 1);
-		p->msg_id[sizeof(p->msg_id) - 1] = '\0';
+		if (!p->access_ihave)
+		{
+			queue_str(p, "480 Transfer permission denied\r\n");
+			return;
+		}
 		queue_str(p, "335 OK, send article to be transferred.\r\n");
+		p->body_takethis = 0;
+		p->body_denied = 0;
 		p->state = P_BODY;
 		p->in_len = 0;
+		return;
+	}
+
+	if (strcasecmp(cmd, "TAKETHIS") == 0)
+	{
+		if (set_msg_id(p, arg) != 0)
+		{
+			queue_str(p, "501 Message-ID\r\n");
+			return;
+		}
+		p->body_takethis = 1;
+		p->body_denied = (!p->access_ihave);
+		p->state = P_BODY;
+		// Streaming clients follow the command with the article without
+		// waiting for a reply; keep any bytes already buffered after the line.
 		return;
 	}
 
@@ -446,6 +634,8 @@ static void process_input(PEER *p)
 				handle_article(p, p->in, block_len);
 				consume_input(p, used);
 				p->state = P_CMD;
+				p->body_takethis = 0;
+				p->body_denied = 0;
 				if (p->state == P_CLOSING)
 				{
 					return;
@@ -454,7 +644,14 @@ static void process_input(PEER *p)
 			}
 			if (p->in_len > (size_t)INND_max_article)
 			{
-				queue_str(p, "436 Article too large\r\n");
+				if (p->body_takethis)
+				{
+					queue_msgid_reply(p, "439", "Article too large");
+				}
+				else
+				{
+					queue_str(p, "436 Article too large\r\n");
+				}
 				p->close_after_flush = 1;
 				p->state = P_CLOSING;
 				return;

@@ -171,7 +171,6 @@ static int create_temp_schema(void)
 		"  SID smallint NOT NULL DEFAULT 0,"
 		"  server varchar(50) NOT NULL DEFAULT '',"
 		"  AID int NOT NULL DEFAULT 0,"
-		"  art_id int unsigned NOT NULL DEFAULT 0,"
 		"  dir enum('I','O') NOT NULL DEFAULT 'I',"
 		"  code smallint NOT NULL DEFAULT 0,"
 		"  attempts tinyint unsigned NOT NULL DEFAULT 0,"
@@ -478,8 +477,8 @@ int main(int argc, char *argv[])
 		  "pull watermark advanced past the missing number");
 
 	// Cancel sweep for a passively fed group (innd_conf.cancel = 1)
-	run_sql("INSERT INTO innd_log (msg_id, SID, AID, art_id, dir, code, attempts) "
-			"VALUES ('<in1@x>', 7, 100, 0, 'I', 0, 0)");
+	run_sql("INSERT INTO innd_log (msg_id, SID, AID, dir, code, attempts) "
+			"VALUES ('<in1@x>', 7, 100, 'I', 0, 0)");
 	run_sql("INSERT INTO innd_conf (ID, newsgroup, SID, `in`, `out`, cancel, passive_mode, "
 			"last_in_art_id) VALUES (3, 'cancel.group', 7, 1, 0, 1, 1, 0)");
 	CHECK(script_add("200 hi\r\n200 reader\r\n"

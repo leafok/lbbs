@@ -151,7 +151,6 @@ static int create_temp_schema(void)
 		"  SID smallint NOT NULL DEFAULT 0,"
 		"  server varchar(50) NOT NULL DEFAULT '',"
 		"  AID int NOT NULL DEFAULT 0,"
-		"  art_id int unsigned NOT NULL DEFAULT 0,"
 		"  dir enum('I','O') NOT NULL DEFAULT 'I',"
 		"  code smallint NOT NULL DEFAULT 0,"
 		"  attempts tinyint unsigned NOT NULL DEFAULT 0,"
@@ -243,6 +242,27 @@ static int recv_until(const char *needle)
 	return recv_until_fd(sv[1], needle);
 }
 
+static int recv_until_two(const char *a, const char *b)
+{
+	size_t off = 0;
+
+	rbuf[0] = '\0';
+	for (;;)
+	{
+		if (strstr(rbuf, a) != NULL && strstr(rbuf, b) != NULL)
+		{
+			return 0;
+		}
+		ssize_t n = recv(sv[1], rbuf + off, sizeof(rbuf) - 1 - off, 0);
+		if (n <= 0)
+		{
+			return -1;
+		}
+		off += (size_t)n;
+		rbuf[off] = '\0';
+	}
+}
+
 static int open_conn(const char *ip)
 {
 	struct timeval tv = {3, 0};
@@ -279,6 +299,19 @@ static int drive(const char *data, const char *expect)
 		return -1;
 	}
 	return 0;
+}
+
+static int drive_takethis(const char *msg_id, const char *article, const char *expect)
+{
+	char buf[4096];
+	int n = snprintf(buf, sizeof(buf), "TAKETHIS %s\r\n%s", msg_id, article);
+
+	if (n < 0 || (size_t)n >= sizeof(buf))
+	{
+		return -1;
+	}
+
+	return drive(buf, expect);
 }
 
 static void close_conn(void)
@@ -325,6 +358,39 @@ static const char ARTICLE_CHECKGROUPS[] =
 	"Organization: Other BBS\r\n"
 	"\r\n"
 	"checkgroups body\r\n"
+	".\r\n";
+
+static const char ARTICLE_STREAM_1[] =
+	"From: Stream User <stream@example.com>\r\n"
+	"Newsgroups: test.group\r\n"
+	"Subject: stream one\r\n"
+	"Message-ID: <s1@x>\r\n"
+	"Path: news.example!other\r\n"
+	"Organization: Other BBS\r\n"
+	"\r\n"
+	"stream body 1\r\n"
+	".\r\n";
+
+static const char ARTICLE_STREAM_2[] =
+	"From: Stream User <stream@example.com>\r\n"
+	"Newsgroups: test.group\r\n"
+	"Subject: stream two\r\n"
+	"Message-ID: <s2@x>\r\n"
+	"Path: news.example!other\r\n"
+	"Organization: Other BBS\r\n"
+	"\r\n"
+	"stream body 2\r\n"
+	".\r\n";
+
+static const char ARTICLE_STREAM_3[] =
+	"From: Stream User <stream@example.com>\r\n"
+	"Newsgroups: test.group\r\n"
+	"Subject: stream three\r\n"
+	"Message-ID: <s3@x>\r\n"
+	"Path: news.example!other\r\n"
+	"Organization: Other BBS\r\n"
+	"\r\n"
+	"stream body 3\r\n"
 	".\r\n";
 
 static const char ARTICLE_GBK[] =
@@ -775,6 +841,60 @@ int main(int argc, char *argv[])
 	CHECK(query_long("SELECT COUNT(*) FROM innd_log WHERE msg_id = '<cg@x>'") == 0,
 		  "checkgroups stores nothing");
 	CHECK(drive("QUIT\r\n", "205") == 0, "QUIT (checkgroups)");
+	close(sv[1]);
+
+	// Streaming feed: CHECK/TAKETHIS, including pipelined TAKETHIS bodies
+	CHECK(open_conn("10.9.8.7") == 0 && recv_until("200") == 0, "banner 200 (streaming)");
+	CHECK(drive("MODE STREAM\r\n", "203") == 0, "MODE STREAM (streaming) -> 203");
+	CHECK(drive("CHECK <s1@x>\r\n", "238 <s1@x>") == 0, "CHECK new -> 238");
+	CHECK(drive("CHECK <m1@x>\r\n", "438 <m1@x>") == 0, "CHECK existing -> 438");
+	CHECK(drive("CHECK\r\n", "501") == 0, "CHECK without id -> 501");
+	CHECK(drive_takethis("<s1@x>", ARTICLE_STREAM_1, "239 <s1@x>") == 0,
+		  "TAKETHIS -> 239");
+	CHECK(query_long("SELECT COUNT(*) FROM bbs WHERE SID = 7 AND title = 'stream one' "
+					 "AND transship = 1") == 1,
+		  "TAKETHIS article stored");
+	CHECK(query_long("SELECT COUNT(*) FROM innd_log WHERE msg_id = '<s1@x>' AND dir = 'I'") == 1,
+		  "TAKETHIS logged as inbound");
+	CHECK(drive("CHECK <s1@x>\r\n", "438 <s1@x>") == 0, "CHECK stored -> 438");
+	{
+		long hello_before = query_long("SELECT COUNT(*) FROM bbs WHERE title = 'hello'");
+
+		CHECK(drive_takethis("<m1@x>", ARTICLE_1, "439 <m1@x>") == 0,
+			  "duplicate TAKETHIS -> 439");
+		CHECK(query_long("SELECT COUNT(*) FROM bbs WHERE title = 'hello'") == hello_before,
+			  "duplicate TAKETHIS does not store twice");
+	}
+
+	{
+		char batch[4096];
+
+		snprintf(batch, sizeof(batch), "TAKETHIS <s2@x>\r\n%sTAKETHIS <s3@x>\r\n%s",
+				 ARTICLE_STREAM_2, ARTICLE_STREAM_3);
+		CHECK(send(sv[1], batch, strlen(batch), 0) == (ssize_t)strlen(batch),
+			  "send pipelined TAKETHIS");
+		innbbsd_passive_read(sv[0]);
+		innbbsd_passive_write(sv[0]);
+		CHECK(recv_until_two("239 <s2@x>", "239 <s3@x>") == 0,
+			  "pipelined TAKETHIS -> two 239 replies");
+		CHECK(query_long("SELECT COUNT(*) FROM innd_log WHERE msg_id IN ('<s2@x>', '<s3@x>') "
+						 "AND dir = 'I'") == 2,
+			  "pipelined TAKETHIS stored both");
+	}
+	CHECK(drive("QUIT\r\n", "205") == 0, "QUIT (streaming)");
+	close(sv[1]);
+
+	// Streaming transfer commands share the peer's ihave permission
+	CHECK(run_sql("INSERT INTO innd_access (ip, control, ihave, enable) "
+				  "VALUES ('10.9.8.6', 0, 0, 1)") == 0,
+		  "seed innd_access (denied)");
+	CHECK(open_conn("10.9.8.6") == 0 && recv_until("200") == 0, "banner 200 (stream denied)");
+	CHECK(drive("CHECK <deny@x>\r\n", "480") == 0, "CHECK denied -> 480");
+	CHECK(drive_takethis("<deny@x>", ARTICLE_STREAM_1, "439 <deny@x>") == 0,
+		  "TAKETHIS denied -> 439");
+	CHECK(query_long("SELECT COUNT(*) FROM innd_log WHERE msg_id = '<deny@x>'") == 0,
+		  "denied TAKETHIS stores nothing");
+	CHECK(drive("QUIT\r\n", "205") == 0, "QUIT (stream denied)");
 	close(sv[1]);
 
 	// Ordered shutdown: 421 to a live peer, then the slot is released
