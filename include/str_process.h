@@ -58,6 +58,9 @@ typedef struct
 extern int str_sgr_scan(const char *p_text, size_t byte_pos, int utf8_fixed_width, str_sgr_t *p_sgr);
 extern int str_sgr_prefix(const str_sgr_t *p_sgr, char *p_out, size_t out_size);
 
+// Returns the byte length of the longest prefix with at most max_chars UTF-8 code points
+extern size_t str_utf8_prefix(const char *str, size_t max_chars);
+
 extern int str_length(const char *str, int skip_ctrl_seq);
 
 extern int split_line(const char *buffer, int max_display_len, int *p_eol, int *p_display_len, int skip_ctrl_seq);

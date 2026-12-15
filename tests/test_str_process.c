@@ -607,6 +607,18 @@ static void test_str_sgr_prefix(void)
 	printf("Completed testing #8: %d of %d checks passed\n", check_count - failed_count, check_count);
 }
 
+static void test_str_utf8_prefix(void)
+{
+	check_int((long)str_utf8_prefix("abcdef", 3), 3, "#3.1 ASCII prefix");
+	check_int((long)str_utf8_prefix("abcdef", 0), 0, "#3.1 zero limit");
+	check_int((long)str_utf8_prefix("\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD", 2), 6,
+			  "#3.1 Chinese prefix");
+	check_int((long)str_utf8_prefix("a\xE4\xB8\xADz", 2), 4, "#3.1 mixed prefix");
+	check_int((long)str_utf8_prefix("\xF0\x9F\x98\x80\xF0\x9F\x98\x80", 1), 4,
+			  "#3.1 four-byte prefix");
+	check_int((long)str_utf8_prefix("abc", 10), 3, "#3.1 whole string");
+}
+
 int main(int argc, char *argv[])
 {
 	(void)argc;
@@ -636,6 +648,7 @@ int main(int argc, char *argv[])
 
 	printf("Testing #3: str_length ...\n");
 	test_str_length();
+	test_str_utf8_prefix();
 	printf("Completed testing #3: %d of %d checks passed\n", check_count - failed_count, check_count);
 
 	printf("Testing #4: split_line ...\n");
