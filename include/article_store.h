@@ -13,6 +13,15 @@
 #include <mysql.h>
 #include <stdint.h>
 
+enum article_store_field_len_t
+{
+	ARTICLE_STORE_USERNAME_MAX_LEN = 20,
+	ARTICLE_STORE_NICKNAME_MAX_LEN = 20,
+	ARTICLE_STORE_TITLE_MAX_LEN = 80,
+	ARTICLE_STORE_IP_MAX_LEN = 45,
+	ARTICLE_STORE_TITLE_BUF_LEN = ARTICLE_STORE_TITLE_MAX_LEN * 4 + 1,
+};
+
 typedef struct
 {
 	int32_t sid;		  // section id

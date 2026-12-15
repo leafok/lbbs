@@ -11,6 +11,7 @@
 #include "config.h"
 #endif
 
+#include "article_store.h"
 #include "bbs.h"
 #include "common.h"
 #include "database.h"
@@ -468,6 +469,9 @@ int main(int argc, char *argv[])
 
 	innbbsd_passive_set_db(db);
 
+	CHECK(run_sql("SET SESSION sql_mode = 'STRICT_TRANS_TABLES,STRICT_ALL_TABLES'") == 0,
+		  "enable strict SQL mode");
+
 	CHECK(run_sql("INSERT INTO innd_access (ip, control, ihave, enable) "
 				  "VALUES ('10.9.8.7', 0, 1, 1)") == 0,
 		  "seed innd_access");
@@ -590,6 +594,169 @@ int main(int argc, char *argv[])
 		CHECK(!innbbsd_passive_alive(sv[0]), "oversized connection closed");
 		close(sv[1]);
 		INND_max_article = 65536;
+	}
+
+	// Complete article at and just over INND_max_article
+	{
+		char art[1024];
+		size_t block_len = 0;
+		size_t used = 0;
+		snprintf(art, sizeof(art),
+				 "From: Size <size@example.com>\r\n"
+				 "Newsgroups: test.group\r\n"
+				 "Subject: size exact\r\n"
+				 "Message-ID: <maxexact@x>\r\n"
+				 "Path: news.example!other\r\n"
+				 "Organization: Other BBS\r\n"
+				 "\r\n"
+				 "body\r\n"
+				 ".\r\n");
+		CHECK(nntp_find_block_end(art, strlen(art), 0, &block_len, &used) == 1, "measure exact block");
+		INND_max_article = (int)block_len;
+		CHECK(open_conn("10.9.8.7") == 0 && recv_until("200") == 0, "banner 200 (max exact)");
+		CHECK(drive_takethis("<maxexact@x>", art, "239 <maxexact@x>") == 0,
+			  "article exactly at max_article accepted");
+		CHECK(query_long("SELECT COUNT(*) FROM bbs WHERE title = 'size exact'") == 1,
+			  "exact max article stored");
+		CHECK(drive("QUIT\r\n", "205") == 0, "QUIT (max exact)");
+		close(sv[1]);
+		sv[0] = -1;
+		sv[1] = -1;
+
+		snprintf(art, sizeof(art),
+				 "From: Size <size@example.com>\r\n"
+				 "Newsgroups: test.group\r\n"
+				 "Subject: size over\r\n"
+				 "Message-ID: <maxover@x>\r\n"
+				 "Path: news.example!other\r\n"
+				 "Organization: Other BBS\r\n"
+				 "\r\n"
+				 "body\r\n"
+				 ".\r\n");
+		CHECK(nntp_find_block_end(art, strlen(art), 0, &block_len, &used) == 1, "measure over block");
+		INND_max_article = (int)block_len - 1;
+		CHECK(open_conn("10.9.8.7") == 0 && recv_until("200") == 0, "banner 200 (max over)");
+		CHECK(drive_takethis("<maxover@x>", art, "439 <maxover@x>") == 0,
+			  "complete article just over max_article rejected");
+		CHECK(query_long("SELECT COUNT(*) FROM bbs WHERE title = 'size over'") == 0,
+			  "over max complete article not stored");
+		CHECK(!innbbsd_passive_alive(sv[0]), "over max complete article closes peer");
+		close(sv[1]);
+		sv[0] = -1;
+		sv[1] = -1;
+		INND_max_article = 65536;
+	}
+
+	// Too-long command line
+	{
+		char cmd[INNBBSD_CMD_LINE_MAX + 64];
+
+		memset(cmd, 'x', sizeof(cmd));
+		cmd[sizeof(cmd) - 2] = '\r';
+		cmd[sizeof(cmd) - 1] = '\n';
+		CHECK(open_conn("10.9.8.7") == 0 && recv_until("200") == 0, "banner 200 (line too long)");
+		CHECK(send(sv[1], cmd, sizeof(cmd), 0) == (ssize_t)sizeof(cmd), "send long command line");
+		innbbsd_passive_read(sv[0]);
+		innbbsd_passive_write(sv[0]);
+		CHECK(recv_until("500 Line too long") == 0, "line too long -> 500");
+		CHECK(!innbbsd_passive_alive(sv[0]), "line too long closes peer");
+		close(sv[1]);
+		sv[0] = -1;
+		sv[1] = -1;
+	}
+
+	// Unsupported charset is rejected without storing the article
+	{
+		char art[1024];
+
+		snprintf(art, sizeof(art),
+				 "From: Char <char@example.com>\r\n"
+				 "Newsgroups: test.group\r\n"
+				 "Subject: bad charset ihave\r\n"
+				 "Message-ID: <badcs@x>\r\n"
+				 "Content-Type: text/plain; charset=\"x-not-a-charset\"\r\n"
+				 "Path: news.example!other\r\n"
+				 "Organization: Other BBS\r\n"
+				 "\r\n"
+				 "body\r\n"
+				 ".\r\n");
+		CHECK(open_conn("10.9.8.7") == 0 && recv_until("200") == 0, "banner 200 (bad charset)");
+		CHECK(drive("IHAVE <badcs@x>\r\n", "335") == 0, "IHAVE bad charset -> 335");
+		CHECK(drive(art, "436 Unsupported charset") == 0, "bad charset IHAVE -> 436");
+		CHECK(query_long("SELECT COUNT(*) FROM bbs WHERE title = 'bad charset ihave'") == 0,
+			  "bad charset IHAVE not stored");
+		CHECK(drive("QUIT\r\n", "205") == 0, "QUIT (bad charset ihave)");
+		close(sv[1]);
+		sv[0] = -1;
+		sv[1] = -1;
+
+		snprintf(art, sizeof(art),
+				 "From: Char <char@example.com>\r\n"
+				 "Newsgroups: test.group\r\n"
+				 "Subject: bad charset takethis\r\n"
+				 "Message-ID: <badct@x>\r\n"
+				 "Content-Type: text/plain; charset=\"x-not-a-charset\"\r\n"
+				 "Path: news.example!other\r\n"
+				 "Organization: Other BBS\r\n"
+				 "\r\n"
+				 "body\r\n"
+				 ".\r\n");
+		CHECK(open_conn("10.9.8.7") == 0 && recv_until("200") == 0, "banner 200 (bad charset TAKETHIS)");
+		CHECK(drive("MODE STREAM\r\n", "203") == 0, "MODE STREAM (bad charset)");
+		CHECK(drive_takethis("<badct@x>", art, "439 <badct@x>") == 0,
+			  "bad charset TAKETHIS -> 439");
+		CHECK(query_long("SELECT COUNT(*) FROM bbs WHERE title = 'bad charset takethis'") == 0,
+			  "bad charset TAKETHIS not stored");
+		CHECK(drive("QUIT\r\n", "205") == 0, "QUIT (bad charset takethis)");
+		close(sv[1]);
+		sv[0] = -1;
+		sv[1] = -1;
+	}
+
+	// Cancel delivered over streaming TAKETHIS uses the same tombstone path
+	{
+		char art[1024];
+		long target_aid;
+
+		snprintf(art, sizeof(art),
+				 "From: Target <target@example.com>\r\n"
+				 "Newsgroups: test.group\r\n"
+				 "Subject: takethis cancel target\r\n"
+				 "Message-ID: <targ@x>\r\n"
+				 "Path: news.example!other\r\n"
+				 "Organization: Other BBS\r\n"
+				 "\r\n"
+				 "target body\r\n"
+				 ".\r\n");
+		CHECK(open_conn("10.9.8.7") == 0 && recv_until("200") == 0, "banner 200 (TAKETHIS cancel)");
+		CHECK(drive("MODE STREAM\r\n", "203") == 0, "MODE STREAM (TAKETHIS cancel)");
+		CHECK(drive_takethis("<targ@x>", art, "239 <targ@x>") == 0, "target article stored");
+		target_aid = query_long("SELECT AID FROM bbs WHERE title = 'takethis cancel target' ORDER BY AID DESC LIMIT 1");
+		CHECK(target_aid > 0, "cancel target AID assigned");
+		snprintf(art, sizeof(art),
+				 "From: mod <mod@example.com>\r\n"
+				 "Newsgroups: test.group\r\n"
+				 "Subject: cmsg cancel <targ@x>\r\n"
+				 "Control: cancel <targ@x>\r\n"
+				 "Message-ID: <tcancel@x>\r\n"
+				 "Path: news.example!other\r\n"
+				 "Organization: Other BBS\r\n"
+				 "\r\n"
+				 "cancel\r\n"
+				 ".\r\n");
+		CHECK(drive_takethis("<tcancel@x>", art, "239 <tcancel@x>") == 0,
+			  "cancel over TAKETHIS -> 239");
+		snprintf(sql, sizeof(sql),
+				 "SELECT COUNT(*) FROM bbs WHERE AID = %ld AND visible = 0 AND m_del = 0",
+				 target_aid);
+		CHECK(query_long(sql) == 1, "TAKETHIS cancel hides article as user deletion");
+		snprintf(sql, sizeof(sql),
+				 "SELECT COUNT(*) FROM bbs_article_op WHERE AID = %ld AND type = 'D'", target_aid);
+		CHECK(query_long(sql) == 1, "TAKETHIS cancel leaves a D tombstone");
+		CHECK(drive("QUIT\r\n", "205") == 0, "QUIT (TAKETHIS cancel)");
+		close(sv[1]);
+		sv[0] = -1;
+		sv[1] = -1;
 	}
 
 	// Idle deadline closes a silent peer
@@ -902,15 +1069,15 @@ int main(int argc, char *argv[])
 
 	// Boundary: maximum-length server and newsgroup names survive the copy buffers
 	{
-		char long_server[51];
-		char long_group[256];
+		char long_server[INNBBSD_SERVER_MAX_LEN + 1];
+		char long_group[INNBBSD_NEWSGROUP_MAX_LEN + 1];
 		char art[2048];
 		char sql[2048];
 
-		memset(long_server, 's', 50);
-		long_server[50] = '\0';
-		memset(long_group, 'g', 255);
-		long_group[255] = '\0';
+		memset(long_server, 's', INNBBSD_SERVER_MAX_LEN);
+		long_server[INNBBSD_SERVER_MAX_LEN] = '\0';
+		memset(long_group, 'g', INNBBSD_NEWSGROUP_MAX_LEN);
+		long_group[INNBBSD_NEWSGROUP_MAX_LEN] = '\0';
 		snprintf(sql, sizeof(sql),
 				 "INSERT INTO innd_access (ip, server, control, ihave, enable) "
 				 "VALUES ('10.9.8.5', '%s', 0, 1, 1)", long_server);
@@ -938,7 +1105,8 @@ int main(int argc, char *argv[])
 				 "SELECT COUNT(*) FROM innd_log WHERE msg_id = '<long@x>' AND server = '%s' AND SID = 12",
 				 long_server);
 		CHECK(query_long(sql) == 1, "innd_log keeps full 50-char server");
-		CHECK(query_long("SELECT CHAR_LENGTH(server) FROM innd_log WHERE msg_id = '<long@x>'") == 50,
+		CHECK(query_long("SELECT CHAR_LENGTH(server) FROM innd_log WHERE msg_id = '<long@x>'") ==
+				  INNBBSD_SERVER_MAX_LEN,
 			  "innd_log server length is 50");
 		CHECK(drive("QUIT\r\n", "205") == 0, "QUIT (long names)");
 		close(sv[1]);
@@ -1042,6 +1210,237 @@ int main(int argc, char *argv[])
 			innbbsd_passive_read(pfd[i][0]);
 			innbbsd_passive_write(pfd[i][0]);
 		}
+	}
+
+	// Field width boundaries under strict SQL mode
+	{
+		char subject81[ARTICLE_STORE_TITLE_MAX_LEN + 2];
+		char user20[ARTICLE_STORE_USERNAME_MAX_LEN + 1];
+		char nick20[ARTICLE_STORE_NICKNAME_MAX_LEN + 1];
+		char user25[26];
+		char nick25[26];
+		char art[4096];
+		char sql[2048];
+
+		memset(subject81, 'A', ARTICLE_STORE_TITLE_MAX_LEN);
+		subject81[ARTICLE_STORE_TITLE_MAX_LEN] = '\0';
+		memset(user20, 'u', ARTICLE_STORE_USERNAME_MAX_LEN);
+		user20[ARTICLE_STORE_USERNAME_MAX_LEN] = '\0';
+		memset(nick20, 'n', ARTICLE_STORE_NICKNAME_MAX_LEN);
+		nick20[ARTICLE_STORE_NICKNAME_MAX_LEN] = '\0';
+		snprintf(art, sizeof(art),
+				 "From: %s <%s@example.com>\r\n"
+				 "Newsgroups: test.group\r\n"
+				 "Subject: %s\r\n"
+				 "Message-ID: <width80@x>\r\n"
+				 "Path: news.example!other\r\n"
+				 "Organization: Other BBS\r\n"
+				 "\r\n"
+				 "body\r\n"
+				 ".\r\n", nick20, user20, subject81);
+		CHECK(open_conn("10.9.8.7") == 0 && recv_until("200") == 0, "banner 200 (width 80)");
+		CHECK(drive("IHAVE <width80@x>\r\n", "335") == 0, "IHAVE width80 -> 335");
+		CHECK(drive(art, "235") == 0, "80-char title and 20-char names accepted");
+		snprintf(sql, sizeof(sql),
+				 "SELECT CONCAT(CHAR_LENGTH(b.title), '/', CHAR_LENGTH(b.username), '/', CHAR_LENGTH(b.nickname)) "
+				 "FROM bbs b JOIN innd_log l ON l.AID = b.AID WHERE l.msg_id = '<width80@x>'");
+		CHECK(strcmp(query_str(sql), "80/20/20") == 0, "exact field limits stored intact");
+		CHECK(drive("QUIT\r\n", "205") == 0, "QUIT (width 80)");
+		close(sv[1]);
+		sv[0] = -1;
+		sv[1] = -1;
+
+		memset(subject81, 'B', ARTICLE_STORE_TITLE_MAX_LEN + 1);
+		subject81[ARTICLE_STORE_TITLE_MAX_LEN + 1] = '\0';
+		memset(user25, 'U', 25);
+		user25[25] = '\0';
+		memset(nick25, 'N', 25);
+		nick25[25] = '\0';
+		snprintf(art, sizeof(art),
+				 "From: %s <%s@example.com>\r\n"
+				 "Newsgroups: test.group\r\n"
+				 "Subject: %s\r\n"
+				 "Message-ID: <width81@x>\r\n"
+				 "Path: news.example!other\r\n"
+				 "Organization: Other BBS\r\n"
+				 "\r\n"
+				 "body\r\n"
+				 ".\r\n", nick25, user25, subject81);
+		CHECK(open_conn("10.9.8.7") == 0 && recv_until("200") == 0, "banner 200 (width 81)");
+		CHECK(drive("IHAVE <width81@x>\r\n", "335") == 0, "IHAVE width81 -> 335");
+		CHECK(drive(art, "235") == 0, "overlong ASCII fields are truncated and accepted");
+		snprintf(sql, sizeof(sql),
+				 "SELECT CONCAT(CHAR_LENGTH(b.title), '/', CHAR_LENGTH(b.username), '/', CHAR_LENGTH(b.nickname)) "
+				 "FROM bbs b JOIN innd_log l ON l.AID = b.AID WHERE l.msg_id = '<width81@x>'");
+		CHECK(strcmp(query_str(sql), "80/20/20") == 0, "ASCII fields truncate to column widths");
+		snprintf(sql, sizeof(sql),
+				 "SELECT content FROM bbs_content WHERE CID = (SELECT b.CID FROM bbs b JOIN innd_log l "
+				 "ON l.AID = b.AID WHERE l.msg_id = '<width81@x>')");
+		CHECK(strstr(query_str(sql), subject81) != NULL, "content keeps the full original subject");
+		CHECK(drive("QUIT\r\n", "205") == 0, "QUIT (width 81)");
+		close(sv[1]);
+		sv[0] = -1;
+		sv[1] = -1;
+
+		// UTF-8: 81 x 3-byte Chinese chars in subject and 21 in the display name
+		{
+			char mb_title[81 * 3 + 1];
+			char mb_nick[21 * 3 + 1];
+
+			for (int i = 0; i < 81; i++)
+			{
+				memcpy(mb_title + i * 3, "\xE4\xB8\xAD", 3);
+			}
+			mb_title[81 * 3] = '\0';
+			for (int i = 0; i < 21; i++)
+			{
+				memcpy(mb_nick + i * 3, "\xE4\xB8\xAD", 3);
+			}
+			mb_nick[21 * 3] = '\0';
+			snprintf(art, sizeof(art),
+					 "From: %s <mbuser@example.com>\r\n"
+					 "Newsgroups: test.group\r\n"
+					 "Subject: %s\r\n"
+					 "Message-ID: <mbwidth@x>\r\n"
+					 "Path: news.example!other\r\n"
+					 "Organization: Other BBS\r\n"
+					 "\r\n"
+					 "body\r\n"
+					 ".\r\n", mb_nick, mb_title);
+			CHECK(open_conn("10.9.8.7") == 0 && recv_until("200") == 0, "banner 200 (UTF-8 width)");
+			CHECK(drive("IHAVE <mbwidth@x>\r\n", "335") == 0, "IHAVE UTF-8 width -> 335");
+			CHECK(drive(art, "235") == 0, "overlong UTF-8 fields are truncated and accepted");
+			snprintf(sql, sizeof(sql),
+					 "SELECT CONCAT(CHAR_LENGTH(b.title), '/', LENGTH(b.title), '/', "
+					 "CHAR_LENGTH(b.nickname), '/', LENGTH(b.nickname)) "
+					 "FROM bbs b JOIN innd_log l ON l.AID = b.AID WHERE l.msg_id = '<mbwidth@x>'");
+			CHECK(strcmp(query_str(sql), "80/240/20/60") == 0,
+				  "UTF-8 fields truncate by character, not byte");
+			snprintf(sql, sizeof(sql),
+					 "SELECT content FROM bbs_content WHERE CID = (SELECT b.CID FROM bbs b JOIN innd_log l "
+					 "ON l.AID = b.AID WHERE l.msg_id = '<mbwidth@x>')");
+			CHECK(strstr(query_str(sql), mb_title) != NULL, "UTF-8 content keeps the full subject");
+			CHECK(drive("QUIT\r\n", "205") == 0, "QUIT (UTF-8 width)");
+			close(sv[1]);
+			sv[0] = -1;
+			sv[1] = -1;
+		}
+	}
+
+	// Long Path and Organization stay in the stored content
+	{
+		char long_path[400];
+		char long_org[300];
+		char art[2048];
+		char sql[2048];
+
+		memset(long_path, 'p', sizeof(long_path) - 1);
+		long_path[sizeof(long_path) - 1] = '\0';
+		memset(long_org, 'o', sizeof(long_org) - 1);
+		long_org[sizeof(long_org) - 1] = '\0';
+		snprintf(art, sizeof(art),
+				 "From: Long Header <lh@example.com>\r\n"
+				 "Newsgroups: test.group\r\n"
+				 "Subject: long headers\r\n"
+				 "Message-ID: <longhdr@x>\r\n"
+				 "Path: %s\r\n"
+				 "Organization: %s\r\n"
+				 "\r\n"
+				 "body\r\n"
+				 ".\r\n", long_path, long_org);
+		CHECK(open_conn("10.9.8.7") == 0 && recv_until("200") == 0, "banner 200 (long headers)");
+		CHECK(drive("IHAVE <longhdr@x>\r\n", "335") == 0, "IHAVE long headers -> 335");
+		CHECK(drive(art, "235") == 0, "long Path/Organization accepted");
+		snprintf(sql, sizeof(sql),
+				 "SELECT content FROM bbs_content WHERE CID = (SELECT b.CID FROM bbs b JOIN innd_log l "
+				 "ON l.AID = b.AID WHERE l.msg_id = '<longhdr@x>')");
+		CHECK(strstr(query_str(sql), long_path) != NULL, "content keeps the long Path");
+		CHECK(strstr(query_str(sql), long_org) != NULL, "content keeps the long Organization");
+		CHECK(drive("QUIT\r\n", "205") == 0, "QUIT (long headers)");
+		close(sv[1]);
+		sv[0] = -1;
+		sv[1] = -1;
+	}
+
+	// Message-ID column width: 255 accepted, 256 rejected before any row is written
+	{
+		char mid255[INNBBSD_MSG_ID_MAX_LEN + 1];
+		char mid256[INNBBSD_MSG_ID_MAX_LEN + 2];
+		char cmd[INNBBSD_CMD_BUF_LEN];
+		char art[2048];
+		char sql[2048];
+
+		mid255[0] = '<';
+		memset(mid255 + 1, 'm', INNBBSD_MSG_ID_MAX_LEN - 2);
+		mid255[INNBBSD_MSG_ID_MAX_LEN - 1] = '>';
+		mid255[INNBBSD_MSG_ID_MAX_LEN] = '\0';
+		snprintf(art, sizeof(art),
+				 "From: Mid <mid@example.com>\r\n"
+				 "Newsgroups: test.group\r\n"
+				 "Subject: msgid boundary\r\n"
+				 "Message-ID: %s\r\n"
+				 "Path: news.example!other\r\n"
+				 "Organization: Other BBS\r\n"
+				 "\r\n"
+				 "body\r\n"
+				 ".\r\n", mid255);
+		CHECK(open_conn("10.9.8.7") == 0 && recv_until("200") == 0, "banner 200 (msgid 255)");
+		snprintf(cmd, sizeof(cmd), "IHAVE %s\r\n", mid255);
+		CHECK(drive(cmd, "335") == 0, "IHAVE 255-char Message-ID -> 335");
+		CHECK(drive(art, "235") == 0, "255-char Message-ID accepted");
+		snprintf(sql, sizeof(sql),
+				 "SELECT COUNT(*) FROM innd_log WHERE msg_id = '%s' AND CHAR_LENGTH(msg_id) = %d",
+				 mid255, INNBBSD_MSG_ID_MAX_LEN);
+		CHECK(query_long(sql) == 1, "255-char Message-ID stored intact");
+		snprintf(sql, sizeof(sql), "SELECT COUNT(*) FROM bbs WHERE title = 'msgid boundary'");
+		CHECK(query_long(sql) == 1, "article with 255-char Message-ID stored");
+		CHECK(drive("QUIT\r\n", "205") == 0, "QUIT (msgid 255)");
+		close(sv[1]);
+		sv[0] = -1;
+		sv[1] = -1;
+
+		mid256[0] = '<';
+		memset(mid256 + 1, 'n', INNBBSD_MSG_ID_MAX_LEN - 1);
+		mid256[INNBBSD_MSG_ID_MAX_LEN] = '>';
+		mid256[INNBBSD_MSG_ID_MAX_LEN + 1] = '\0';
+		snprintf(art, sizeof(art),
+				 "From: Mid <mid@example.com>\r\n"
+				 "Newsgroups: test.group\r\n"
+				 "Subject: msgid too long ihave\r\n"
+				 "Message-ID: %s\r\n"
+				 "Path: news.example!other\r\n"
+				 "Organization: Other BBS\r\n"
+				 "\r\n"
+				 "body\r\n"
+				 ".\r\n", mid256);
+		CHECK(open_conn("10.9.8.7") == 0 && recv_until("200") == 0, "banner 200 (msgid 256)");
+		snprintf(cmd, sizeof(cmd), "IHAVE %s\r\n", mid256);
+		CHECK(drive(cmd, "335") == 0, "IHAVE 256-char Message-ID -> 335");
+		CHECK(drive(art, "437 Message-ID too long") == 0, "IHAVE 256-char Message-ID -> 437");
+		CHECK(query_long("SELECT COUNT(*) FROM bbs WHERE title = 'msgid too long ihave'") == 0,
+			  "too-long IHAVE Message-ID writes no article");
+		snprintf(sql, sizeof(sql), "SELECT COUNT(*) FROM innd_log WHERE msg_id = '%s'", mid256);
+		CHECK(query_long(sql) == 0, "too-long IHAVE Message-ID writes no innd_log row");
+
+		snprintf(art, sizeof(art),
+				 "From: Mid <mid@example.com>\r\n"
+				 "Newsgroups: test.group\r\n"
+				 "Subject: msgid too long takethis\r\n"
+				 "Message-ID: %s\r\n"
+				 "Path: news.example!other\r\n"
+				 "Organization: Other BBS\r\n"
+				 "\r\n"
+				 "body\r\n"
+				 ".\r\n", mid256);
+		CHECK(drive_takethis(mid256, art, "439 ") == 0, "TAKETHIS 256-char Message-ID -> 439");
+		CHECK(query_long("SELECT COUNT(*) FROM bbs WHERE title = 'msgid too long takethis'") == 0,
+			  "too-long TAKETHIS Message-ID writes no article");
+		snprintf(sql, sizeof(sql), "SELECT COUNT(*) FROM innd_log WHERE msg_id = '%s'", mid256);
+		CHECK(query_long(sql) == 0, "too-long TAKETHIS Message-ID writes no innd_log row");
+		CHECK(drive("QUIT\r\n", "205") == 0, "QUIT (msgid 256)");
+		close(sv[1]);
+		sv[0] = -1;
+		sv[1] = -1;
 	}
 
 	// Ordered shutdown: 421 to a live peer, then the slot is released

@@ -49,12 +49,12 @@ typedef struct
 	int fd;
 	enum peer_state_t state;
 	int close_after_flush;
-	char ip[64];
-	char server[64];
+	char ip[INNBBSD_IP_BUF_LEN];
+	char server[INNBBSD_SERVER_BUF_LEN];
 	int access_ihave;
 	int body_takethis;
 	int body_denied;
-	char msg_id[512];
+	char msg_id[INNBBSD_MSG_ID_BUF_LEN];
 	time_t last_active;
 	char *in;
 	size_t in_len;
@@ -204,7 +204,7 @@ static int set_msg_id(PEER *p, const char *arg)
 // Streaming replies carry the offered Message-ID back on the status line.
 static void queue_msgid_reply(PEER *p, const char *code, const char *reason)
 {
-	char buf[768];
+	char buf[INNBBSD_REPLY_BUF_LEN];
 	int n;
 
 	if (reason != NULL && reason[0] != '\0')
@@ -385,6 +385,16 @@ static int handle_article(PEER *p, const char *block, size_t blen)
 			queue_str(p, "437 Message-ID not found\r\n");
 		}
 		break;
+	case INNBBSD_INGEST_TOOLONG:
+		if (p->body_takethis)
+		{
+			queue_msgid_reply(p, "439", "Message-ID too long");
+		}
+		else
+		{
+			queue_str(p, "437 Message-ID too long\r\n");
+		}
+		break;
 	default:
 		if (p->body_takethis)
 		{
@@ -449,8 +459,8 @@ static void handle_line(PEER *p, char *line, size_t len)
 		MYSQL *db = ensure_db();
 		MYSQL_STMT *stmt;
 		MYSQL_BIND result[2];
-		char group[300];
-		char line[400];
+		char group[INNBBSD_NEWSGROUP_BUF_LEN];
+		char line[INNBBSD_LIST_LINE_BUF_LEN];
 		unsigned long group_len = 0;
 		db_stmt_null_t is_null[2] = {false, false};
 		int in_flag = 0;
@@ -610,6 +620,20 @@ static void process_input(PEER *p)
 
 			if (r == 1)
 			{
+				if (block_len > (size_t)INND_max_article)
+				{
+					if (p->body_takethis)
+					{
+						queue_msgid_reply(p, "439", "Article too large");
+					}
+					else
+					{
+						queue_str(p, "436 Article too large\r\n");
+					}
+					p->close_after_flush = 1;
+					p->state = P_CLOSING;
+					return;
+				}
 				handle_article(p, p->in, block_len);
 				consume_input(p, used);
 				p->state = P_CMD;
@@ -645,7 +669,7 @@ static void process_input(PEER *p)
 void innbbsd_passive_read(int fd)
 {
 	PEER *p = find_peer(fd);
-	char buf[8192];
+	char buf[INNBBSD_READ_BUF_LEN];
 
 	if (p == NULL)
 	{
@@ -718,7 +742,7 @@ int innbbsd_passive_add(int fd, const char *ip)
 	MYSQL_STMT *stmt;
 	MYSQL_BIND params[1];
 	MYSQL_BIND result[2];
-	char server_val[64] = "";
+	char server_val[INNBBSD_SERVER_BUF_LEN] = "";
 	unsigned long server_len = 0;
 	db_stmt_null_t is_null[2] = {false, false};
 	int ihave_val = 0;
@@ -1124,7 +1148,7 @@ int innbbsd_passive_run(void)
 		if (SYS_conf_reload)
 		{
 			in_port_t old_port = INND_port;
-			char old_address[64];
+			char old_address[INNBBSD_ADDRESS_BUF_LEN];
 
 			SYS_conf_reload = 0;
 			strncpy(old_address, BBS_address, sizeof(old_address) - 1);

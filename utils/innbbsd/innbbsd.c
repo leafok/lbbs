@@ -34,9 +34,9 @@
 typedef struct
 {
 	int32_t id;
-	char msg_id[512];
-	char server[64];
-	char newsgroup[300];
+	char msg_id[INNBBSD_MSG_ID_BUF_LEN];
+	char server[INNBBSD_SERVER_BUF_LEN];
+	char newsgroup[INNBBSD_NEWSGROUP_BUF_LEN];
 	int32_t aid;
 	int32_t sid;
 	int32_t cid;
@@ -376,8 +376,8 @@ static void check_watermark_hole(MYSQL *db, long *last)
 
 typedef struct
 {
-	char server[64];
-	char ip[256];
+	char server[INNBBSD_SERVER_BUF_LEN];
+	char ip[INNBBSD_HOST_BUF_LEN];
 	unsigned int port;
 	int use_post;
 	int use_ihave;
@@ -445,8 +445,8 @@ static int find_peer(MYSQL *db, const char *server, PEER_CONF *out)
 	MYSQL_STMT *stmt = db_stmt_get(db, sql);
 	MYSQL_BIND params[1];
 	MYSQL_BIND result[5];
-	char server_val[64] = "";
-	char ip_val[256] = "";
+	char server_val[INNBBSD_SERVER_BUF_LEN] = "";
+	char ip_val[INNBBSD_HOST_BUF_LEN] = "";
 	unsigned long lengths[5] = {0};
 	db_stmt_null_t is_null[5] = {false};
 	int port_val = 0;
@@ -515,7 +515,7 @@ static void register_events(MYSQL *db, long *last)
 		"INSERT INTO innd_log (msg_id, SID, server, AID, dir, code, attempts, dt) "
 		"VALUES (?, ?, ?, ?, 'O', 0, 0, NOW()) "
 		"ON DUPLICATE KEY UPDATE AID = VALUES(AID)";
-	char sql[2048];
+	char sql[INNBBSD_SQL_BUF_LEN];
 	MYSQL_RES *rs;
 	MYSQL_ROW row;
 
@@ -547,7 +547,7 @@ static void register_events(MYSQL *db, long *last)
 
 		if (type == 'A')
 		{
-			char q[2048];
+			char q[INNBBSD_SQL_BUF_LEN];
 			MYSQL_RES *rs2;
 			MYSQL_ROW r2;
 
@@ -560,7 +560,7 @@ static void register_events(MYSQL *db, long *last)
 					(r2[2] == NULL || atoi(r2[2]) != 0) &&
 					(r2[1] == NULL || atoi(r2[1]) != INND_uid))
 				{
-					char msg_id[512];
+					char msg_id[INNBBSD_MSG_ID_BUF_LEN];
 					MYSQL_RES *rs3;
 					MYSQL_ROW r3;
 					long sid = atol(r2[0]);
@@ -602,7 +602,7 @@ static void register_events(MYSQL *db, long *last)
 		}
 		else if (type == 'D' || type == 'X')
 		{
-			char q[2048];
+			char q[INNBBSD_SQL_BUF_LEN];
 			MYSQL_RES *rs2;
 			MYSQL_ROW r2;
 			long sid = 0;
@@ -625,7 +625,7 @@ static void register_events(MYSQL *db, long *last)
 			{
 				while ((r2 = mysql_fetch_row(rs2)) != NULL)
 				{
-					char msg_id[512];
+					char msg_id[INNBBSD_MSG_ID_BUF_LEN];
 					int sid_val = (int)sid;
 					int aid_val = (int)aid;
 					MYSQL_STMT *ins_stmt;
@@ -685,9 +685,9 @@ static int fetch_pending(MYSQL *db, PENDING *out, int max)
 	int attempts_val = 0;
 	int cid_val = 0;
 	int tid_val = 0;
-	char msg_id[512] = "";
-	char server[64] = "";
-	char newsgroup[300] = "";
+	char msg_id[INNBBSD_MSG_ID_BUF_LEN] = "";
+	char server[INNBBSD_SERVER_BUF_LEN] = "";
+	char newsgroup[INNBBSD_NEWSGROUP_BUF_LEN] = "";
 	unsigned long lengths[9] = {0};
 	db_stmt_null_t is_null[9] = {false};
 	int fetch_rc;
@@ -766,7 +766,7 @@ static int lookup_original_msgid(MYSQL *db, int32_t aid, char *out, size_t cap)
 	MYSQL_STMT *stmt = db_stmt_get(db, sql);
 	MYSQL_BIND params[1];
 	MYSQL_BIND result[1];
-	char msg_id[512] = "";
+	char msg_id[INNBBSD_MSG_ID_BUF_LEN] = "";
 	unsigned long length = 0;
 	db_stmt_null_t is_null = false;
 	int aid_val = (int)aid;
@@ -824,14 +824,14 @@ static char *build_message(MYSQL *db, const PENDING *p, size_t *out_len)
 	char *rendered = NULL;
 	char *stuffed = NULL;
 	char *msg = NULL;
-	char head[4096];
-	char title[512] = "";
-	char username[64] = "";
-	char nickname[64] = "";
-	char date[64] = "";
-	char refs[512] = "";
-	char sub_ip[64] = "";
-	char masked_ip[64] = "";
+	char head[INNBBSD_HEADER_BUF_LEN];
+	char title[INNBBSD_TITLE_BUF_LEN] = "";
+	char username[INNBBSD_FROM_USER_BUF_LEN] = "";
+	char nickname[INNBBSD_FROM_USER_BUF_LEN] = "";
+	char date[INNBBSD_DATE_BUF_LEN] = "";
+	char refs[INNBBSD_REFS_BUF_LEN] = "";
+	char sub_ip[INNBBSD_IP_BUF_LEN] = "";
+	char masked_ip[INNBBSD_IP_BUF_LEN] = "";
 	unsigned long lengths[6] = {0};
 	db_stmt_null_t is_null[6] = {false};
 	size_t rendered_len;
@@ -846,7 +846,7 @@ static char *build_message(MYSQL *db, const PENDING *p, size_t *out_len)
 
 	if (p->is_cancel)
 	{
-		char orig[512];
+		char orig[INNBBSD_MSG_ID_BUF_LEN];
 		time_t t = time(NULL);
 		struct tm tmv;
 
@@ -1191,7 +1191,7 @@ static int pull_set(MYSQL *db, int fd, MYSQL_RES *rs, time_t round_start, int ca
 	{
 		long conf_id = (row[0] != NULL ? atol(row[0]) : 0);
 		long last = (row[3] != NULL ? atol(row[3]) : 0);
-		char cmd[512];
+		char cmd[INNBBSD_CMD_BUF_LEN];
 		char line[INNBBSD_HEAD_LINE_MAX + 2];
 		long art_begin = 0;
 		long art_end = 0;
@@ -1263,7 +1263,7 @@ static int pull_set(MYSQL *db, int fd, MYSQL_RES *rs, time_t round_start, int ca
 
 			if (cancel_scan)
 			{
-				char control[512] = "";
+				char control[INNBBSD_CONTROL_BUF_LEN] = "";
 
 				nntp_header_get(head, head_len, "Control", control, sizeof(control));
 				if (strncasecmp(control, "cancel", 6) != 0)
@@ -1325,8 +1325,8 @@ static int pull_set(MYSQL *db, int fd, MYSQL_RES *rs, time_t round_start, int ca
 
 static void pull_peer(MYSQL *db, const PEER_CONF *peer, time_t round_start)
 {
-	char server_f[128];
-	char sql[1024];
+	char server_f[INNBBSD_SQL_SERVER_BUF_LEN];
+	char sql[INNBBSD_SQL_BUF_LEN];
 	MYSQL_RES *rs;
 	int fd;
 
@@ -1371,10 +1371,10 @@ static void pull_peer(MYSQL *db, const PEER_CONF *peer, time_t round_start)
 
 static void pull_groups(MYSQL *db, time_t round_start)
 {
-	PEER_CONF peers[32];
+	PEER_CONF peers[INNBBSD_PEER_BATCH];
 	int n;
 
-	n = load_peers(db, peers, 32);
+	n = load_peers(db, peers, INNBBSD_PEER_BATCH);
 	for (int i = 0; i < n; i++)
 	{
 		// get() in 1.6.0 only pulled through peers that accepted POST
@@ -1481,7 +1481,7 @@ static int send_one(MYSQL *db, const PENDING *p)
 
 	if (peer.use_ihave)
 	{
-		char cmd[600];
+		char cmd[INNBBSD_CMD_BUF_LEN];
 		int cl;
 
 		if (send_all(fd, "MODE STREAM\r\n", 13) != 0 || expect_code(fd, 203) != 0)

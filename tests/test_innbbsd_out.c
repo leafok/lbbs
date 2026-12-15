@@ -64,7 +64,7 @@ typedef struct
 	int server;
 } SCRIPT;
 
-static SCRIPT scripts[16];
+static SCRIPT scripts[32];
 static int script_count = 0;
 static int script_index = 0;
 
@@ -562,6 +562,46 @@ int main(int argc, char *argv[])
 	CHECK(query_long("SELECT last_in_art_id FROM innd_conf WHERE ID = 3") == 6,
 		  "cancel sweep advances its watermark");
 
+	// Active pull failures leave the watermark and store untouched
+	run_sql("INSERT INTO innd_conf (ID, newsgroup, SID, `in`, `out`, passive_mode, last_in_art_id) "
+			"VALUES (4, 'pull.eof', 14, 1, 0, 0, 5)");
+
+	// EOF mid-HEAD
+	CHECK(script_add_fin("200 hi\r\n200 reader\r\n211 0 0 0\r\n211 2 6 7\r\n"
+						 "221 6 <peof@x>\r\n"
+						 "From: P <p@example.com>\r\nNewsgroups: pull.eof\r\nSubject: eof\r\n"
+						 "Message-ID: <peof@x>\r\nPath: news.example!other\r\nOrganization: Other BBS\r\n"
+						 "\r\n") == 0,
+		  "script pull HEAD EOF");
+	innbbsd_tick();
+	CHECK(query_long("SELECT last_in_art_id FROM innd_conf WHERE ID = 4") == 5,
+		  "pull HEAD EOF keeps watermark");
+	CHECK(query_long("SELECT COUNT(*) FROM bbs WHERE SID = 14") == 0,
+		  "pull HEAD EOF stores nothing");
+
+	// Non-211 GROUP response
+	CHECK(script_add("200 hi\r\n200 reader\r\n211 0 0 0\r\n500 group failed\r\n211 0 0 0\r\n") == 0,
+		  "script pull bad GROUP");
+	innbbsd_tick();
+	CHECK(query_long("SELECT last_in_art_id FROM innd_conf WHERE ID = 4") == 5,
+		  "pull bad GROUP keeps watermark");
+	CHECK(query_long("SELECT COUNT(*) FROM bbs WHERE SID = 14") == 0,
+		  "pull bad GROUP stores nothing");
+
+	// EOF mid-BODY after a complete HEAD
+	CHECK(script_add_fin("200 hi\r\n200 reader\r\n211 0 0 0\r\n211 2 6 7\r\n"
+						 "221 6 <pbeof@x>\r\n"
+						 "From: P <p@example.com>\r\nNewsgroups: pull.eof\r\nSubject: body eof\r\n"
+						 "Message-ID: <pbeof@x>\r\nPath: news.example!other\r\nOrganization: Other BBS\r\n"
+						 ".\r\n"
+						 "222 6 <pbeof@x>\r\npartial body") == 0,
+		  "script pull BODY EOF");
+	innbbsd_tick();
+	CHECK(query_long("SELECT last_in_art_id FROM innd_conf WHERE ID = 4") == 5,
+		  "pull BODY EOF keeps watermark");
+	CHECK(query_long("SELECT COUNT(*) FROM bbs WHERE SID = 14") == 0,
+		  "pull BODY EOF stores nothing");
+
 	// Multi-upstream: one article, two peers, one pending row per (server, article)
 	run_sql("INSERT INTO innd_access (server, ip, port, use_post, use_ihave, enable) "
 			"VALUES ('s1', '127.0.0.1', 119, 1, 0, 1)");
@@ -672,15 +712,15 @@ int main(int argc, char *argv[])
 
 	// Boundary: a 50-char server and 255-char newsgroup survive outbound copies
 	{
-		char long_server[51];
-		char long_group[256];
+		char long_server[INNBBSD_SERVER_MAX_LEN + 1];
+		char long_group[INNBBSD_NEWSGROUP_MAX_LEN + 1];
 		char sql[2048];
 		char expected[512];
 
-		memset(long_server, 's', 50);
-		long_server[50] = '\0';
-		memset(long_group, 'g', 255);
-		long_group[255] = '\0';
+		memset(long_server, 's', INNBBSD_SERVER_MAX_LEN);
+		long_server[INNBBSD_SERVER_MAX_LEN] = '\0';
+		memset(long_group, 'g', INNBBSD_NEWSGROUP_MAX_LEN);
+		long_group[INNBBSD_NEWSGROUP_MAX_LEN] = '\0';
 		snprintf(sql, sizeof(sql),
 				 "INSERT INTO innd_access (server, ip, port, use_post, use_ihave, enable) "
 				 "VALUES ('%s', '127.0.0.1', 119, 1, 0, 1)", long_server);
@@ -701,8 +741,8 @@ int main(int argc, char *argv[])
 				 "AND server = '%s' AND dir = 'O' AND code = 240", long_server);
 		CHECK(query_long(sql) == 1, "outbound innd_log keeps full 50-char server");
 		CHECK(query_long("SELECT CHAR_LENGTH(server) FROM innd_log "
-						 "WHERE msg_id = '<207.607@bbs.example.com>'") == 50,
-			  "outbound server length is 50");
+						 "WHERE msg_id = '<207.607@bbs.example.com>'") == INNBBSD_SERVER_MAX_LEN,
+			  "outbound server length is max");
 	}
 
 	script_reset();

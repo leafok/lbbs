@@ -109,10 +109,10 @@ int article_store_write(MYSQL *db, const article_store_req *req, article_store_r
 	res->aid = 0;
 	res->cid = 0;
 
-	username_len = strnlen(req->username, 60);
-	nickname_len = strnlen(req->nickname, BBS_nickname_max_len);
-	title_len = strnlen(req->title, 512);
-	ip_len = strnlen(req->sub_ip, 45);
+	username_len = str_utf8_prefix(req->username, ARTICLE_STORE_USERNAME_MAX_LEN);
+	nickname_len = str_utf8_prefix(req->nickname, ARTICLE_STORE_NICKNAME_MAX_LEN);
+	title_len = str_utf8_prefix(req->title, ARTICLE_STORE_TITLE_MAX_LEN);
+	ip_len = strnlen(req->sub_ip, ARTICLE_STORE_IP_MAX_LEN);
 	content_len = (req->content_len >= 0 ? (size_t)req->content_len : strlen(req->content));
 
 	content_display_length = str_length(req->content, 1);

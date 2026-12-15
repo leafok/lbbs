@@ -217,7 +217,7 @@ static int preflight(void)
 {
 	MYSQL *db;
 	long count;
-	char sql[256];
+	char sql[INNBBSD_SQL_SHORT_BUF_LEN];
 
 	if (INND_port == 0 && NEWS_server[0] == '\0')
 	{

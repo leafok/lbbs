@@ -18,6 +18,7 @@
 #include "database.h"
 #include "innbbsd.h"
 #include "log.h"
+#include "str_process.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -192,7 +193,7 @@ static void resolve_parent(MYSQL *db, int sid, const char *subject, const char *
 	MYSQL_BIND params[2];
 	MYSQL_BIND result[2];
 	char msg_id[INNBBSD_HEAD_LINE_MAX];
-	char title[1024];
+	char title[INNBBSD_FIELD_BUF_LEN];
 	int aid_val = 0;
 	int tid_val = 0;
 	db_stmt_null_t is_null[2] = {false, false};
@@ -407,8 +408,8 @@ static int cancel_article(MYSQL *db, const char *peer_ip, const char *peer_serve
 static int collect_groups(MYSQL *db, const char *newsgroups, const char *server, int *conf_ids,
 						  int *sids, int max, char *groups_copy, size_t copy_cap)
 {
-	char escaped[2048];
-	char in_list[2048];
+	char escaped[INNBBSD_ESCAPE_BUF_LEN];
+	char in_list[INNBBSD_GROUP_LIST_BUF_LEN];
 	char *saveptr = NULL;
 	char *tok;
 	int n = 0;
@@ -464,8 +465,8 @@ static int collect_groups(MYSQL *db, const char *newsgroups, const char *server,
 		return 0;
 	}
 
-	char server_f[128];
-	char sql[4096];
+	char server_f[INNBBSD_SQL_SERVER_BUF_LEN];
+	char sql[INNBBSD_SQL_LONG_BUF_LEN];
 
 	db_escape_string(db, server_f, sizeof(server_f), server, strlen(server));
 	snprintf(sql, sizeof(sql),
@@ -494,33 +495,34 @@ static int collect_groups(MYSQL *db, const char *newsgroups, const char *server,
 int innbbsd_ingest(MYSQL *db, const char *peer_ip, const char *peer_server,
 				   const char *block, size_t blen, const char *fallback_msgid)
 {
-	char newsgroups[1024] = "";
-	char path[1024] = "";
-	char org[512] = "";
-	char from[1024] = "";
-	char subject[1024] = "";
-	char control[512] = "";
+	char newsgroups[INNBBSD_FIELD_BUF_LEN] = "";
+	char path[INNBBSD_FIELD_BUF_LEN] = "";
+	char org[INNBBSD_ORG_BUF_LEN] = "";
+	char from[INNBBSD_FIELD_BUF_LEN] = "";
+	char subject[INNBBSD_FIELD_BUF_LEN] = "";
+	char control[INNBBSD_CONTROL_BUF_LEN] = "";
 	char refs[INNBBSD_HEAD_LINE_MAX] = "";
-	char ctype[512] = "";
-	char charset[64] = "";
-	char date_hdr[128] = "";
-	char msg_id[512] = "";
-	char from_dec[4096];
-	char subject_dec[4096];
+	char ctype[INNBBSD_CTYPE_BUF_LEN] = "";
+	char charset[INNBBSD_CHARSET_BUF_LEN] = "";
+	char date_hdr[INNBBSD_DATE_BUF_LEN] = "";
+	char msg_id[INNBBSD_MSG_ID_BUF_LEN] = "";
+	char from_dec[INNBBSD_DECODED_BUF_LEN];
+	char subject_dec[INNBBSD_DECODED_BUF_LEN];
 	const char *from_use;
 	const char *subject_use;
 	ssize_t dec_len;
 	char* body = NULL;
 	char* content = NULL;
-	char groups_copy[1024];
-	char header[4096];
+	char groups_copy[INNBBSD_FIELD_BUF_LEN];
+	char title_use[ARTICLE_STORE_TITLE_BUF_LEN];
+	char header[INNBBSD_HEADER_BUF_LEN];
 	size_t head_len = 0;
 	size_t body_off = 0;
 	size_t body_raw_len;
 	size_t body_len;
 	size_t content_cap;
-	int conf_ids[16];
-	int sids[16];
+	int conf_ids[INNBBSD_GROUP_BATCH];
+	int sids[INNBBSD_GROUP_BATCH];
 	int count;
 	int ret = INNBBSD_INGEST_STORAGE;
 
@@ -556,6 +558,10 @@ int innbbsd_ingest(MYSQL *db, const char *peer_ip, const char *peer_server,
 	{
 		return INNBBSD_INGEST_EMPTY;
 	}
+	if (strlen(msg_id) > INNBBSD_MSG_ID_MAX_LEN)
+	{
+		return INNBBSD_INGEST_TOOLONG;
+	}
 
 	from_use = from;
 	subject_use = subject;
@@ -568,6 +574,12 @@ int innbbsd_ingest(MYSQL *db, const char *peer_ip, const char *peer_server,
 	if (dec_len >= 0)
 	{
 		subject_use = subject_dec;
+	}
+	{
+		size_t title_len = str_utf8_prefix(subject_use, ARTICLE_STORE_TITLE_MAX_LEN);
+
+		memcpy(title_use, subject_use, title_len);
+		title_use[title_len] = '\0';
 	}
 
 	if (strcmp(org, BBS_name) == 0)
@@ -607,7 +619,7 @@ int innbbsd_ingest(MYSQL *db, const char *peer_ip, const char *peer_server,
 		return INNBBSD_INGEST_OK;
 	}
 
-	count = collect_groups(db, newsgroups, peer_server, conf_ids, sids, 16, groups_copy,
+	count = collect_groups(db, newsgroups, peer_server, conf_ids, sids, INNBBSD_GROUP_BATCH, groups_copy,
 						   sizeof(groups_copy));
 	if (count == 0)
 	{
@@ -652,8 +664,8 @@ int innbbsd_ingest(MYSQL *db, const char *peer_ip, const char *peer_server,
 		body_len = (size_t)conv_len;
 	}
 
-	char username[64];
-	char nickname[128];
+	char username[INNBBSD_FROM_USER_BUF_LEN];
+	char nickname[INNBBSD_FROM_NICK_BUF_LEN];
 	parse_from(from_use, username, sizeof(username), nickname, sizeof(nickname));
 
 	header[0] = '\0';
@@ -694,7 +706,7 @@ int innbbsd_ingest(MYSQL *db, const char *peer_ip, const char *peer_server,
 		static const char conf_update_sql[] =
 			"UPDATE innd_conf SET last_in_msg_id = ?, last_in_dt = NOW() WHERE ID = ?";
 
-		resolve_parent(db, sids[i], subject_use, refs, &tid, &parent_aid);
+		resolve_parent(db, sids[i], title_use, refs, &tid, &parent_aid);
 
 		memset(&req, 0, sizeof(req));
 		req.sid = sids[i];
@@ -705,7 +717,7 @@ int innbbsd_ingest(MYSQL *db, const char *peer_ip, const char *peer_server,
 		req.sys_id = BBS_sys_id;
 		req.username = username;
 		req.nickname = nickname;
-		req.title = subject_use;
+		req.title = title_use;
 		req.content = content;
 		req.content_len = (int32_t)((size_t)hl + body_len);
 		req.transship = 1;

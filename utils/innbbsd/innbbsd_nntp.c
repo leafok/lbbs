@@ -518,7 +518,7 @@ ssize_t nntp_decode_header(const char *in, size_t in_len, char *out, size_t cap)
 			size_t cs_end = cs_start;
 			size_t data_start;
 			size_t data_end;
-			char charset[64];
+			char charset[INNBBSD_CHARSET_BUF_LEN];
 			ssize_t raw_len = -1;
 
 			while (cs_end < in_len && in[cs_end] != '?')
