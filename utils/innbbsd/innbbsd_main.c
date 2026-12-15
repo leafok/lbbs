@@ -45,8 +45,7 @@ static void arg_version(void);
 static void arg_compile_info(void);
 
 // A small table of its own, deliberately not shared with main.c: the two
-// binaries stay independent, and the only thing they must agree on is that
-// -v prints the package version and -C prints the compile configuration.
+// binaries stay independent, each with its own version and compile config.
 static const struct arg_option_t arg_options[] = {
 	{"-f", "--foreground", "Run in foreground", arg_foreground},
 	{"-h", "--help", "Display help message", arg_help},
@@ -65,6 +64,16 @@ static int error_log_redir = 0;
 
 static const char LOG_FILE_INNBBSD_INFO[] = "log/innbbsd.log";
 static const char LOG_FILE_INNBBSD_ERROR[] = "log/innbbsd_error.log";
+
+#if defined(__x86_64__)
+#define INNBBSD_BUILD_ARCH "x86_64"
+#elif defined(__aarch64__)
+#define INNBBSD_BUILD_ARCH "aarch64"
+#else
+#define INNBBSD_BUILD_ARCH "i386"
+#endif
+
+static const char INNBBSD_APP_INFO[] = "innbbsd " INNBBSD_VERSION " build (" INNBBSD_BUILD_ARCH ") on " __DATE__ " " __TIME__;
 
 // Its own shm: trie_dict_init() unlinks and recreates the object, so sharing
 // bbsd's VAR_TRIE_DICT_SHM would wipe the daemon's tag/word dictionaries.
@@ -117,7 +126,7 @@ static void arg_help(void)
 
 static void arg_version(void)
 {
-	fprintf(stderr, "%s\n", APP_INFO);
+	fprintf(stderr, "%s\n", INNBBSD_APP_INFO);
 	fprintf(stderr, "%s\n", COPYRIGHT_INFO);
 
 	exit(0);
@@ -132,7 +141,7 @@ static void arg_compile_info(void)
 					"--with-epoll\t\t[%s]\n"
 					"--with-mariadb\t\t[%s]\n"
 					"--with-sysv\t\t[%s]\n",
-			APP_INFO,
+			INNBBSD_APP_INFO,
 #ifdef _ENABLE_SHARED
 			"yes",
 #else
@@ -317,7 +326,7 @@ int main(int argc, char *argv[])
 		return 1;
 	}
 
-	fprintf(stderr, "%s\n", APP_INFO);
+	fprintf(stderr, "%s\n", INNBBSD_APP_INFO);
 
 	if (log_begin(LOG_FILE_INNBBSD_INFO, LOG_FILE_INNBBSD_ERROR) < 0)
 	{
@@ -333,7 +342,7 @@ int main(int argc, char *argv[])
 		log_error_redir(STDERR_FILENO);
 	}
 
-	log_common("Starting %s", APP_INFO);
+	log_common("Starting %s", INNBBSD_APP_INFO);
 
 	if (load_conf(CONF_BBSD) < 0)
 	{
