@@ -869,9 +869,11 @@ static char *build_message(MYSQL *db, const PENDING *p, size_t *out_len)
 					  "Date: %s\r\n"
 					  "Message-ID: %s\r\n"
 					  "Organization: %s\r\n"
-					  "\r\n.\r\n",
+					  "\r\n"
+					  "cancel %s\r\n"
+					  ".\r\n",
 					  BBS_id, BBS_server, BBS_id, BBS_server, BBS_name,
-					  p->newsgroup, orig, orig, date, p->msg_id, BBS_name);
+					  p->newsgroup, orig, orig, date, p->msg_id, BBS_name, orig);
 		(void)hl;
 		msg = strdup(head);
 		if (msg != NULL)

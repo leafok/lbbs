@@ -266,7 +266,7 @@ static int cancel_article(MYSQL *db, const char *peer_ip, const char *peer_serve
 		"SELECT AID FROM innd_log WHERE msg_id = ? AND server = ? "
 		"AND dir = 'I' AND AID <> 0 LIMIT 1";
 	static const char state_sql[] = "SELECT TID, visible FROM bbs WHERE AID = ?";
-	static const char hide_sql[] = "UPDATE bbs SET visible = 0 WHERE AID = ?";
+	static const char hide_sql[] = "UPDATE bbs SET visible = 0, m_del = 0 WHERE AID = ?";
 	static const char dec_sql[] = "UPDATE bbs SET reply_count = reply_count - 1 WHERE AID = ?";
 	static const char op_sql[] =
 		"INSERT INTO bbs_article_op(AID, UID, type, op_dt, op_ip) VALUES(?, ?, 'D', NOW(), ?)";

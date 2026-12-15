@@ -197,6 +197,7 @@ static int create_temp_schema(void)
 		"  length mediumint NOT NULL DEFAULT 0,"
 		"  reply_count smallint NOT NULL DEFAULT 0,"
 		"  visible tinyint(1) unsigned NOT NULL DEFAULT 1,"
+		"  m_del tinyint unsigned NOT NULL DEFAULT 0,"
 		"  sub_dt datetime DEFAULT NULL,"
 		"  PRIMARY KEY (AID), UNIQUE KEY CID (CID))",
 		"CREATE TEMPORARY TABLE bbs_content ("
@@ -435,6 +436,7 @@ int main(int argc, char *argv[])
 	collect_client_output(script_count - 1, out, sizeof(out));
 	CHECK(strstr(out, "Control: cancel <100.500@bbs.example.com>") != NULL, "cancel control");
 	CHECK(strstr(out, "Subject: cmsg cancel <100.500@bbs.example.com>") != NULL, "cancel subject");
+	CHECK(strstr(out, "\r\n\r\ncancel <100.500@bbs.example.com>\r\n.\r\n") != NULL, "cancel body");
 	CHECK(query_long("SELECT code FROM innd_log WHERE msg_id = '<cancel.100@bbs.example.com>'") == 240,
 		  "cancel recorded");
 

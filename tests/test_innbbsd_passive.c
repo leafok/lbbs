@@ -182,6 +182,7 @@ static int create_temp_schema(void)
 		"  icon smallint DEFAULT NULL,"
 		"  length mediumint NOT NULL DEFAULT 0,"
 		"  visible tinyint(1) unsigned NOT NULL DEFAULT 1,"
+		"  m_del tinyint unsigned NOT NULL DEFAULT 0,"
 		"  reply_count smallint NOT NULL DEFAULT 0,"
 		"  PRIMARY KEY (AID), UNIQUE KEY CID (CID))",
 		"CREATE TEMPORARY TABLE bbs_article_op ("
@@ -547,6 +548,8 @@ int main(int argc, char *argv[])
 	CHECK(drive(ARTICLE_CANCEL, "235") == 0, "cancel -> 235");
 	snprintf(sql, sizeof(sql), "SELECT COUNT(*) FROM bbs WHERE AID = %ld AND visible = 0", aid1);
 	CHECK(query_long(sql) == 1, "cancelled article hidden");
+	snprintf(sql, sizeof(sql), "SELECT COUNT(*) FROM bbs WHERE AID = %ld AND m_del = 0", aid1);
+	CHECK(query_long(sql) == 1, "upstream cancel is a user deletion");
 	snprintf(sql, sizeof(sql),
 			 "SELECT COUNT(*) FROM bbs_article_op WHERE AID = %ld AND type = 'D'", aid1);
 	CHECK(query_long(sql) == 1, "cancel leaves a 'D' tombstone");
