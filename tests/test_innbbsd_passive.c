@@ -900,6 +900,150 @@ int main(int argc, char *argv[])
 	CHECK(drive("QUIT\r\n", "205") == 0, "QUIT (stream denied)");
 	close(sv[1]);
 
+	// Boundary: maximum-length server and newsgroup names survive the copy buffers
+	{
+		char long_server[51];
+		char long_group[256];
+		char art[2048];
+		char sql[2048];
+
+		memset(long_server, 's', 50);
+		long_server[50] = '\0';
+		memset(long_group, 'g', 255);
+		long_group[255] = '\0';
+		snprintf(sql, sizeof(sql),
+				 "INSERT INTO innd_access (ip, server, control, ihave, enable) "
+				 "VALUES ('10.9.8.5', '%s', 0, 1, 1)", long_server);
+		CHECK(run_sql(sql) == 0, "seed innd_access (long server)");
+		snprintf(sql, sizeof(sql),
+				 "INSERT INTO innd_conf (ID, newsgroup, server, SID, `in`, `out`, passive_mode) "
+				 "VALUES (20, '%s', '%s', 12, 1, 0, 1)", long_group, long_server);
+		CHECK(run_sql(sql) == 0, "seed innd_conf (long names)");
+		snprintf(art, sizeof(art),
+				 "From: L <l@example.com>\r\n"
+				 "Newsgroups: %s\r\n"
+				 "Subject: long names\r\n"
+				 "Message-ID: <long@x>\r\n"
+				 "Path: news.example!other\r\n"
+				 "Organization: Other BBS\r\n"
+				 "\r\n"
+				 "long names body\r\n"
+				 ".\r\n", long_group);
+		CHECK(open_conn("10.9.8.5") == 0 && recv_until("200") == 0, "banner 200 (long names)");
+		CHECK(drive("IHAVE <long@x>\r\n", "335") == 0, "IHAVE long names -> 335");
+		CHECK(drive(art, "235") == 0, "long server/group article -> 235");
+		CHECK(query_long("SELECT COUNT(*) FROM bbs WHERE SID = 12 AND title = 'long names'") == 1,
+			  "long names article stored");
+		snprintf(sql, sizeof(sql),
+				 "SELECT COUNT(*) FROM innd_log WHERE msg_id = '<long@x>' AND server = '%s' AND SID = 12",
+				 long_server);
+		CHECK(query_long(sql) == 1, "innd_log keeps full 50-char server");
+		CHECK(query_long("SELECT CHAR_LENGTH(server) FROM innd_log WHERE msg_id = '<long@x>'") == 50,
+			  "innd_log server length is 50");
+		CHECK(drive("QUIT\r\n", "205") == 0, "QUIT (long names)");
+		close(sv[1]);
+		sv[0] = -1;
+		sv[1] = -1;
+	}
+
+	// Boundary: an oversized escaped group list must not leave a trailing comma
+	{
+		char ng[1024];
+		char art[2048];
+
+		CHECK(run_sql("INSERT INTO innd_conf (ID, newsgroup, server, SID, `in`, `out`, passive_mode) "
+					  "VALUES (21, 'a', 'A', 7, 1, 0, 1)") == 0,
+			  "seed innd_conf (group boundary)");
+		memcpy(ng, "a,", 2);
+		memset(ng + 2, '\'', 1021);
+		ng[1023] = '\0';
+		snprintf(art, sizeof(art),
+				 "From: G <g@example.com>\r\n"
+				 "Newsgroups: %s\r\n"
+				 "Subject: group list boundary\r\n"
+				 "Message-ID: <glist@x>\r\n"
+				 "Path: news.example!other\r\n"
+				 "Organization: Other BBS\r\n"
+				 "\r\n"
+				 "group list body\r\n"
+				 ".\r\n", ng);
+		CHECK(open_conn("10.9.8.9") == 0 && recv_until("200") == 0, "banner 200 (group list)");
+		CHECK(drive("IHAVE <glist@x>\r\n", "335") == 0, "IHAVE group list -> 335");
+		CHECK(drive(art, "235") == 0, "oversized escaped group list still accepts first group");
+		CHECK(query_long("SELECT COUNT(*) FROM bbs WHERE title = 'group list boundary' "
+						 "AND SID = 7 AND transship = 1") == 1,
+			  "group list boundary article stored");
+		CHECK(drive("QUIT\r\n", "205") == 0, "QUIT (group list)");
+		close(sv[1]);
+		sv[0] = -1;
+		sv[1] = -1;
+	}
+
+	// Streaming TAKETHIS oversize closes with a 439 reply
+	{
+		char buf[1024];
+
+		INND_max_article = 200;
+		CHECK(open_conn("10.9.8.7") == 0 && recv_until("200") == 0, "banner 200 (TAKETHIS big)");
+		memset(buf, 'x', sizeof(buf));
+		memcpy(buf, "TAKETHIS <bigt@x>\r\n", strlen("TAKETHIS <bigt@x>\r\n"));
+		buf[sizeof(buf) - 1] = '\0';
+		CHECK(send(sv[1], buf, sizeof(buf) - 1, 0) == (ssize_t)(sizeof(buf) - 1),
+			  "send oversized TAKETHIS body");
+		innbbsd_passive_read(sv[0]);
+		innbbsd_passive_write(sv[0]);
+		CHECK(recv_until("439 <bigt@x>") == 0, "oversized TAKETHIS -> 439");
+		CHECK(!innbbsd_passive_alive(sv[0]), "oversized TAKETHIS closes peer");
+		close(sv[1]);
+		sv[0] = -1;
+		sv[1] = -1;
+		INND_max_article = 65536;
+	}
+
+	// Idle deadline also closes a peer in the middle of a body
+	CHECK(open_conn("10.9.8.7") == 0 && recv_until("200") == 0, "banner 200 (body idle)");
+	CHECK(drive("IHAVE <idlebody@x>\r\npartial body", "335") == 0, "IHAVE partial body -> 335");
+	INND_peer_idle = 1;
+	innbbsd_passive_tick(time(NULL) + 5);
+	CHECK(!innbbsd_passive_alive(sv[0]), "idle peer closed mid-body");
+	INND_peer_idle = 60;
+	close(sv[1]);
+	sv[0] = -1;
+	sv[1] = -1;
+
+	// Peer slot limit is enforced and a closed peer frees its slot
+	{
+		int pfd[INNBBSD_MAX_PEER_CONNECTIONS][2];
+		int extra[2];
+
+		for (int i = 0; i < INNBBSD_MAX_PEER_CONNECTIONS; i++)
+		{
+			CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, pfd[i]) == 0, "max peer socketpair");
+			CHECK(innbbsd_passive_add(pfd[i][0], "10.9.8.7") == 0, "max peer add");
+			innbbsd_passive_write(pfd[i][0]);
+		}
+		CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, extra) == 0, "extra peer socketpair");
+		CHECK(innbbsd_passive_add(extra[0], "10.9.8.7") == -2, "fifth peer slot rejected");
+		close(extra[0]);
+		close(extra[1]);
+
+		close(pfd[0][1]);
+		innbbsd_passive_read(pfd[0][0]);
+		innbbsd_passive_write(pfd[0][0]);
+		CHECK(open_conn("10.9.8.7") == 0 && recv_until("200") == 0, "slot reused after close");
+		CHECK(drive("QUIT\r\n", "205") == 0, "QUIT (slot reuse)");
+		close(sv[1]);
+		sv[0] = -1;
+		sv[1] = -1;
+
+		for (int i = 1; i < INNBBSD_MAX_PEER_CONNECTIONS; i++)
+		{
+			close(pfd[i][1]);
+			innbbsd_passive_read(pfd[i][0]);
+			innbbsd_passive_write(pfd[i][0]);
+		}
+	}
+
 	// Ordered shutdown: 421 to a live peer, then the slot is released
 	CHECK(open_conn("10.9.8.7") == 0 && recv_until("200") == 0, "banner 200 (shutdown)");
 	innbbsd_passive_shutdown();

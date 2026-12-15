@@ -248,6 +248,59 @@ static int script_add(const char *responses)
 	return 0;
 }
 
+static int script_add_fin(const char *responses)
+{
+	int sv[2];
+
+	if (script_count >= (int)(sizeof(scripts) / sizeof(scripts[0])))
+	{
+		return -1;
+	}
+	if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0)
+	{
+		return -1;
+	}
+	if (responses[0] != '\0' &&
+		send(sv[1], responses, strlen(responses), 0) != (ssize_t)strlen(responses))
+	{
+		close(sv[0]);
+		close(sv[1]);
+		return -1;
+	}
+	if (shutdown(sv[1], SHUT_WR) != 0)
+	{
+		close(sv[0]);
+		close(sv[1]);
+		return -1;
+	}
+	scripts[script_count].client = sv[0];
+	scripts[script_count].server = sv[1];
+	script_count++;
+
+	return 0;
+}
+
+static int script_add_timeout(void)
+{
+	int sv[2];
+	struct timeval tv = {1, 0};
+
+	if (script_count >= (int)(sizeof(scripts) / sizeof(scripts[0])))
+	{
+		return -1;
+	}
+	if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0)
+	{
+		return -1;
+	}
+	setsockopt(sv[0], SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+	scripts[script_count].client = sv[0];
+	scripts[script_count].server = sv[1];
+	script_count++;
+
+	return 0;
+}
+
 static int collect_client_output(int index, char *buf, size_t cap)
 {
 	struct timeval tv = {1, 0};
@@ -533,6 +586,124 @@ int main(int argc, char *argv[])
 	CHECK(query_long("SELECT COUNT(DISTINCT server) FROM innd_log "
 					 "WHERE msg_id = '<200.600@bbs.example.com>'") == 2,
 		  "both server names recorded");
+
+	// Connection failure increments attempts, and a later round recovers
+	{
+		int before = script_count;
+
+		seed_article(202, 7, 1, "connect fail", 602, "connect fail body");
+		run_sql("INSERT INTO bbs_article_op (MID, AID, UID, type) VALUES (22, 202, 1, 'A')");
+		innbbsd_tick();
+		CHECK(script_count == before, "connect failure uses no scripted socket");
+		CHECK(query_long("SELECT attempts FROM innd_log "
+						 "WHERE msg_id = '<202.602@bbs.example.com>'") == 1,
+			  "connect failure counts one attempt");
+		CHECK(query_long("SELECT code FROM innd_log "
+						 "WHERE msg_id = '<202.602@bbs.example.com>'") == 0,
+			  "connect failure keeps code 0");
+		CHECK(script_add("200\r\n200\r\n340\r\n240\r\n") == 0, "script connect retry");
+		innbbsd_tick();
+		collect_client_output(script_count - 1, out, sizeof(out));
+		CHECK(query_long("SELECT code FROM innd_log "
+						 "WHERE msg_id = '<202.602@bbs.example.com>'") == 240,
+			  "later round sends after connect failure");
+		CHECK(query_long("SELECT attempts FROM innd_log "
+						 "WHERE msg_id = '<202.602@bbs.example.com>'") == 1,
+			  "success does not reset attempts");
+	}
+
+	// EOF and malformed greeting fail immediately without crashing
+	{
+		seed_article(203, 7, 1, "greet eof", 603, "eof body");
+		run_sql("INSERT INTO bbs_article_op (MID, AID, UID, type) VALUES (23, 203, 1, 'A')");
+		CHECK(script_add_fin("") == 0, "script greeting EOF");
+		innbbsd_tick();
+		CHECK(query_long("SELECT attempts FROM innd_log "
+						 "WHERE msg_id = '<203.603@bbs.example.com>'") == 1,
+			  "greeting EOF counts one attempt");
+		CHECK(query_long("SELECT code FROM innd_log "
+						 "WHERE msg_id = '<203.603@bbs.example.com>'") == 0,
+			  "greeting EOF leaves code 0");
+		run_sql("UPDATE innd_log SET attempts = 5 WHERE msg_id = '<203.603@bbs.example.com>'");
+	}
+	{
+		seed_article(204, 7, 1, "bad greeting", 604, "bad greeting body");
+		run_sql("INSERT INTO bbs_article_op (MID, AID, UID, type) VALUES (24, 204, 1, 'A')");
+		CHECK(script_add("garbage\r\n") == 0, "script malformed greeting");
+		innbbsd_tick();
+		CHECK(query_long("SELECT attempts FROM innd_log "
+						 "WHERE msg_id = '<204.604@bbs.example.com>'") == 1,
+			  "malformed greeting counts one attempt");
+		CHECK(query_long("SELECT code FROM innd_log "
+						 "WHERE msg_id = '<204.604@bbs.example.com>'") == 0,
+			  "malformed greeting leaves code 0");
+		run_sql("UPDATE innd_log SET attempts = 5 WHERE msg_id = '<204.604@bbs.example.com>'");
+	}
+
+	// Read timeout fails the round and counts one attempt
+	{
+		seed_article(205, 7, 1, "read timeout", 605, "timeout body");
+		run_sql("INSERT INTO bbs_article_op (MID, AID, UID, type) VALUES (25, 205, 1, 'A')");
+		CHECK(script_add_timeout() == 0, "script silent server");
+		innbbsd_tick();
+		CHECK(query_long("SELECT attempts FROM innd_log "
+						 "WHERE msg_id = '<205.605@bbs.example.com>'") == 1,
+			  "read timeout counts one attempt");
+		CHECK(query_long("SELECT code FROM innd_log "
+						 "WHERE msg_id = '<205.605@bbs.example.com>'") == 0,
+			  "read timeout leaves code 0");
+		run_sql("UPDATE innd_log SET attempts = 5 WHERE msg_id = '<205.605@bbs.example.com>'");
+	}
+
+	// Disconnect after POST 340 fails the send and counts one attempt
+	{
+		seed_article(206, 7, 1, "mid round eof", 606, "mid round body");
+		run_sql("INSERT INTO bbs_article_op (MID, AID, UID, type) VALUES (26, 206, 1, 'A')");
+		CHECK(script_add_fin("200\r\n200\r\n340\r\n") == 0, "script mid-round EOF");
+		innbbsd_tick();
+		CHECK(query_long("SELECT attempts FROM innd_log "
+						 "WHERE msg_id = '<206.606@bbs.example.com>'") == 1,
+			  "mid-round EOF counts one attempt");
+		CHECK(query_long("SELECT code FROM innd_log "
+						 "WHERE msg_id = '<206.606@bbs.example.com>'") == 0,
+			  "mid-round EOF leaves code 0");
+		run_sql("UPDATE innd_log SET attempts = 5 WHERE msg_id = '<206.606@bbs.example.com>'");
+	}
+
+	// Boundary: a 50-char server and 255-char newsgroup survive outbound copies
+	{
+		char long_server[51];
+		char long_group[256];
+		char sql[2048];
+		char expected[512];
+
+		memset(long_server, 's', 50);
+		long_server[50] = '\0';
+		memset(long_group, 'g', 255);
+		long_group[255] = '\0';
+		snprintf(sql, sizeof(sql),
+				 "INSERT INTO innd_access (server, ip, port, use_post, use_ihave, enable) "
+				 "VALUES ('%s', '127.0.0.1', 119, 1, 0, 1)", long_server);
+		run_sql(sql);
+		snprintf(sql, sizeof(sql),
+				 "INSERT INTO innd_conf (ID, newsgroup, server, SID, `in`, `out`, passive_mode) "
+				 "VALUES (12, '%s', '%s', 10, 0, 1, 1)", long_group, long_server);
+		run_sql(sql);
+		seed_article(207, 10, 1, "long outbound", 607, "long outbound body");
+		run_sql("INSERT INTO bbs_article_op (MID, AID, UID, type) VALUES (27, 207, 1, 'A')");
+		CHECK(script_add("200\r\n200\r\n340\r\n240\r\n") == 0, "script long names");
+		innbbsd_tick();
+		collect_client_output(script_count - 1, out, sizeof(out));
+		snprintf(expected, sizeof(expected), "Newsgroups: %s\r\n", long_group);
+		CHECK(strstr(out, expected) != NULL, "outbound Newsgroups keeps 255 chars");
+		snprintf(sql, sizeof(sql),
+				 "SELECT COUNT(*) FROM innd_log WHERE msg_id = '<207.607@bbs.example.com>' "
+				 "AND server = '%s' AND dir = 'O' AND code = 240", long_server);
+		CHECK(query_long(sql) == 1, "outbound innd_log keeps full 50-char server");
+		CHECK(query_long("SELECT CHAR_LENGTH(server) FROM innd_log "
+						 "WHERE msg_id = '<207.607@bbs.example.com>'") == 50,
+			  "outbound server length is 50");
+	}
 
 	script_reset();
 	printf("innbbsd_out: %d of %d checks passed\n", check_count - failed_count, check_count);
