@@ -103,3 +103,6 @@ utils/innbbsd/innbbsd
 # Legacy VCS
 CVS
 .cvsignore
+
+# Bin
+/bin/*
