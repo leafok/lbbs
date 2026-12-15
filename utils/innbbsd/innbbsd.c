@@ -297,7 +297,7 @@ static long state_get_watermark(MYSQL *db)
 	MYSQL_STMT *stmt;
 	MYSQL_BIND result[1];
 	long long last_val = 0;
-	bool is_null = false;
+	db_stmt_null_t is_null = false;
 	long last = 0;
 
 	if (query_yes(db, "SELECT 1 FROM innd_state WHERE ID = 1") != 1)
@@ -448,7 +448,7 @@ static int find_peer(MYSQL *db, const char *server, PEER_CONF *out)
 	char server_val[64] = "";
 	char ip_val[256] = "";
 	unsigned long lengths[5] = {0};
-	bool is_null[5] = {false};
+	db_stmt_null_t is_null[5] = {false};
 	int port_val = 0;
 	int use_post_val = 0;
 	int use_ihave_val = 0;
@@ -689,7 +689,7 @@ static int fetch_pending(MYSQL *db, PENDING *out, int max)
 	char server[64] = "";
 	char newsgroup[300] = "";
 	unsigned long lengths[9] = {0};
-	bool is_null[9] = {false};
+	db_stmt_null_t is_null[9] = {false};
 	int fetch_rc;
 	int n = 0;
 
@@ -768,7 +768,7 @@ static int lookup_original_msgid(MYSQL *db, int32_t aid, char *out, size_t cap)
 	MYSQL_BIND result[1];
 	char msg_id[512] = "";
 	unsigned long length = 0;
-	bool is_null = false;
+	db_stmt_null_t is_null = false;
 	int aid_val = (int)aid;
 	int found = 0;
 
@@ -833,7 +833,7 @@ static char *build_message(MYSQL *db, const PENDING *p, size_t *out_len)
 	char sub_ip[64] = "";
 	char masked_ip[64] = "";
 	unsigned long lengths[6] = {0};
-	bool is_null[6] = {false};
+	db_stmt_null_t is_null[6] = {false};
 	size_t rendered_len;
 	size_t stuffed_len;
 	size_t head_len;

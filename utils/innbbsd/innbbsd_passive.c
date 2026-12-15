@@ -452,7 +452,7 @@ static void handle_line(PEER *p, char *line, size_t len)
 		char group[300];
 		char line[400];
 		unsigned long group_len = 0;
-		bool is_null[2] = {false, false};
+		db_stmt_null_t is_null[2] = {false, false};
 		int in_flag = 0;
 
 		if (db == NULL)
@@ -720,7 +720,7 @@ int innbbsd_passive_add(int fd, const char *ip)
 	MYSQL_BIND result[2];
 	char server_val[64] = "";
 	unsigned long server_len = 0;
-	bool is_null[2] = {false, false};
+	db_stmt_null_t is_null[2] = {false, false};
 	int ihave_val = 0;
 	int fetch_rc;
 	int flags;

@@ -150,7 +150,7 @@ int innbbsd_log_has_msg_id(MYSQL *db, const char *server, const char *msg_id)
 	MYSQL_BIND params[2];
 	MYSQL_BIND result[1];
 	int val = 0;
-	bool is_null = false;
+	db_stmt_null_t is_null = false;
 	int found = 0;
 
 	if (stmt == NULL)
@@ -195,7 +195,7 @@ static void resolve_parent(MYSQL *db, int sid, const char *subject, const char *
 	char title[1024];
 	int aid_val = 0;
 	int tid_val = 0;
-	bool is_null[2] = {false, false};
+	db_stmt_null_t is_null[2] = {false, false};
 
 	*tid = 0;
 	*parent_aid = 0;
@@ -278,7 +278,7 @@ static int cancel_article(MYSQL *db, const char *peer_ip, const char *peer_serve
 	int aid_val = 0;
 	int tid_val = 0;
 	int visible_val = 0;
-	bool is_null[2] = {false, false};
+	db_stmt_null_t is_null[2] = {false, false};
 	int fetch_rc;
 
 	if (id == NULL)

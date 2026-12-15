@@ -327,7 +327,7 @@ void db_stmt_bind_llong(MYSQL_BIND *b, long long *v)
 	b->buffer = v;
 }
 
-void db_stmt_bind_result_int(MYSQL_BIND *b, int *v, bool *is_null)
+void db_stmt_bind_result_int(MYSQL_BIND *b, int *v, db_stmt_null_t *is_null)
 {
 	memset(b, 0, sizeof(*b));
 	b->buffer_type = MYSQL_TYPE_LONG;
@@ -335,7 +335,7 @@ void db_stmt_bind_result_int(MYSQL_BIND *b, int *v, bool *is_null)
 	b->is_null = is_null;
 }
 
-void db_stmt_bind_result_llong(MYSQL_BIND *b, long long *v, bool *is_null)
+void db_stmt_bind_result_llong(MYSQL_BIND *b, long long *v, db_stmt_null_t *is_null)
 {
 	memset(b, 0, sizeof(*b));
 	b->buffer_type = MYSQL_TYPE_LONGLONG;
@@ -344,7 +344,7 @@ void db_stmt_bind_result_llong(MYSQL_BIND *b, long long *v, bool *is_null)
 }
 
 void db_stmt_bind_result_text(MYSQL_BIND *b, char *buf, unsigned long cap,
-							  unsigned long *len, bool *is_null)
+							  unsigned long *len, db_stmt_null_t *is_null)
 {
 	memset(b, 0, sizeof(*b));
 	b->buffer_type = MYSQL_TYPE_STRING;

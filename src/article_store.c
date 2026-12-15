@@ -94,7 +94,7 @@ int article_store_write(MYSQL *db, const article_store_req *req, article_store_r
 	int exp_delta_val;
 	int to_uid_view = 0;
 	long long epoch_val = 0;
-	bool uid_is_null = false;
+	db_stmt_null_t uid_is_null = false;
 	int fetch_rc;
 	int ret = -1;
 

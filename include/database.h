@@ -15,6 +15,12 @@
 #include <stdlib.h>
 #include <time.h>
 
+#ifdef HAVE_MARIADB_CLIENT
+typedef my_bool db_stmt_null_t;
+#else
+typedef bool db_stmt_null_t;
+#endif
+
 enum database_constant_t
 {
     SQL_BUFFER_LEN = 10240,
@@ -70,9 +76,9 @@ extern int db_stmt_execute(MYSQL_STMT *stmt, const char *what);
 extern void db_stmt_bind_text(MYSQL_BIND *b, const char *s, unsigned long len);
 extern void db_stmt_bind_int(MYSQL_BIND *b, int *v);
 extern void db_stmt_bind_llong(MYSQL_BIND *b, long long *v);
-extern void db_stmt_bind_result_int(MYSQL_BIND *b, int *v, bool *is_null);
-extern void db_stmt_bind_result_llong(MYSQL_BIND *b, long long *v, bool *is_null);
+extern void db_stmt_bind_result_int(MYSQL_BIND *b, int *v, db_stmt_null_t *is_null);
+extern void db_stmt_bind_result_llong(MYSQL_BIND *b, long long *v, db_stmt_null_t *is_null);
 extern void db_stmt_bind_result_text(MYSQL_BIND *b, char *buf, unsigned long cap,
-                                     unsigned long *len, bool *is_null);
+                                     unsigned long *len, db_stmt_null_t *is_null);
 
 #endif //_DATABASE_H_
