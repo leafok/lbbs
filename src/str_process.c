@@ -320,6 +320,47 @@ int str_filter(char *buffer, int skip_ctrl_seq)
 	return j;
 }
 
+size_t str_utf8_prefix(const char *str, size_t max_chars)
+{
+	const unsigned char *p = (const unsigned char *)str;
+	size_t chars = 0;
+
+	while (*p != '\0' && chars < max_chars)
+	{
+		size_t seq = 1;
+
+		if ((*p & 0xE0) == 0xC0)
+		{
+			seq = 2;
+		}
+		else if ((*p & 0xF0) == 0xE0)
+		{
+			seq = 3;
+		}
+		else if ((*p & 0xF8) == 0xF0)
+		{
+			seq = 4;
+		}
+		if (seq > 1)
+		{
+			size_t k = 1;
+
+			while (k < seq && p[k] != '\0' && (p[k] & 0xC0) == 0x80)
+			{
+				k++;
+			}
+			if (k != seq)
+			{
+				seq = 1;
+			}
+		}
+		p += seq;
+		chars++;
+	}
+
+	return (size_t)(p - (const unsigned char *)str);
+}
+
 int str_length(const char *str, int skip_ctrl_seq)
 {
 	return str_length_mode(str, skip_ctrl_seq, UTF8_fixed_width);
