@@ -143,36 +143,84 @@ static void parse_from(const char *from, char *user, size_t ucap, char *nick, si
 	nick[ncap - 1] = '\0';
 }
 
+int innbbsd_log_has_msg_id(MYSQL *db, const char *server, const char *msg_id)
+{
+	static const char sql[] = "SELECT 1 FROM innd_log WHERE server = ? AND msg_id = ? LIMIT 1";
+	MYSQL_STMT *stmt = db_stmt_get(db, sql);
+	MYSQL_BIND params[2];
+	MYSQL_BIND result[1];
+	int val = 0;
+	bool is_null = false;
+	int found = 0;
+
+	if (stmt == NULL)
+	{
+		return -1;
+	}
+	db_stmt_bind_text(&params[0], server, (unsigned long)strlen(server));
+	db_stmt_bind_text(&params[1], msg_id, (unsigned long)strlen(msg_id));
+	if (mysql_stmt_bind_param(stmt, params) != 0 ||
+		db_stmt_execute(stmt, "passive: innd_log lookup error") != 0)
+	{
+		return -1;
+	}
+	db_stmt_bind_result_int(&result[0], &val, &is_null);
+	if (mysql_stmt_bind_result(stmt, result) != 0 || mysql_stmt_store_result(stmt) != 0)
+	{
+		log_error("passive: innd_log result error: %s", mysql_stmt_error(stmt));
+		return -1;
+	}
+	if (mysql_stmt_fetch(stmt) == 0 && !is_null)
+	{
+		found = 1;
+	}
+	mysql_stmt_free_result(stmt);
+
+	return found;
+}
+
 static void resolve_parent(MYSQL *db, int sid, const char *subject, const char *refs,
 						   int32_t *tid, int32_t *parent_aid)
 {
-	MYSQL_RES *rs;
-	MYSQL_ROW row;
+	static const char ref_sql[] =
+		"SELECT l.AID, b.TID FROM innd_log l INNER JOIN bbs b ON b.AID = l.AID "
+		"WHERE l.msg_id = ? AND l.dir = 'I' LIMIT 1";
+	static const char subject_sql[] =
+		"SELECT AID, TID FROM bbs WHERE SID = ? AND TID = 0 AND visible "
+		"AND title = ? ORDER BY AID DESC LIMIT 1";
+	MYSQL_STMT *stmt;
+	MYSQL_BIND params[2];
+	MYSQL_BIND result[2];
 	char msg_id[INNBBSD_HEAD_LINE_MAX];
 	char title[1024];
-	char title_f[2048];
-	char sql[INNBBSD_HEAD_LINE_MAX + 256];
-	size_t n;
+	int aid_val = 0;
+	int tid_val = 0;
+	bool is_null[2] = {false, false};
 
 	*tid = 0;
 	*parent_aid = 0;
 
 	if (last_msgid(refs, msg_id, sizeof(msg_id)))
 	{
-		snprintf(sql, sizeof(sql),
-				 "SELECT l.AID, b.TID FROM innd_log l INNER JOIN bbs b ON b.AID = l.AID "
-				 "WHERE l.msg_id = '%s' AND l.dir = 'I' LIMIT 1",
-				 msg_id);
-		if (mysql_query(db, sql) == 0 && (rs = mysql_store_result(db)) != NULL)
+		stmt = db_stmt_get(db, ref_sql);
+		if (stmt != NULL)
 		{
-			if ((row = mysql_fetch_row(rs)) != NULL && row[0] != NULL)
+			db_stmt_bind_text(&params[0], msg_id, (unsigned long)strlen(msg_id));
+			if (mysql_stmt_bind_param(stmt, params) == 0 &&
+				db_stmt_execute(stmt, "passive: parent lookup error") == 0)
 			{
-				*parent_aid = (int32_t)atol(row[0]);
-				*tid = (row[1] != NULL && atol(row[1]) != 0)
-						   ? (int32_t)atol(row[1])
-						   : *parent_aid;
+				db_stmt_bind_result_int(&result[0], &aid_val, &is_null[0]);
+				db_stmt_bind_result_int(&result[1], &tid_val, &is_null[1]);
+				if (mysql_stmt_bind_result(stmt, result) == 0 && mysql_stmt_store_result(stmt) == 0)
+				{
+					if (mysql_stmt_fetch(stmt) == 0 && !is_null[0])
+					{
+						*parent_aid = (int32_t)aid_val;
+						*tid = (!is_null[1] && tid_val != 0) ? (int32_t)tid_val : *parent_aid;
+					}
+					mysql_stmt_free_result(stmt);
+				}
 			}
-			mysql_free_result(rs);
 			if (*tid != 0)
 			{
 				return;
@@ -187,38 +235,51 @@ static void resolve_parent(MYSQL *db, int sid, const char *subject, const char *
 
 	strncpy(title, subject + 4, sizeof(title) - 1);
 	title[sizeof(title) - 1] = '\0';
-	n = strlen(title);
-	db_escape_string(db, title_f, sizeof(title_f), title, n);
-
-	snprintf(sql, sizeof(sql),
-			 "SELECT AID, TID FROM bbs WHERE SID = %d AND TID = 0 AND visible "
-			 "AND title = '%s' ORDER BY AID DESC LIMIT 1",
-			 sid, title_f);
-	if (mysql_query(db, sql) == 0 && (rs = mysql_store_result(db)) != NULL)
+	stmt = db_stmt_get(db, subject_sql);
+	if (stmt == NULL)
 	{
-		if ((row = mysql_fetch_row(rs)) != NULL && row[0] != NULL)
+		return;
+	}
+	db_stmt_bind_int(&params[0], &sid);
+	db_stmt_bind_text(&params[1], title, (unsigned long)strlen(title));
+	if (mysql_stmt_bind_param(stmt, params) != 0 ||
+		db_stmt_execute(stmt, "passive: subject lookup error") != 0)
+	{
+		return;
+	}
+	db_stmt_bind_result_int(&result[0], &aid_val, &is_null[0]);
+	db_stmt_bind_result_int(&result[1], &tid_val, &is_null[1]);
+	if (mysql_stmt_bind_result(stmt, result) == 0 && mysql_stmt_store_result(stmt) == 0)
+	{
+		if (mysql_stmt_fetch(stmt) == 0 && !is_null[0])
 		{
-			*parent_aid = (int32_t)atol(row[0]);
-			*tid = (row[1] != NULL && atol(row[1]) != 0)
-					   ? (int32_t)atol(row[1])
-					   : *parent_aid;
+			*parent_aid = (int32_t)aid_val;
+			*tid = (!is_null[1] && tid_val != 0) ? (int32_t)tid_val : *parent_aid;
 		}
-		mysql_free_result(rs);
+		mysql_stmt_free_result(stmt);
 	}
 }
 
 static int cancel_article(MYSQL *db, const char *peer_ip, const char *peer_server, const char *control)
 {
+	static const char lookup_sql[] =
+		"SELECT AID FROM innd_log WHERE msg_id = ? AND server = ? "
+		"AND dir = 'I' AND AID <> 0 LIMIT 1";
+	static const char state_sql[] = "SELECT TID, visible FROM bbs WHERE AID = ?";
+	static const char hide_sql[] = "UPDATE bbs SET visible = 0 WHERE AID = ?";
+	static const char dec_sql[] = "UPDATE bbs SET reply_count = reply_count - 1 WHERE AID = ?";
+	static const char op_sql[] =
+		"INSERT INTO bbs_article_op(AID, UID, type, op_dt, op_ip) VALUES(?, ?, 'D', NOW(), ?)";
 	const char *id = strchr(control, '<');
-	MYSQL_RES *rs;
-	MYSQL_ROW row;
+	MYSQL_STMT *stmt;
+	MYSQL_BIND params[3];
+	MYSQL_BIND result[2];
 	char msg_id[INNBBSD_HEAD_LINE_MAX];
-	char msg_f[1025];
-	char ip_f[256];
-	char server_f[128];
-	char sql[2048];
-	long aid = 0;
-	int32_t tid = 0;
+	int aid_val = 0;
+	int tid_val = 0;
+	int visible_val = 0;
+	bool is_null[2] = {false, false};
+	int fetch_rc;
 
 	if (id == NULL)
 	{
@@ -230,25 +291,43 @@ static int cancel_article(MYSQL *db, const char *peer_ip, const char *peer_serve
 	// Control: cancel <id> keeps the brackets, matching innd_log.msg_id
 	// (the IHAVE argument is stored verbatim).
 
-	db_escape_string(db, msg_f, sizeof(msg_f), msg_id, strlen(msg_id));
-	db_escape_string(db, ip_f, sizeof(ip_f), peer_ip, strlen(peer_ip));
-	db_escape_string(db, server_f, sizeof(server_f), peer_server, strlen(peer_server));
-
-	snprintf(sql, sizeof(sql),
-			 "SELECT AID FROM innd_log WHERE msg_id = '%s' AND server = '%s' "
-			 "AND dir = 'I' AND AID <> 0 LIMIT 1",
-			 msg_f, server_f);
-	if (mysql_query(db, sql) != 0 || (rs = mysql_store_result(db)) == NULL)
+	stmt = db_stmt_get(db, lookup_sql);
+	if (stmt == NULL)
 	{
 		return INNBBSD_INGEST_STORAGE;
 	}
-	if ((row = mysql_fetch_row(rs)) != NULL && row[0] != NULL)
+	db_stmt_bind_text(&params[0], msg_id, (unsigned long)strlen(msg_id));
+	db_stmt_bind_text(&params[1], peer_server, (unsigned long)strlen(peer_server));
+	if (mysql_stmt_bind_param(stmt, params) != 0 ||
+		db_stmt_execute(stmt, "passive: cancel lookup error") != 0)
 	{
-		aid = atol(row[0]);
+		return INNBBSD_INGEST_STORAGE;
 	}
-	mysql_free_result(rs);
+	db_stmt_bind_result_int(&result[0], &aid_val, &is_null[0]);
+	if (mysql_stmt_bind_result(stmt, result) != 0 || mysql_stmt_store_result(stmt) != 0)
+	{
+		mysql_stmt_free_result(stmt);
+		return INNBBSD_INGEST_STORAGE;
+	}
+	fetch_rc = mysql_stmt_fetch(stmt);
+	mysql_stmt_free_result(stmt);
+	if (fetch_rc == 0)
+	{
+		if (is_null[0])
+		{
+			aid_val = 0;
+		}
+	}
+	else if (fetch_rc == MYSQL_NO_DATA)
+	{
+		aid_val = 0;
+	}
+	else
+	{
+		return INNBBSD_INGEST_STORAGE;
+	}
 
-	if (aid == 0)
+	if (aid_val == 0)
 	{
 		return INNBBSD_INGEST_NOCANCEL;
 	}
@@ -256,15 +335,29 @@ static int cancel_article(MYSQL *db, const char *peer_ip, const char *peer_serve
 	{
 		int already_hidden = 0;
 
-		snprintf(sql, sizeof(sql), "SELECT TID, visible FROM bbs WHERE AID = %ld", aid);
-		if (mysql_query(db, sql) == 0 && (rs = mysql_store_result(db)) != NULL)
+		stmt = db_stmt_get(db, state_sql);
+		if (stmt == NULL)
 		{
-			if ((row = mysql_fetch_row(rs)) != NULL && row[0] != NULL)
+			return INNBBSD_INGEST_STORAGE;
+		}
+		db_stmt_bind_int(&params[0], &aid_val);
+		if (mysql_stmt_bind_param(stmt, params) != 0 ||
+			db_stmt_execute(stmt, "passive: cancel state error") != 0)
+		{
+			return INNBBSD_INGEST_STORAGE;
+		}
+		db_stmt_bind_result_int(&result[0], &tid_val, &is_null[0]);
+		db_stmt_bind_result_int(&result[1], &visible_val, &is_null[1]);
+		if (mysql_stmt_bind_result(stmt, result) == 0 && mysql_stmt_store_result(stmt) == 0)
+		{
+			if (mysql_stmt_fetch(stmt) == 0 && !is_null[0])
 			{
-				tid = (int32_t)atol(row[0]);
-				already_hidden = (row[1] != NULL && atoi(row[1]) == 0);
+				if (!is_null[1] && visible_val == 0)
+				{
+					already_hidden = 1;
+				}
 			}
-			mysql_free_result(rs);
+			mysql_stmt_free_result(stmt);
 		}
 		if (already_hidden)
 		{
@@ -273,21 +366,40 @@ static int cancel_article(MYSQL *db, const char *peer_ip, const char *peer_serve
 		}
 	}
 
-	snprintf(sql, sizeof(sql), "UPDATE bbs SET visible = 0 WHERE AID = %ld", aid);
-	if (mysql_query(db, sql) != 0)
+	stmt = db_stmt_get(db, hide_sql);
+	if (stmt == NULL)
 	{
 		return INNBBSD_INGEST_STORAGE;
 	}
-	if (tid != 0)
+	db_stmt_bind_int(&params[0], &aid_val);
+	if (mysql_stmt_bind_param(stmt, params) != 0 ||
+		db_stmt_execute(stmt, "passive: cancel hide error") != 0)
 	{
-		snprintf(sql, sizeof(sql),
-				 "UPDATE bbs SET reply_count = reply_count - 1 WHERE AID = %d", tid);
-		mysql_query(db, sql);
+		return INNBBSD_INGEST_STORAGE;
 	}
-	snprintf(sql, sizeof(sql),
-			 "INSERT INTO bbs_article_op(AID, UID, type, op_dt, op_ip) VALUES(%ld, %d, 'D', NOW(), '%s')",
-			 aid, INND_uid, ip_f);
-	mysql_query(db, sql);
+	if (tid_val != 0)
+	{
+		stmt = db_stmt_get(db, dec_sql);
+		if (stmt != NULL)
+		{
+			db_stmt_bind_int(&params[0], &tid_val);
+			if (mysql_stmt_bind_param(stmt, params) == 0)
+			{
+				(void)db_stmt_execute(stmt, "passive: cancel reply_count error");
+			}
+		}
+	}
+	stmt = db_stmt_get(db, op_sql);
+	if (stmt != NULL)
+	{
+		db_stmt_bind_int(&params[0], &aid_val);
+		db_stmt_bind_int(&params[1], &INND_uid);
+		db_stmt_bind_text(&params[2], peer_ip, (unsigned long)strlen(peer_ip));
+		if (mysql_stmt_bind_param(stmt, params) == 0)
+		{
+			(void)db_stmt_execute(stmt, "passive: cancel op insert error");
+		}
+	}
 
 	return INNBBSD_INGEST_OK;
 }
@@ -406,7 +518,6 @@ int innbbsd_ingest(MYSQL *db, const char *peer_ip, const char *peer_server,
 	int sids[16];
 	int count;
 	int ret = INNBBSD_INGEST_STORAGE;
-	char sql[2048];
 
 	if (db == NULL)
 	{
@@ -468,33 +579,16 @@ int innbbsd_ingest(MYSQL *db, const char *peer_ip, const char *peer_server,
 
 	// Duplicate Message-ID for this peer or local article echoed by the feed
 	{
-		char msg_id_f[1025];
-		char server_f[128];
-		char dup_sql[2048];
-		MYSQL_RES *dup_rs;
+		int has = innbbsd_log_has_msg_id(db, peer_server, msg_id);
 
-		db_escape_string(db, msg_id_f, sizeof(msg_id_f), msg_id, strlen(msg_id));
-		db_escape_string(db, server_f, sizeof(server_f), peer_server, strlen(peer_server));
-		snprintf(dup_sql, sizeof(dup_sql),
-				 "SELECT 1 FROM innd_log WHERE server = '%s' AND msg_id = '%s' LIMIT 1",
-				 server_f, msg_id_f);
-		if (mysql_query(db, dup_sql) != 0)
+		if (has < 0)
 		{
-			log_error("passive: duplicate lookup error: %s", mysql_error(db));
 			return INNBBSD_INGEST_STORAGE;
 		}
-		dup_rs = mysql_store_result(db);
-		if (dup_rs == NULL)
+		if (has > 0)
 		{
-			log_error("passive: duplicate store_result error: %s", mysql_error(db));
-			return INNBBSD_INGEST_STORAGE;
-		}
-		if (mysql_fetch_row(dup_rs) != NULL)
-		{
-			mysql_free_result(dup_rs);
 			return INNBBSD_INGEST_SELF;
 		}
-		mysql_free_result(dup_rs);
 	}
 
 	if (strncasecmp(control, "cancel", 6) == 0)
@@ -583,9 +677,17 @@ int innbbsd_ingest(MYSQL *db, const char *peer_ip, const char *peer_server,
 		article_store_res res;
 		int32_t tid = 0;
 		int32_t parent_aid = 0;
-		char msg_id_f[1025];
-		char server_f2[128];
-		char subject_f[2048];
+		int sid_val = sids[i];
+		int aid_val;
+		int conf_id = conf_ids[i];
+		MYSQL_STMT *stmt;
+		MYSQL_BIND params[4];
+		static const char log_insert_sql[] =
+			"INSERT INTO innd_log (msg_id, SID, server, AID, dir, code, attempts, dt) "
+			"VALUES (?, ?, ?, ?, 'I', 0, 0, NOW()) "
+			"ON DUPLICATE KEY UPDATE AID = VALUES(AID)";
+		static const char conf_update_sql[] =
+			"UPDATE innd_conf SET last_in_msg_id = ?, last_in_dt = NOW() WHERE ID = ?";
 
 		resolve_parent(db, sids[i], subject_use, refs, &tid, &parent_aid);
 
@@ -625,26 +727,34 @@ int innbbsd_ingest(MYSQL *db, const char *peer_ip, const char *peer_server,
 			goto cleanup;
 		}
 
-		db_escape_string(db, msg_id_f, sizeof(msg_id_f), msg_id, strlen(msg_id));
-		db_escape_string(db, server_f2, sizeof(server_f2), peer_server, strlen(peer_server));
-		snprintf(sql, sizeof(sql),
-				 "INSERT INTO innd_log (msg_id, SID, server, AID, dir, code, attempts, dt) "
-				 "VALUES ('%s', %d, '%s', %d, 'I', 0, 0, NOW()) "
-				 "ON DUPLICATE KEY UPDATE AID = VALUES(AID)",
-				 msg_id_f, sids[i], server_f2, res.aid);
-		if (mysql_query(db, sql) != 0)
+		stmt = db_stmt_get(db, log_insert_sql);
+		if (stmt == NULL)
 		{
-			log_error("passive: innd_log insert error: %s", mysql_error(db));
+			ret = INNBBSD_INGEST_STORAGE;
+			goto cleanup;
+		}
+		aid_val = res.aid;
+		db_stmt_bind_text(&params[0], msg_id, (unsigned long)strlen(msg_id));
+		db_stmt_bind_int(&params[1], &sid_val);
+		db_stmt_bind_text(&params[2], peer_server, (unsigned long)strlen(peer_server));
+		db_stmt_bind_int(&params[3], &aid_val);
+		if (mysql_stmt_bind_param(stmt, params) != 0 ||
+			db_stmt_execute(stmt, "passive: innd_log insert error") != 0)
+		{
 			ret = INNBBSD_INGEST_STORAGE;
 			goto cleanup;
 		}
 
-		db_escape_string(db, subject_f, sizeof(subject_f), subject_use, strlen(subject_use));
-		(void)subject_f;
-		snprintf(sql, sizeof(sql),
-				 "UPDATE innd_conf SET last_in_msg_id = '%s', last_in_dt = NOW() WHERE ID = %d",
-				 msg_id_f, conf_ids[i]);
-		mysql_query(db, sql);
+		stmt = db_stmt_get(db, conf_update_sql);
+		if (stmt != NULL)
+		{
+			db_stmt_bind_text(&params[0], msg_id, (unsigned long)strlen(msg_id));
+			db_stmt_bind_int(&params[1], &conf_id);
+			if (mysql_stmt_bind_param(stmt, params) == 0)
+			{
+				(void)db_stmt_execute(stmt, "passive: innd_conf update error");
+			}
+		}
 	}
 
 	ret = INNBBSD_INGEST_OK;

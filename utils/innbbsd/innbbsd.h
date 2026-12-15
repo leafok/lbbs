@@ -139,6 +139,7 @@ enum innbbsd_ingest_t
 };
 int innbbsd_ingest(MYSQL *db, const char *peer_ip, const char *peer_server,
 				   const char *article, size_t len, const char *fallback_msgid);
+int innbbsd_log_has_msg_id(MYSQL *db, const char *server, const char *msg_id);
 
 // Test/driver seams: a connected socket factory and a database handle. The
 // daemon leaves both NULL and the module opens its own.

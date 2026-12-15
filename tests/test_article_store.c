@@ -285,6 +285,7 @@ int main(int argc, char *argv[])
 
 	printf("article_store: %d of %d checks passed\n", check_count - failed_count, check_count);
 
+	db_stmt_forget(db);
 	mysql_close(db);
 	log_end();
 	unlink("~test_article_store.log");

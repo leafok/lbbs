@@ -911,6 +911,7 @@ int main(int argc, char *argv[])
 
 	printf("innbbsd_passive: %d of %d checks passed\n", check_count - failed_count, check_count);
 
+	db_stmt_forget(db);
 	mysql_close(db);
 	log_end();
 	if (failed_count == 0)

@@ -122,6 +122,7 @@ static MYSQL *ensure_db(void)
 	}
 	if (passive_db != NULL)
 	{
+		db_stmt_forget(passive_db);
 		mysql_close(passive_db);
 		passive_db = NULL;
 	}
@@ -226,39 +227,6 @@ static void queue_msgid_reply(PEER *p, const char *code, const char *reason)
 			queue_out(p, buf, (size_t)n);
 		}
 	}
-}
-
-static int innd_log_has_msg_id(MYSQL *db, const char *server, const char *msg_id)
-{
-	char msg_f[1025];
-	char server_f[128];
-	char sql[2048];
-	MYSQL_RES *rs;
-	int found = 0;
-
-	db_escape_string(db, msg_f, sizeof(msg_f), msg_id, strlen(msg_id));
-	db_escape_string(db, server_f, sizeof(server_f), server, strlen(server));
-	snprintf(sql, sizeof(sql),
-			 "SELECT 1 FROM innd_log WHERE server = '%s' AND msg_id = '%s' LIMIT 1",
-			 server_f, msg_f);
-	if (mysql_query(db, sql) != 0)
-	{
-		log_error("passive: innd_log lookup error: %s", mysql_error(db));
-		return -1;
-	}
-	rs = mysql_store_result(db);
-	if (rs == NULL)
-	{
-		log_error("passive: innd_log store_result error: %s", mysql_error(db));
-		return -1;
-	}
-	if (mysql_fetch_row(rs) != NULL)
-	{
-		found = 1;
-	}
-	mysql_free_result(rs);
-
-	return found;
 }
 
 static void consume_input(PEER *p, size_t n)
@@ -477,9 +445,15 @@ static void handle_line(PEER *p, char *line, size_t len)
 
 	if (strcasecmp(cmd, "LIST") == 0)
 	{
+		static const char list_sql[] = "SELECT newsgroup, `in` FROM innd_conf ORDER BY newsgroup";
 		MYSQL *db = ensure_db();
-		MYSQL_RES *rs;
-		char sql[256];
+		MYSQL_STMT *stmt;
+		MYSQL_BIND result[2];
+		char group[300];
+		char line[400];
+		unsigned long group_len = 0;
+		bool is_null[2] = {false, false};
+		int in_flag = 0;
 
 		if (db == NULL)
 		{
@@ -487,20 +461,25 @@ static void handle_line(PEER *p, char *line, size_t len)
 			return;
 		}
 		queue_str(p, "215 Newsgroups(newsgroup last first p)\r\n");
-		if (mysql_query(db, "SELECT newsgroup, `in` FROM innd_conf ORDER BY newsgroup") == 0 &&
-			(rs = mysql_store_result(db)) != NULL)
+		stmt = db_stmt_get(db, list_sql);
+		if (stmt != NULL && db_stmt_execute(stmt, "passive: LIST query error") == 0)
 		{
-			MYSQL_ROW row;
-			while ((row = mysql_fetch_row(rs)) != NULL)
+			db_stmt_bind_result_text(&result[0], group, sizeof(group), &group_len, &is_null[0]);
+			db_stmt_bind_result_int(&result[1], &in_flag, &is_null[1]);
+			if (mysql_stmt_bind_result(stmt, result) == 0 && mysql_stmt_store_result(stmt) == 0)
 			{
-				if (row[0] != NULL)
+				while (mysql_stmt_fetch(stmt) == 0)
 				{
-					snprintf(sql, sizeof(sql), "%s 0 1 %c\r\n",
-							 row[0], (row[1] != NULL && atoi(row[1]) != 0) ? 'y' : 'n');
-					queue_str(p, sql);
+					if (!is_null[0])
+					{
+						group[sizeof(group) - 1] = '\0';
+						snprintf(line, sizeof(line), "%s 0 1 %c\r\n",
+								 group, (!is_null[1] && in_flag != 0) ? 'y' : 'n');
+						queue_str(p, line);
+					}
 				}
 			}
-			mysql_free_result(rs);
+			mysql_stmt_free_result(stmt);
 		}
 		queue_str(p, ".\r\n");
 		return;
@@ -527,7 +506,7 @@ static void handle_line(PEER *p, char *line, size_t len)
 			queue_msgid_reply(p, "431", "Try again later");
 			return;
 		}
-		has = innd_log_has_msg_id(db, p->server, p->msg_id);
+		has = innbbsd_log_has_msg_id(db, p->server, p->msg_id);
 		if (has < 0)
 		{
 			queue_msgid_reply(p, "431", "Try again later");
@@ -732,12 +711,18 @@ void innbbsd_passive_read(int fd)
 
 int innbbsd_passive_add(int fd, const char *ip)
 {
+	static const char access_sql[] =
+		"SELECT server, ihave FROM innd_access WHERE ip = ? AND enable = 1 LIMIT 1";
 	PEER *p = alloc_peer();
-	char ip_f[256];
-	char sql[512];
 	MYSQL *db;
-	MYSQL_RES *rs;
-	MYSQL_ROW row;
+	MYSQL_STMT *stmt;
+	MYSQL_BIND params[1];
+	MYSQL_BIND result[2];
+	char server_val[64] = "";
+	unsigned long server_len = 0;
+	bool is_null[2] = {false, false};
+	int ihave_val = 0;
+	int fetch_rc;
 	int flags;
 
 	if (p == NULL)
@@ -768,33 +753,59 @@ int innbbsd_passive_add(int fd, const char *ip)
 		return 0;
 	}
 
-	db_escape_string(db, ip_f, sizeof(ip_f), ip, strlen(ip));
-	snprintf(sql, sizeof(sql),
-			 "SELECT server, ihave FROM innd_access WHERE ip = '%s' AND enable = 1 LIMIT 1",
-			 ip_f);
-	if (mysql_query(db, sql) != 0 || (rs = mysql_store_result(db)) == NULL)
+	stmt = db_stmt_get(db, access_sql);
+	if (stmt == NULL)
 	{
 		queue_str(p, "502 Load access failed.\r\n");
 		p->close_after_flush = 1;
 		p->state = P_CLOSING;
 		return 0;
 	}
-
-	if ((row = mysql_fetch_row(rs)) == NULL)
+	db_stmt_bind_text(&params[0], ip, (unsigned long)strlen(ip));
+	if (mysql_stmt_bind_param(stmt, params) != 0 ||
+		db_stmt_execute(stmt, "passive: load access error") != 0)
 	{
-		mysql_free_result(rs);
+		queue_str(p, "502 Load access failed.\r\n");
+		p->close_after_flush = 1;
+		p->state = P_CLOSING;
+		return 0;
+	}
+	db_stmt_bind_result_text(&result[0], server_val, sizeof(server_val), &server_len, &is_null[0]);
+	db_stmt_bind_result_int(&result[1], &ihave_val, &is_null[1]);
+	if (mysql_stmt_bind_result(stmt, result) != 0 || mysql_stmt_store_result(stmt) != 0)
+	{
+		log_error("passive: access result error: %s", mysql_stmt_error(stmt));
+		mysql_stmt_free_result(stmt);
+		queue_str(p, "502 Load access failed.\r\n");
+		p->close_after_flush = 1;
+		p->state = P_CLOSING;
+		return 0;
+	}
+	fetch_rc = mysql_stmt_fetch(stmt);
+	if (fetch_rc == MYSQL_NO_DATA)
+	{
+		mysql_stmt_free_result(stmt);
 		queue_str(p, "502 You are not in my access file.\r\n");
 		p->close_after_flush = 1;
 		p->state = P_CLOSING;
 		return 0;
 	}
-
-	if (row[0] != NULL)
+	if (fetch_rc != 0)
 	{
-		strncpy(p->server, row[0], sizeof(p->server) - 1);
+		log_error("passive: access fetch error: %s", mysql_stmt_error(stmt));
+		mysql_stmt_free_result(stmt);
+		queue_str(p, "502 Load access failed.\r\n");
+		p->close_after_flush = 1;
+		p->state = P_CLOSING;
+		return 0;
 	}
-	p->access_ihave = (row[1] != NULL && atoi(row[1]) != 0);
-	mysql_free_result(rs);
+	if (!is_null[0])
+	{
+		server_val[sizeof(server_val) - 1] = '\0';
+		snprintf(p->server, sizeof(p->server), "%s", server_val);
+	}
+	p->access_ihave = (!is_null[1] && ihave_val != 0);
+	mysql_stmt_free_result(stmt);
 
 	queue_str(p, "200 innbbsd ready.\r\n");
 
@@ -892,6 +903,7 @@ void innbbsd_passive_shutdown(void)
 
 	if (passive_db != NULL && !passive_db_injected)
 	{
+		db_stmt_forget(passive_db);
 		mysql_close(passive_db);
 	}
 	passive_db = NULL;

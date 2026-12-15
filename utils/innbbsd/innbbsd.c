@@ -59,6 +59,7 @@ static MYSQL *ensure_db(void)
 	}
 	if (active_db != NULL)
 	{
+		db_stmt_forget(active_db);
 		mysql_close(active_db);
 		active_db = NULL;
 	}
@@ -84,6 +85,7 @@ void innbbsd_shutdown(void)
 {
 	if (active_db != NULL && !active_db_injected)
 	{
+		db_stmt_forget(active_db);
 		mysql_close(active_db);
 	}
 	active_db = NULL;
@@ -290,35 +292,54 @@ static void exec_sql(MYSQL *db, const char *sql)
 
 static long state_get_watermark(MYSQL *db)
 {
-	MYSQL_RES *rs;
-	MYSQL_ROW row;
+	static const char select_sql[] = "SELECT last_op_mid FROM innd_state WHERE ID = 1";
+	static const char insert_sql[] = "INSERT IGNORE INTO innd_state (ID, last_op_mid) VALUES (1, 0)";
+	MYSQL_STMT *stmt;
+	MYSQL_BIND result[1];
+	long long last_val = 0;
+	bool is_null = false;
 	long last = 0;
 
 	if (query_yes(db, "SELECT 1 FROM innd_state WHERE ID = 1") != 1)
 	{
-		exec_sql(db, "INSERT IGNORE INTO innd_state (ID, last_op_mid) VALUES (1, 0)");
+		exec_sql(db, insert_sql);
 	}
 
-	if (mysql_query(db, "SELECT last_op_mid FROM innd_state WHERE ID = 1") != 0 ||
-		(rs = mysql_store_result(db)) == NULL)
+	stmt = db_stmt_get(db, select_sql);
+	if (stmt == NULL || db_stmt_execute(stmt, "outbound: state watermark query error") != 0)
 	{
 		return 0;
 	}
-	if ((row = mysql_fetch_row(rs)) != NULL && row[0] != NULL)
+	db_stmt_bind_result_llong(&result[0], &last_val, &is_null);
+	if (mysql_stmt_bind_result(stmt, result) == 0 && mysql_stmt_store_result(stmt) == 0)
 	{
-		last = atol(row[0]);
+		if (mysql_stmt_fetch(stmt) == 0 && !is_null)
+		{
+			last = (long)last_val;
+		}
+		mysql_stmt_free_result(stmt);
 	}
-	mysql_free_result(rs);
 
 	return last;
 }
 
 static void state_set_watermark(MYSQL *db, long mid)
 {
-	char sql[256];
+	static const char sql[] = "UPDATE innd_state SET last_op_mid = ? WHERE ID = 1";
+	MYSQL_STMT *stmt = db_stmt_get(db, sql);
+	MYSQL_BIND params[1];
+	long long mid_val = (long long)mid;
 
-	snprintf(sql, sizeof(sql), "UPDATE innd_state SET last_op_mid = %ld WHERE ID = 1", mid);
-	exec_sql(db, sql);
+	if (stmt != NULL)
+	{
+		db_stmt_bind_llong(&params[0], &mid_val);
+		if (mysql_stmt_bind_param(stmt, params) != 0)
+		{
+			log_error("outbound: state watermark bind error: %s", mysql_stmt_error(stmt));
+			return;
+		}
+		(void)db_stmt_execute(stmt, "outbound: state watermark update error");
+	}
 }
 
 static void check_watermark_hole(MYSQL *db, long *last)
@@ -418,40 +439,61 @@ static int load_peers(MYSQL *db, PEER_CONF *out, int max)
 
 static int find_peer(MYSQL *db, const char *server, PEER_CONF *out)
 {
-	char server_f[128];
-	char sql[512];
-	MYSQL_RES *rs;
-	MYSQL_ROW row;
+	static const char sql[] =
+		"SELECT server, ip, port, use_post, use_ihave FROM innd_access "
+		"WHERE server = ? AND enable = 1 AND (use_post = 1 OR use_ihave = 1) LIMIT 1";
+	MYSQL_STMT *stmt = db_stmt_get(db, sql);
+	MYSQL_BIND params[1];
+	MYSQL_BIND result[5];
+	char server_val[64] = "";
+	char ip_val[256] = "";
+	unsigned long lengths[5] = {0};
+	bool is_null[5] = {false};
+	int port_val = 0;
+	int use_post_val = 0;
+	int use_ihave_val = 0;
 
-	db_escape_string(db, server_f, sizeof(server_f), server, strlen(server));
-	snprintf(sql, sizeof(sql),
-			 "SELECT server, ip, port, use_post, use_ihave FROM innd_access "
-			 "WHERE server = '%s' AND enable = 1 AND (use_post = 1 OR use_ihave = 1) LIMIT 1",
-			 server_f);
-	if (mysql_query(db, sql) == 0 && (rs = mysql_store_result(db)) != NULL)
+	if (stmt != NULL)
 	{
-		if ((row = mysql_fetch_row(rs)) != NULL)
+		db_stmt_bind_text(&params[0], server, (unsigned long)strlen(server));
+		if (mysql_stmt_bind_param(stmt, params) == 0 &&
+			db_stmt_execute(stmt, "outbound: peer query error") == 0)
 		{
-			memset(out, 0, sizeof(*out));
-			if (row[0] != NULL)
+			db_stmt_bind_result_text(&result[0], server_val, sizeof(server_val),
+									 &lengths[0], &is_null[0]);
+			db_stmt_bind_result_text(&result[1], ip_val, sizeof(ip_val),
+									 &lengths[1], &is_null[1]);
+			db_stmt_bind_result_int(&result[2], &port_val, &is_null[2]);
+			db_stmt_bind_result_int(&result[3], &use_post_val, &is_null[3]);
+			db_stmt_bind_result_int(&result[4], &use_ihave_val, &is_null[4]);
+			if (mysql_stmt_bind_result(stmt, result) == 0 && mysql_stmt_store_result(stmt) == 0)
 			{
-				snprintf(out->server, sizeof(out->server), "%s", row[0]);
+				if (mysql_stmt_fetch(stmt) == 0)
+				{
+					memset(out, 0, sizeof(*out));
+					if (!is_null[0])
+					{
+						server_val[sizeof(server_val) - 1] = '\0';
+						snprintf(out->server, sizeof(out->server), "%s", server_val);
+					}
+					if (!is_null[1])
+					{
+						ip_val[sizeof(ip_val) - 1] = '\0';
+						snprintf(out->ip, sizeof(out->ip), "%s", ip_val);
+					}
+					out->port = (!is_null[2] && port_val > 0 ? (unsigned int)port_val : 0);
+					out->use_post = (!is_null[3] && use_post_val != 0);
+					out->use_ihave = (!is_null[4] && use_ihave_val != 0);
+					if (out->port == 0)
+					{
+						out->port = (unsigned int)NEWS_port;
+					}
+					mysql_stmt_free_result(stmt);
+					return 1;
+				}
+				mysql_stmt_free_result(stmt);
 			}
-			if (row[1] != NULL)
-			{
-				snprintf(out->ip, sizeof(out->ip), "%s", row[1]);
-			}
-			out->port = (row[2] != NULL ? (unsigned int)atoi(row[2]) : 0);
-			out->use_post = (row[3] != NULL && atoi(row[3]) != 0);
-			out->use_ihave = (row[4] != NULL && atoi(row[4]) != 0);
-			if (out->port == 0)
-			{
-				out->port = (unsigned int)NEWS_port;
-			}
-			mysql_free_result(rs);
-			return 1;
 		}
-		mysql_free_result(rs);
 	}
 
 	if (server[0] == '\0' && NEWS_server[0] != '\0')
@@ -469,6 +511,10 @@ static int find_peer(MYSQL *db, const char *server, PEER_CONF *out)
 
 static void register_events(MYSQL *db, long *last)
 {
+	static const char log_insert_sql[] =
+		"INSERT INTO innd_log (msg_id, SID, server, AID, dir, code, attempts, dt) "
+		"VALUES (?, ?, ?, ?, 'O', 0, 0, NOW()) "
+		"ON DUPLICATE KEY UPDATE AID = VALUES(AID)";
 	char sql[2048];
 	MYSQL_RES *rs;
 	MYSQL_ROW row;
@@ -515,13 +561,13 @@ static void register_events(MYSQL *db, long *last)
 					(r2[1] == NULL || atoi(r2[1]) != INND_uid))
 				{
 					char msg_id[512];
-					char msg_f[1025];
 					MYSQL_RES *rs3;
 					MYSQL_ROW r3;
 					long sid = atol(r2[0]);
+					int sid_val = (int)sid;
+					int aid_val = (int)aid;
 
 					snprintf(msg_id, sizeof(msg_id), "<%ld.%s@%s>", aid, r2[3], BBS_server);
-					db_escape_string(db, msg_f, sizeof(msg_f), msg_id, strlen(msg_id));
 
 					// One pending row per upstream that publishes this section
 					snprintf(q, sizeof(q),
@@ -530,15 +576,23 @@ static void register_events(MYSQL *db, long *last)
 					{
 						while ((r3 = mysql_fetch_row(rs3)) != NULL && r3[0] != NULL)
 						{
-							char server_f[128];
+							MYSQL_STMT *ins_stmt = db_stmt_get(db, log_insert_sql);
+							MYSQL_BIND ins_params[4];
 
-							db_escape_string(db, server_f, sizeof(server_f), r3[0], strlen(r3[0]));
-							snprintf(q, sizeof(q),
-									 "INSERT INTO innd_log (msg_id, SID, server, AID, dir, code, "
-									 "attempts, dt) VALUES ('%s', %ld, '%s', %ld, 'O', 0, 0, NOW()) "
-									 "ON DUPLICATE KEY UPDATE AID = VALUES(AID)",
-									 msg_f, sid, server_f, aid);
-							exec_sql(db, q);
+							if (ins_stmt == NULL)
+							{
+								continue;
+							}
+							db_stmt_bind_text(&ins_params[0], msg_id, (unsigned long)strlen(msg_id));
+							db_stmt_bind_int(&ins_params[1], &sid_val);
+							db_stmt_bind_text(&ins_params[2], r3[0], (unsigned long)strlen(r3[0]));
+							db_stmt_bind_int(&ins_params[3], &aid_val);
+							if (mysql_stmt_bind_param(ins_stmt, ins_params) != 0)
+							{
+								log_error("outbound: log insert bind error: %s", mysql_stmt_error(ins_stmt));
+								continue;
+							}
+							(void)db_stmt_execute(ins_stmt, "outbound: log insert error");
 						}
 						mysql_free_result(rs3);
 					}
@@ -572,20 +626,28 @@ static void register_events(MYSQL *db, long *last)
 				while ((r2 = mysql_fetch_row(rs2)) != NULL)
 				{
 					char msg_id[512];
-					char msg_f[1025];
-					char server_f[128];
-
+					int sid_val = (int)sid;
+					int aid_val = (int)aid;
+					MYSQL_STMT *ins_stmt;
+					MYSQL_BIND ins_params[4];
 					const char *server = (r2[0] != NULL ? r2[0] : "");
-					snprintf(msg_id, sizeof(msg_id), "<cancel.%ld@%s>", aid, BBS_server);
-					db_escape_string(db, msg_f, sizeof(msg_f), msg_id, strlen(msg_id));
-					db_escape_string(db, server_f, sizeof(server_f), server, strlen(server));
 
-					snprintf(q, sizeof(q),
-							 "INSERT INTO innd_log (msg_id, SID, server, AID, dir, code, "
-							 "attempts, dt) VALUES ('%s', %ld, '%s', %ld, 'O', 0, 0, NOW()) "
-							 "ON DUPLICATE KEY UPDATE AID = VALUES(AID)",
-							 msg_f, sid, server_f, aid);
-					exec_sql(db, q);
+					ins_stmt = db_stmt_get(db, log_insert_sql);
+					if (ins_stmt == NULL)
+					{
+						continue;
+					}
+					snprintf(msg_id, sizeof(msg_id), "<cancel.%ld@%s>", aid, BBS_server);
+					db_stmt_bind_text(&ins_params[0], msg_id, (unsigned long)strlen(msg_id));
+					db_stmt_bind_int(&ins_params[1], &sid_val);
+					db_stmt_bind_text(&ins_params[2], server, (unsigned long)strlen(server));
+					db_stmt_bind_int(&ins_params[3], &aid_val);
+					if (mysql_stmt_bind_param(ins_stmt, ins_params) != 0)
+					{
+						log_error("outbound: cancel log insert bind error: %s", mysql_stmt_error(ins_stmt));
+						continue;
+					}
+					(void)db_stmt_execute(ins_stmt, "outbound: cancel log insert error");
 				}
 				mysql_free_result(rs2);
 			}
@@ -604,47 +666,82 @@ static void register_events(MYSQL *db, long *last)
 
 static int fetch_pending(MYSQL *db, PENDING *out, int max)
 {
-	char sql[2048];
-	MYSQL_RES *rs;
-	MYSQL_ROW row;
+	static const char sql[] =
+		"SELECT l.ID, l.msg_id, l.server, l.SID, l.AID, l.attempts, b.CID, b.TID, "
+		"(SELECT newsgroup FROM innd_conf WHERE SID = l.SID AND server = l.server "
+		" AND `out` = 1 LIMIT 1) AS ng "
+		"FROM innd_log l LEFT JOIN bbs b ON b.AID = l.AID "
+		"WHERE l.dir = 'O' AND l.code <> 240 AND l.attempts < ? "
+		"HAVING ng IS NOT NULL AND ng <> '' "
+		"ORDER BY l.ID LIMIT ?";
+	MYSQL_STMT *stmt = db_stmt_get(db, sql);
+	MYSQL_BIND params[2];
+	MYSQL_BIND result[9];
+	int retry_max = INNBBSD_RETRY_MAX;
+	int limit_val = max;
+	int id_val = 0;
+	int sid_val = 0;
+	int aid_val = 0;
+	int attempts_val = 0;
+	int cid_val = 0;
+	int tid_val = 0;
+	char msg_id[512] = "";
+	char server[64] = "";
+	char newsgroup[300] = "";
+	unsigned long lengths[9] = {0};
+	bool is_null[9] = {false};
+	int fetch_rc;
 	int n = 0;
 
-	snprintf(sql, sizeof(sql),
-			 "SELECT l.ID, l.msg_id, l.server, l.SID, l.AID, l.attempts, b.CID, b.TID, "
-			 "(SELECT newsgroup FROM innd_conf WHERE SID = l.SID AND server = l.server "
-			 " AND `out` = 1 LIMIT 1) AS ng "
-			 "FROM innd_log l LEFT JOIN bbs b ON b.AID = l.AID "
-			 "WHERE l.dir = 'O' AND l.code <> 240 AND l.attempts < %d "
-			 "HAVING ng IS NOT NULL AND ng <> '' "
-			 "ORDER BY l.ID LIMIT %d",
-			 INNBBSD_RETRY_MAX, max);
-
-	if (mysql_query(db, sql) != 0 || (rs = mysql_store_result(db)) == NULL)
+	if (stmt == NULL)
 	{
-		log_error("outbound: pending query error: %s", mysql_error(db));
+		return 0;
+	}
+	db_stmt_bind_int(&params[0], &retry_max);
+	db_stmt_bind_int(&params[1], &limit_val);
+	if (mysql_stmt_bind_param(stmt, params) != 0 ||
+		db_stmt_execute(stmt, "outbound: pending query error") != 0)
+	{
+		return 0;
+	}
+	db_stmt_bind_result_int(&result[0], &id_val, &is_null[0]);
+	db_stmt_bind_result_text(&result[1], msg_id, sizeof(msg_id), &lengths[1], &is_null[1]);
+	db_stmt_bind_result_text(&result[2], server, sizeof(server), &lengths[2], &is_null[2]);
+	db_stmt_bind_result_int(&result[3], &sid_val, &is_null[3]);
+	db_stmt_bind_result_int(&result[4], &aid_val, &is_null[4]);
+	db_stmt_bind_result_int(&result[5], &attempts_val, &is_null[5]);
+	db_stmt_bind_result_int(&result[6], &cid_val, &is_null[6]);
+	db_stmt_bind_result_int(&result[7], &tid_val, &is_null[7]);
+	db_stmt_bind_result_text(&result[8], newsgroup, sizeof(newsgroup), &lengths[8], &is_null[8]);
+	if (mysql_stmt_bind_result(stmt, result) != 0 || mysql_stmt_store_result(stmt) != 0)
+	{
+		log_error("outbound: pending result error: %s", mysql_stmt_error(stmt));
 		return 0;
 	}
 
-	while ((row = mysql_fetch_row(rs)) != NULL && n < max)
+	while ((fetch_rc = mysql_stmt_fetch(stmt)) == 0 && n < max)
 	{
 		memset(&out[n], 0, sizeof(out[n]));
-		out[n].id = (row[0] != NULL ? (int32_t)atol(row[0]) : 0);
-		if (row[1] != NULL)
+		out[n].id = (int32_t)id_val;
+		if (!is_null[1])
 		{
-			strncpy(out[n].msg_id, row[1], sizeof(out[n].msg_id) - 1);
+			msg_id[sizeof(msg_id) - 1] = '\0';
+			snprintf(out[n].msg_id, sizeof(out[n].msg_id), "%s", msg_id);
 		}
-		if (row[2] != NULL)
+		if (!is_null[2])
 		{
-			strncpy(out[n].server, row[2], sizeof(out[n].server) - 1);
+			server[sizeof(server) - 1] = '\0';
+			snprintf(out[n].server, sizeof(out[n].server), "%s", server);
 		}
-		out[n].sid = (row[3] != NULL ? atoi(row[3]) : 0);
-		out[n].aid = (row[4] != NULL ? (int32_t)atol(row[4]) : 0);
-		out[n].attempts = (row[5] != NULL ? atoi(row[5]) : 0);
-		out[n].cid = (row[6] != NULL ? atoi(row[6]) : 0);
-		out[n].tid = (row[7] != NULL ? atoi(row[7]) : 0);
-		if (row[8] != NULL)
+		out[n].sid = (!is_null[3] ? sid_val : 0);
+		out[n].aid = (!is_null[4] ? (int32_t)aid_val : 0);
+		out[n].attempts = (!is_null[5] ? attempts_val : 0);
+		out[n].cid = (!is_null[6] ? cid_val : 0);
+		out[n].tid = (!is_null[7] ? tid_val : 0);
+		if (!is_null[8])
 		{
-			strncpy(out[n].newsgroup, row[8], sizeof(out[n].newsgroup) - 1);
+			newsgroup[sizeof(newsgroup) - 1] = '\0';
+			snprintf(out[n].newsgroup, sizeof(out[n].newsgroup), "%s", newsgroup);
 		}
 		out[n].is_cancel = (strncmp(out[n].msg_id, "<cancel.", 8) == 0);
 		if (out[n].id != 0 && out[n].newsgroup[0] != '\0')
@@ -652,30 +749,49 @@ static int fetch_pending(MYSQL *db, PENDING *out, int max)
 			n++;
 		}
 	}
-	mysql_free_result(rs);
+	if (fetch_rc != 0 && fetch_rc != MYSQL_NO_DATA)
+	{
+		log_error("outbound: pending fetch error: %s", mysql_stmt_error(stmt));
+	}
+	mysql_stmt_free_result(stmt);
 
 	return n;
 }
 
 static int lookup_original_msgid(MYSQL *db, int32_t aid, char *out, size_t cap)
 {
-	char sql[256];
-	MYSQL_RES *rs;
-	MYSQL_ROW row;
+	static const char sql[] =
+		"SELECT msg_id FROM innd_log WHERE AID = ? AND dir = 'O' "
+		"AND msg_id NOT LIKE '<cancel.%' LIMIT 1";
+	MYSQL_STMT *stmt = db_stmt_get(db, sql);
+	MYSQL_BIND params[1];
+	MYSQL_BIND result[1];
+	char msg_id[512] = "";
+	unsigned long length = 0;
+	bool is_null = false;
+	int aid_val = (int)aid;
 	int found = 0;
 
-	snprintf(sql, sizeof(sql),
-			 "SELECT msg_id FROM innd_log WHERE AID = %d AND dir = 'O' "
-			 "AND msg_id NOT LIKE '<cancel.%%' LIMIT 1", aid);
-	if (mysql_query(db, sql) == 0 && (rs = mysql_store_result(db)) != NULL)
+	if (stmt == NULL)
 	{
-		if ((row = mysql_fetch_row(rs)) != NULL && row[0] != NULL)
+		return 0;
+	}
+	db_stmt_bind_int(&params[0], &aid_val);
+	if (mysql_stmt_bind_param(stmt, params) != 0 ||
+		db_stmt_execute(stmt, "outbound: original msg_id query error") != 0)
+	{
+		return 0;
+	}
+	db_stmt_bind_result_text(&result[0], msg_id, sizeof(msg_id), &length, &is_null);
+	if (mysql_stmt_bind_result(stmt, result) == 0 && mysql_stmt_store_result(stmt) == 0)
+	{
+		if (mysql_stmt_fetch(stmt) == 0 && !is_null)
 		{
-			strncpy(out, row[0], cap - 1);
-			out[cap - 1] = '\0';
+			msg_id[sizeof(msg_id) - 1] = '\0';
+			snprintf(out, cap, "%s", msg_id);
 			found = 1;
 		}
-		mysql_free_result(rs);
+		mysql_stmt_free_result(stmt);
 	}
 
 	return found;
@@ -697,9 +813,13 @@ static void mask_last_two_octets(const char *ip, char *out, size_t cap)
 
 static char *build_message(MYSQL *db, const PENDING *p, size_t *out_len)
 {
-	MYSQL_RES *rs;
-	MYSQL_ROW row;
-	char sql[512];
+	static const char content_sql[] =
+		"SELECT b.title, b.username, b.nickname, UNIX_TIMESTAMP(b.sub_dt), c.content, b.sub_ip "
+		"FROM bbs b LEFT JOIN bbs_content c ON c.CID = b.CID WHERE b.AID = ?";
+	MYSQL_STMT *stmt;
+	MYSQL_BIND params[1];
+	MYSQL_BIND result[6];
+	char *content_buf = NULL;
 	char *content = NULL;
 	char *rendered = NULL;
 	char *stuffed = NULL;
@@ -712,11 +832,16 @@ static char *build_message(MYSQL *db, const PENDING *p, size_t *out_len)
 	char refs[512] = "";
 	char sub_ip[64] = "";
 	char masked_ip[64] = "";
+	unsigned long lengths[6] = {0};
+	bool is_null[6] = {false};
 	size_t rendered_len;
 	size_t stuffed_len;
 	size_t head_len;
 	size_t body_len;
 	long sub_epoch = 0;
+	long long sub_epoch_val = 0;
+	int aid_val = (int)p->aid;
+	int fetch_rc;
 	int hl;
 
 	if (p->is_cancel)
@@ -756,44 +881,72 @@ static char *build_message(MYSQL *db, const PENDING *p, size_t *out_len)
 		return msg;
 	}
 
-	snprintf(sql, sizeof(sql),
-			 "SELECT b.title, b.username, b.nickname, UNIX_TIMESTAMP(b.sub_dt), c.content, b.sub_ip "
-			 "FROM bbs b LEFT JOIN bbs_content c ON c.CID = b.CID WHERE b.AID = %d",
-			 p->aid);
-	if (mysql_query(db, sql) != 0 || (rs = mysql_store_result(db)) == NULL)
+	content_buf = malloc(ARTICLE_CONTENT_MAX_LEN);
+	if (content_buf == NULL)
 	{
 		return NULL;
 	}
-	if ((row = mysql_fetch_row(rs)) == NULL)
+	stmt = db_stmt_get(db, content_sql);
+	if (stmt == NULL)
 	{
-		mysql_free_result(rs);
+		free(content_buf);
 		return NULL;
 	}
-	if (row[0] != NULL)
+	db_stmt_bind_int(&params[0], &aid_val);
+	if (mysql_stmt_bind_param(stmt, params) != 0 ||
+		db_stmt_execute(stmt, "outbound: article content query error") != 0)
 	{
-		strncpy(title, row[0], sizeof(title) - 1);
+		free(content_buf);
+		return NULL;
 	}
-	if (row[1] != NULL)
+	db_stmt_bind_result_text(&result[0], title, sizeof(title), &lengths[0], &is_null[0]);
+	db_stmt_bind_result_text(&result[1], username, sizeof(username), &lengths[1], &is_null[1]);
+	db_stmt_bind_result_text(&result[2], nickname, sizeof(nickname), &lengths[2], &is_null[2]);
+	db_stmt_bind_result_llong(&result[3], &sub_epoch_val, &is_null[3]);
+	db_stmt_bind_result_text(&result[4], content_buf, (unsigned long)ARTICLE_CONTENT_MAX_LEN,
+							 &lengths[4], &is_null[4]);
+	db_stmt_bind_result_text(&result[5], sub_ip, sizeof(sub_ip), &lengths[5], &is_null[5]);
+	if (mysql_stmt_bind_result(stmt, result) != 0 || mysql_stmt_store_result(stmt) != 0)
 	{
-		strncpy(username, row[1], sizeof(username) - 1);
+		log_error("outbound: article content result error: %s", mysql_stmt_error(stmt));
+		free(content_buf);
+		return NULL;
 	}
-	if (row[2] != NULL)
+	fetch_rc = mysql_stmt_fetch(stmt);
+	mysql_stmt_free_result(stmt);
+	if (fetch_rc != 0)
 	{
-		strncpy(nickname, row[2], sizeof(nickname) - 1);
+		free(content_buf);
+		return NULL;
 	}
-	if (row[3] != NULL)
+	if (!is_null[0])
 	{
-		sub_epoch = atol(row[3]);
+		title[lengths[0] < sizeof(title) ? lengths[0] : sizeof(title) - 1] = '\0';
 	}
-	if (row[4] != NULL)
+	if (!is_null[1])
 	{
-		content = strdup(row[4]);
+		username[lengths[1] < sizeof(username) ? lengths[1] : sizeof(username) - 1] = '\0';
 	}
-	if (row[5] != NULL)
+	if (!is_null[2])
 	{
-		strncpy(sub_ip, row[5], sizeof(sub_ip) - 1);
+		nickname[lengths[2] < sizeof(nickname) ? lengths[2] : sizeof(nickname) - 1] = '\0';
 	}
-	mysql_free_result(rs);
+	if (!is_null[3])
+	{
+		sub_epoch = (long)sub_epoch_val;
+	}
+	if (!is_null[4])
+	{
+		unsigned long clen = (lengths[4] < ARTICLE_CONTENT_MAX_LEN ? lengths[4] : ARTICLE_CONTENT_MAX_LEN - 1);
+
+		content_buf[clen] = '\0';
+		content = strdup(content_buf);
+	}
+	if (!is_null[5])
+	{
+		sub_ip[lengths[5] < sizeof(sub_ip) ? lengths[5] : sizeof(sub_ip) - 1] = '\0';
+	}
+	free(content_buf);
 
 	sanitize_header(title);
 	sanitize_header(username);
@@ -1003,12 +1156,25 @@ static char *read_block(int fd, size_t *out_len)
 
 static void pull_advance(MYSQL *db, long conf_id, long n)
 {
-	char cmd[256];
+	static const char sql[] =
+		"UPDATE innd_conf SET last_in_art_id = ?, last_in_dt = NOW() WHERE ID = ?";
+	MYSQL_STMT *stmt = db_stmt_get(db, sql);
+	MYSQL_BIND params[2];
+	long long art_val = (long long)n;
+	long long id_val = (long long)conf_id;
 
-	snprintf(cmd, sizeof(cmd),
-			 "UPDATE innd_conf SET last_in_art_id = %ld, last_in_dt = NOW() WHERE ID = %ld",
-			 n, conf_id);
-	exec_sql(db, cmd);
+	if (stmt == NULL)
+	{
+		return;
+	}
+	db_stmt_bind_llong(&params[0], &art_val);
+	db_stmt_bind_llong(&params[1], &id_val);
+	if (mysql_stmt_bind_param(stmt, params) != 0)
+	{
+		log_error("outbound: pull watermark bind error: %s", mysql_stmt_error(stmt));
+		return;
+	}
+	(void)db_stmt_execute(stmt, "outbound: pull watermark update error");
 }
 
 // Walks one group's new range on an open reader session. With cancel_scan set,
@@ -1224,21 +1390,47 @@ static void pull_groups(MYSQL *db, time_t round_start)
 
 static void record_result(MYSQL *db, const PENDING *p, int ok, int code)
 {
-	char sql[512];
+	static const char ok_sql[] = "UPDATE innd_log SET code = 240 WHERE ID = ?";
+	static const char fail_sql[] =
+		"UPDATE innd_log SET attempts = attempts + 1, code = ? WHERE ID = ?";
+	MYSQL_STMT *stmt;
+	MYSQL_BIND params[2];
+	int id_val = (int)p->id;
+	int code_val = code;
 
 	if (ok)
 	{
 		// 240 marks success for both transports; the remote code itself is not
 		// kept (POST's 240 and IHAVE's 235 mean the same thing here).
-		snprintf(sql, sizeof(sql), "UPDATE innd_log SET code = 240 WHERE ID = %d", p->id);
+		stmt = db_stmt_get(db, ok_sql);
+		if (stmt == NULL)
+		{
+			return;
+		}
+		db_stmt_bind_int(&params[0], &id_val);
+		if (mysql_stmt_bind_param(stmt, params) != 0)
+		{
+			log_error("outbound: result bind error: %s", mysql_stmt_error(stmt));
+			return;
+		}
+		(void)db_stmt_execute(stmt, "outbound: result update error");
 	}
 	else
 	{
-		snprintf(sql, sizeof(sql),
-				 "UPDATE innd_log SET attempts = attempts + 1, code = %d WHERE ID = %d",
-				 code, p->id);
+		stmt = db_stmt_get(db, fail_sql);
+		if (stmt == NULL)
+		{
+			return;
+		}
+		db_stmt_bind_int(&params[0], &code_val);
+		db_stmt_bind_int(&params[1], &id_val);
+		if (mysql_stmt_bind_param(stmt, params) != 0)
+		{
+			log_error("outbound: result bind error: %s", mysql_stmt_error(stmt));
+			return;
+		}
+		(void)db_stmt_execute(stmt, "outbound: result update error");
 	}
-	exec_sql(db, sql);
 }
 
 static int send_one(MYSQL *db, const PENDING *p)

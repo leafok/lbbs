@@ -536,6 +536,7 @@ int main(int argc, char *argv[])
 	printf("innbbsd_out: %d of %d checks passed\n", check_count - failed_count, check_count);
 	(void)query_str;
 
+	db_stmt_forget(db);
 	mysql_close(db);
 	lml_cleanup();
 	trie_dict_cleanup();
