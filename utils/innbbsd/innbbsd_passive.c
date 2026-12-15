@@ -50,7 +50,7 @@ typedef struct
 	enum peer_state_t state;
 	int close_after_flush;
 	char ip[64];
-	char server[50];
+	char server[64];
 	int access_ihave;
 	int body_takethis;
 	int body_denied;

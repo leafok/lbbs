@@ -422,6 +422,7 @@ static int collect_groups(MYSQL *db, const char *newsgroups, const char *server,
 	}
 	memcpy(groups_copy, newsgroups, ng_len + 1);
 
+	size_t used = 0;
 	in_list[0] = '\0';
 	for (tok = strtok_r(groups_copy, ",", &saveptr); tok != NULL;
 		 tok = strtok_r(NULL, ",", &saveptr))
@@ -439,18 +440,22 @@ static int collect_groups(MYSQL *db, const char *newsgroups, const char *server,
 		{
 			continue;
 		}
-		db_escape_string(db, escaped, sizeof(escaped), tok, tn);
-		if (in_list[0] != '\0')
-		{
-			strncat(in_list, ",", sizeof(in_list) - strlen(in_list) - 1);
-		}
-		if (strlen(in_list) + tn * 2 + 4 >= sizeof(in_list))
+		size_t esc_len = db_escape_string(db, escaped, sizeof(escaped), tok, tn);
+		escaped[esc_len] = '\0';
+		size_t sep_len = (used > 0 ? 1 : 0);
+		if (used + sep_len + esc_len + 3 > sizeof(in_list))
 		{
 			break;
 		}
-		strncat(in_list, "'", sizeof(in_list) - strlen(in_list) - 1);
-		strncat(in_list, escaped, sizeof(in_list) - strlen(in_list) - 1);
-		strncat(in_list, "'", sizeof(in_list) - strlen(in_list) - 1);
+		if (sep_len != 0)
+		{
+			in_list[used++] = ',';
+		}
+		in_list[used++] = '\'';
+		memcpy(in_list + used, escaped, esc_len);
+		used += esc_len;
+		in_list[used++] = '\'';
+		in_list[used] = '\0';
 	}
 
 	if (in_list[0] == '\0')

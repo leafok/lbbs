@@ -35,8 +35,8 @@ typedef struct
 {
 	int32_t id;
 	char msg_id[512];
-	char server[50];
-	char newsgroup[256];
+	char server[64];
+	char newsgroup[300];
 	int32_t aid;
 	int32_t sid;
 	int32_t cid;
@@ -376,7 +376,7 @@ static void check_watermark_hole(MYSQL *db, long *last)
 
 typedef struct
 {
-	char server[50];
+	char server[64];
 	char ip[256];
 	unsigned int port;
 	int use_post;
