@@ -100,3 +100,6 @@ src/bbsd
 # Legacy VCS
 CVS
 .cvsignore
+
+# Bin
+/bin/*
