@@ -124,8 +124,9 @@ jobs:
       if: matrix.abi_check == 'i386'
       run: |
         make -C src abi-objects
-        if [ "$(file src/*.o | grep -vc 'ELF 32-bit LSB relocatable, Intel i386')" != "0" ]; then
-        	file src/*.o | grep -v 'ELF 32-bit LSB relocatable, Intel i386' >&2
+        make -C utils/innbbsd abi-objects
+        if [ "$(file src/*.o utils/innbbsd/*.o | grep -vc 'ELF 32-bit LSB relocatable, Intel i386')" != "0" ]; then
+        	file src/*.o utils/innbbsd/*.o | grep -v 'ELF 32-bit LSB relocatable, Intel i386' >&2
         	echo "the -m32 build did not produce 32-bit objects" >&2
         	exit 1
         fi

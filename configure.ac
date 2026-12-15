@@ -131,6 +131,7 @@ AC_CONFIG_FILES([Makefile
                  tests/Makefile
                  utils/Makefile
                  utils/game/Makefile
+                 utils/innbbsd/Makefile
                  conf/lbbs.service
                  conf/lbbs-innbbsd.service
                  conf/lbbs.logrotate])

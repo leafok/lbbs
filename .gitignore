@@ -93,7 +93,7 @@ utils/conf/db_conn.conf.php
 
 # Installed daemon binary
 src/bbsd
-src/innbbsd
+utils/innbbsd/innbbsd
 
 # Test tree: only track sources; ignore build & runtime artifacts
 /tests/*

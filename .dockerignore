@@ -92,6 +92,7 @@ conf/lbbs.logrotate~
 
 # Compiled daemon binary
 src/bbsd
+utils/innbbsd/innbbsd
 
 # Test tree: keep only Makefile.am and test_*.c (image does not run `make check`)
 /tests

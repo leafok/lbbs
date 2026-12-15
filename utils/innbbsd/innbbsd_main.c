@@ -287,6 +287,8 @@ int main(int argc, char *argv[])
 	}
 
 	// Resolve conf/, log/ and data/ relative to the binary, as bbsd does.
+	// Installed it is <prefix>/bin/innbbsd (one level down); in the source
+	// tree it is utils/innbbsd/innbbsd (two levels down).
 	strncpy(file_path_temp, argv[0], sizeof(file_path_temp) - 1);
 	file_path_temp[sizeof(file_path_temp) - 1] = '\0';
 	if (chdir(dirname(file_path_temp)) < 0)
@@ -298,6 +300,15 @@ int main(int argc, char *argv[])
 	{
 		fprintf(stderr, "chdir(..) error: %d\n", errno);
 		return 1;
+	}
+	if (access("conf/bbsd.conf", R_OK) != 0 &&
+		access("conf/bbsd.conf.default", R_OK) != 0)
+	{
+		if (chdir("..") < 0)
+		{
+			fprintf(stderr, "chdir(..) error: %d\n", errno);
+			return 1;
+		}
 	}
 
 	if (setlocale(LC_ALL, "en_US.UTF-8") == NULL)
