@@ -1108,6 +1108,56 @@ static void test_igetch_crlf_split(void)
 	section_report(20);
 }
 
+// glibc's "//IGNORE" consumes the whole input and still reports EILSEQ for the bytes it
+// dropped: in_buf is already at the end, so the error path must not re-arm in_bytes from it
+// and copy bytes past the source buffer
+static void test_ignore_invalid_input(void)
+{
+	unsigned char *in;
+	char out[16];
+	int in_len = 4;
+	int in_off = 0;
+	int out_len = 0;
+	int ret;
+	iconv_t cd;
+
+	printf("Testing #21 ...\n");
+
+	cd = iconv_open("UTF-8//IGNORE", "GBK");
+	if (cd == (iconv_t)(-1))
+	{
+		printf("SKIP: no UTF-8//IGNORE from GBK\n");
+		section_report(21);
+
+		return;
+	}
+
+	if ((in = malloc(4)) == NULL)
+	{
+		iconv_close(cd);
+		section_report(21);
+
+		return;
+	}
+	in[0] = 0x00;
+	in[1] = 'P';
+	in[2] = 0xff;
+	in[3] = 0xff;
+
+	memset(out, 0, sizeof(out));
+	ret = io_buf_conv(cd, (char *)in, &in_len, &in_off, out, sizeof(out), &out_len);
+	check_int(ret, 0, "io_buf_conv() succeeds on invalid input with //IGNORE");
+	check_int(out_len, 2, "the valid bytes before the invalid ones are converted");
+	check_true(out[0] == 0x00 && out[1] == 'P', "the converted bytes are the valid prefix");
+	check_int(in_len, 0, "the source length resets once the input is consumed");
+	check_int(in_off, 0, "the source offset resets once the input is consumed");
+
+	free(in);
+	iconv_close(cd);
+
+	section_report(21);
+}
+
 int main(void)
 {
 	if (log_begin("~test_io.log", "~test_io_error.log") < 0)
@@ -1139,6 +1189,7 @@ int main(void)
 	test_buffer_geometry();
 	test_telnet_negotiate_transport();
 	test_igetch_crlf_split();
+	test_ignore_invalid_input();
 
 	if (failed_count > 0)
 	{
