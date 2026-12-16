@@ -22,6 +22,55 @@
 
 int UTF8_fixed_width = 1;
 
+int str_tz_colon(const char *tz, char *out, size_t out_len)
+{
+	size_t len;
+	int offset;
+
+	if (out == NULL || out_len == 0)
+	{
+		return -1;
+	}
+
+	len = (tz == NULL ? 0 : strlen(tz));
+	offset = (len == 5 && (tz[0] == '+' || tz[0] == '-') &&
+			  isdigit((unsigned char)tz[1]) && isdigit((unsigned char)tz[2]) &&
+			  isdigit((unsigned char)tz[3]) && isdigit((unsigned char)tz[4]));
+
+	if (offset)
+	{
+		char tmp[7];
+
+		if (out_len < sizeof(tmp))
+		{
+			return -1;
+		}
+
+		tmp[0] = tz[0];
+		tmp[1] = tz[1];
+		tmp[2] = tz[2];
+		tmp[3] = ':';
+		tmp[4] = tz[3];
+		tmp[5] = tz[4];
+		tmp[6] = '\0';
+		memcpy(out, tmp, sizeof(tmp));
+
+		return 0;
+	}
+
+	if (len + 1 > out_len)
+	{
+		return -1;
+	}
+	if (len > 0 && out != tz)
+	{
+		memcpy(out, tz, len);
+	}
+	out[len] = '\0';
+
+	return 0;
+}
+
 int str_char_width(int utf8_fixed_width, wchar_t wc)
 {
 	return (utf8_fixed_width ? 2 : wcwidth(wc));

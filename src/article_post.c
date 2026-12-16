@@ -516,7 +516,20 @@ int article_modify(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTI
 
 	time(&now);
 	localtime_r(&now, &tm_modify_dt);
-	strftime(str_modify_dt, sizeof(str_modify_dt), "%Y-%m-%d %H:%M:%S (UTC %z)", &tm_modify_dt);
+	{
+		char date_str[24] = ""; // Y-m-d H:i:s plus terminator
+		char tz_str[16] = "";
+		char tz_fmt[16] = "";
+
+		strftime(date_str, sizeof(date_str), "%Y-%m-%d %H:%M:%S", &tm_modify_dt);
+		strftime(tz_str, sizeof(tz_str), "%z", &tm_modify_dt);
+		// The marker reads the same as the web version's format P, which puts a colon in the offset
+		if (str_tz_colon(tz_str, tz_fmt, sizeof(tz_fmt)) < 0)
+		{
+			snprintf(tz_fmt, sizeof(tz_fmt), "%s", tz_str);
+		}
+		snprintf(str_modify_dt, sizeof(str_modify_dt), "%s (UTC %s)", date_str, tz_fmt);
+	}
 
 	len_content += snprintf(content + len_content, LINE_BUFFER_LEN,
 							"\n--\n※ 作者已于 %s 修改本文※\n",

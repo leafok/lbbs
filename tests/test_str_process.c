@@ -619,6 +619,37 @@ static void test_str_utf8_prefix(void)
 	check_int((long)str_utf8_prefix("abc", 10), 3, "#3.1 whole string");
 }
 
+static void test_tz_colon(void)
+{
+	char out[16];
+	char same[8];
+
+	check_int(str_tz_colon("+0800", out, sizeof(out)), 0, "str_tz_colon: positive offset accepted");
+	check_true(strcmp(out, "+08:00") == 0, "str_tz_colon: +0800 gains a colon");
+	check_int(str_tz_colon("-0530", out, sizeof(out)), 0, "str_tz_colon: negative offset accepted");
+	check_true(strcmp(out, "-05:30") == 0, "str_tz_colon: -0530 gains a colon");
+	check_int(str_tz_colon("+0000", out, sizeof(out)), 0, "str_tz_colon: zero offset accepted");
+	check_true(strcmp(out, "+00:00") == 0, "str_tz_colon: +0000 gains a colon");
+	check_int(str_tz_colon("CST", out, sizeof(out)), 0, "str_tz_colon: a zone name accepted");
+	check_true(strcmp(out, "CST") == 0, "str_tz_colon: a zone name is copied as is");
+	check_int(str_tz_colon("+08:00", out, sizeof(out)), 0, "str_tz_colon: a colonised offset accepted");
+	check_true(strcmp(out, "+08:00") == 0, "str_tz_colon: the colon is not doubled");
+	check_int(str_tz_colon("", out, sizeof(out)), 0, "str_tz_colon: empty value accepted");
+	check_true(out[0] == '\0', "str_tz_colon: empty stays empty");
+	check_int(str_tz_colon("+0800", out, 6), -1, "str_tz_colon: a short buffer is refused");
+	check_int(str_tz_colon("+0800", out, 7), 0, "str_tz_colon: six characters plus terminator fit");
+	check_true(strcmp(out, "+08:00") == 0, "str_tz_colon: exact-size buffer holds the offset");
+	check_int(str_tz_colon("x12345", out, sizeof(out)), 0, "str_tz_colon: six characters are not an offset");
+	check_true(strcmp(out, "x12345") == 0, "str_tz_colon: it is copied as is");
+	check_int(str_tz_colon(NULL, out, sizeof(out)), 0, "str_tz_colon: NULL input becomes empty");
+	check_true(out[0] == '\0', "str_tz_colon: NULL input writes an empty string");
+	check_int(str_tz_colon("+0800", NULL, sizeof(out)), -1, "str_tz_colon: NULL output is refused");
+	check_int(str_tz_colon("+0800", out, 0), -1, "str_tz_colon: zero output size is refused");
+	snprintf(same, sizeof(same), "%s", "+0800");
+	check_int(str_tz_colon(same, same, sizeof(same)), 0, "str_tz_colon: an in-place buffer is accepted");
+	check_true(strcmp(same, "+08:00") == 0, "str_tz_colon: in-place conversion produces the offset");
+}
+
 int main(int argc, char *argv[])
 {
 	(void)argc;
@@ -664,6 +695,10 @@ int main(int argc, char *argv[])
 	test_str_sgr_scan();
 	test_str_sgr_prefix();
 	printf("Completed testing #5: %d of %d checks passed\n", check_count - failed_count, check_count);
+
+	printf("Testing #9: timezone offset text ...\n");
+	test_tz_colon();
+	printf("Completed testing #9: %d of %d checks passed\n", check_count - failed_count, check_count);
 
 	log_end();
 
