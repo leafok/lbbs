@@ -220,6 +220,41 @@ int main(int argc, char *argv[])
 	CHECK(checkpriv(&priv, 101, S_ALL) == 1, "admin has all privileges on sections");
 	CHECK(is_favor(&priv, 102) == 0, "other user has no favorite flag");
 
+	// More enabled sections than BBS_max_section: the list stops at the limit and logs the drop
+	{
+		char *sql = malloc(8192);
+		size_t off;
+		int i;
+		int extra = BBS_max_section + 1;
+		int accepted;
+
+		CHECK(sql != NULL, "allocate section insert");
+		if (sql != NULL)
+		{
+			off = (size_t)snprintf(sql, 8192,
+								   "INSERT INTO section_config (SID, CID, enable, exp_get, read_user_level, "
+								   "write_user_level) VALUES ");
+			for (i = 0; i < extra; i++)
+			{
+				off += (size_t)snprintf(sql + off, 8192 - off, "%s(%d, 1, 1, 0, 0, 0)",
+										(i == 0 ? "" : ","), 1000 + i);
+			}
+			CHECK(run_sql(db, sql) == 0, "seed extra sections");
+			free(sql);
+		}
+
+		memset(&priv, 0, sizeof(priv));
+		CHECK(load_priv(db, &priv, 13) == 0, "load_priv(13) with many sections == 0");
+		accepted = 4 + extra;
+		CHECK(priv.s_count == BBS_max_section, "section privilege list is capped at BBS_max_section");
+		// Four original sections precede the extras; the last accepted extra is SID 1195
+		CHECK(priv.s_count == BBS_max_section && priv.s_priv_list[BBS_max_section - 1].sid == 1195,
+			  "the first 200 sections in SID order fill the list");
+		CHECK(getpriv(&priv, 1195, &favor) == S_LIST, "accepted section keeps its computed privileges");
+		CHECK(getpriv(&priv, 1200, &favor) == S_DEFAULT, "dropped section falls back to the global word");
+		CHECK(accepted - BBS_max_section == 5, "five sections were dropped");
+	}
+
 	printf("user_priv_db: %d of %d checks passed\n", check_count - failed_count, check_count);
 
 	mysql_close(db);

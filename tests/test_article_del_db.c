@@ -373,6 +373,22 @@ int main(int argc, char *argv[])
 	CHECK(query_long(db, "SELECT COUNT(*) FROM bbs_article_op WHERE AID = 501 AND type = 'X'") == 1,
 		  "moderator reply delete logs X");
 
+	printf("Testing #6: database failures ...\n");
+	reset_case_state();
+	set_keys(key_y, 1);
+	test_db = NULL;
+	article.aid = 300;
+	article.tid = 0;
+	article.uid = 7;
+	article.excerption = 0;
+	CHECK(article_del(&section, &article) == -1, "missing connection returns -1");
+	test_db = db;
+
+	CHECK(run_sql(db, "DROP TEMPORARY TABLE bbs_article_op") == 0, "drop op log to force insert error");
+	reset_case_state();
+	set_keys(key_y, 1);
+	CHECK(article_del(&section, &article) == -1, "SQL failure propagates as -1");
+
 	mysql_close(db);
 
 	printf("article_del_db: %d of %d checks passed\n", check_count - failed_count, check_count);

@@ -222,6 +222,33 @@ static int append_article(SECTION_LIST *p_section, int32_t aid, int32_t uid, con
 	return ret;
 }
 
+static int append_reply(SECTION_LIST *p_section, int32_t aid, int32_t tid, int32_t uid,
+						const char *username, const char *title, int visible)
+{
+	ARTICLE article;
+	int ret;
+
+	memset(&article, 0, sizeof(article));
+	article.aid = aid;
+	article.tid = tid;
+	article.sid = p_section->sid;
+	article.cid = tid;
+	article.uid = uid;
+	strncpy(article.username, username, sizeof(article.username) - 1);
+	strncpy(article.title, title, sizeof(article.title) - 1);
+	article.visible = (int8_t)visible;
+	article.excerption = 0;
+	article.ontop = 0;
+	article.lock = 0;
+	article.transship = 0;
+
+	section_list_rw_lock(p_section);
+	ret = section_list_append_article(p_section, &article);
+	section_list_rw_unlock(p_section);
+
+	return ret;
+}
+
 static void test_query_section_articles_empty(void)
 {
 	printf("Testing #1 ...\n");
@@ -1062,6 +1089,112 @@ static void test_published_empty_tail(void)
 	section_report(16);
 }
 
+static void test_locate_article_in_section(void)
+{
+	SECTION_LIST *p_section;
+	const ARTICLE *p_root;
+	const ARTICLE *p_reply1;
+	const ARTICLE *p_reply2;
+	const ARTICLE *p_reply3;
+	int32_t base;
+	int page_id = -1;
+	int offset = -1;
+	int article_count = -1;
+	int ret;
+
+	printf("Testing #17 ...\n");
+
+	p_section = create_test_section(1700, "Locate");
+	base = article_block_last_aid() + 10;
+
+	check_int(append_article(p_section, base, 101, "tester", "Root Topic", 1, 0), 0, "append locate root");
+	check_int(append_reply(p_section, base + 1, base, 102, "other", "First Reply", 1), 0, "append reply 1");
+	check_int(append_reply(p_section, base + 2, base, 102, "other", "Hidden Reply", 0), 0, "append hidden reply");
+	check_int(append_reply(p_section, base + 3, base, 101, "tester", "Last Reply", 1), 0, "append reply 3");
+
+	p_root = article_block_find_by_aid(base);
+	p_reply1 = article_block_find_by_aid(base + 1);
+	p_reply2 = article_block_find_by_aid(base + 2);
+	p_reply3 = article_block_find_by_aid(base + 3);
+	check_true(p_root != NULL && p_reply1 != NULL && p_reply2 != NULL && p_reply3 != NULL,
+			   "locate fixture articles resolve");
+
+	ret = locate_article_in_section(NULL, p_root, 0, 1, &page_id, &offset, &article_count);
+	check_int(ret, -1, "locate with NULL section returns -1");
+	ret = locate_article_in_section(p_section, NULL, 0, 1, &page_id, &offset, &article_count);
+	check_int(ret, -1, "locate with NULL current returns -1");
+	ret = locate_article_in_section(p_section, p_root, 0, 1, NULL, &offset, &article_count);
+	check_int(ret, -1, "locate with NULL page returns -1");
+	ret = locate_article_in_section(p_section, p_root, 0, 1, &page_id, NULL, &article_count);
+	check_int(ret, -1, "locate with NULL offset returns -1");
+	ret = locate_article_in_section(p_section, p_root, 0, 1, &page_id, &offset, NULL);
+	check_int(ret, -1, "locate with NULL count returns -1");
+
+	ret = locate_article_in_section(p_section, p_root, 0, 1, &page_id, &offset, &article_count);
+	check_int(ret, 1, "locate current root");
+	check_int(page_id, 0, "root is on page 0");
+	check_int(offset, 0, "root is at visible offset 0");
+	check_int(article_count, 3, "page has three visible articles");
+
+	ret = locate_article_in_section(p_section, p_root, 1, 1, &page_id, &offset, &article_count);
+	check_int(ret, 1, "locate forward one reply");
+	check_int(page_id, 0, "reply is on page 0");
+	check_int(offset, 1, "forward lands on the first visible reply");
+	check_int(article_count, 3, "page count includes ontop query");
+
+	ret = locate_article_in_section(p_section, p_root, 1, 2, &page_id, &offset, &article_count);
+	check_int(ret, 1, "locate forward two visible replies skips the hidden one");
+	check_int(offset, 2, "second visible reply is at offset 2");
+
+	ret = locate_article_in_section(p_section, p_reply3, -1, 1, &page_id, &offset, &article_count);
+	check_int(ret, 1, "locate backward one visible reply");
+	check_int(offset, 1, "backward from the last reply reaches reply 1");
+
+	ret = locate_article_in_section(p_section, p_reply1, -1, 1, &page_id, &offset, &article_count);
+	check_int(ret, 1, "locate backward from reply reaches the root");
+	check_int(offset, 0, "root offset");
+
+	ret = locate_article_in_section(p_section, p_reply3, 1, 1, &page_id, &offset, &article_count);
+	check_int(ret, 0, "locate past the last reply finds nothing");
+	ret = locate_article_in_section(p_section, p_root, -1, 1, &page_id, &offset, &article_count);
+	check_int(ret, 0, "locate before the root finds nothing");
+
+	ret = locate_article_in_section(p_section, p_reply2, 0, 1, &page_id, &offset, &article_count);
+	check_int(ret, 0, "hidden current article matches no visible page slot");
+
+	section_report(17);
+}
+
+static void test_get_section_ex_menu_set(void)
+{
+	SECTION_LIST *p_section;
+	MENU_SET expected;
+	MENU_SET got;
+	int ret;
+
+	printf("Testing #18 ...\n");
+
+	memset(&got, 0, sizeof(got));
+	ret = get_section_ex_menu_set(NULL, &got);
+	check_int(ret, -1, "ex menu with NULL section returns -1");
+
+	p_section = create_test_section(1701, "ExMenu");
+	ret = get_section_ex_menu_set(p_section, NULL);
+	check_int(ret, -1, "ex menu with NULL output returns -1");
+
+	memset(&p_section->ex_menu_set, 0, sizeof(p_section->ex_menu_set));
+	p_section->ex_menu_set.menu_count = 7;
+	p_section->ex_menu_set.allow_exit = 1;
+	strncpy(p_section->ex_menu_set.shm_name, "ex_menu_test", sizeof(p_section->ex_menu_set.shm_name) - 1);
+	memcpy(&expected, &p_section->ex_menu_set, sizeof(expected));
+
+	ret = get_section_ex_menu_set(p_section, &got);
+	check_int(ret, 0, "ex menu copy returns 0");
+	check_true(memcmp(&got, &expected, sizeof(got)) == 0, "ex menu snapshot matches the section copy");
+
+	section_report(18);
+}
+
 int main(void)
 {
 	if (log_begin("~test_sll.log", "~test_sll_error.log") < 0)
@@ -1091,6 +1224,8 @@ int main(void)
 	test_missing_article_discriminator();
 	test_block_relative_scans();
 	test_published_empty_tail();
+	test_locate_article_in_section();
+	test_get_section_ex_menu_set();
 
 	cleanup_shm();
 

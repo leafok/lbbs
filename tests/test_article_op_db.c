@@ -293,6 +293,14 @@ int main(int argc, char *argv[])
 	CHECK(query_long(db, "SELECT `static` FROM bbs WHERE AID = 105") == 1, "static retained when flag already clear");
 	CHECK(query_long(db, "SELECT COUNT(*) FROM bbs_article_op WHERE AID = 105") == 0, "no op logged when already clear");
 
+	printf("Testing #8: database failures ...\n");
+	test_db = NULL;
+	CHECK(article_excerption_set(&section, 105, 1) == -1, "missing connection returns -1");
+	test_db = db;
+
+	CHECK(run_sql(db, "DROP TEMPORARY TABLE upload_file") == 0, "drop upload_file to force update error");
+	CHECK(article_excerption_set(&section, 105, 1) == -2, "SQL failure propagates as -2");
+
 	if (p_article_excerption_cache != NULL)
 	{
 		lru_cache_destroy(p_article_excerption_cache);
