@@ -6,10 +6,6 @@
  * Copyright (C) 2004-2026  Leaflet <leaflet@leafok.com>
  */
 
-#ifndef _XOPEN_SOURCE
-#define _XOPEN_SOURCE 700
-#endif
-
 #ifdef HAVE_CONFIG_H
 #include "config.h"
 #endif
@@ -2073,7 +2069,7 @@ static void test_display_commands(void)
 static void test_aid_locations_io(void)
 {
 	char orig_cwd[FILE_PATH_LEN];
-	char workdir[] = "/tmp/test_sld_aid.XXXXXX";
+	char workdir[64];
 	char path[FILE_PATH_LEN];
 	char rid[64];
 	struct stat sb;
@@ -2091,7 +2087,8 @@ static void test_aid_locations_io(void)
 	fake_section.sid = 1;
 	section_find_result = &fake_section;
 
-	if (getcwd(orig_cwd, sizeof(orig_cwd)) == NULL || mkdtemp(workdir) == NULL || chdir(workdir) < 0)
+	snprintf(workdir, sizeof(workdir), "/tmp/test_sld_aid.%ld", (long)getpid());
+	if (getcwd(orig_cwd, sizeof(orig_cwd)) == NULL || mkdir(workdir, 0700) != 0 || chdir(workdir) < 0)
 	{
 		check_int(0, 1, "temporary aid-location directory available");
 		return;
