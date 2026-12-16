@@ -242,3 +242,112 @@ jobs:
     - name: Stop database
       if: always() && (matrix.db_server == 'mysql' || matrix.db_server == 'mariadb')
       run: docker rm -f lbbs-db || true
+
+  fuzz:
+    name: fuzz-smoke
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v6
+
+    - name: Install dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y clang make autoconf automake libtool pkg-config libpcre2-dev libssh-dev libsystemd-dev libmysqlclient-dev systemd-dev
+
+    - name: configure
+      run: |
+        autoreconf --install --force
+        ./configure
+
+    - name: Run fuzz smoke
+      env:
+        OUT: ${{ runner.temp }}/lbbs-fuzz
+      run: tests/fuzz/run.sh 30
+
+    - name: Upload fuzz artifacts
+      if: failure()
+      uses: actions/upload-artifact@v7
+      with:
+        name: fuzz-artifacts
+        path: |
+          ${{ runner.temp }}/lbbs-fuzz/crash-*
+          ${{ runner.temp }}/lbbs-fuzz/timeout-*
+          ${{ runner.temp }}/lbbs-fuzz/leak-*
+          ${{ runner.temp }}/lbbs-fuzz/oom-*
+        if-no-files-found: ignore
+
+  coverage:
+    name: coverage
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v6
+
+    - name: Install dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y gcc make autoconf automake libtool pkg-config libpcre2-dev libssh-dev libsystemd-dev libmysqlclient-dev systemd-dev
+
+    - name: Start database
+      run: |
+        docker run -d --name lbbs-db \
+          -e MYSQL_ROOT_PASSWORD=rootpass \
+          -e MYSQL_DATABASE=lbbs_test \
+          -e MYSQL_USER=lbbs \
+          -e MYSQL_PASSWORD=lbbs_pass \
+          -p 3306:3306 mysql:8.4
+        ready=no
+        for i in $(seq 1 60); do
+          if docker exec lbbs-db mysqladmin ping -uroot -prootpass --silent >/dev/null 2>&1; then
+            ready=yes
+            break
+          fi
+          sleep 1
+        done
+        if [ "$ready" != yes ]; then
+          docker logs lbbs-db >&2
+          exit 1
+        fi
+        for i in $(seq 1 30); do
+          if timeout 1 bash -c '</dev/tcp/127.0.0.1/3306' 2>/dev/null; then
+            break
+          fi
+          sleep 1
+        done
+        echo "LBBS_TEST_DB_HOST=127.0.0.1" >> "$GITHUB_ENV"
+        echo "LBBS_TEST_DB_USER=lbbs" >> "$GITHUB_ENV"
+        echo "LBBS_TEST_DB_PASSWORD=lbbs_pass" >> "$GITHUB_ENV"
+        echo "LBBS_TEST_DB_DATABASE=lbbs_test" >> "$GITHUB_ENV"
+
+    - name: Build with coverage
+      run: |
+        autoreconf --install --force
+        CFLAGS="--coverage -O0 -g" LDFLAGS="--coverage" ./configure
+        make -j2
+
+    - name: Run make check
+      run: make check -j1
+
+    - name: Check database tests ran
+      run: |
+        if grep -H '^SKIP:' tests/*.log; then
+          echo "database-backed tests were skipped in the coverage job" >&2
+          exit 1
+        fi
+
+    - name: Generate coverage report
+      run: python3 tests/gcov_report.py | tee coverage.txt
+
+    - name: Publish coverage summary
+      run: cat coverage.txt >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Upload coverage report
+      uses: actions/upload-artifact@v7
+      with:
+        name: coverage-report
+        path: coverage.txt
+
+    - name: Stop database
+      if: always()
+      run: docker rm -f lbbs-db || true
