@@ -970,6 +970,7 @@ int section_list_loader_launch(void)
 
 	section_list_loader_pid = 0;
 
+	lbbs_gcov_flush();
 	_exit(0);
 
 	return 0;

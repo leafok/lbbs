@@ -13,6 +13,13 @@
 #include <libssh/libssh.h>
 #include <libssh/server.h>
 
+#ifdef LBBS_GCOV_FLUSH
+extern void __gcov_dump(void);
+#define lbbs_gcov_flush() __gcov_dump()
+#else
+#define lbbs_gcov_flush() ((void)0)
+#endif
+
 enum common_constant_t
 {
     LINE_BUFFER_LEN = 1024,
