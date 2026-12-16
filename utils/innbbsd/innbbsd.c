@@ -515,151 +515,292 @@ static void register_events(MYSQL *db, long *last)
 		"INSERT INTO innd_log (msg_id, SID, server, AID, dir, code, attempts, dt) "
 		"VALUES (?, ?, ?, ?, 'O', 0, 0, NOW()) "
 		"ON DUPLICATE KEY UPDATE AID = VALUES(AID)";
-	char sql[INNBBSD_SQL_BUF_LEN];
-	MYSQL_RES *rs;
-	MYSQL_ROW row;
+	static const char max_self_sql[] =
+		"SELECT MAX(MID) FROM bbs_article_op WHERE MID > ? "
+		"AND type IN ('A','D','X') AND UID = ?";
+	static const char scan_sql[] =
+		"SELECT MID, AID, type FROM bbs_article_op WHERE MID > ? "
+		"AND type IN ('A','D','X') AND UID <> ? ORDER BY MID LIMIT ?";
+	static const char bbs_sql[] =
+		"SELECT SID, UID, visible, CID FROM bbs WHERE AID = ?";
+	static const char conf_sql[] =
+		"SELECT server FROM innd_conf WHERE SID = ? AND `out` = 1";
+	static const char sid_sql[] =
+		"SELECT SID FROM bbs WHERE AID = ?";
+	static const char sent_sql[] =
+		"SELECT DISTINCT server FROM innd_log WHERE AID = ? AND dir = 'O' "
+		"AND msg_id NOT LIKE '<cancel.%'";
+	MYSQL_STMT *stmt;
+	MYSQL_BIND params[3];
+	long self_floor = 0;
+	int batch_count = 0;
 
-	snprintf(sql, sizeof(sql),
-			 "SELECT MID, AID, type FROM bbs_article_op WHERE MID > %ld "
-			 "AND type IN ('A','D','X') ORDER BY MID LIMIT %d",
-			 *last, INNBBSD_SCAN_BATCH);
-
-	if (mysql_query(db, sql) != 0 || (rs = mysql_store_result(db)) == NULL)
+	// Record the newest self-op before the filtered scan so watermarks can still advance
+	// over a quiet tail that contains only inbound bridge operations.
+	stmt = db_stmt_get(db, max_self_sql);
+	if (stmt != NULL)
 	{
-		log_error("outbound: op-log scan error: %s", mysql_error(db));
-		return;
+		long long last_val = (long long)*last;
+		long long max_val = 0;
+		int uid_val = INND_uid;
+		db_stmt_null_t is_null = false;
+
+		db_stmt_bind_llong(&params[0], &last_val);
+		db_stmt_bind_int(&params[1], &uid_val);
+		if (mysql_stmt_bind_param(stmt, params) == 0 &&
+			db_stmt_execute(stmt, "outbound: self-op max error") == 0)
+		{
+			MYSQL_BIND result[1];
+
+			db_stmt_bind_result_llong(&result[0], &max_val, &is_null);
+			if (mysql_stmt_bind_result(stmt, result) == 0 && mysql_stmt_store_result(stmt) == 0)
+			{
+				if (mysql_stmt_fetch(stmt) == 0 && !is_null)
+				{
+					self_floor = (long)max_val;
+				}
+				mysql_stmt_free_result(stmt);
+			}
+		}
 	}
 
-	while ((row = mysql_fetch_row(rs)) != NULL)
+	stmt = db_stmt_get(db, scan_sql);
+	if (stmt != NULL)
 	{
-		long mid = (row[0] != NULL ? atol(row[0]) : 0);
-		long aid = (row[1] != NULL ? atol(row[1]) : 0);
-		char type = (row[2] != NULL ? row[2][0] : '?');
+		long long last_val = (long long)*last;
+		int uid_val = INND_uid;
+		int limit_val = INNBBSD_SCAN_BATCH;
+		MYSQL_BIND result[3];
+		long long mid_val = 0;
+		long long aid_val = 0;
+		char type_val[2] = "";
+		unsigned long lengths[3] = {0, 0, 0};
+		db_stmt_null_t is_null[3] = {false, false, false};
 
-		if (mid == 0 || aid == 0)
+		db_stmt_bind_llong(&params[0], &last_val);
+		db_stmt_bind_int(&params[1], &uid_val);
+		db_stmt_bind_int(&params[2], &limit_val);
+		if (mysql_stmt_bind_param(stmt, params) == 0 &&
+			db_stmt_execute(stmt, "outbound: op-log scan error") == 0)
 		{
-			if (mid > *last)
+			db_stmt_bind_result_llong(&result[0], &mid_val, &is_null[0]);
+			db_stmt_bind_result_llong(&result[1], &aid_val, &is_null[1]);
+			db_stmt_bind_result_text(&result[2], type_val, sizeof(type_val), &lengths[2], &is_null[2]);
+			if (mysql_stmt_bind_result(stmt, result) == 0 && mysql_stmt_store_result(stmt) == 0)
 			{
-				*last = mid;
-			}
-			continue;
-		}
-
-		if (type == 'A')
-		{
-			char q[INNBBSD_SQL_BUF_LEN];
-			MYSQL_RES *rs2;
-			MYSQL_ROW r2;
-
-			snprintf(q, sizeof(q),
-					 "SELECT SID, UID, visible, CID FROM bbs WHERE AID = %ld", aid);
-			if (mysql_query(db, q) == 0 && (rs2 = mysql_store_result(db)) != NULL)
-			{
-				if ((r2 = mysql_fetch_row(rs2)) != NULL && r2[0] != NULL &&
-					r2[3] != NULL &&
-					(r2[2] == NULL || atoi(r2[2]) != 0) &&
-					(r2[1] == NULL || atoi(r2[1]) != INND_uid))
+				while (mysql_stmt_fetch(stmt) == 0)
 				{
-					char msg_id[INNBBSD_MSG_ID_BUF_LEN];
-					MYSQL_RES *rs3;
-					MYSQL_ROW r3;
-					long sid = atol(r2[0]);
-					int sid_val = (int)sid;
-					int aid_val = (int)aid;
+					batch_count++;
+					long mid = (!is_null[0] ? (long)mid_val : 0);
+					long aid = (!is_null[1] ? (long)aid_val : 0);
+					char type = (!is_null[2] && type_val[0] != '\0' ? type_val[0] : '?');
 
-					snprintf(msg_id, sizeof(msg_id), "<%ld.%s@%s>", aid, r2[3], BBS_server);
-
-					// One pending row per upstream that publishes this section
-					snprintf(q, sizeof(q),
-							 "SELECT server FROM innd_conf WHERE SID = %ld AND `out` = 1", sid);
-					if (mysql_query(db, q) == 0 && (rs3 = mysql_store_result(db)) != NULL)
+					if (mid == 0 || aid == 0)
 					{
-						while ((r3 = mysql_fetch_row(rs3)) != NULL && r3[0] != NULL)
+						if (mid > *last)
 						{
-							MYSQL_STMT *ins_stmt = db_stmt_get(db, log_insert_sql);
-							MYSQL_BIND ins_params[4];
-
-							if (ins_stmt == NULL)
-							{
-								continue;
-							}
-							db_stmt_bind_text(&ins_params[0], msg_id, (unsigned long)strlen(msg_id));
-							db_stmt_bind_int(&ins_params[1], &sid_val);
-							db_stmt_bind_text(&ins_params[2], r3[0], (unsigned long)strlen(r3[0]));
-							db_stmt_bind_int(&ins_params[3], &aid_val);
-							if (mysql_stmt_bind_param(ins_stmt, ins_params) != 0)
-							{
-								log_error("outbound: log insert bind error: %s", mysql_stmt_error(ins_stmt));
-								continue;
-							}
-							(void)db_stmt_execute(ins_stmt, "outbound: log insert error");
+							*last = mid;
 						}
-						mysql_free_result(rs3);
-					}
-				}
-				mysql_free_result(rs2);
-			}
-		}
-		else if (type == 'D' || type == 'X')
-		{
-			char q[INNBBSD_SQL_BUF_LEN];
-			MYSQL_RES *rs2;
-			MYSQL_ROW r2;
-			long sid = 0;
-
-			snprintf(q, sizeof(q), "SELECT SID FROM bbs WHERE AID = %ld", aid);
-			if (mysql_query(db, q) == 0 && (rs2 = mysql_store_result(db)) != NULL)
-			{
-				if ((r2 = mysql_fetch_row(rs2)) != NULL && r2[0] != NULL)
-				{
-					sid = atol(r2[0]);
-				}
-				mysql_free_result(rs2);
-			}
-
-			// Only cancel what this bridge actually sent, once per upstream
-			snprintf(q, sizeof(q),
-					 "SELECT DISTINCT server FROM innd_log WHERE AID = %ld AND dir = 'O' "
-					 "AND msg_id NOT LIKE '<cancel.%%'", aid);
-			if (mysql_query(db, q) == 0 && (rs2 = mysql_store_result(db)) != NULL)
-			{
-				while ((r2 = mysql_fetch_row(rs2)) != NULL)
-				{
-					char msg_id[INNBBSD_MSG_ID_BUF_LEN];
-					int sid_val = (int)sid;
-					int aid_val = (int)aid;
-					MYSQL_STMT *ins_stmt;
-					MYSQL_BIND ins_params[4];
-					const char *server = (r2[0] != NULL ? r2[0] : "");
-
-					ins_stmt = db_stmt_get(db, log_insert_sql);
-					if (ins_stmt == NULL)
-					{
 						continue;
 					}
-					snprintf(msg_id, sizeof(msg_id), "<cancel.%ld@%s>", aid, BBS_server);
-					db_stmt_bind_text(&ins_params[0], msg_id, (unsigned long)strlen(msg_id));
-					db_stmt_bind_int(&ins_params[1], &sid_val);
-					db_stmt_bind_text(&ins_params[2], server, (unsigned long)strlen(server));
-					db_stmt_bind_int(&ins_params[3], &aid_val);
-					if (mysql_stmt_bind_param(ins_stmt, ins_params) != 0)
-					{
-						log_error("outbound: cancel log insert bind error: %s", mysql_stmt_error(ins_stmt));
-						continue;
-					}
-					(void)db_stmt_execute(ins_stmt, "outbound: cancel log insert error");
-				}
-				mysql_free_result(rs2);
-			}
-		}
 
-		if (mid > *last)
-		{
-			*last = mid;
-			state_set_watermark(db, *last);
+					if (type == 'A')
+					{
+						MYSQL_STMT *bbs_stmt = db_stmt_get(db, bbs_sql);
+
+						if (bbs_stmt != NULL)
+						{
+							MYSQL_BIND bbs_params[1];
+							MYSQL_BIND bbs_result[4];
+							int param_aid = (int)aid;
+							int sid_val = 0;
+							int uid_val = 0;
+							int visible_val = 0;
+							int cid_val = 0;
+							db_stmt_null_t bbs_null[4] = {false, false, false, false};
+
+							db_stmt_bind_int(&bbs_params[0], &param_aid);
+							if (mysql_stmt_bind_param(bbs_stmt, bbs_params) == 0 &&
+								db_stmt_execute(bbs_stmt, "outbound: bbs lookup error") == 0)
+							{
+								db_stmt_bind_result_int(&bbs_result[0], &sid_val, &bbs_null[0]);
+								db_stmt_bind_result_int(&bbs_result[1], &uid_val, &bbs_null[1]);
+								db_stmt_bind_result_int(&bbs_result[2], &visible_val, &bbs_null[2]);
+								db_stmt_bind_result_int(&bbs_result[3], &cid_val, &bbs_null[3]);
+								if (mysql_stmt_bind_result(bbs_stmt, bbs_result) == 0 &&
+									mysql_stmt_store_result(bbs_stmt) == 0)
+								{
+									if (mysql_stmt_fetch(bbs_stmt) == 0 &&
+										!bbs_null[0] && !bbs_null[3] &&
+										(bbs_null[2] || visible_val != 0) &&
+										(bbs_null[1] || uid_val != INND_uid))
+									{
+										char msg_id[INNBBSD_MSG_ID_BUF_LEN];
+										MYSQL_STMT *conf_stmt = db_stmt_get(db, conf_sql);
+
+										snprintf(msg_id, sizeof(msg_id), "<%ld.%d@%s>",
+												 aid, cid_val, BBS_server);
+										if (conf_stmt != NULL)
+										{
+											MYSQL_BIND conf_params[1];
+											MYSQL_BIND conf_result[1];
+											int conf_sid = sid_val;
+											char server_buf[INNBBSD_SERVER_BUF_LEN] = "";
+											unsigned long server_len = 0;
+											db_stmt_null_t server_null = false;
+
+											db_stmt_bind_int(&conf_params[0], &conf_sid);
+											if (mysql_stmt_bind_param(conf_stmt, conf_params) == 0 &&
+												db_stmt_execute(conf_stmt, "outbound: conf lookup error") == 0)
+											{
+												db_stmt_bind_result_text(&conf_result[0], server_buf,
+																		 sizeof(server_buf), &server_len,
+																		 &server_null);
+												if (mysql_stmt_bind_result(conf_stmt, conf_result) == 0 &&
+													mysql_stmt_store_result(conf_stmt) == 0)
+												{
+													while (mysql_stmt_fetch(conf_stmt) == 0)
+													{
+														if (!server_null)
+														{
+															MYSQL_STMT *ins_stmt = db_stmt_get(db, log_insert_sql);
+															MYSQL_BIND ins_params[4];
+															int sid_param = sid_val;
+															int aid_param = (int)aid;
+
+															if (ins_stmt == NULL)
+															{
+																continue;
+															}
+															db_stmt_bind_text(&ins_params[0], msg_id,
+																			  (unsigned long)strlen(msg_id));
+															db_stmt_bind_int(&ins_params[1], &sid_param);
+															db_stmt_bind_text(&ins_params[2], server_buf,
+																			  server_len);
+															db_stmt_bind_int(&ins_params[3], &aid_param);
+															if (mysql_stmt_bind_param(ins_stmt, ins_params) != 0)
+															{
+																log_error("outbound: log insert bind error: %s",
+																		  mysql_stmt_error(ins_stmt));
+																continue;
+															}
+															(void)db_stmt_execute(ins_stmt,
+																				  "outbound: log insert error");
+														}
+													}
+													mysql_stmt_free_result(conf_stmt);
+												}
+											}
+										}
+									}
+									mysql_stmt_free_result(bbs_stmt);
+								}
+							}
+						}
+					}
+					else if (type == 'D' || type == 'X')
+					{
+						MYSQL_STMT *sid_stmt = db_stmt_get(db, sid_sql);
+						long sid = 0;
+
+						if (sid_stmt != NULL)
+						{
+							MYSQL_BIND sid_params[1];
+							MYSQL_BIND sid_result[1];
+							int param_aid = (int)aid;
+							int sid_val = 0;
+							db_stmt_null_t sid_null = false;
+
+							db_stmt_bind_int(&sid_params[0], &param_aid);
+							if (mysql_stmt_bind_param(sid_stmt, sid_params) == 0 &&
+								db_stmt_execute(sid_stmt, "outbound: cancel sid lookup error") == 0)
+							{
+								db_stmt_bind_result_int(&sid_result[0], &sid_val, &sid_null);
+								if (mysql_stmt_bind_result(sid_stmt, sid_result) == 0 &&
+									mysql_stmt_store_result(sid_stmt) == 0)
+								{
+									if (mysql_stmt_fetch(sid_stmt) == 0 && !sid_null)
+									{
+										sid = (long)sid_val;
+									}
+									mysql_stmt_free_result(sid_stmt);
+								}
+							}
+						}
+
+						// Only cancel what this bridge actually sent, once per upstream
+						MYSQL_STMT *sent_stmt = db_stmt_get(db, sent_sql);
+						if (sent_stmt != NULL)
+						{
+							MYSQL_BIND sent_params[1];
+							MYSQL_BIND sent_result[1];
+							int param_aid = (int)aid;
+							char server_buf[INNBBSD_SERVER_BUF_LEN] = "";
+							unsigned long server_len = 0;
+							db_stmt_null_t server_null = false;
+
+							db_stmt_bind_int(&sent_params[0], &param_aid);
+							if (mysql_stmt_bind_param(sent_stmt, sent_params) == 0 &&
+								db_stmt_execute(sent_stmt, "outbound: cancel servers lookup error") == 0)
+							{
+								db_stmt_bind_result_text(&sent_result[0], server_buf,
+														 sizeof(server_buf), &server_len,
+														 &server_null);
+								if (mysql_stmt_bind_result(sent_stmt, sent_result) == 0 &&
+									mysql_stmt_store_result(sent_stmt) == 0)
+								{
+									while (mysql_stmt_fetch(sent_stmt) == 0)
+									{
+										char msg_id[INNBBSD_MSG_ID_BUF_LEN];
+										int sid_val = (int)sid;
+										int aid_val2 = (int)aid;
+										MYSQL_STMT *ins_stmt;
+										MYSQL_BIND ins_params[4];
+
+										ins_stmt = db_stmt_get(db, log_insert_sql);
+										if (ins_stmt == NULL)
+										{
+											continue;
+										}
+										snprintf(msg_id, sizeof(msg_id), "<cancel.%ld@%s>",
+												 aid, BBS_server);
+										db_stmt_bind_text(&ins_params[0], msg_id,
+														  (unsigned long)strlen(msg_id));
+										db_stmt_bind_int(&ins_params[1], &sid_val);
+										db_stmt_bind_text(&ins_params[2], server_buf,
+														  server_null ? 0 : server_len);
+										db_stmt_bind_int(&ins_params[3], &aid_val2);
+										if (mysql_stmt_bind_param(ins_stmt, ins_params) != 0)
+										{
+											log_error("outbound: cancel log insert bind error: %s",
+													  mysql_stmt_error(ins_stmt));
+											continue;
+										}
+										(void)db_stmt_execute(ins_stmt,
+															  "outbound: cancel log insert error");
+									}
+									mysql_stmt_free_result(sent_stmt);
+								}
+							}
+						}
+					}
+
+					if (mid > *last)
+					{
+						*last = mid;
+						state_set_watermark(db, *last);
+					}
+				}
+				mysql_stmt_free_result(stmt);
+			}
 		}
 	}
-	mysql_free_result(rs);
+
+	if (batch_count < INNBBSD_SCAN_BATCH && self_floor > *last)
+	{
+		*last = self_floor;
+		state_set_watermark(db, *last);
+	}
 
 	exec_sql(db, "UPDATE innd_state SET last_run_dt = NOW() WHERE ID = 1");
 }

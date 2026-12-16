@@ -845,6 +845,39 @@ int main(int argc, char *argv[])
 			  "outbound watermark advances after DB recovery");
 	}
 
+	// Self inbound ops do not consume the outbound scan batch
+	{
+		char sql[8192];
+		size_t used = 0;
+		long local_mid;
+
+		used += (size_t)snprintf(sql + used, sizeof(sql) - used,
+								 "INSERT INTO bbs_article_op (AID, UID, type) VALUES ");
+		for (int i = 0; i < 60; i++)
+		{
+			used += (size_t)snprintf(sql + used, sizeof(sql) - used, "%s(103, 2333, 'A')",
+									 i == 0 ? "" : ",");
+		}
+		CHECK(run_sql(sql) == 0, "seed 60 self inbound ops");
+
+		seed_article(209, 7, 1, "after self ops", 609, "outbound after self ops");
+		run_sql("INSERT INTO bbs_article_op (AID, UID, type) VALUES (209, 1, 'A')");
+		local_mid = query_long("SELECT MAX(MID) FROM bbs_article_op");
+
+		CHECK(script_add("200\r\n200\r\n340\r\n240\r\n") == 0, "script after self ops");
+		innbbsd_tick();
+		collect_client_output(script_count - 1, out, sizeof(out));
+		CHECK(strstr(out, "Message-ID: <209.609@bbs.example.com>") != NULL,
+			  "local op after 60 self ops sent in one tick");
+		CHECK(query_long("SELECT code FROM innd_log "
+						 "WHERE msg_id = '<209.609@bbs.example.com>'") == 240,
+			  "local op after self ops recorded as sent");
+		CHECK(query_long("SELECT last_op_mid FROM innd_state WHERE ID = 1") == local_mid,
+			  "watermark advances past self ops and local op");
+		CHECK(query_long("SELECT COUNT(*) FROM innd_log WHERE AID = 103 AND dir = 'O'") == 0,
+			  "self inbound ops never queued");
+	}
+
 	script_reset();
 	printf("innbbsd_out: %d of %d checks passed\n", check_count - failed_count, check_count);
 	(void)query_str;
