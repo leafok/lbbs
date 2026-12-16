@@ -17,6 +17,7 @@
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <poll.h>
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -462,6 +463,16 @@ static void test_forwarded_ip(void)
 						  "X-Real-IP wins over the list");
 	handshake_with_header("X-Real-IP: not-an-address\r\n", "",
 						  "an invalid address is ignored");
+	handshake_with_header("X-Real-IP: not-an-address\r\nX-Forwarded-For: 198.51.100.9\r\n",
+						  "198.51.100.9", "an invalid X-Real-IP falls back to X-Forwarded-For");
+	handshake_with_header("X-Real-IP:   \r\nX-Forwarded-For: 198.51.100.9\r\n",
+						  "198.51.100.9", "an empty X-Real-IP falls back to X-Forwarded-For");
+	handshake_with_header("X-Forwarded-For: 198.51.100.7, not-an-address\r\n", "",
+						  "an invalid last X-Forwarded-For entry leaves the address empty");
+	handshake_with_header("X-Forwarded-For: 198.51.100.9\r\n", "198.51.100.9",
+						  "a single X-Forwarded-For entry is used");
+	handshake_with_header("X-Real-IP: 203.0.113.999\r\n", "",
+						  "an out of range address is ignored");
 	handshake_with_header("", "", "no header leaves the address empty");
 }
 
@@ -762,9 +773,561 @@ static void test_handshake_preload(void)
 	close(sv[1]);
 }
 
+static void handshake_raw(const char *req, char *ip, size_t ip_len, int *p_ret, char *reply, size_t reply_len)
+{
+	int sv[2];
+
+	if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) < 0)
+	{
+		printf("FAIL: socketpair() error (%d)\n", errno);
+		failed_checks++;
+		*p_ret = -99;
+		reply[0] = '\0';
+		return;
+	}
+	send_all(sv[1], req, strlen(req));
+	*p_ret = ws_handshake(sv[0], ip, ip_len);
+	reply[0] = '\0';
+	if (read_reply(sv[1], reply, reply_len) < 0)
+	{
+		reply[0] = '\0';
+	}
+	close(sv[0]);
+	close(sv[1]);
+}
+
+static void test_handshake_edges(void)
+{
+	char reply[512];
+	char ip[32];
+	int ret;
+	static char huge[9000];
+
+	printf("Test #9: handshake edge cases\n");
+
+	ws_reset();
+	memset(huge, 'A', sizeof(huge));
+	huge[sizeof(huge) - 1] = '\0';
+	handshake_raw(huge, ip, sizeof(ip), &ret, reply, sizeof(reply));
+	CHECK(ret == -1 && strstr(reply, "431 Request Header Fields Too Large") != NULL,
+		  "a request header larger than the buffer is refused with 431");
+
+	handshake_raw("POST / HTTP/1.1\r\n\r\n", ip, sizeof(ip), &ret, reply, sizeof(reply));
+	CHECK(ret == -1 && strstr(reply, "405 Method Not Allowed") != NULL, "a POST is refused with 405");
+
+	handshake_raw("GET / HTTP/1.1\r\n"
+				  "Upgrade: websocket\r\n"
+				  "Connection: Upgrade\r\n"
+				  "Sec-WebSocket-Key:\r\n\r\n",
+				  ip, sizeof(ip), &ret, reply, sizeof(reply));
+	CHECK(ret == -1 && strstr(reply, "400 Bad Request") != NULL, "an empty key is refused with 400");
+
+	handshake_raw("GET / HTTP/1.1\r\n"
+				  "Upgrade: h2c\r\n"
+				  "Connection: Upgrade\r\n"
+				  "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
+				  ip, sizeof(ip), &ret, reply, sizeof(reply));
+	CHECK(ret == -1 && strstr(reply, "400 Bad Request") != NULL, "a non websocket upgrade is refused");
+
+	handshake_raw("GET / HTTP/1.1\r\n"
+				  "Upgrade: websocket\r\n"
+				  "Connection: keep-alive\r\n"
+				  "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
+				  ip, sizeof(ip), &ret, reply, sizeof(reply));
+	CHECK(ret == -1 && strstr(reply, "400 Bad Request") != NULL, "Connection without upgrade is refused");
+
+	// Version is optional and header names are case-insensitive with optional whitespace
+	handshake_raw("GET / HTTP/1.1\r\n"
+				  "uPgRaDe:\twebsocket\r\n"
+				  "cOnNeCtIoN:   Upgrade\r\n"
+				  "sEc-WeBsOcKeT-kEy:   dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
+				  ip, sizeof(ip), &ret, reply, sizeof(reply));
+	CHECK(ret == 0 && strstr(reply, "101 Switching Protocols") != NULL,
+		  "mixed case headers without a version are accepted");
+	CHECK(strstr(reply, "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=") != NULL, "mixed case handshake keeps the RFC accept key");
+
+	// A short key drives the other SHA1 padding branch
+	handshake_raw("GET / HTTP/1.1\r\n"
+				  "Upgrade: websocket\r\n"
+				  "Connection: Upgrade\r\n"
+				  "Sec-WebSocket-Key: a\r\n\r\n",
+				  ip, sizeof(ip), &ret, reply, sizeof(reply));
+	CHECK(ret == 0 && strstr(reply, "101 Switching Protocols") != NULL, "short key handshake is accepted");
+
+	// A header value longer than the destination is truncated rather than overflowing
+	{
+		char long_req[1024];
+
+		snprintf(long_req, sizeof(long_req),
+				 "GET / HTTP/1.1\r\n"
+				 "Upgrade: websocket\r\n"
+				 "Connection: Upgrade,%0200d\r\n"
+				 "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
+				 0);
+		handshake_raw(long_req, ip, sizeof(ip), &ret, reply, sizeof(reply));
+		CHECK(ret == 0 && strstr(reply, "101 Switching Protocols") != NULL,
+			  "a long Connection value is truncated to the accepted prefix");
+	}
+}
+
+static void test_write_edges(void)
+{
+	int sv[2];
+	int small = 4096;
+	static unsigned char big[70000];
+	static unsigned char got[80000];
+	unsigned char hdr[16];
+	ssize_t ret;
+
+	printf("Test #10: outbound frame edges\n");
+
+	// 64-bit payload length header
+	ws_reset();
+	memset(big, 'B', sizeof(big));
+	if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) < 0)
+	{
+		printf("FAIL: socketpair() error (%d)\n", errno);
+		failed_checks++;
+		return;
+	}
+	{
+		int buf_size = 262144;
+
+		(void)setsockopt(sv[0], SOL_SOCKET, SO_SNDBUF, &buf_size, sizeof(buf_size));
+		(void)setsockopt(sv[1], SOL_SOCKET, SO_RCVBUF, &buf_size, sizeof(buf_size));
+	}
+	ret = ws_write(sv[0], big, sizeof(big));
+	CHECK(ret == (ssize_t)sizeof(big), "a 70000 byte frame is written whole");
+	CHECK(read_exact(sv[1], hdr, 10) == 10, "the 64-bit header is read");
+	CHECK(hdr[0] == 0x82 && hdr[1] == 127, "opcode and 64-bit length marker");
+	CHECK(hdr[2] == 0 && hdr[3] == 0 && hdr[4] == 0 && hdr[5] == 0 && hdr[6] == 0 &&
+			  hdr[7] == 0x01 && hdr[8] == 0x11 && hdr[9] == 0x70,
+		  "64-bit length is big-endian 70000");
+	CHECK(read_exact(sv[1], got, sizeof(big)) == (int)sizeof(big) && memcmp(got, big, sizeof(big)) == 0,
+		  "the 64-bit frame payload arrives intact");
+	close(sv[0]);
+	close(sv[1]);
+
+	// Empty payload
+	ws_reset();
+	if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) < 0)
+	{
+		printf("FAIL: socketpair() error (%d)\n", errno);
+		failed_checks++;
+		return;
+	}
+	ret = ws_write(sv[0], big, 0);
+	CHECK(ret == 0, "an empty payload writes one empty frame");
+	CHECK(read_exact(sv[1], hdr, 2) == 2 && hdr[0] == 0x82 && hdr[1] == 0,
+		  "the empty frame has a two byte header");
+	close(sv[0]);
+	close(sv[1]);
+
+	// Peer closed: write fails instead of crashing
+	ws_reset();
+	if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) < 0)
+	{
+		printf("FAIL: socketpair() error (%d)\n", errno);
+		failed_checks++;
+		return;
+	}
+	close(sv[1]);
+	ret = ws_write(sv[0], "x", 1);
+	CHECK(ret == -1, "writing to a closed peer returns -1");
+	close(sv[0]);
+
+	// A queued pong write failing on a closed peer is reported by the next ws_write
+	ws_reset();
+	if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) < 0)
+	{
+		printf("FAIL: socketpair() error (%d)\n", errno);
+		failed_checks++;
+		return;
+	}
+	set_nonblock(sv[0]);
+	{
+		unsigned char frame[32];
+		unsigned char buf[8];
+		size_t len = build_frame(frame, 1, 0x9, 1, (const unsigned char *)"hi", 2);
+
+		send_all(sv[1], frame, len);
+		close(sv[1]);
+		ret = ws_read(sv[0], buf, sizeof(buf));
+		CHECK(ret == -1, "a ping before EOF still ends on the closed stream");
+		CHECK(ws_write(sv[0], "x", 1) == -1, "a failed control flush makes the next frame write fail");
+	}
+	close(sv[0]);
+
+	// Control frame queue overflow drops the fifth answer while a data frame is open
+	ws_reset();
+	if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) < 0)
+	{
+		printf("FAIL: socketpair() error (%d)\n", errno);
+		failed_checks++;
+		return;
+	}
+	(void)setsockopt(sv[0], SOL_SOCKET, SO_SNDBUF, &small, sizeof(small));
+	(void)setsockopt(sv[1], SOL_SOCKET, SO_RCVBUF, &small, sizeof(small));
+	set_nonblock(sv[0]);
+	set_nonblock(sv[1]);
+	{
+		static unsigned char pad_out[300000];
+		static unsigned char data[60000];
+		unsigned char ping[160];
+		unsigned char pong_payload[125];
+		unsigned char buf[16];
+		unsigned char pad[4096];
+		size_t pad_len = 0;
+		size_t got_len = 0;
+		size_t data_off = 0;
+		size_t ping_len;
+		ssize_t n;
+		int i;
+		int pongs = 0;
+
+		memset(pad, 'A', sizeof(pad));
+		while ((n = write(sv[0], pad, sizeof(pad))) > 0)
+		{
+			pad_len += (size_t)n;
+		}
+		memset(data, 'C', sizeof(data));
+		/* keep the data payload in the peer-visible stream so the pong position can be checked */
+		ret = ws_write(sv[0], data, sizeof(data));
+		CHECK(ret >= 0 && (size_t)ret < sizeof(data), "the data frame is only partly written");
+		data_off = ret > 0 ? (size_t)ret : 0;
+
+		memset(pong_payload, 'P', sizeof(pong_payload));
+		ping_len = build_frame(ping, 1, 0x9, 1, pong_payload, sizeof(pong_payload));
+		for (i = 0; i < 5; i++)
+		{
+			send_all(sv[1], ping, ping_len);
+			ret = ws_read(sv[0], buf, sizeof(buf));
+			CHECK(ret == 0, "a ping while the data frame is open is consumed");
+		}
+
+		/* finish the data frame; queued pongs flush only after it */
+		{
+			int rounds = 0;
+
+			while (data_off < sizeof(data) && rounds < 1000)
+			{
+				drain_peer(sv[1], pad_out, &got_len, sizeof(pad_out));
+				ret = ws_write(sv[0], data + data_off, sizeof(data) - data_off);
+				rounds++;
+				if (ret < 0)
+				{
+					break;
+				}
+				if (ret > 0)
+				{
+					data_off += (size_t)ret;
+				}
+			}
+		}
+		drain_peer(sv[1], pad_out, &got_len, sizeof(pad_out));
+		(void)ws_write(sv[0], "Z", 1);
+		drain_peer(sv[1], pad_out, &got_len, sizeof(pad_out));
+
+		for (i = 4; i + 1 < (int)got_len; i++)
+		{
+			if (pad_out[i] == 0x8a && pad_out[i + 1] == 0x7d)
+			{
+				pongs++;
+			}
+		}
+		CHECK(pongs == 4, "four queued pongs are flushed and the fifth ping is dropped");
+	}
+	close(sv[0]);
+	close(sv[1]);
+}
+
+static void test_read_edges(void)
+{
+	int sv[2];
+	unsigned char frame[300];
+	unsigned char buf[300];
+	unsigned char big_frame[1 << 16];
+
+	printf("Test #11: inbound frame edges\n");
+
+	// EOF with nothing buffered
+	ws_reset();
+	if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) < 0)
+	{
+		printf("FAIL: socketpair() error (%d)\n", errno);
+		failed_checks++;
+		return;
+	}
+	set_nonblock(sv[0]);
+	close(sv[1]);
+	CHECK(ws_read(sv[0], buf, sizeof(buf)) == -1, "EOF ends the stream");
+	close(sv[0]);
+
+	// 16-bit length header split across reads
+	ws_reset();
+	if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) < 0)
+	{
+		printf("FAIL: socketpair() error (%d)\n", errno);
+		failed_checks++;
+		return;
+	}
+	set_nonblock(sv[0]);
+	{
+		size_t len = build_frame(frame, 1, 0x2, 1, big_frame, 130);
+
+		memset(big_frame, 'Q', 130);
+		len = build_frame(frame, 1, 0x2, 1, big_frame, 130);
+		send_all(sv[1], frame, 3);
+		CHECK(ws_read(sv[0], buf, sizeof(buf)) == 0, "a split 16-bit header waits");
+		send_all(sv[1], frame + 3, len - 3);
+		CHECK(ws_read(sv[0], buf, sizeof(buf)) == 130 && memcmp(buf, big_frame, 130) == 0,
+			  "the 16-bit length frame resumes after the split header");
+	}
+	close(sv[0]);
+	close(sv[1]);
+
+	// 64-bit length header split across reads
+	ws_reset();
+	if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) < 0)
+	{
+		printf("FAIL: socketpair() error (%d)\n", errno);
+		failed_checks++;
+		return;
+	}
+	set_nonblock(sv[0]);
+	{
+		unsigned char f[64];
+		static const unsigned char mask[4] = {0x12, 0x34, 0x56, 0x78};
+		const unsigned char payload[] = "hello";
+		size_t i;
+
+		f[0] = 0x82;
+		f[1] = 0x80 | 127;
+		memset(f + 2, 0, 8);
+		f[9] = 5;
+		memcpy(f + 10, mask, 4);
+		for (i = 0; i < sizeof(payload) - 1; i++)
+		{
+			f[14 + i] = (unsigned char)(payload[i] ^ mask[i & 3]);
+		}
+		send_all(sv[1], f, 11);
+		CHECK(ws_read(sv[0], buf, sizeof(buf)) == 0, "a split 64-bit header waits");
+		send_all(sv[1], f + 11, 14 - 11 + sizeof(payload) - 1);
+		CHECK(ws_read(sv[0], buf, sizeof(buf)) == 5 && memcmp(buf, "hello", 5) == 0,
+			  "the 64-bit length frame resumes after the split header");
+		(void)big_frame;
+	}
+	close(sv[0]);
+	close(sv[1]);
+
+	// Protocol errors: reserved opcode, continuation without message, new message mid-fragment
+	{
+		size_t len;
+
+		len = build_frame(frame, 1, 0x3, 1, (const unsigned char *)"x", 1);
+		expect_protocol_error("an unsupported data opcode is a protocol error", frame, len);
+
+		len = build_frame(frame, 1, 0x0, 1, (const unsigned char *)"x", 1);
+		expect_protocol_error("a continuation without a message is a protocol error", frame, len);
+
+		ws_reset();
+		if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) < 0)
+		{
+			printf("FAIL: socketpair() error (%d)\n", errno);
+			failed_checks++;
+			return;
+		}
+		set_nonblock(sv[0]);
+		{
+			size_t n1 = build_frame(frame, 0, 0x2, 1, (const unsigned char *)"a", 1);
+			size_t n2 = build_frame(frame + n1, 1, 0x1, 1, (const unsigned char *)"b", 1);
+
+			send_all(sv[1], frame, n1 + n2);
+			CHECK(ws_read(sv[0], buf, sizeof(buf)) == -1, "a new data message inside a fragment is refused");
+		}
+		close(sv[0]);
+		close(sv[1]);
+	}
+
+	// A message crossing WS_MSG_MAX is refused
+	ws_reset();
+	if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) < 0)
+	{
+		printf("FAIL: socketpair() error (%d)\n", errno);
+		failed_checks++;
+		return;
+	}
+	set_nonblock(sv[0]);
+	{
+		unsigned char hdr[14];
+		static const unsigned char mask[4] = {1, 2, 3, 4};
+		uint64_t plen = 262145;
+		int i;
+		unsigned char chunk[8192];
+
+		memset(hdr, 0, sizeof(hdr));
+		hdr[0] = 0x82;
+		hdr[1] = 0x80 | 127;
+		for (i = 0; i < 8; i++)
+		{
+			hdr[2 + i] = (unsigned char)(plen >> (56 - i * 8));
+		}
+		memcpy(hdr + 10, mask, 4);
+		send_all(sv[1], hdr, 14);
+		memset(chunk, 'M', sizeof(chunk));
+		for (i = 0; i < 4; i++)
+		{
+			size_t sent = 0;
+
+			while (sent < 65536)
+			{
+				size_t take = (65536 - sent) < sizeof(chunk) ? (65536 - sent) : sizeof(chunk);
+				send_all(sv[1], chunk, take);
+				sent += take;
+			}
+			CHECK(ws_read(sv[0], buf, 16) == 0, "a growing oversized message waits for more bytes");
+		}
+		send_all(sv[1], chunk, 1);
+		CHECK(ws_read(sv[0], buf, sizeof(buf)) == -1, "a message larger than the limit is refused");
+	}
+	close(sv[0]);
+	close(sv[1]);
+
+	// Pong and unknown control frames are ignored; empty messages carry nothing
+	ws_reset();
+	if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) < 0)
+	{
+		printf("FAIL: socketpair() error (%d)\n", errno);
+		failed_checks++;
+		return;
+	}
+	set_nonblock(sv[0]);
+	{
+		size_t l1 = build_frame(frame, 1, 0xa, 1, (const unsigned char *)"p", 1);
+		size_t l2 = build_frame(frame + l1, 1, 0xb, 1, (const unsigned char *)"q", 1);
+		size_t l3 = build_frame(frame + l1 + l2, 1, 0x2, 1, (const unsigned char *)"", 0);
+		size_t l4 = build_frame(frame + l1 + l2 + l3, 1, 0x2, 1, (const unsigned char *)"ok", 2);
+
+		send_all(sv[1], frame, l1 + l2 + l3 + l4);
+		CHECK(ws_read(sv[0], buf, sizeof(buf)) == 2 && memcmp(buf, "ok", 2) == 0,
+			  "pong, unknown control and empty frames are skipped");
+	}
+	close(sv[0]);
+	close(sv[1]);
+
+	// Close with an empty payload is still echoed with an empty close frame
+	ws_reset();
+	if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) < 0)
+	{
+		printf("FAIL: socketpair() error (%d)\n", errno);
+		failed_checks++;
+		return;
+	}
+	set_nonblock(sv[0]);
+	{
+		unsigned char reply[4];
+		size_t len = build_frame(frame, 1, 0x8, 1, (const unsigned char *)"", 0);
+
+		send_all(sv[1], frame, len);
+		CHECK(ws_read(sv[0], buf, sizeof(buf)) == -1, "an empty close ends the stream");
+		CHECK(read_exact(sv[1], reply, 2) == 2 && reply[0] == 0x88 && reply[1] == 0x00,
+			  "the empty close is echoed");
+	}
+	close(sv[0]);
+	close(sv[1]);
+}
+
+static void send_text_and_read(const char *text, int *p_ret)
+{
+	int sv[2];
+	unsigned char frame[256];
+	unsigned char buf[256];
+	size_t len;
+
+	ws_reset();
+	if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) < 0)
+	{
+		printf("FAIL: socketpair() error (%d)\n", errno);
+		failed_checks++;
+		*p_ret = -99;
+		return;
+	}
+	set_nonblock(sv[0]);
+	len = build_frame(frame, 1, 0x1, 1, (const unsigned char *)text, strlen(text));
+	send_all(sv[1], frame, len);
+	*p_ret = (int)ws_read(sv[0], buf, sizeof(buf));
+	close(sv[0]);
+	close(sv[1]);
+}
+
+static void test_resize_messages(void)
+{
+	static const char *bad[] = {
+		"resize:", "resize:10001x30", "resize:100x10001", "resize:x30",
+		"resize:100x", "resize:100-30", "resize:100x30z", "resize:0x0", NULL};
+	int ret;
+	int rows = -1, cols = -1;
+	int i;
+
+	printf("Test #12: resize control messages\n");
+
+	for (i = 0; bad[i] != NULL; i++)
+	{
+		send_text_and_read(bad[i], &ret);
+		if (i == 7)
+		{
+			CHECK(ret == 0, "a zero size resize is consumed as control");
+			CHECK(ws_take_resize(&rows, &cols) == 0, "a zero size resize is not applied");
+		}
+		else
+		{
+			CHECK(ret == (int)strlen(bad[i]), bad[i]);
+			CHECK(ws_take_resize(&rows, &cols) == 0, "a malformed resize is ignored");
+		}
+	}
+
+	send_text_and_read("resize:120,40", &ret);
+	CHECK(ret == 0, "a comma separated resize is consumed");
+	CHECK(ws_take_resize(&rows, &cols) == 1 && cols == 120 && rows == 40,
+		  "the comma separated resize is applied");
+
+	// A resize in a binary message is data, not control
+	ws_reset();
+	{
+		int sv[2];
+		unsigned char frame[64];
+		unsigned char buf[64];
+		size_t len;
+
+		if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) < 0)
+		{
+			printf("FAIL: socketpair() error (%d)\n", errno);
+			failed_checks++;
+			return;
+		}
+		set_nonblock(sv[0]);
+		len = build_frame(frame, 1, 0x2, 1, (const unsigned char *)"resize:120x40", 13);
+		send_all(sv[1], frame, len);
+		ret = (int)ws_read(sv[0], buf, sizeof(buf));
+		CHECK(ret == 13 && memcmp(buf, "resize:120x40", 13) == 0,
+			  "a resize-like binary payload is delivered as data");
+		CHECK(ws_take_resize(&rows, &cols) == 0, "a binary payload does not change the size");
+		close(sv[0]);
+		close(sv[1]);
+	}
+
+	// ws_reset drops a pending resize
+	send_text_and_read("resize:100x30", &ret);
+	CHECK(ws_take_resize(&rows, &cols) == 1, "the valid resize is pending");
+	ws_reset();
+	CHECK(ws_take_resize(&rows, &cols) == 0, "ws_reset clears a pending resize");
+}
+
 int main(void)
 {
 	printf("Testing WebSocket transport ...\n");
+
+	(void)signal(SIGPIPE, SIG_IGN);
 
 	if (log_begin("~test_ws.log", "~test_ws_error.log") < 0)
 	{
@@ -782,6 +1345,10 @@ int main(void)
 	test_control_order();
 	test_protocol_errors();
 	test_handshake_preload();
+	test_handshake_edges();
+	test_write_edges();
+	test_read_edges();
+	test_resize_messages();
 
 	log_end();
 
