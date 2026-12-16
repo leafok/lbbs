@@ -352,8 +352,9 @@ int lml_render(const char *str_in, char *str_out, int buf_len, int width, int qu
 		{
 			if (!lml_tag_disabled && tag_start_pos != -1) // tag is not closed
 			{
-				if (line_width + 1 > width)
+				if (line_width > 0 && line_width + 1 > width && i > last_i)
 				{
+					last_i = i;
 					CHECK_AND_APPEND_OUTPUT(str_out, buf_len, j, "\n", 1, line_width);
 					new_line = 1;
 					line_width = 0;
@@ -421,8 +422,9 @@ int lml_render(const char *str_in, char *str_out, int buf_len, int width, int qu
 		{
 			if (tag_start_pos != -1) // tag is not closed
 			{
-				if (line_width + 1 > width)
+				if (line_width > 0 && line_width + 1 > width && i > last_i)
 				{
+					last_i = i;
 					CHECK_AND_APPEND_OUTPUT(str_out, buf_len, j, "\n", 1, line_width);
 					new_line = 1;
 					line_width = 0;
@@ -563,8 +565,9 @@ int lml_render(const char *str_in, char *str_out, int buf_len, int width, int qu
 			}
 			else // tag_name not found
 			{
-				if (line_width + 1 > width)
+				if (line_width > 0 && line_width + 1 > width && i > last_i)
 				{
+					last_i = i;
 					CHECK_AND_APPEND_OUTPUT(str_out, buf_len, j, "\n", 1, line_width);
 					new_line = 1;
 					line_width = 0;
@@ -584,8 +587,11 @@ int lml_render(const char *str_in, char *str_out, int buf_len, int width, int qu
 		}
 		else if (lml_tag_disabled || tag_name_pos == -1) // not in LML tag
 		{
-			if (line_width + (str_in[i] & 0x80 ? 2 : 1) > width)
+			// A wrap that cannot make progress (a line width below the next character's width)
+			// must not redo the same character forever: wrap once per position, then emit it
+			if (line_width > 0 && line_width + (str_in[i] & 0x80 ? 2 : 1) > width && i > last_i)
 			{
+				last_i = i;
 				CHECK_AND_APPEND_OUTPUT(str_out, buf_len, j, "\n", 1, line_width);
 				new_line = 1;
 				line_width = 0;
