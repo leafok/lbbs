@@ -13,6 +13,7 @@
 #include "common.h"
 #include "database.h"
 #include "log.h"
+#include <mysql.h>
 #include <arpa/inet.h>
 #include <errno.h>
 #include <netinet/in.h>
@@ -470,6 +471,48 @@ static void test_escape_clamp(void)
 	mysql_close(db);
 }
 
+// When a real server is configured, the successful db_open() path is exercised too: connect,
+// select the charset and set the session timezone.
+static void test_db_open_live(void)
+{
+	const char *host = getenv("LBBS_TEST_DB_HOST");
+	const char *user = getenv("LBBS_TEST_DB_USER");
+	const char *password = getenv("LBBS_TEST_DB_PASSWORD");
+	const char *database = getenv("LBBS_TEST_DB_DATABASE");
+	MYSQL *db;
+	MYSQL_RES *rs;
+	MYSQL_ROW row;
+
+	if (host == NULL || user == NULL || password == NULL || database == NULL)
+	{
+		printf("SKIP: set LBBS_TEST_DB_HOST/USER/PASSWORD/DATABASE to run the live connection tier\n");
+		return;
+	}
+
+	snprintf(DB_host, sizeof(DB_host), "%s", host);
+	snprintf(DB_username, sizeof(DB_username), "%s", user);
+	snprintf(DB_password, sizeof(DB_password), "%s", password);
+	snprintf(DB_database, sizeof(DB_database), "%s", database);
+	snprintf(DB_timezone, sizeof(DB_timezone), "+00:00");
+	snprintf(DB_ca_cert, sizeof(DB_ca_cert), "conf/ca_cert.pem");
+
+	db = db_open();
+	check_int(db != NULL, 1, "db_open() connects to the live server");
+	if (db != NULL)
+	{
+		check_int(mysql_query(db, "SELECT 1") == 0, 1, "query on the opened connection succeeds");
+		rs = mysql_store_result(db);
+		check_int(rs != NULL, 1, "result set is available");
+		if (rs != NULL)
+		{
+			row = mysql_fetch_row(rs);
+			check_int(row != NULL && row[0] != NULL && atoi(row[0]) == 1, 1, "SELECT 1 returns one");
+			mysql_free_result(rs);
+		}
+		mysql_close(db);
+	}
+}
+
 int main(void)
 {
 	int listener_fd;
@@ -499,6 +542,7 @@ int main(void)
 	test_connect_against_a_silent_server();
 	test_db_open_installs_the_waits();
 	test_escape_clamp();
+	test_db_open_live();
 
 	close(listener_fd);
 
