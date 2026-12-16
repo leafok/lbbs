@@ -1331,7 +1331,11 @@ static void test_bbsnet_connect_failures(void)
 
 			if (conn >= 0)
 			{
-				(void)write(conn, "not an ssh server\r\n", 19);
+				if (write(conn, "not an ssh server\r\n", 19) != 19)
+				{
+					close(conn);
+					_exit(7);
+				}
 				close(conn);
 			}
 			_exit(0);
