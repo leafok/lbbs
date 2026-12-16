@@ -2651,6 +2651,54 @@ int main(int argc, char *argv[])
 		check_true(rename(eula_bak, eula_path) == 0, "EULA file is restored");
 	}
 
+	// A start without any SSH host key reaches net_server and fails after the loader was launched
+	{
+		char key_path[PATH_LEN_MAX];
+		char key_bak[PATH_LEN_MAX];
+		char failed_out[PATH_LEN_MAX];
+		char failed_buf[4096];
+		char err_buf[65536];
+		pid_t failed_pid;
+		int status = 0;
+		int reaped = 0;
+		long long deadline;
+
+		path_join(key_path, sizeof(key_path), path_conf, "ssh_host_ed25519_key");
+		path_join(key_bak, sizeof(key_bak), path_conf, "ssh_host_ed25519_key.bak");
+		check_true(rename(key_path, key_bak) == 0, "SSH host key is moved aside");
+		path_join(failed_out, sizeof(failed_out), path_log, "keyless.out");
+		failed_pid = spawn_bbsd(path_bbsd, failed_out);
+		check_true(failed_pid > 0, "keyless bbsd forks");
+		if (failed_pid > 0)
+		{
+			deadline = monotonic_ms() + 20000;
+			while (monotonic_ms() < deadline)
+			{
+				if (waitpid(failed_pid, &status, WNOHANG) == failed_pid)
+				{
+					reaped = 1;
+					break;
+				}
+				sleep_ms(50);
+			}
+			if (!reaped)
+			{
+				stop_process(failed_pid, 1);
+			}
+			check_true(reaped, "keyless bbsd exits without hanging");
+			check_true(reaped && WIFEXITED(status) && WEXITSTATUS(status) == 1,
+					   "server failure exits with status 1");
+			(void)read_file_head(failed_out, failed_buf, sizeof(failed_buf));
+			check_true(strstr(failed_buf, "bbsd: server failed, see") != NULL,
+					   "server failure names the error log");
+			path_join(path_tmp, sizeof(path_tmp), path_log, "error.log");
+			(void)read_file_head(path_tmp, err_buf, sizeof(err_buf));
+			check_true(strstr(err_buf, "no valid SSH host key") != NULL,
+					   "missing host key is recorded in the error log");
+		}
+		check_true(rename(key_bak, key_path) == 0, "SSH host key is restored");
+	}
+
 	goto cleanup;
 
 cleanup:
