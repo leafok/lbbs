@@ -797,7 +797,15 @@ int section_list_append_article(SECTION_LIST *p_section, const ARTICLE *p_articl
 
 	if (p_tail != NULL)
 	{
-		last_aid = p_tail->articles[p_tail->article_count - 1].aid;
+		if (p_tail->article_count > 0)
+		{
+			last_aid = p_tail->articles[p_tail->article_count - 1].aid;
+		}
+		else
+		{
+			// A block is published before its first article is written; step back over any empty tail.
+			last_aid = article_block_last_aid();
+		}
 	}
 
 	// AID of articles should be strictly ascending
