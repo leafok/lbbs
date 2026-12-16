@@ -17,6 +17,7 @@
 #include "user_list.h"
 #include <errno.h>
 #include <stdio.h>
+#include <string.h>
 #include <unistd.h>
 
 static const char ARTICLE_BLOCK_SHM_FILE[] = "~article_block_shm.dat";
@@ -1031,6 +1032,72 @@ int main(int argc, char *argv[])
 	}
 
 	printf("Completed testing #7\n");
+
+	printf("Testing #8 ...\n");
+	{
+		char long_str[512];
+		SECTION_LIST *p_edit = p_section[1];
+
+		memset(long_str, 'x', sizeof(long_str) - 1);
+		long_str[sizeof(long_str) - 1] = '\0';
+
+		if (section_list_update(NULL, "a", "b", "c") != -1 ||
+			section_list_update(p_edit, NULL, "b", "c") != -1 ||
+			section_list_update(p_edit, "a", NULL, "c") != -1 ||
+			section_list_update(p_edit, "a", "b", NULL) != -1)
+		{
+			printf("section_list_update() accepted a NULL argument\n");
+			return -8;
+		}
+
+		if (section_list_rw_lock(p_edit) < 0)
+		{
+			printf("section_list_rw_lock() for update failed\n");
+			return -8;
+		}
+		if (section_list_update(p_edit, "Renamed", "Renamed Title", "mod1,mod2") != 0)
+		{
+			printf("section_list_update() failed\n");
+			return -8;
+		}
+		section_list_rw_unlock(p_edit);
+
+		if (strcmp(p_edit->sname, "Renamed") != 0 || strcmp(p_edit->stitle, "Renamed Title") != 0 ||
+			strcmp(p_edit->master_list, "mod1,mod2") != 0)
+		{
+			printf("section_list_update() did not update the fields\n");
+			return -8;
+		}
+		if (section_list_find_by_name("Renamed") != p_edit)
+		{
+			printf("section_list_find_by_name() does not resolve the new name\n");
+			return -8;
+		}
+
+		if (section_list_rw_lock(p_edit) < 0)
+		{
+			printf("section_list_rw_lock() for long update failed\n");
+			return -8;
+		}
+		if (section_list_update(p_edit, long_str, long_str, long_str) != 0)
+		{
+			printf("section_list_update() with long strings failed\n");
+			return -8;
+		}
+		section_list_rw_unlock(p_edit);
+
+		if (strnlen(p_edit->sname, sizeof(p_edit->sname)) != sizeof(p_edit->sname) - 1 ||
+			strnlen(p_edit->stitle, sizeof(p_edit->stitle)) != sizeof(p_edit->stitle) - 1 ||
+			strnlen(p_edit->master_list, sizeof(p_edit->master_list)) != sizeof(p_edit->master_list) - 1 ||
+			p_edit->sname[sizeof(p_edit->sname) - 1] != '\0' ||
+			p_edit->stitle[sizeof(p_edit->stitle) - 1] != '\0' ||
+			p_edit->master_list[sizeof(p_edit->master_list) - 1] != '\0')
+		{
+			printf("section_list_update() did not truncate the long fields\n");
+			return -8;
+		}
+	}
+	printf("Completed testing #8\n");
 
 	user_list_pool_cleanup();
 	section_list_cleanup();

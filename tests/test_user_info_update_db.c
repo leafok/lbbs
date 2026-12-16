@@ -433,6 +433,22 @@ int main(int argc, char *argv[])
 	CHECK(strcmp(query_str(db, "SELECT sign_1 FROM user_pubinfo WHERE UID = 5"), "old s1") == 0,
 		  "bad words leave the sign");
 
+	printf("Testing #5: database failures ...\n");
+	reset_state("x");
+	test_db = NULL;
+	set_keys(key_s, 1);
+	CHECK(user_intro_edit(5) == -1, "intro edit without a connection returns -1");
+	reset_state("x");
+	strncpy(get_data_text, "1", sizeof(get_data_text) - 1);
+	set_keys(key_s, 1);
+	CHECK(user_sign_edit(5) == -1, "sign edit without a connection returns -1");
+	test_db = db;
+
+	CHECK(run_sql(db, "DROP TEMPORARY TABLE user_pubinfo") == 0, "drop user_pubinfo to force query error");
+	reset_state("x");
+	set_keys(key_s, 1);
+	CHECK(user_intro_edit(5) == -2, "intro query failure returns -2");
+
 	mysql_close(db);
 
 	printf("user_info_update_db: %d of %d checks passed\n", check_count - failed_count, check_count);
