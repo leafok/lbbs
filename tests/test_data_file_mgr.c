@@ -375,6 +375,62 @@ int main(void)
 	SYS_server_exit = 0;
 	section_report(4);
 
+	// #5: index zero is refused as negative after subtracting one
+	printf("Testing #5 ...\n");
+	remove_files();
+	write_file(USER_FILE, "hello\n");
+	file_index = "0";
+	reset_keys();
+	ret = data_file_mgr(NULL);
+	check_int(ret, REDRAW, "data_file_mgr() returns REDRAW for index 0");
+	read_file(USER_FILE, content, sizeof(content));
+	check_str(content, "hello\n", "index 0 leaves the file untouched");
+	file_index = "5";
+	section_report(5);
+
+	// #6: neither the .user copy nor the base file exists
+	printf("Testing #6 ...\n");
+	remove_files();
+	reset_keys();
+	ret = data_file_mgr(NULL);
+	check_int(ret, REDRAW, "missing data file still returns REDRAW");
+	section_report(6);
+
+	// #7: the base-file write fails after the .user copy was written
+	if (access("/dev/full", W_OK) == 0)
+	{
+		printf("Testing #7 ...\n");
+		remove_files();
+		write_file(USER_FILE, "hello\n");
+		if (symlink("/dev/full", BASE_FILE) == 0)
+		{
+			reset_keys();
+			push_key('S');
+			ret = data_file_mgr(NULL);
+			check_int(ret, REDRAW, "base write failure returns REDRAW");
+			read_file(USER_FILE, content, sizeof(content));
+			check_str(content, "hello\n", ".user copy survives base write failure");
+			unlink(BASE_FILE);
+		}
+		section_report(7);
+	}
+
+	// #8: the base copy cannot be opened for writing
+	printf("Testing #8 ...\n");
+	remove_files();
+	if (mkdir(BASE_FILE, 0755) == 0)
+	{
+		write_file(USER_FILE, "hello\n");
+		reset_keys();
+		push_key('S');
+		ret = data_file_mgr(NULL);
+		check_int(ret, REDRAW, "base open failure returns REDRAW");
+		read_file(USER_FILE, content, sizeof(content));
+		check_str(content, "hello\n", ".user copy survives base open failure");
+		rmdir(BASE_FILE);
+	}
+	section_report(8);
+
 	remove_files();
 	rmdir("data");
 
