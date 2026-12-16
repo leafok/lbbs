@@ -179,8 +179,35 @@ int str_input(char *buffer, int buffer_length, enum io_echo_t echo_mode)
 	return (int)strlen(buffer);
 }
 
+static long long test_monotonic_ms(void)
+{
+	struct timespec ts;
+
+	if (clock_gettime(CLOCK_MONOTONIC, &ts) == -1)
+	{
+		return 0;
+	}
+
+	return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static int relay_client_rows = SCREEN_ROWS;
+static int relay_client_cols = SCREEN_COLS;
+static long long relay_resize_at_ms = -1;
+static int relay_resize_fired;
+static int relay_resize_rows = SCREEN_ROWS;
+static int relay_resize_cols = SCREEN_COLS;
+
 int io_screen_take_resize(void)
 {
+	if (!relay_resize_fired && relay_resize_at_ms >= 0 && test_monotonic_ms() >= relay_resize_at_ms)
+	{
+		relay_resize_fired = 1;
+		relay_client_rows = relay_resize_rows;
+		relay_client_cols = relay_resize_cols;
+		return 1;
+	}
+
 	return 0;
 }
 
@@ -194,8 +221,8 @@ int io_screen_set_size(int rows, int cols)
 
 void io_screen_get_client_size(int *rows, int *cols)
 {
-	*rows = SCREEN_ROWS;
-	*cols = SCREEN_COLS;
+	*rows = relay_client_rows;
+	*cols = relay_client_cols;
 }
 
 int io_telnet_input_filter(unsigned char *buf, int len)
@@ -1086,6 +1113,11 @@ static void test_bbsnet_telnet_relay(void)
 
 	printf("Testing #12: telnet relay forwards both directions ...\n");
 
+	relay_client_rows = SCREEN_ROWS;
+	relay_client_cols = SCREEN_COLS;
+	relay_resize_at_ms = -1;
+	relay_resize_fired = 0;
+
 	if ((listen_fd = open_local_listener(&port)) < 0)
 	{
 		printf("SKIP: cannot create local listener (%d)\n", errno);
@@ -1195,6 +1227,285 @@ static void test_bbsnet_telnet_relay(void)
 	check_str(out, "hello\r\n", "remote output reached the client");
 }
 
+static int run_connect_redirected(int *p_ret, char *out, size_t outsz)
+{
+	int in_pipe[2];
+	int out_pipe[2];
+	int save0;
+	int save1;
+	int ret;
+	ssize_t n;
+	size_t out_len = 0;
+
+	if (pipe(in_pipe) != 0 || pipe(out_pipe) != 0)
+	{
+		return -1;
+	}
+	if ((save0 = dup(STDIN_FILENO)) < 0 || (save1 = dup(STDOUT_FILENO)) < 0)
+	{
+		close(in_pipe[0]);
+		close(in_pipe[1]);
+		close(out_pipe[0]);
+		close(out_pipe[1]);
+		return -1;
+	}
+
+	dup2(in_pipe[0], STDIN_FILENO);
+	dup2(out_pipe[1], STDOUT_FILENO);
+	close(in_pipe[0]);
+	close(out_pipe[1]);
+	ret = bbsnet_connect(0);
+	dup2(save0, STDIN_FILENO);
+	dup2(save1, STDOUT_FILENO);
+	close(save0);
+	close(save1);
+	close(in_pipe[1]);
+
+	while (out_len + 1 < outsz &&
+		   (n = read(out_pipe[0], out + out_len, outsz - 1 - out_len)) > 0)
+	{
+		out_len += (size_t)n;
+	}
+	out[out_len] = '\0';
+	close(out_pipe[0]);
+	*p_ret = ret;
+
+	return 0;
+}
+
+static void test_bbsnet_connect_failures(void)
+{
+	char saved_addr[sizeof(BBS_address)];
+	char port_str[8];
+	char out[64];
+	int listen_fd;
+	int port;
+	int saved_ssh_v2 = SSH_v2;
+	int status = 0;
+	int ret = 0;
+	pid_t child;
+
+	printf("Testing #13: bbsnet_connect failure paths ...\n");
+	memcpy(saved_addr, BBS_address, sizeof(BBS_address));
+	strcpy(BBS_address, "127.0.0.1");
+	relay_client_rows = SCREEN_ROWS;
+	relay_client_cols = SCREEN_COLS;
+	relay_resize_at_ms = -1;
+	relay_resize_fired = 0;
+
+	// A charset iconv cannot open fails after the remote connection was established
+	if ((listen_fd = open_local_listener(&port)) >= 0)
+	{
+		snprintf(port_str, sizeof(port_str), "%d", port);
+		child = fork();
+		if (child == 0)
+		{
+			int conn = accept(listen_fd, NULL, NULL);
+
+			if (conn >= 0)
+			{
+				close(conn);
+			}
+			_exit(0);
+		}
+		close(listen_fd);
+		set_site(BBSNET_TUNNEL_TELNET, "127.0.0.1", port_str, "NO-SUCH-CHARSET");
+		record_reset();
+		check_int(run_connect_redirected(&ret, out, sizeof(out)), 0, "charset failure run");
+		if (child > 0)
+		{
+			waitpid(child, &status, 0);
+		}
+		check_int(ret, -1, "unknown remote charset aborts the connection");
+		check_true(WIFEXITED(status) && WEXITSTATUS(status) == 0, "charset failure peer exits cleanly");
+	}
+
+	// An SSH station pointing at a non-SSH listener fails while connecting
+	if ((listen_fd = open_local_listener(&port)) >= 0)
+	{
+		snprintf(port_str, sizeof(port_str), "%d", port);
+		child = fork();
+		if (child == 0)
+		{
+			int conn = accept(listen_fd, NULL, NULL);
+
+			if (conn >= 0)
+			{
+				(void)write(conn, "not an ssh server\r\n", 19);
+				close(conn);
+			}
+			_exit(0);
+		}
+		close(listen_fd);
+		reset_str_input();
+		str_input_ret[0] = 0;
+		str_input_ret[1] = 0;
+		strcpy(str_input_value[0], "user");
+		strcpy(str_input_value[1], "secret");
+		set_site(BBSNET_TUNNEL_SSH, "127.0.0.1", port_str, "UTF-8");
+		record_reset();
+		check_int(run_connect_redirected(&ret, out, sizeof(out)), 0, "SSH failure run");
+		if (child > 0)
+		{
+			waitpid(child, &status, 0);
+		}
+		check_int(ret, -1, "non-SSH server aborts an SSH connection");
+		check_int(str_input_calls, 2, "SSH failure used both prompts");
+		check_true(WIFEXITED(status) && WEXITSTATUS(status) == 0, "SSH failure peer exits cleanly");
+	}
+
+	// SSH-local-only is allowed when the local login itself is SSH
+	SSH_v2 = 1;
+	reset_str_input();
+	str_input_ret[0] = 0;
+	str_input_ret[1] = 0;
+	strcpy(str_input_value[0], "user");
+	strcpy(str_input_value[1], "secret");
+	set_site(BBSNET_TUNNEL_SSH_LOCAL_ONLY, "bad host", "22", "UTF-8");
+	record_reset();
+	check_int(bbsnet_connect(0), -1, "SSH-local-only proceeds from a local SSH login");
+	check_int(str_input_calls, 2, "SSH-local-only prompted for credentials");
+	SSH_v2 = saved_ssh_v2;
+
+	memcpy(BBS_address, saved_addr, sizeof(BBS_address));
+}
+
+static void test_bbsnet_telnet_naws(void)
+{
+	static const unsigned char expected_answer[12] = {0xff, 0xfb, TELNET_OPT_NAWS,
+													  0xff, 0xfa, TELNET_OPT_NAWS,
+													  0x00, 80, 0x00, 24, 0xff, 0xf0};
+	static const unsigned char expected_report[9] = {0xff, 0xfa, TELNET_OPT_NAWS,
+													 0x00, 100, 0x00, 30, 0xff, 0xf0};
+	char saved_addr[sizeof(BBS_address)];
+	char port_str[8];
+	char out[64];
+	int listen_fd;
+	int port;
+	int in_pipe[2];
+	int out_pipe[2];
+	int save0;
+	int save1;
+	pid_t child;
+	int status = 0;
+	int ret;
+	ssize_t n;
+	size_t out_len = 0;
+
+	printf("Testing #14: telnet NAWS answer and resize report ...\n");
+
+	relay_client_rows = 24;
+	relay_client_cols = 80;
+	relay_resize_rows = 30;
+	relay_resize_cols = 100;
+	relay_resize_fired = 0;
+	relay_resize_at_ms = test_monotonic_ms() + 300;
+
+	if ((listen_fd = open_local_listener(&port)) < 0)
+	{
+		printf("SKIP: cannot create local listener (%d)\n", errno);
+		return;
+	}
+	snprintf(port_str, sizeof(port_str), "%d", port);
+	memcpy(saved_addr, BBS_address, sizeof(BBS_address));
+	strcpy(BBS_address, "127.0.0.1");
+	set_site(BBSNET_TUNNEL_TELNET, "127.0.0.1", port_str, "UTF-8");
+
+	if (pipe(in_pipe) != 0 || pipe(out_pipe) != 0)
+	{
+		close(listen_fd);
+		memcpy(BBS_address, saved_addr, sizeof(BBS_address));
+		printf("SKIP: cannot create pipes (%d)\n", errno);
+		return;
+	}
+	if ((save0 = dup(STDIN_FILENO)) < 0 || (save1 = dup(STDOUT_FILENO)) < 0)
+	{
+		close(listen_fd);
+		close(in_pipe[0]);
+		close(in_pipe[1]);
+		close(out_pipe[0]);
+		close(out_pipe[1]);
+		memcpy(BBS_address, saved_addr, sizeof(BBS_address));
+		printf("SKIP: cannot duplicate stdio (%d)\n", errno);
+		return;
+	}
+
+	child = fork();
+	if (child == 0)
+	{
+		unsigned char do_naws[3] = {0xff, 0xfd, TELNET_OPT_NAWS};
+		unsigned char answer[12];
+		unsigned char report[9];
+		int conn;
+
+		close(in_pipe[0]);
+		close(in_pipe[1]);
+		close(out_pipe[0]);
+		close(out_pipe[1]);
+		conn = accept(listen_fd, NULL, NULL);
+		if (conn < 0)
+		{
+			_exit(2);
+		}
+		if (write(conn, do_naws, sizeof(do_naws)) != (ssize_t)sizeof(do_naws))
+		{
+			close(conn);
+			_exit(3);
+		}
+		if (relay_child_read(conn, answer, sizeof(answer), 5000) != 0 ||
+			memcmp(answer, expected_answer, sizeof(answer)) != 0)
+		{
+			close(conn);
+			_exit(4);
+		}
+		if (relay_child_read(conn, report, sizeof(report), 5000) != 0 ||
+			memcmp(report, expected_report, sizeof(report)) != 0)
+		{
+			close(conn);
+			_exit(5);
+		}
+		if (write(conn, "done\r\n", 6) != 6)
+		{
+			close(conn);
+			_exit(6);
+		}
+		close(conn);
+		_exit(0);
+	}
+	close(listen_fd);
+
+	dup2(in_pipe[0], STDIN_FILENO);
+	dup2(out_pipe[1], STDOUT_FILENO);
+	close(in_pipe[0]);
+	close(out_pipe[1]);
+	record_reset();
+	ret = bbsnet_connect(0);
+	close(in_pipe[1]);
+
+	dup2(save0, STDIN_FILENO);
+	dup2(save1, STDOUT_FILENO);
+	close(save0);
+	close(save1);
+	while ((n = read(out_pipe[0], out + out_len, sizeof(out) - 1 - out_len)) > 0)
+	{
+		out_len += (size_t)n;
+	}
+	out[out_len] = '\0';
+	close(out_pipe[0]);
+
+	if (child > 0)
+	{
+		waitpid(child, &status, 0);
+	}
+	memcpy(BBS_address, saved_addr, sizeof(BBS_address));
+
+	check_int(ret, 1, "NAWS relay returns normal disconnect");
+	check_true(WIFEXITED(status) && WEXITSTATUS(status) == 0, "NAWS peer saw answer and resize report");
+	check_str(out, "done\r\n", "NAWS relay still forwards remote output");
+	relay_resize_at_ms = -1;
+	relay_resize_fired = 0;
+}
+
 int main(int argc, char *argv[])
 {
 	(void)argc;
@@ -1221,6 +1532,8 @@ int main(int argc, char *argv[])
 	test_bbsnet_display();
 	test_bbsnet_connect_guards();
 	test_bbsnet_telnet_relay();
+	test_bbsnet_connect_failures();
+	test_bbsnet_telnet_naws();
 
 	if (failed_count > 0)
 	{
