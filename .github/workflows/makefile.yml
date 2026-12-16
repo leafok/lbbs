@@ -325,7 +325,7 @@ jobs:
     - name: Build with coverage
       run: |
         autoreconf --install --force
-        CFLAGS="--coverage -O0 -g" LDFLAGS="--coverage" ./configure
+        CFLAGS="--coverage -O0 -g -DLBBS_GCOV_FLUSH" LDFLAGS="--coverage" ./configure
         make -j2
 
     - name: Run make check

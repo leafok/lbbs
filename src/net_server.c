@@ -610,6 +610,7 @@ cleanup:
 	log_common("Process exit normally");
 	log_end();
 
+	lbbs_gcov_flush();
 	_exit(0);
 
 	return 0;
