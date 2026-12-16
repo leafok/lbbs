@@ -32,9 +32,11 @@
 #include "user_list.h"
 #include "user_list_display.h"
 #include "user_priv.h"
+#include <errno.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 // The grid helpers of section_list_display.c are static, so the module is taken in as source
@@ -519,9 +521,14 @@ SECTION_LIST *section_list_find_by_name(const char *sname)
 	return section_find_result;
 }
 
+static int section_index_result = 0;
+
 SECTION_LIST *section_list_find_by_sid(int32_t sid)
 {
-	(void)sid;
+	if (section_find_result != NULL && section_find_result->sid != sid)
+	{
+		return NULL;
+	}
 
 	return section_find_result;
 }
@@ -530,7 +537,7 @@ int get_section_index(SECTION_LIST *p_section)
 {
 	(void)p_section;
 
-	return 0;
+	return section_index_result;
 }
 
 int get_section_info(SECTION_LIST *p_section, char *sname, char *stitle, char *master_list)
@@ -1121,6 +1128,7 @@ static void display_reset(void)
 	cache_load_ret = 0;
 	cache_unload_ret = 0;
 	section_aid_locations[0] = 0;
+	section_index_result = 0;
 	section_topic_view_tid = -1;
 	grid_reset(BBS_article_limit_per_page);
 }
@@ -2058,6 +2066,111 @@ static void test_display_commands(void)
 	check_int(show_top10_count, 1, "top10 menu invoked");
 }
 
+static void test_aid_locations_io(void)
+{
+	char orig_cwd[FILE_PATH_LEN];
+	char workdir[] = "/tmp/test_sld_aid.XXXXXX";
+	char path[FILE_PATH_LEN];
+	char rid[64];
+	struct stat sb;
+	FILE *fp;
+	SECTION_LIST_POOL pool;
+
+	printf("Testing #9: section aid location save and load ...\n");
+
+	display_reset();
+	memset(&pool, 0, sizeof(pool));
+	pool.section_count = 2;
+	pool.sections[0].sid = 1;
+	pool.sections[1].sid = 2;
+	p_section_list_pool = &pool;
+	fake_section.sid = 1;
+	section_find_result = &fake_section;
+
+	if (getcwd(orig_cwd, sizeof(orig_cwd)) == NULL || mkdtemp(workdir) == NULL || chdir(workdir) < 0)
+	{
+		check_int(0, 1, "temporary aid-location directory available");
+		return;
+	}
+
+	check_int(section_aid_locations_save(10), -1, "save without a location directory fails");
+	check_int(section_aid_locations_load(10), 0, "missing aid-location file loads as empty");
+	check_int(mkdir("var", 0755), 0, "create var directory");
+	path[0] = '\0';
+	fp = fopen("var/section_aid_loc", "w");
+	check_int(fp != NULL, 1, "blocked path file created");
+	if (fp != NULL)
+	{
+		fclose(fp);
+	}
+	check_int(section_aid_locations_load(10), -1, "non-directory location path fails to open");
+
+	unlink("var/section_aid_loc");
+	check_int(mkdir("var/section_aid_loc", 0755), 0, "create aid-location directory");
+
+	section_aid_locations[0] = 123;
+	section_aid_locations[1] = 456;
+	check_int(section_aid_locations_save(10), 0, "save two section locations");
+	snprintf(path, sizeof(path), "%s/10", "var/section_aid_loc");
+	check_int(stat(path, &sb), 0, "location file exists");
+	check_int((long)sb.st_size, 16, "location file stores two (sid, aid) pairs");
+
+	section_aid_locations[0] = 0;
+	section_aid_locations[1] = 0;
+	section_index_result = 0;
+	check_int(section_aid_locations_load(10), 0, "load saved locations");
+	check_int(section_aid_locations[0], 123, "existing section location restored");
+	check_int(section_aid_locations[1], 0, "section with no matching record is skipped");
+
+	snprintf(path, sizeof(path), "%s/11", "var/section_aid_loc");
+	fp = fopen(path, "wb");
+	if (fp != NULL)
+	{
+		fwrite("\x01", 1, 1, fp);
+		fclose(fp);
+	}
+	check_int(section_aid_locations_load(11), 0, "truncated trailing record is ignored");
+
+	snprintf(path, sizeof(path), "%s/12", "var/section_aid_loc");
+	check_int(mkdir(path, 0755), 0, "create directory where location file belongs");
+	check_int(section_aid_locations_load(12), -2, "read error on a directory reports -2");
+	rmdir(path);
+
+	snprintf(path, sizeof(path), "%s/13", "var/section_aid_loc");
+	if (symlink("/dev/full", path) == 0)
+	{
+		check_int(section_aid_locations_save(13), -1, "flush failure during save reports -1");
+		unlink(path);
+	}
+
+	snprintf(path, sizeof(path), "%s/14", "var/section_aid_loc");
+	fp = fopen(path, "wb");
+	if (fp != NULL)
+	{
+		int32_t rec[2] = {1, 999};
+		fwrite(rec, sizeof(rec), 1, fp);
+		fclose(fp);
+	}
+	section_index_result = -1;
+	check_int(section_aid_locations_load(14), -3, "section index failure reports -3");
+	snprintf(path, sizeof(path), "%s/14", "var/section_aid_loc");
+	unlink(path);
+	section_index_result = 0;
+
+	snprintf(rid, sizeof(rid), "%s/10", "var/section_aid_loc");
+	unlink(rid);
+	rmdir("var/section_aid_loc");
+	rmdir("var");
+
+	if (chdir(orig_cwd) < 0)
+	{
+		check_int(0, 1, "restore working directory");
+		return;
+	}
+	rmdir(workdir);
+	p_section_list_pool = NULL;
+}
+
 int main(int argc, char *argv[])
 {
 	(void)argc;
@@ -2080,6 +2193,7 @@ int main(int argc, char *argv[])
 	test_select_commands();
 	test_display_flow();
 	test_display_commands();
+	test_aid_locations_io();
 
 	if (failed_count > 0)
 	{
