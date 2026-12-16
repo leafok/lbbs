@@ -26,7 +26,9 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <poll.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 
 // The helpers under test are static, so the module is taken in as source instead of linked.
 // Everything the exercised paths reach past these helpers leaves the process, and none of that
@@ -75,7 +77,7 @@ static void check_bytes(const unsigned char *actual, const unsigned char *expect
 // What the relay would paint, one entry per prints(), stamped with the cursor from the last
 // moveto(). The relay only ever draws the bar through these two calls, so nothing else needs a
 // definition to observe.
-#define RECORD_MAX 32
+#define RECORD_MAX 64
 #define RECORD_LEN (LINE_BUFFER_LEN + 16)
 
 static int record_count;
@@ -155,14 +157,26 @@ int igetch(int timeout)
 	return -1;
 }
 
+static int str_input_calls;
+static int str_input_ret[2] = {-1, -1};
+static char str_input_value[2][32];
+static enum io_echo_t str_input_echo[2];
+
 int str_input(char *buffer, int buffer_length, enum io_echo_t echo_mode)
 {
-	(void)buffer_length;
-	(void)echo_mode;
+	int idx = str_input_calls < 2 ? str_input_calls : 1;
 
-	buffer[0] = '\0';
+	str_input_echo[idx] = echo_mode;
+	str_input_calls++;
 
-	return -1;
+	if (str_input_ret[idx] < 0)
+	{
+		buffer[0] = '\0';
+		return -1;
+	}
+
+	snprintf(buffer, (size_t)buffer_length, "%s", str_input_value[idx]);
+	return (int)strlen(buffer);
 }
 
 int io_screen_take_resize(void)
@@ -849,6 +863,338 @@ static void test_bbsnet_conf(void)
 	unload_bbsnet_conf();
 }
 
+static void set_site(int tunnel, const char *host, const char *port, const char *charset)
+{
+	memset(&bbsnet_conf[0], 0, sizeof(bbsnet_conf[0]));
+	strcpy(bbsnet_conf[0].org_name, "org");
+	strcpy(bbsnet_conf[0].site_name, "site");
+	snprintf(bbsnet_conf[0].host_name, sizeof(bbsnet_conf[0].host_name), "%s", host);
+	snprintf(bbsnet_conf[0].port, sizeof(bbsnet_conf[0].port), "%s", port);
+	bbsnet_conf[0].tunnel = (int8_t)tunnel;
+	snprintf(bbsnet_conf[0].charset, sizeof(bbsnet_conf[0].charset), "%s", charset);
+}
+
+static void reset_str_input(void)
+{
+	str_input_calls = 0;
+	memset(str_input_ret, 0, sizeof(str_input_ret));
+	memset(str_input_value, 0, sizeof(str_input_value));
+	memset(str_input_echo, 0, sizeof(str_input_echo));
+	str_input_ret[0] = -1;
+	str_input_ret[1] = -1;
+}
+
+static void test_bbsnet_display(void)
+{
+	static const char *path = "~test_bbs_net_display.conf";
+
+	printf("Testing #10: site hopper display and selection ...\n");
+
+	unload_bbsnet_conf();
+	check_int(write_conf(path, "org1 site1 host1 23 N UTF-8\norg2 site2 host2 22 Y GBK\n"), 0,
+			  "write display config");
+	check_int(load_bbsnet_conf(path), 0, "display config loads");
+	unlink(path);
+
+	bbsnet_menu.menu_item_pos[0] = 1;
+	record_reset();
+	bbsnet_refresh();
+	check_int(record_count, 38, "refresh draws the full frame");
+	check_str(record[0], " ------------------------------------------------------------------------------ ", "frame top rule");
+	check_str(record[37], " [\033[1;32mCtrl+C\033[m]退出", "frame exit hint");
+
+	record_reset();
+	bbsnet_selchange();
+	check_int(record_count, 4, "selection change redraws two lines");
+	check_true(strstr(record[0], "org2") != NULL && strstr(record[0], "site2") != NULL &&
+				   strstr(record[0], "SSH") != NULL,
+			   "selection line carries the selected site and tunnel type");
+	check_true(strstr(record[2], "host2") != NULL && strstr(record[2], "22") != NULL &&
+				   strstr(record[2], "GBK") != NULL,
+			   "address line carries host, port and charset");
+	check_str(record[1], "|", "selection line closes with the border");
+	check_str(record[3], "|", "address line closes with the border");
+
+	unload_bbsnet_conf();
+}
+
+static void test_bbsnet_connect_guards(void)
+{
+	char saved_addr[sizeof(BBS_address)];
+	int saved_server_exit = SYS_server_exit;
+	int saved_ssh_v2 = SSH_v2;
+
+	printf("Testing #11: bbsnet_connect input and setup guards ...\n");
+
+	memcpy(saved_addr, BBS_address, sizeof(BBS_address));
+	strcpy(BBS_address, "127.0.0.1");
+	reset_str_input();
+
+	// SSH-local-only station requires a local SSH login
+	SSH_v2 = 0;
+	set_site(BBSNET_TUNNEL_SSH_LOCAL_ONLY, "127.0.0.1", "22", "UTF-8");
+	record_reset();
+	check_int(bbsnet_connect(0), 0, "SSH-local-only refuses on a telnet login");
+	check_true(record_count > 0 && strstr(record[0], "只有在以SSH方式登陆本站时") != NULL,
+			   "SSH-local-only refusal message");
+
+	// Prompt aborts: EOF, empty user, EOF on password, empty password
+	set_site(BBSNET_TUNNEL_SSH, "bad host", "22", "UTF-8");
+	reset_str_input();
+	check_int(bbsnet_connect(0), -1, "username read failure aborts");
+	check_int(str_input_calls, 1, "username failure stops before password");
+
+	reset_str_input();
+	str_input_ret[0] = 0;
+	check_int(bbsnet_connect(0), 0, "empty username cancels");
+	check_int(str_input_calls, 1, "empty username stops before password");
+
+	reset_str_input();
+	str_input_ret[0] = 0;
+	strcpy(str_input_value[0], "user");
+	check_int(bbsnet_connect(0), -1, "password read failure aborts");
+	check_int(str_input_calls, 2, "password failure follows username");
+
+	reset_str_input();
+	str_input_ret[0] = 0;
+	str_input_ret[1] = 0;
+	strcpy(str_input_value[0], "user");
+	check_int(bbsnet_connect(0), 0, "empty password cancels");
+	check_int(str_input_calls, 2, "empty password follows username");
+
+	// Both credentials supplied: the flow reaches remote host resolution and fails cleanly
+	reset_str_input();
+	str_input_ret[0] = 0;
+	str_input_ret[1] = 0;
+	strcpy(str_input_value[0], "user");
+	strcpy(str_input_value[1], "secret");
+	record_reset();
+	check_int(bbsnet_connect(0), -1, "unresolvable remote host aborts the connection");
+	check_int(str_input_calls, 2, "both prompts are used");
+	check_int(str_input_echo[0], DOECHO, "username prompt echoes");
+	check_int(str_input_echo[1], NOECHO, "password prompt hides input");
+	check_true(record_count > 0 && strstr(record[record_count - 1], "查找主机名失败") != NULL, "remote host failure message");
+
+	// Local address resolution failure
+	strcpy(BBS_address, "bad host");
+	set_site(BBSNET_TUNNEL_TELNET, "127.0.0.1", "23", "UTF-8");
+	record_reset();
+	check_int(bbsnet_connect(0), -1, "unresolvable local bind address aborts");
+
+	// Remote address resolution failure on a telnet station
+	strcpy(BBS_address, "127.0.0.1");
+	set_site(BBSNET_TUNNEL_TELNET, "bad host", "23", "UTF-8");
+	record_reset();
+	check_int(bbsnet_connect(0), -1, "telnet station with unresolvable host aborts");
+	check_true(record_count > 0 && strstr(record[record_count - 1], "查找主机名失败") != NULL, "telnet host failure message");
+
+	// Local bind to an address the host does not own fails before connecting
+	strcpy(BBS_address, "203.0.113.1");
+	set_site(BBSNET_TUNNEL_TELNET, "127.0.0.1", "23", "UTF-8");
+	record_reset();
+	check_int(bbsnet_connect(0), -1, "unbindable local address aborts");
+
+	// A pending server shutdown stops the connect wait and unwinds the setup
+	strcpy(BBS_address, "127.0.0.1");
+	set_site(BBSNET_TUNNEL_TELNET, "127.0.0.1", "1", "UTF-8");
+	SYS_server_exit = 1;
+	record_reset();
+	check_int(bbsnet_connect(0), -1, "server exit aborts the connect wait");
+	SYS_server_exit = saved_server_exit;
+
+	memcpy(BBS_address, saved_addr, sizeof(BBS_address));
+	SSH_v2 = saved_ssh_v2;
+}
+
+static int open_local_listener(int *p_port)
+{
+	int fd;
+	int one = 1;
+	struct sockaddr_in sin;
+	socklen_t len = sizeof(sin);
+
+	if ((fd = socket(AF_INET, SOCK_STREAM, 0)) < 0)
+	{
+		return -1;
+	}
+	setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+	memset(&sin, 0, sizeof(sin));
+	sin.sin_family = AF_INET;
+	sin.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	sin.sin_port = 0;
+	if (bind(fd, (struct sockaddr *)&sin, sizeof(sin)) < 0 || listen(fd, 1) < 0 ||
+		getsockname(fd, (struct sockaddr *)&sin, &len) < 0)
+	{
+		close(fd);
+		return -1;
+	}
+	*p_port = ntohs(sin.sin_port);
+
+	return fd;
+}
+
+static int relay_child_read(int fd, void *buf, size_t len, int timeout_ms)
+{
+	size_t got = 0;
+	struct pollfd pfd;
+
+	pfd.fd = fd;
+	pfd.events = POLLIN;
+	while (got < len)
+	{
+		pfd.revents = 0;
+		if (poll(&pfd, 1, timeout_ms) <= 0)
+		{
+			return -1;
+		}
+		if (pfd.revents & (POLLERR | POLLHUP))
+		{
+			return -1;
+		}
+		if (pfd.revents & POLLIN)
+		{
+			ssize_t r = read(fd, (char *)buf + got, len - got);
+			if (r <= 0)
+			{
+				return -1;
+			}
+			got += (size_t)r;
+		}
+	}
+
+	return 0;
+}
+
+static void test_bbsnet_telnet_relay(void)
+{
+	char saved_addr[sizeof(BBS_address)];
+	char port_str[8];
+	char out[64];
+	int listen_fd;
+	int port;
+	int in_pipe[2];
+	int out_pipe[2];
+	int save0;
+	int save1;
+	pid_t child;
+	pid_t feeder;
+	int status = 0;
+	int feeder_status = 0;
+	int ret;
+	ssize_t n;
+	size_t out_len = 0;
+
+	printf("Testing #12: telnet relay forwards both directions ...\n");
+
+	if ((listen_fd = open_local_listener(&port)) < 0)
+	{
+		printf("SKIP: cannot create local listener (%d)\n", errno);
+		return;
+	}
+	snprintf(port_str, sizeof(port_str), "%d", port);
+	memcpy(saved_addr, BBS_address, sizeof(BBS_address));
+	strcpy(BBS_address, "127.0.0.1");
+	set_site(BBSNET_TUNNEL_TELNET, "127.0.0.1", port_str, "UTF-8");
+
+	if (pipe(in_pipe) != 0 || pipe(out_pipe) != 0)
+	{
+		close(listen_fd);
+		memcpy(BBS_address, saved_addr, sizeof(BBS_address));
+		printf("SKIP: cannot create pipes (%d)\n", errno);
+		return;
+	}
+	if ((save0 = dup(STDIN_FILENO)) < 0 || (save1 = dup(STDOUT_FILENO)) < 0)
+	{
+		close(listen_fd);
+		close(in_pipe[0]);
+		close(in_pipe[1]);
+		close(out_pipe[0]);
+		close(out_pipe[1]);
+		memcpy(BBS_address, saved_addr, sizeof(BBS_address));
+		printf("SKIP: cannot duplicate stdio (%d)\n", errno);
+		return;
+	}
+
+	child = fork();
+	if (child == 0)
+	{
+		char buf[2];
+		int conn;
+
+		close(in_pipe[0]);
+		close(in_pipe[1]);
+		close(out_pipe[0]);
+		close(out_pipe[1]);
+		conn = accept(listen_fd, NULL, NULL);
+
+		if (conn < 0)
+		{
+			_exit(2);
+		}
+		if (relay_child_read(conn, buf, sizeof(buf), 5000) != 0 || memcmp(buf, "hi", 2) != 0)
+		{
+			close(conn);
+			_exit(3);
+		}
+		if (write(conn, "hello\r\n", 7) != 7)
+		{
+			close(conn);
+			_exit(4);
+		}
+		close(conn);
+		_exit(0);
+	}
+	close(listen_fd);
+	feeder = fork();
+	if (feeder == 0)
+	{
+		close(in_pipe[0]);
+		close(out_pipe[0]);
+		close(out_pipe[1]);
+		usleep(300 * 1000);
+		if (write(in_pipe[1], "hi", 2) != 2)
+		{
+			_exit(5);
+		}
+		close(in_pipe[1]);
+		_exit(0);
+	}
+
+	dup2(in_pipe[0], STDIN_FILENO);
+	dup2(out_pipe[1], STDOUT_FILENO);
+	close(in_pipe[0]);
+	close(out_pipe[1]);
+	record_reset();
+	ret = bbsnet_connect(0);
+	close(in_pipe[1]);
+
+	dup2(save0, STDIN_FILENO);
+	dup2(save1, STDOUT_FILENO);
+	close(save0);
+	close(save1);
+	while ((n = read(out_pipe[0], out + out_len, sizeof(out) - 1 - out_len)) > 0)
+	{
+		out_len += (size_t)n;
+	}
+	out[out_len] = '\0';
+	close(out_pipe[0]);
+
+	if (child > 0)
+	{
+		waitpid(child, &status, 0);
+	}
+	if (feeder > 0)
+	{
+		waitpid(feeder, &feeder_status, 0);
+	}
+	memcpy(BBS_address, saved_addr, sizeof(BBS_address));
+
+	check_int(ret, 1, "relay returns normal disconnect");
+	check_true(WIFEXITED(status) && WEXITSTATUS(status) == 0, "relay peer received input and exited cleanly");
+	check_true(WIFEXITED(feeder_status) && WEXITSTATUS(feeder_status) == 0, "feeder delivered the client input");
+	check_str(out, "hello\r\n", "remote output reached the client");
+}
+
 int main(int argc, char *argv[])
 {
 	(void)argc;
@@ -872,6 +1218,9 @@ int main(int argc, char *argv[])
 	test_connect_timeout();
 	test_write_peer_gone_rule();
 	test_bbsnet_conf();
+	test_bbsnet_display();
+	test_bbsnet_connect_guards();
+	test_bbsnet_telnet_relay();
 
 	if (failed_count > 0)
 	{
