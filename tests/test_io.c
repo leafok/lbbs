@@ -387,6 +387,28 @@ static void test_telnet_filter(void)
 		check_int(io_screen_take_resize(), 0, "a non-NAWS subnegotiation raises no resize");
 	}
 
+	// SB TERMINAL-TYPE IS whose name fills the whole subnegotiation buffer without a NUL:
+	// the payload must stay terminated at the buffer limit instead of being read past it
+	{
+		unsigned char report[4 + 31 + 2];
+		size_t pos = 0;
+
+		report[pos++] = 0xff;
+		report[pos++] = 0xfa;
+		report[pos++] = 0x18; // TERMINAL-TYPE
+		report[pos++] = 0x00; // IS
+		memset(report + pos, 'A', 31);
+		pos += 31;
+		report[pos++] = 0xff;
+		report[pos++] = 0xf0;
+
+		len = io_telnet_input_filter(report, (int)sizeof(report));
+		check_int(len, 0, "an SB TERMINAL-TYPE yields no keystrokes");
+		check_int((long)strlen(io_client_term), 31, "a full-width terminal name without a closing NUL is truncated at the buffer");
+		check_true(strncmp(io_client_term, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", 31) == 0, "the reported terminal name is kept");
+		io_client_term[0] = '\0';
+	}
+
 	io_screen_set_size(rows_before, cols_before);
 	io_screen_take_resize();
 
