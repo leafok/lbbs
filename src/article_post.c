@@ -522,7 +522,11 @@ int article_modify(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTI
 		char tz_fmt[16] = "";
 
 		strftime(date_str, sizeof(date_str), "%Y-%m-%d %H:%M:%S", &tm_modify_dt);
-		strftime(tz_str, sizeof(tz_str), "%z", &tm_modify_dt);
+		if (strftime(tz_str, sizeof(tz_str), "%z", &tm_modify_dt) == 0)
+		{
+			// On failure the CRT leaves the buffer contents indeterminate; force termination
+			tz_str[0] = '\0';
+		}
 		// The marker reads the same as the web version's format P, which puts a colon in the offset
 		if (str_tz_colon(tz_str, tz_fmt, sizeof(tz_fmt)) < 0)
 		{
