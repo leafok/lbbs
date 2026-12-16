@@ -30,6 +30,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <libssh/libssh.h>
+#include <limits.h>
 #include <mysql.h>
 #include <poll.h>
 #include <signal.h>
@@ -1117,8 +1118,14 @@ int main(int argc, char *argv[])
 		ssh_key key = NULL;
 
 		path_join(path_tmp, sizeof(path_tmp), path_conf, "ssh_host_ed25519_key");
+		// libssh 0.12 deprecated ssh_pki_generate() in favor of ssh_pki_generate_key()
+#if LIBSSH_VERSION_INT >= SSH_VERSION_INT(0, 12, 0)
+		if (ssh_pki_generate_key(SSH_KEYTYPE_ED25519, NULL, &key) != SSH_OK ||
+			ssh_pki_export_privkey_file(key, NULL, NULL, NULL, path_tmp) != SSH_OK)
+#else
 		if (ssh_pki_generate(SSH_KEYTYPE_ED25519, 0, &key) != SSH_OK ||
 			ssh_pki_export_privkey_file(key, NULL, NULL, NULL, path_tmp) != SSH_OK)
+#endif
 		{
 			printf("FAIL: cannot generate an SSH host key\n");
 			if (key != NULL)
@@ -1133,7 +1140,7 @@ int main(int argc, char *argv[])
 	// bbsd binary and the loadable bbs_net module
 	path_join(path_bbsd, sizeof(path_bbsd), path_bin, "bbsd");
 	{
-		char resolved[PATH_LEN_MAX];
+		char resolved[PATH_MAX];
 
 		snprintf(path_tmp, sizeof(path_tmp), "%s/src/bbsd", TOP_BUILDDIR);
 		if (access(path_tmp, X_OK) == 0 && realpath(path_tmp, resolved) != NULL)
@@ -1158,7 +1165,7 @@ int main(int argc, char *argv[])
 
 	snprintf(path_libbbs_src, sizeof(path_libbbs_src), "%s/src/.libs/libbbs.so", TOP_BUILDDIR);
 	{
-		char resolved[PATH_LEN_MAX];
+		char resolved[PATH_MAX];
 
 		if (access(path_libbbs_src, R_OK) == 0 && realpath(path_libbbs_src, resolved) != NULL)
 		{
