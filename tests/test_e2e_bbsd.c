@@ -2544,6 +2544,23 @@ int main(int argc, char *argv[])
 		}
 	}
 
+	// A telnet session choosing GBK and variable width, after an invalid charset key re-prompts
+	{
+		int fd = connect_tcp(bbsd_port);
+
+		check_true(fd >= 0, "GBK charset test telnet connects");
+		if (fd >= 0)
+		{
+			check_true(wait_marker(fd, "[U]: ", 8000, NULL, 0), "GBK session sees the charset prompt");
+			send_pause(fd, "Z", 1);
+			check_true(wait_marker(fd, "[U]: ", 5000, NULL, 0), "invalid charset key re-prompts");
+			step(fd, "G\r", 2, "(V)", 5000, "GBK selects and asks width mode");
+			step(fd, "V\r", 2, "E2EBBS", 5000, "variable width selection reaches the welcome banner");
+			close(fd);
+			sleep_ms(200);
+		}
+	}
+
 	// Database side effects of the sessions
 	check_true(query_long(db, "SELECT visit_count FROM user_pubinfo WHERE UID = 1") >= 1,
 			   "login bumped user_pubinfo.visit_count");
