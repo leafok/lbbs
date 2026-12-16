@@ -406,6 +406,68 @@ static int connect_port(unsigned short port)
 	return fd;
 }
 
+static int read_nntp_line(int fd, char *buf, size_t cap)
+{
+	size_t used = 0;
+
+	if (cap == 0)
+	{
+		return -1;
+	}
+	while (used + 1 < cap)
+	{
+		char c;
+		ssize_t n = recv(fd, &c, 1, 0);
+
+		if (n == 0)
+		{
+			break;
+		}
+		if (n < 0)
+		{
+			if (errno == EINTR)
+			{
+				continue;
+			}
+			buf[used] = '\0';
+			return -1;
+		}
+		buf[used++] = c;
+		if (c == '\n')
+		{
+			break;
+		}
+	}
+	buf[used] = '\0';
+	return (used > 0 ? 0 : -1);
+}
+
+static int kill_other_db_connections(MYSQL *db)
+{
+	MYSQL_RES *rs;
+	MYSQL_ROW row;
+	int killed = 0;
+
+	if (mysql_query(db, "SELECT ID FROM information_schema.PROCESSLIST "
+						"WHERE ID <> CONNECTION_ID() AND DB = DATABASE()") != 0 ||
+		(rs = mysql_store_result(db)) == NULL)
+	{
+		return -1;
+	}
+	while ((row = mysql_fetch_row(rs)) != NULL && row[0] != NULL)
+	{
+		char sql[64];
+
+		snprintf(sql, sizeof(sql), "KILL %ld", atol(row[0]));
+		if (mysql_query(db, sql) == 0)
+		{
+			killed++;
+		}
+	}
+	mysql_free_result(rs);
+	return killed;
+}
+
 static int db_exec(MYSQL *db, const char *sql)
 {
 	if (mysql_query(db, sql) != 0)
@@ -835,8 +897,7 @@ int main(int argc, char *argv[])
 					CHECK(ready, "daemon reaches ready state");
 					if (ready)
 					{
-						char reply[256];
-						ssize_t n;
+						char reply[1024];
 
 						for (int i = 0; i < 30 && fd < 0; i++)
 						{
@@ -850,20 +911,91 @@ int main(int argc, char *argv[])
 						if (fd >= 0)
 						{
 							struct timeval tv = {3, 0};
+							char mid_takethis[128];
+							char mid_ihave[128];
+							char article[2048];
+							char cmd[256];
 
 							setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-							n = recv(fd, reply, sizeof(reply) - 1, 0);
-							if (n > 0)
-							{
-								reply[n] = '\0';
-							}
-							else
-							{
-								reply[0] = '\0';
-							}
-							CHECK(strstr(reply, "200 innbbsd ready.") != NULL,
+							CHECK(read_nntp_line(fd, reply, sizeof(reply)) == 0 &&
+									  strstr(reply, "200 innbbsd ready.") != NULL,
 								  "daemon sends NNTP greeting");
-							(void)send(fd, "QUIT\r\n", 6, 0);
+
+							// Kill the daemon's DB connections; the next command must reconnect
+							if (db != NULL)
+							{
+								CHECK(kill_other_db_connections(db) >= 1,
+									  "killed at least one daemon DB connection");
+							}
+
+							CHECK(send(fd, "MODE STREAM\r\n", 13, 0) == 13, "send MODE STREAM");
+							CHECK(read_nntp_line(fd, reply, sizeof(reply)) == 0 &&
+									  strstr(reply, "203 ") != NULL,
+								  "MODE STREAM after DB kill -> 203");
+
+							snprintf(mid_takethis, sizeof(mid_takethis), "<cli.reconnect.%ld@x>", (long)getpid());
+							snprintf(cmd, sizeof(cmd), "CHECK %s\r\n", mid_takethis);
+							CHECK(send(fd, cmd, strlen(cmd), 0) == (ssize_t)strlen(cmd), "send CHECK after DB kill");
+							CHECK(read_nntp_line(fd, reply, sizeof(reply)) == 0 &&
+									  strstr(reply, "238 ") != NULL,
+								  "CHECK after DB kill reconnects -> 238");
+
+							snprintf(article, sizeof(article),
+									 "From: CLI <cli@example.com>\r\n"
+									 "Newsgroups: cli.test\r\n"
+									 "Subject: cli reconnect article\r\n"
+									 "Message-ID: %s\r\n"
+									 "Date: Mon, 01 Jan 2024 00:00:00 +0000\r\n"
+									 "Path: cli.example!test\r\n"
+									 "Organization: Other BBS\r\n"
+									 "\r\n"
+									 "reconnect body\r\n"
+									 ".\r\n", mid_takethis);
+							snprintf(cmd, sizeof(cmd), "TAKETHIS %s\r\n", mid_takethis);
+							CHECK(send(fd, cmd, strlen(cmd), 0) == (ssize_t)strlen(cmd), "send TAKETHIS after DB kill");
+							CHECK(send(fd, article, strlen(article), 0) == (ssize_t)strlen(article),
+								  "send TAKETHIS article after DB kill");
+							CHECK(read_nntp_line(fd, reply, sizeof(reply)) == 0 &&
+									  strstr(reply, "239 ") != NULL,
+								  "TAKETHIS after DB kill -> 239");
+
+							snprintf(mid_ihave, sizeof(mid_ihave), "<cli.ihave.%ld@x>", (long)getpid());
+							snprintf(cmd, sizeof(cmd), "IHAVE %s\r\n", mid_ihave);
+							CHECK(send(fd, cmd, strlen(cmd), 0) == (ssize_t)strlen(cmd), "send IHAVE after DB kill");
+							CHECK(read_nntp_line(fd, reply, sizeof(reply)) == 0 &&
+									  strstr(reply, "335 ") != NULL,
+								  "IHAVE after DB kill -> 335");
+							snprintf(article, sizeof(article),
+									 "From: CLI <cli@example.com>\r\n"
+									 "Newsgroups: cli.test\r\n"
+									 "Subject: cli reconnect article\r\n"
+									 "Message-ID: %s\r\n"
+									 "Date: Mon, 01 Jan 2024 00:00:00 +0000\r\n"
+									 "Path: cli.example!test\r\n"
+									 "Organization: Other BBS\r\n"
+									 "\r\n"
+									 "reconnect body 2\r\n"
+									 ".\r\n", mid_ihave);
+							CHECK(send(fd, article, strlen(article), 0) == (ssize_t)strlen(article),
+								  "send IHAVE article after DB kill");
+							CHECK(read_nntp_line(fd, reply, sizeof(reply)) == 0 &&
+									  strstr(reply, "235 ") != NULL,
+								  "IHAVE after DB kill -> 235");
+
+							if (fixture_created)
+							{
+								CHECK(db_query_long(db, "SELECT COUNT(*) FROM bbs "
+														"WHERE title = 'cli reconnect article'") == 2,
+									  "articles stored after reconnect");
+								CHECK(db_query_long(db, "SELECT COUNT(*) FROM innd_log "
+														"WHERE dir = 'I' AND server = 'cli-peer'") == 2,
+									  "innd_log written after reconnect");
+							}
+
+							CHECK(send(fd, "QUIT\r\n", 6, 0) == 6, "send QUIT");
+							CHECK(read_nntp_line(fd, reply, sizeof(reply)) == 0 &&
+									  strstr(reply, "205 ") != NULL,
+								  "QUIT -> 205");
 							close(fd);
 						}
 					}

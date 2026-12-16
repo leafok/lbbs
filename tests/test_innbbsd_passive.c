@@ -1443,6 +1443,129 @@ int main(int argc, char *argv[])
 		sv[1] = -1;
 	}
 
+	// Database outage during ingest: storage failure reply, then recovery on the same peer
+	{
+		char saved_host[sizeof(DB_host)];
+		char saved_user[sizeof(DB_username)];
+		char saved_pass[sizeof(DB_password)];
+		char saved_db[sizeof(DB_database)];
+
+		strncpy(saved_host, DB_host, sizeof(saved_host) - 1);
+		saved_host[sizeof(saved_host) - 1] = '\0';
+		strncpy(saved_user, DB_username, sizeof(saved_user) - 1);
+		saved_user[sizeof(saved_user) - 1] = '\0';
+		strncpy(saved_pass, DB_password, sizeof(saved_pass) - 1);
+		saved_pass[sizeof(saved_pass) - 1] = '\0';
+		strncpy(saved_db, DB_database, sizeof(saved_db) - 1);
+		saved_db[sizeof(saved_db) - 1] = '\0';
+
+		CHECK(open_conn("10.9.8.7") == 0 && recv_until("200") == 0, "banner 200 (DB outage)");
+		innbbsd_passive_set_db(NULL);
+		strncpy(DB_username, "no_such_user_cli", sizeof(DB_username) - 1);
+		DB_username[sizeof(DB_username) - 1] = '\0';
+		strncpy(DB_password, "bad", sizeof(DB_password) - 1);
+		DB_password[sizeof(DB_password) - 1] = '\0';
+		strncpy(DB_database, "no_such_db_cli", sizeof(DB_database) - 1);
+		DB_database[sizeof(DB_database) - 1] = '\0';
+
+		CHECK(drive("IHAVE <dbfail1@x>\r\n", "335") == 0, "IHAVE during DB outage -> 335");
+		snprintf(sql, sizeof(sql),
+				 "From: DB <db@example.com>\r\n"
+				 "Newsgroups: test.group\r\n"
+				 "Subject: db outage ihave\r\n"
+				 "Message-ID: <dbfail1@x>\r\n"
+				 "Path: news.example!other\r\n"
+				 "Organization: Other BBS\r\n"
+				 "\r\n"
+				 "body\r\n"
+				 ".\r\n");
+		CHECK(drive(sql, "436 Storage failure") == 0, "IHAVE during DB outage -> 436");
+		CHECK(query_long("SELECT COUNT(*) FROM bbs WHERE title = 'db outage ihave'") == 0,
+			  "outage IHAVE stores nothing");
+
+		CHECK(drive("MODE STREAM\r\n", "203") == 0, "MODE STREAM (DB outage)");
+		snprintf(sql, sizeof(sql),
+				 "From: DB <db@example.com>\r\n"
+				 "Newsgroups: test.group\r\n"
+				 "Subject: db outage takethis\r\n"
+				 "Message-ID: <dbfail2@x>\r\n"
+				 "Path: news.example!other\r\n"
+				 "Organization: Other BBS\r\n"
+				 "\r\n"
+				 "body\r\n"
+				 ".\r\n");
+		CHECK(drive_takethis("<dbfail2@x>", sql, "439 <dbfail2@x>") == 0,
+			  "TAKETHIS during DB outage -> 439");
+		CHECK(query_long("SELECT COUNT(*) FROM bbs WHERE title = 'db outage takethis'") == 0,
+			  "outage TAKETHIS stores nothing");
+
+		strncpy(DB_host, saved_host, sizeof(DB_host) - 1);
+		DB_host[sizeof(DB_host) - 1] = '\0';
+		strncpy(DB_username, saved_user, sizeof(DB_username) - 1);
+		DB_username[sizeof(DB_username) - 1] = '\0';
+		strncpy(DB_password, saved_pass, sizeof(DB_password) - 1);
+		DB_password[sizeof(DB_password) - 1] = '\0';
+		strncpy(DB_database, saved_db, sizeof(DB_database) - 1);
+		DB_database[sizeof(DB_database) - 1] = '\0';
+		innbbsd_passive_set_db(db);
+
+		snprintf(sql, sizeof(sql),
+				 "From: DB <db@example.com>\r\n"
+				 "Newsgroups: test.group\r\n"
+				 "Subject: db recovered\r\n"
+				 "Message-ID: <dbrecover@x>\r\n"
+				 "Path: news.example!other\r\n"
+				 "Organization: Other BBS\r\n"
+				 "\r\n"
+				 "body\r\n"
+				 ".\r\n");
+		CHECK(drive("IHAVE <dbrecover@x>\r\n", "335") == 0, "IHAVE after recovery -> 335");
+		CHECK(drive(sql, "235") == 0, "IHAVE after recovery -> 235");
+		CHECK(query_long("SELECT COUNT(*) FROM bbs WHERE title = 'db recovered'") == 1,
+			  "article stored after DB recovery");
+		CHECK(query_long("SELECT COUNT(*) FROM innd_log WHERE msg_id = '<dbrecover@x>' "
+						 "AND dir = 'I'") == 1,
+			  "innd_log written after DB recovery");
+		CHECK(drive("QUIT\r\n", "205") == 0, "QUIT (DB outage)");
+		close(sv[1]);
+		sv[0] = -1;
+		sv[1] = -1;
+	}
+
+	// Database write failure rolls back the article transaction
+	{
+		long content_before = query_long("SELECT COUNT(*) FROM bbs_content");
+		char art[1024];
+
+		CHECK(run_sql("DELETE FROM bbs") == 0, "clear temporary bbs rows");
+		CHECK(run_sql("ALTER TABLE bbs MODIFY title varchar(5)") == 0,
+			  "narrow temporary bbs to fail the write");
+		CHECK(open_conn("10.9.8.7") == 0 && recv_until("200") == 0, "banner 200 (rollback)");
+		CHECK(drive("MODE STREAM\r\n", "203") == 0, "MODE STREAM (rollback)");
+		snprintf(art, sizeof(art),
+				 "From: Roll <roll@example.com>\r\n"
+				 "Newsgroups: test.group\r\n"
+				 "Subject: rollback article\r\n"
+				 "Message-ID: <rollback@x>\r\n"
+				 "Path: news.example!other\r\n"
+				 "Organization: Other BBS\r\n"
+				 "\r\n"
+				 "body\r\n"
+				 ".\r\n");
+		CHECK(drive_takethis("<rollback@x>", art, "439 <rollback@x>") == 0,
+			  "failed write returns 439");
+		CHECK(query_long("SELECT COUNT(*) FROM bbs_content") == content_before,
+			  "bbs_content insert rolled back");
+		CHECK(query_long("SELECT COUNT(*) FROM innd_log WHERE msg_id = '<rollback@x>'") == 0,
+			  "failed write leaves no innd_log row");
+		CHECK(run_sql("ALTER TABLE bbs MODIFY title varchar(80)") == 0,
+			  "restore temporary bbs width");
+		CHECK(drive("QUIT\r\n", "205") == 0, "QUIT (rollback)");
+		close(sv[1]);
+		sv[0] = -1;
+		sv[1] = -1;
+	}
+
 	// Ordered shutdown: 421 to a live peer, then the slot is released
 	CHECK(open_conn("10.9.8.7") == 0 && recv_until("200") == 0, "banner 200 (shutdown)");
 	innbbsd_passive_shutdown();

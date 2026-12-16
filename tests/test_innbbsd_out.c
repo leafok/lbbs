@@ -602,6 +602,56 @@ int main(int argc, char *argv[])
 	CHECK(query_long("SELECT COUNT(*) FROM bbs WHERE SID = 14") == 0,
 		  "pull BODY EOF stores nothing");
 
+	// Active pull recovers after the database is temporarily unavailable
+	{
+		char saved_user[sizeof(DB_username)];
+		char saved_pass[sizeof(DB_password)];
+		char saved_db[sizeof(DB_database)];
+		int before = script_count;
+
+		strncpy(saved_user, DB_username, sizeof(saved_user) - 1);
+		saved_user[sizeof(saved_user) - 1] = '\0';
+		strncpy(saved_pass, DB_password, sizeof(saved_pass) - 1);
+		saved_pass[sizeof(saved_pass) - 1] = '\0';
+		strncpy(saved_db, DB_database, sizeof(saved_db) - 1);
+		saved_db[sizeof(saved_db) - 1] = '\0';
+
+		innbbsd_set_db(NULL);
+		strncpy(DB_username, "no_such_user_cli", sizeof(DB_username) - 1);
+		DB_username[sizeof(DB_username) - 1] = '\0';
+		strncpy(DB_password, "bad", sizeof(DB_password) - 1);
+		DB_password[sizeof(DB_password) - 1] = '\0';
+		strncpy(DB_database, "no_such_db_cli", sizeof(DB_database) - 1);
+		DB_database[sizeof(DB_database) - 1] = '\0';
+		innbbsd_tick();
+		CHECK(script_count == before, "pull DB outage needs no connection");
+		CHECK(query_long("SELECT last_in_art_id FROM innd_conf WHERE ID = 4") == 5,
+			  "pull DB outage keeps watermark");
+
+		strncpy(DB_username, saved_user, sizeof(DB_username) - 1);
+		DB_username[sizeof(DB_username) - 1] = '\0';
+		strncpy(DB_password, saved_pass, sizeof(DB_password) - 1);
+		DB_password[sizeof(DB_password) - 1] = '\0';
+		strncpy(DB_database, saved_db, sizeof(DB_database) - 1);
+		DB_database[sizeof(DB_database) - 1] = '\0';
+		innbbsd_set_db(db);
+
+		CHECK(script_add("200 hi\r\n200 reader\r\n211 0 0 0\r\n211 2 6 6\r\n"
+						 "221 6 <pdbpull@x>\r\n"
+						 "From: P <p@example.com>\r\nNewsgroups: pull.eof\r\nSubject: db outage pull\r\n"
+						 "Message-ID: <pdbpull@x>\r\nPath: news.example!other\r\nOrganization: Other BBS\r\n"
+						 ".\r\n"
+						 "222 6 <pdbpull@x>\r\nbody after outage\r\n.\r\n"
+						 "211 0 0 0\r\n") == 0,
+			  "script pull after DB recovery");
+		innbbsd_tick();
+		collect_client_output(script_count - 1, out, sizeof(out));
+		CHECK(query_long("SELECT last_in_art_id FROM innd_conf WHERE ID = 4") == 6,
+			  "pull advances after DB recovery");
+		CHECK(query_long("SELECT COUNT(*) FROM bbs WHERE SID = 14 AND title = 'db outage pull'") == 1,
+			  "pulled article stored after DB recovery");
+	}
+
 	// Multi-upstream: one article, two peers, one pending row per (server, article)
 	run_sql("INSERT INTO innd_access (server, ip, port, use_post, use_ihave, enable) "
 			"VALUES ('s1', '127.0.0.1', 119, 1, 0, 1)");
@@ -743,6 +793,56 @@ int main(int argc, char *argv[])
 		CHECK(query_long("SELECT CHAR_LENGTH(server) FROM innd_log "
 						 "WHERE msg_id = '<207.607@bbs.example.com>'") == INNBBSD_SERVER_MAX_LEN,
 			  "outbound server length is max");
+	}
+
+	// Outbound tick survives a database outage and sends the pending row after recovery
+	{
+		char saved_user[sizeof(DB_username)];
+		char saved_pass[sizeof(DB_password)];
+		char saved_db[sizeof(DB_database)];
+		int before = script_count;
+
+		seed_article(208, 7, 1, "db outage outbound", 608, "body after db outage");
+		run_sql("INSERT INTO bbs_article_op (MID, AID, UID, type) VALUES (28, 208, 1, 'A')");
+
+		strncpy(saved_user, DB_username, sizeof(saved_user) - 1);
+		saved_user[sizeof(saved_user) - 1] = '\0';
+		strncpy(saved_pass, DB_password, sizeof(saved_pass) - 1);
+		saved_pass[sizeof(saved_pass) - 1] = '\0';
+		strncpy(saved_db, DB_database, sizeof(saved_db) - 1);
+		saved_db[sizeof(saved_db) - 1] = '\0';
+
+		innbbsd_set_db(NULL);
+		strncpy(DB_username, "no_such_user_cli", sizeof(DB_username) - 1);
+		DB_username[sizeof(DB_username) - 1] = '\0';
+		strncpy(DB_password, "bad", sizeof(DB_password) - 1);
+		DB_password[sizeof(DB_password) - 1] = '\0';
+		strncpy(DB_database, "no_such_db_cli", sizeof(DB_database) - 1);
+		DB_database[sizeof(DB_database) - 1] = '\0';
+		innbbsd_tick();
+		CHECK(script_count == before, "outbound DB outage needs no connection");
+		CHECK(query_long("SELECT COUNT(*) FROM innd_log "
+						 "WHERE msg_id = '<208.608@bbs.example.com>'") == 0,
+			  "outbound DB outage queues no log row");
+		CHECK(query_long("SELECT last_op_mid FROM innd_state WHERE ID = 1") == 27,
+			  "outbound DB outage keeps watermark");
+
+		strncpy(DB_username, saved_user, sizeof(DB_username) - 1);
+		DB_username[sizeof(DB_username) - 1] = '\0';
+		strncpy(DB_password, saved_pass, sizeof(DB_password) - 1);
+		DB_password[sizeof(DB_password) - 1] = '\0';
+		strncpy(DB_database, saved_db, sizeof(DB_database) - 1);
+		DB_database[sizeof(DB_database) - 1] = '\0';
+		innbbsd_set_db(db);
+
+		CHECK(script_add("200\r\n200\r\n340\r\n240\r\n") == 0, "script outbound after DB recovery");
+		innbbsd_tick();
+		collect_client_output(script_count - 1, out, sizeof(out));
+		CHECK(query_long("SELECT code FROM innd_log "
+						 "WHERE msg_id = '<208.608@bbs.example.com>'") == 240,
+			  "outbound row sent after DB recovery");
+		CHECK(query_long("SELECT last_op_mid FROM innd_state WHERE ID = 1") == 28,
+			  "outbound watermark advances after DB recovery");
 	}
 
 	script_reset();
