@@ -977,7 +977,6 @@ static void test_write_edges(void)
 		unsigned char pong_payload[125];
 		unsigned char buf[16];
 		unsigned char pad[4096];
-		size_t pad_len = 0;
 		size_t got_len = 0;
 		size_t data_off = 0;
 		size_t ping_len;
@@ -988,7 +987,6 @@ static void test_write_edges(void)
 		memset(pad, 'A', sizeof(pad));
 		while ((n = write(sv[0], pad, sizeof(pad))) > 0)
 		{
-			pad_len += (size_t)n;
 		}
 		memset(data, 'C', sizeof(data));
 		/* keep the data payload in the peer-visible stream so the pong position can be checked */

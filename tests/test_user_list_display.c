@@ -879,7 +879,7 @@ int main(int argc, char *argv[])
 	for (int i = 0; i < 4; i++)
 	{
 		search_uids[i] = i + 1;
-		snprintf(search_names[i], sizeof(search_names[i]), "user%d", i);
+		snprintf(search_names[i], sizeof(search_names[i]), "u%02d", i);
 	}
 	{
 		int ks[] = {KEY_ESC};
