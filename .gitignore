@@ -99,6 +99,7 @@ utils/innbbsd/innbbsd
 /tests/*
 !/tests/Makefile.am
 !/tests/test_*.c
+!/tests/test_*.sh
 
 # Legacy VCS
 CVS

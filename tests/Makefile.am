@@ -1,4 +1,5 @@
 # test_ssh_server binds a port and loops forever, so it is built but never run by check
+EXTRA_DIST = test_innbbsd_inn.sh
 unit_TESTS = test_trie_dict test_file_loader test_section_list test_lml test_article_favor test_article_view_log test_article_favor_db \
 			 test_article_view_log_db test_article_store test_innbbsd_nntp test_innbbsd_passive test_innbbsd_out test_innbbsd_cli \
 			 test_memory_pool test_bbs test_bwf test_hash_dict test_ip_mask test_user_priv test_user_priv_db test_str_process \
