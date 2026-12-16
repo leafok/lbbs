@@ -1,4 +1,3 @@
-# test_ssh_server binds a port and loops forever, so it is built but never run by check
 unit_TESTS = test_trie_dict test_file_loader test_section_list test_lml test_article_favor test_article_view_log test_article_favor_db \
 			 test_article_view_log_db test_article_store \
 			 test_memory_pool test_bbs test_bwf test_hash_dict test_ip_mask test_user_priv test_user_priv_db test_str_process \
@@ -10,7 +9,7 @@ unit_TESTS = test_trie_dict test_file_loader test_section_list test_lml test_art
 
 TESTS = $(unit_TESTS)
 EXTRA_DIST = e2e_schema.sql
-check_PROGRAMS = $(unit_TESTS) test_ssh_server
+check_PROGRAMS = $(unit_TESTS)
 
 SRC = ${top_srcdir}/src
 
@@ -25,7 +24,6 @@ test_ws_SOURCES = ${SRC}/base64.c ${SRC}/ws.c ${SRC}/log.c test_ws.c
 # src/bbsd from a private /tmp install directory.
 test_e2e_bbsd_CPPFLAGS = -DTOP_SRCDIR=\"$(abs_top_srcdir)\" -DTOP_BUILDDIR=\"$(abs_top_builddir)\"
 test_e2e_bbsd_SOURCES = test_e2e_bbsd.c
-test_ssh_server_SOURCES = ${SRC}/log.c test_ssh_server.c
 test_article_favor_SOURCES = ${SRC}/article_favor.c ${SRC}/bbs.c ${SRC}/common.c ${SRC}/database.c ${SRC}/log.c ${SRC}/section_list.c \
 							 test_article_favor.c ${SRC}/trie_dict.c ${SRC}/user_list.c ${SRC}/user_priv.c ${SRC}/user_stat.c
 # test_article_favor_db.c takes article_favor.c in as source so the module's db_open()/mysql_close()
