@@ -5,7 +5,7 @@ unit_TESTS = test_trie_dict test_file_loader test_section_list test_lml test_art
 			 test_section_list_loader test_user_list test_bbs_net test_section_list_display test_database test_lru_cache \
 			 test_article_op test_data_file_mgr test_ws test_e2e_bbsd test_base64 test_article_op_db \
 			 test_article_del_db test_user_info_update_db test_user_info_display test_article_favor_display \
-			 test_menu_proc test_bbsd_cli test_article_post_db
+			 test_menu_proc test_bbsd_cli test_article_post_db test_login_db
 
 TESTS = $(unit_TESTS)
 EXTRA_DIST = e2e_schema.sql
@@ -109,6 +109,9 @@ test_bbsd_cli_SOURCES = test_bbsd_cli.c
 test_article_post_db_CPPFLAGS = -I${top_srcdir}/src
 test_article_post_db_SOURCES = ${SRC}/article_store.c ${SRC}/bbs.c ${SRC}/common.c ${SRC}/database.c ${SRC}/log.c \
 							   ${SRC}/str_process.c ${SRC}/user_priv.c test_article_post_db.c
+test_login_db_CPPFLAGS = -I${top_srcdir}/src
+test_login_db_SOURCES = ${SRC}/bbs.c ${SRC}/common.c ${SRC}/database.c ${SRC}/ip_mask.c ${SRC}/log.c \
+						${SRC}/user_priv.c test_login_db.c
 
 AM_CFLAGS = -I${top_srcdir}/include -I${top_srcdir}/utils/game \
 			-std=c17 -Wall -Werror -Wformat -Wpedantic -Wformat-security -Wconversion \
