@@ -383,6 +383,14 @@ static int seed_rows(MYSQL *db)
 		"VALUES (2, 'OldUser', 'old@example.com', 'M', 333, 50, 0, '2020-01-01 00:00:00', '')",
 		"INSERT INTO user_reginfo (UID, name, birthday, signup_dt, signup_ip) "
 		"VALUES (2, 'E2O', NOW(), NOW(), '127.0.0.1')",
+		"INSERT INTO user_list (UID, username, password, temp_password, enable, verified, p_login, p_post, p_msg) "
+		"VALUES (3, 'e2emod', SHA2('e2epass', 256), '', 1, 1, 1, 1, 1)",
+		"INSERT INTO user_pubinfo (UID, nickname, email, gender, life, exp, visit_count, last_login_dt, user_timezone) "
+		"VALUES (3, 'ModUser', 'mod@example.com', 'M', 333, 100, 0, NOW(), '')",
+		"INSERT INTO user_reginfo (UID, name, birthday, signup_dt, signup_ip) "
+		"VALUES (3, 'E2M', NOW(), NOW(), '127.0.0.1')",
+		"INSERT INTO section_master (MID, SID, UID, begin_dt, end_dt, enable, major) "
+		"VALUES (1, 1, 3, DATE_SUB(NOW(), INTERVAL 1 DAY), DATE_ADD(NOW(), INTERVAL 1 DAY), 1, 1)",
 		"INSERT INTO bbs (AID, SID, TID, UID, username, nickname, title, CID, sub_dt, sub_ip, reply_note, "
 		"visible, exp, last_reply_dt, last_reply_UID, last_reply_username, last_reply_nickname, transship, "
 		"`lock`, reply_count, icon, length, excerption, ontop, `static`, gen_ex, m_del, old_SID) "
@@ -636,6 +644,532 @@ static void send_pause(int fd, const char *data, size_t data_len)
 {
 	sleep_ms(STEP_PAUSE_MS);
 	(void)write_all(fd, data, data_len);
+}
+
+struct ssh_client
+{
+	ssh_session session;
+	ssh_channel channel;
+};
+
+struct ws_client
+{
+	int fd;
+	unsigned char raw[16384];
+	size_t raw_len;
+	int closed;
+};
+
+static int ssh_write_all(ssh_channel ch, const void *data, size_t len)
+{
+	const char *p = (const char *)data;
+	size_t off = 0;
+
+	while (off < len)
+	{
+		int n = ssh_channel_write(ch, p + off, (uint32_t)(len - off));
+
+		if (n <= 0)
+		{
+			if (n == SSH_AGAIN)
+			{
+				sleep_ms(10);
+				continue;
+			}
+			return -1;
+		}
+		off += (size_t)n;
+	}
+
+	return 0;
+}
+
+static int ssh_wait_marker(struct ssh_client *c, const char *marker, int timeout_ms, char *tail, size_t tail_size)
+{
+	size_t acc_cap = 65536;
+	char *acc;
+	size_t len = 0;
+	long long deadline = monotonic_ms() + timeout_ms;
+	int found = 0;
+	int fd = ssh_get_fd(c->session);
+
+	if ((acc = malloc(acc_cap)) == NULL)
+	{
+		return 0;
+	}
+	acc[0] = '\0';
+
+	while (monotonic_ms() < deadline && !found)
+	{
+		struct pollfd pfd;
+		long long left = deadline - monotonic_ms();
+		int pr;
+
+		pfd.fd = fd;
+		pfd.events = POLLIN;
+		pfd.revents = 0;
+		pr = poll(&pfd, 1, (int)(left > 50 ? 50 : left));
+		if (pr < 0)
+		{
+			if (errno != EINTR)
+			{
+				break;
+			}
+			continue;
+		}
+		if (pr > 0)
+		{
+			int n;
+
+			while ((n = ssh_channel_read_nonblocking(c->channel, acc + len,
+													  (uint32_t)(acc_cap - 1 - len), 0)) > 0)
+			{
+				len += (size_t)n;
+				acc[len] = '\0';
+				if (strstr(acc, marker) != NULL)
+				{
+					found = 1;
+					break;
+				}
+				if (len > acc_cap - 2049)
+				{
+					memmove(acc, acc + len - 2048, 2048);
+					len = 2048;
+					acc[len] = '\0';
+				}
+			}
+			if (n == SSH_ERROR || ssh_channel_is_eof(c->channel))
+			{
+				break;
+			}
+		}
+		if (ssh_channel_is_eof(c->channel))
+		{
+			break;
+		}
+	}
+
+	if (tail != NULL && tail_size > 0)
+	{
+		size_t keep = len < tail_size - 1 ? len : tail_size - 1;
+		size_t i;
+
+		memcpy(tail, acc + len - keep, keep);
+		tail[keep] = '\0';
+		for (i = 0; i < keep; i++)
+		{
+			if (tail[i] == '\n' || tail[i] == '\r')
+			{
+				tail[i] = ' ';
+			}
+		}
+	}
+	free(acc);
+	return found;
+}
+
+static int ssh_step(struct ssh_client *c, const char *data, size_t data_len, const char *marker,
+					int timeout_ms, const char *what)
+{
+	char tail[400];
+	int ok;
+
+	if (data != NULL)
+	{
+		sleep_ms(STEP_PAUSE_MS);
+		if (ssh_write_all(c->channel, data, data_len) != 0)
+		{
+			check_true(0, what);
+			return 0;
+		}
+	}
+	ok = ssh_wait_marker(c, marker, timeout_ms, tail, sizeof(tail));
+	check_true(ok, what);
+	if (!ok)
+	{
+		printf("  missing [%s] on [%s]; tail=[%s]\n", marker, what, tail);
+		fflush(stdout);
+	}
+	return ok;
+}
+
+static void ssh_send_pause(struct ssh_client *c, const char *data, size_t data_len)
+{
+	sleep_ms(STEP_PAUSE_MS);
+	(void)ssh_write_all(c->channel, data, data_len);
+}
+
+static int ssh_wait_eof(struct ssh_client *c, int timeout_ms)
+{
+	long long deadline = monotonic_ms() + timeout_ms;
+	char buf[512];
+
+	while (monotonic_ms() < deadline)
+	{
+		if (ssh_channel_is_eof(c->channel) || ssh_channel_is_closed(c->channel))
+		{
+			return 1;
+		}
+		(void)ssh_channel_read_nonblocking(c->channel, buf, sizeof(buf), 0);
+		sleep_ms(20);
+	}
+	return 0;
+}
+
+static int ssh_open(int port, const char *user, const char *pass, struct ssh_client *c)
+{
+	unsigned int p = (unsigned int)port;
+	ssh_session s;
+	ssh_channel ch;
+
+	memset(c, 0, sizeof(*c));
+	if ((s = ssh_new()) == NULL)
+	{
+		return -1;
+	}
+	if (ssh_options_set(s, SSH_OPTIONS_HOST, "127.0.0.1") < 0 ||
+		ssh_options_set(s, SSH_OPTIONS_PORT, &p) < 0 ||
+		ssh_options_set(s, SSH_OPTIONS_USER, user) < 0 ||
+		ssh_connect(s) != SSH_OK)
+	{
+		ssh_free(s);
+		return -1;
+	}
+	if (ssh_userauth_password(s, user, pass) != SSH_AUTH_SUCCESS)
+	{
+		ssh_disconnect(s);
+		ssh_free(s);
+		return -1;
+	}
+	if ((ch = ssh_channel_new(s)) == NULL || ssh_channel_open_session(ch) != SSH_OK ||
+		ssh_channel_request_pty_size(ch, "xterm", 80, 24) != SSH_OK ||
+		ssh_channel_request_shell(ch) != SSH_OK)
+	{
+		if (ch != NULL)
+		{
+			ssh_channel_free(ch);
+		}
+		ssh_disconnect(s);
+		ssh_free(s);
+		return -1;
+	}
+	c->session = s;
+	c->channel = ch;
+	return 0;
+}
+
+static void ssh_close(struct ssh_client *c)
+{
+	if (c->channel != NULL)
+	{
+		ssh_channel_send_eof(c->channel);
+		ssh_channel_close(c->channel);
+		ssh_channel_free(c->channel);
+	}
+	if (c->session != NULL)
+	{
+		ssh_disconnect(c->session);
+		ssh_free(c->session);
+	}
+	memset(c, 0, sizeof(*c));
+}
+
+static int ws_frame_send(int fd, int opcode, const void *data, size_t len)
+{
+	unsigned char hdr[14];
+	unsigned char mask[4] = {0x37, 0xfa, 0x21, 0x3d};
+	unsigned char *payload = malloc(len);
+	size_t hdr_len = 2;
+	size_t i;
+
+	if (len > 0 && payload == NULL)
+	{
+		return -1;
+	}
+	hdr[0] = (unsigned char)(0x80 | (opcode & 0x0f));
+	if (len < 126)
+	{
+		hdr[1] = (unsigned char)(0x80 | len);
+	}
+	else if (len < 65536)
+	{
+		hdr[1] = 0x80 | 126;
+		hdr[2] = (unsigned char)(len >> 8);
+		hdr[3] = (unsigned char)(len & 0xff);
+		hdr_len = 4;
+	}
+	else
+	{
+		hdr[1] = 0x80 | 127;
+		for (i = 0; i < 8; i++)
+		{
+			hdr[2 + i] = (unsigned char)((uint64_t)len >> (56 - i * 8));
+		}
+		hdr_len = 10;
+	}
+	memcpy(hdr + hdr_len, mask, 4);
+	hdr_len += 4;
+	for (i = 0; i < len; i++)
+	{
+		payload[i] = (unsigned char)(((const unsigned char *)data)[i] ^ mask[i & 3]);
+	}
+	if (write_all(fd, hdr, hdr_len) != 0 || (len > 0 && write_all(fd, payload, len) != 0))
+	{
+		free(payload);
+		return -1;
+	}
+	free(payload);
+	return 0;
+}
+
+static int ws_wait_marker(struct ws_client *c, const char *marker, int timeout_ms, char *tail, size_t tail_size)
+{
+	size_t acc_cap = 65536;
+	char *acc;
+	size_t len = 0;
+	long long deadline = monotonic_ms() + timeout_ms;
+	int found = 0;
+
+	if ((acc = malloc(acc_cap)) == NULL)
+	{
+		return 0;
+	}
+	acc[0] = '\0';
+
+	while (monotonic_ms() < deadline && !found && !c->closed)
+	{
+		int parsed = 1;
+
+		while (parsed && !found && !c->closed)
+		{
+			unsigned char b0;
+			unsigned char b1;
+			int opcode;
+			int masked;
+			uint64_t plen;
+			size_t hdr = 2;
+			size_t total;
+			size_t pay_off;
+			size_t i;
+
+			parsed = 0;
+			if (c->raw_len < 2)
+			{
+				break;
+			}
+			b0 = c->raw[0];
+			b1 = c->raw[1];
+			opcode = b0 & 0x0f;
+			masked = (b1 & 0x80) != 0;
+			plen = b1 & 0x7f;
+			if (plen == 126)
+			{
+				if (c->raw_len < 4)
+				{
+					break;
+				}
+				plen = ((uint64_t)c->raw[2] << 8) | c->raw[3];
+				hdr = 4;
+			}
+			else if (plen == 127)
+			{
+				if (c->raw_len < 10)
+				{
+					break;
+				}
+				plen = 0;
+				for (i = 2; i < 10; i++)
+				{
+					plen = (plen << 8) | c->raw[i];
+				}
+				hdr = 10;
+			}
+			pay_off = hdr + (masked ? 4 : 0);
+			total = pay_off + (size_t)plen;
+			if (c->raw_len < total)
+			{
+				break;
+			}
+			if (opcode == 0x8)
+			{
+				c->closed = 1;
+			}
+			else if (opcode < 0x8)
+			{
+				size_t k;
+
+				for (k = 0; k < (size_t)plen; k++)
+				{
+					unsigned char ch = c->raw[pay_off + k];
+					if (masked)
+					{
+						ch ^= c->raw[hdr + (k & 3)];
+					}
+					if (len + 2 > acc_cap)
+					{
+						memmove(acc, acc + len - 2048, 2048);
+						len = 2048;
+					}
+					acc[len++] = (char)ch;
+				}
+				acc[len] = '\0';
+				if (strstr(acc, marker) != NULL)
+				{
+					found = 1;
+				}
+			}
+			memmove(c->raw, c->raw + total, c->raw_len - total);
+			c->raw_len -= total;
+			parsed = 1;
+		}
+		if (found || c->closed)
+		{
+			break;
+		}
+		{
+			struct pollfd pfd;
+			long long left = deadline - monotonic_ms();
+			int pr;
+
+			pfd.fd = c->fd;
+			pfd.events = POLLIN;
+			pfd.revents = 0;
+			pr = poll(&pfd, 1, (int)(left > 50 ? 50 : left));
+			if (pr > 0)
+			{
+				ssize_t n = recv(c->fd, c->raw + c->raw_len, sizeof(c->raw) - c->raw_len, 0);
+				if (n <= 0)
+				{
+					break;
+				}
+				c->raw_len += (size_t)n;
+			}
+			else if (pr < 0 && errno != EINTR)
+			{
+				break;
+			}
+		}
+	}
+
+	if (tail != NULL && tail_size > 0)
+	{
+		size_t keep = len < tail_size - 1 ? len : tail_size - 1;
+		size_t i;
+
+		memcpy(tail, acc + len - keep, keep);
+		tail[keep] = '\0';
+		for (i = 0; i < keep; i++)
+		{
+			if (tail[i] == '\n' || tail[i] == '\r')
+			{
+				tail[i] = ' ';
+			}
+		}
+	}
+	free(acc);
+	return found;
+}
+
+static int ws_step(struct ws_client *c, const char *data, size_t data_len, int opcode, const char *marker,
+				   int timeout_ms, const char *what)
+{
+	char tail[400];
+	int ok;
+
+	if (data != NULL)
+	{
+		sleep_ms(STEP_PAUSE_MS);
+		if (ws_frame_send(c->fd, opcode, data, data_len) != 0)
+		{
+			check_true(0, what);
+			return 0;
+		}
+	}
+	ok = ws_wait_marker(c, marker, timeout_ms, tail, sizeof(tail));
+	check_true(ok, what);
+	if (!ok)
+	{
+		printf("  missing [%s] on [%s]; tail=[%s]\n", marker, what, tail);
+		fflush(stdout);
+	}
+	return ok;
+}
+
+static void ws_send_pause(struct ws_client *c, const char *data, size_t data_len)
+{
+	sleep_ms(STEP_PAUSE_MS);
+	(void)ws_frame_send(c->fd, 0x2, data, data_len);
+}
+
+static int ws_connect(int port, struct ws_client *c)
+{
+	char req[512];
+	char resp[2048];
+	char *hdr_end;
+	size_t len = 0;
+	int req_len;
+	long long deadline;
+
+	memset(c, 0, sizeof(*c));
+	c->fd = connect_tcp(port);
+	if (c->fd < 0)
+	{
+		return -1;
+	}
+	req_len = snprintf(req, sizeof(req),
+					   "GET / HTTP/1.1\r\n"
+					   "Host: 127.0.0.1\r\n"
+					   "Upgrade: websocket\r\n"
+					   "Connection: Upgrade\r\n"
+					   "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+					   "Sec-WebSocket-Version: 13\r\n\r\n");
+	if (write_all(c->fd, req, (size_t)req_len) != 0)
+	{
+		close(c->fd);
+		return -1;
+	}
+	deadline = monotonic_ms() + 5000;
+	hdr_end = NULL;
+	while (monotonic_ms() < deadline && hdr_end == NULL)
+	{
+		struct pollfd pfd;
+		ssize_t n;
+
+		pfd.fd = c->fd;
+		pfd.events = POLLIN;
+		pfd.revents = 0;
+		if (poll(&pfd, 1, 100) > 0)
+		{
+			n = recv(c->fd, resp + len, sizeof(resp) - 1 - len, 0);
+			if (n <= 0)
+			{
+				break;
+			}
+			len += (size_t)n;
+			resp[len] = '\0';
+			hdr_end = strstr(resp, "\r\n\r\n");
+		}
+	}
+	if (hdr_end == NULL || strncmp(resp, "HTTP/1.1 101", 12) != 0 ||
+		strstr(resp, "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=") == NULL)
+	{
+		close(c->fd);
+		return -1;
+	}
+	{
+		size_t header_len = (size_t)(hdr_end - resp) + 4;
+
+		c->raw_len = len - header_len;
+		if (c->raw_len >= sizeof(c->raw))
+		{
+			c->raw_len = sizeof(c->raw) - 1;
+		}
+		if (c->raw_len > 0)
+		{
+			memcpy(c->raw, resp + header_len, c->raw_len);
+		}
+	}
+	return 0;
 }
 
 static int wait_eof(int fd, int timeout_ms)
@@ -906,6 +1440,8 @@ int main(int argc, char *argv[])
 	char path_schema[PATH_LEN_MAX];
 	char text[16384];
 	int bbsd_port;
+	int ssh_port;
+	int ws_port;
 	int fake_port;
 	int fake_listen = -1;
 	pid_t fake_pid = -1;
@@ -977,9 +1513,12 @@ int main(int argc, char *argv[])
 	}
 
 	bbsd_port = pick_free_port();
-	if (bbsd_port <= 0)
+	ssh_port = pick_free_port();
+	ws_port = pick_free_port();
+	if (bbsd_port <= 0 || ssh_port <= 0 || ws_port <= 0 || ssh_port == bbsd_port || ws_port == bbsd_port ||
+		ws_port == ssh_port)
 	{
-		printf("FAIL: cannot pick a port\n");
+		printf("FAIL: cannot pick distinct ports\n");
 		drop_tables(db);
 		mysql_close(db);
 		return -1;
@@ -1023,8 +1562,8 @@ int main(int argc, char *argv[])
 			 "bbs_server 127.0.0.1\n"
 			 "bbs_address 127.0.0.1\n"
 			 "bbs_port %d\n"
-			 "bbs_ssh_port 0\n"
-			 "bbs_ws_port 0\n"
+			 "bbs_ssh_port %d\n"
+			 "bbs_ws_port %d\n"
 			 "bbs_editor_scroll_region 1\n"
 			 "bbs_max_client 10\n"
 			 "bbs_max_client_per_ip 10\n"
@@ -1035,7 +1574,7 @@ int main(int argc, char *argv[])
 			 "db_password %s\n"
 			 "db_database %s\n"
 			 "db_timezone +00:00\n",
-			 bbsd_port, db_host, db_user, db_password, db_database);
+			 bbsd_port, ssh_port, ws_port, db_host, db_user, db_password, db_database);
 	path_join(path_tmp, sizeof(path_tmp), path_conf, "bbsd.conf");
 	if (write_text(path_tmp, text) != 0)
 	{
@@ -1095,7 +1634,8 @@ int main(int argc, char *argv[])
 				   "@LIST_USER 4, 2, 1, 0,   \"U\",    \"(U) Users\"\n"
 				   "@LIST_ONLINE_USER 5, 2, 1, 0,   \"O\",    \"(O) Online\"\n"
 				   "@VERSION    6, 2, 1, 0,   \"V\",    \"(V) Version\"\n"
-				   "!..         7, 2, 0, 0,   \"Back\",   \"(B) Back\"\n"
+				   "@FAVOR_TOPIC 7, 2, 1, 0,   \"F\",    \"(F) Favorites\"\n"
+				   "!..         8, 2, 0, 0,   \"Back\",   \"(B) Back\"\n"
 				   "%\n") != 0)
 	{
 		goto cleanup;
@@ -1276,12 +1816,32 @@ int main(int argc, char *argv[])
 	step(client_fd, "\r", 1, "E2E-Section", 5000, "section group menu");
 	step(client_fd, "\r", 1, "\xe2\x97\x8f Hello E2E", 5000, "section article list");
 
+	// Edit the first article (own post): the editor opens with the stored content; Ctrl-X ends
+	// editing, S saves and appends the modification notice
+	step(client_fd, "E", 1, "Ctrl-X", 5000, "modify editor opens");
+	step(client_fd, "\x18", 1, "(S)", 5000, "modify save prompt");
+	step(client_fd, "S", 1,
+		 "\xe6\x8c\x89\xe4\xbb\xbb\xe6\x84\x8f\xe9\x94\xae", 5000, "modify confirmation");
+	step(client_fd, " ", 1, "\xe2\x97\x8f Hello E2E", 5000, "modified article returns to the list");
+
 	// Navigate the article list (single article: keys must not lose the screen)
 	send_pause(client_fd, "\x1b[B", 3);
 	send_pause(client_fd, "\x1b[A", 3);
 	send_pause(client_fd, "\x1b[6~", 4);
 	send_pause(client_fd, "\x1b[5~", 4);
 	step(client_fd, "\r", 1, "bold", 5000, "article reader renders LML");
+
+	// Reply to the article: the default "Re: ..." title is accepted with Enter, then the
+	// editor opens with the quoted body; Ctrl-X ends editing and S sends
+	step(client_fd, "r", 1, "\xe5\x9b\x9e\xe5\xa4\x8d\xe6\x96\x87\xe7\xab\xa0\xe4\xba\x8e", 5000,
+		 "reply options screen");
+	step(client_fd, "\r", 1, "\xe5\x9b\x9e\xe5\xa4\x8d\xe6\x96\x87\xe7\xab\xa0\xe4\xba\x8e", 5000,
+		 "default reply title accepted");
+	step(client_fd, "\r", 1, "Ctrl-X", 5000, "reply editor opens");
+	step(client_fd, "\x18", 1, "(S)", 5000, "reply send prompt");
+	step(client_fd, "S\r", 2,
+		 "\xe6\x8c\x89\xe4\xbb\xbb\xe6\x84\x8f\xe9\x94\xae", 8000, "reply sent confirmation");
+	step(client_fd, " ", 1, "bold", 5000, "reply returns to the reader");
 
 	// Back to the article list (moving off the only topic would leave the reader, so only Left)
 	step(client_fd, "\x1b[D", 3, "\xe2\x97\x8f Hello E2E", 5000, "left returns to the article list");
@@ -1314,6 +1874,23 @@ int main(int argc, char *argv[])
 	step(client_fd, "\x1b[H", 3, "Line-01 pagercontent", 5000, "Home returns to the article head");
 	step(client_fd, "\x1b[D", 3, "\xe2\x97\x8f Hello E2E", 5000, "left returns to the article list");
 
+	// Excerption directory is closed in this section
+	step(client_fd, "x", 1,
+		 "\xe7\xb2\xbe\xe5\x8d\x8e\xe5\x8c\xba\xe6\x9c\xaa\xe5\xbc\x80\xe6\x94\xbe", 5000,
+		 "excerption directory closed notice");
+	step(client_fd, " ", 1, "\xe2\x97\x8f Hello E2E", 5000, "closed excerption returns to the list");
+
+	// Favorite the first article (Home selects row 0), then delete the reply (row 2)
+	send_pause(client_fd, "\x1b[H", 3);
+	send_pause(client_fd, "F", 1);
+	send_pause(client_fd, "\x1b[B", 3);
+	send_pause(client_fd, "\x1b[B", 3);
+	step(client_fd, "d", 1,
+		 "\xe7\x9c\x9f\xe7\x9a\x84\xe8\xa6\x81\xe5\x88\xa0\xe9\x99\xa4", 5000, "delete confirmation");
+	step(client_fd, "Y", 1,
+		 "\xe6\x8c\x89\xe4\xbb\xbb\xe6\x84\x8f\xe9\x94\xae", 5000, "delete confirmation notice");
+	step(client_fd, " ", 1, "\xe2\x97\x8f Hello E2E", 5000, "deleted reply returns to the list");
+
 	step(client_fd, "\x1b[D", 3, "E2E-Section", 5000, "left returns to the section group");
 	step(client_fd, "\x1b[D", 3, "(G) Quit", 5000, "left returns to the main menu");
 
@@ -1334,6 +1911,9 @@ int main(int argc, char *argv[])
 	send_pause(client_fd, "\x1b[B", 3);
 	send_pause(client_fd, "\x1b[A", 3);
 	step(client_fd, "\x1b[D", 3, "(U) Users", 5000, "left returns to the info menu");
+	send_pause(client_fd, "F", 1);
+	step(client_fd, "\r", 1, "Hello E2E", 5000, "favorite list shows the favorited topic");
+	step(client_fd, "\x1b[D", 3, "(U) Users", 5000, "left returns from the favorite list");
 	send_pause(client_fd, "V", 1);
 	step(client_fd, "\r", 1, "\xe6\x9b\xb4\xe6\x96\xb0\xe6\x97\xa5\xe5\xbf\x97", 5000, "version pager opens");
 	step(client_fd, "\x1b[F", 3,
@@ -1417,6 +1997,90 @@ int main(int argc, char *argv[])
 		sleep_ms(200);
 	}
 
+	// SSH session as a section moderator: charset and width prompts still run, then the
+	// SSH welcome; resize the pty and toggle excerption on the first article twice
+	{
+		struct ssh_client sc;
+
+		check_true(ssh_open(ssh_port, "e2emod", "e2epass", &sc) == 0, "SSH client connects and authenticates");
+		if (sc.session != NULL)
+		{
+			check_true(ssh_wait_marker(&sc, "[U]: ", 8000, NULL, 0), "SSH charset prompt");
+			ssh_step(&sc, "U\r", 2, "[V]: ", 5000, "SSH UTF-8 selection");
+			ssh_step(&sc, "F\r", 2,
+					 "ssh\xe6\x96\xb9\xe5\xbc\x8f\xe8\xae\xbf\xe9\x97\xae", 8000,
+					 "SSH welcome notice");
+			ssh_step(&sc, " ", 1,
+					 "\xe6\x8c\x89\xe4\xbb\xbb\xe6\x84\x8f\xe9\x94\xae", 5000, "SSH top notice");
+			ssh_step(&sc, " ", 1, "(G) Quit", 5000, "SSH main menu");
+
+			ssh_send_pause(&sc, "E", 1);
+			ssh_step(&sc, "\r", 1, "E2E-Section", 5000, "SSH section group menu");
+			ssh_step(&sc, "\r", 1, "\xe2\x97\x8f Hello E2E", 5000, "SSH section article list");
+
+			// Toggle excerption on the first article: on then off
+			ssh_send_pause(&sc, "m", 1);
+			sleep_ms(300);
+			ssh_send_pause(&sc, "m", 1);
+			sleep_ms(300);
+
+			// Notify the requested pty size change; the menu is redrawn at the new size
+			check_true(ssh_channel_request_pty_size(sc.channel, "xterm", 100, 30) == SSH_OK,
+					   "SSH window-change request is accepted");
+			ssh_step(&sc, NULL, 0, "\x1b[30;0H", 5000, "SSH resize redraws the list at 30 rows");
+
+			ssh_send_pause(&sc, "\x1b[D", 3);
+			ssh_step(&sc, NULL, 0, "E2E-Section", 5000, "SSH left returns to the section group");
+			ssh_send_pause(&sc, "\x1b[D", 3);
+			ssh_step(&sc, NULL, 0, "(G) Quit", 5000, "SSH left returns to the main menu");
+
+			ssh_send_pause(&sc, "G", 1);
+			ssh_step(&sc, "\r", 1,
+					 "\xe6\x8c\x89\xe4\xbb\xbb\xe6\x84\x8f\xe9\x94\xae", 5000, "SSH goodbye notice");
+			ssh_send_pause(&sc, " ", 1);
+			check_true(ssh_wait_eof(&sc, 5000), "SSH session closes after logout");
+			ssh_close(&sc);
+			sleep_ms(200);
+		}
+	}
+
+	// WebSocket session: handshake, password login over masked frames, section list, resize
+	// control message and logout
+	{
+		struct ws_client wc;
+
+		check_true(ws_connect(ws_port, &wc) == 0, "WebSocket handshake succeeds");
+		if (wc.fd >= 0)
+		{
+			check_true(ws_wait_marker(&wc, "guest", 8000, NULL, 0), "WS login prompt");
+			ws_step(&wc, "e2euser\r", 8, 0x2,
+					"\xe8\xaf\xb7\xe8\xbe\x93\xe5\x85\xa5\xe5\xaf\x86\xe7\xa0\x81", 5000,
+					"WS username prompt");
+			ws_step(&wc, "e2epass\r", 8, 0x2,
+					"\xe6\x8c\x89\xe4\xbb\xbb\xe6\x84\x8f\xe9\x94\xae", 8000, "WS login notice");
+			ws_step(&wc, " ", 1, 0x2, "(G) Quit", 5000, "WS main menu");
+
+			ws_step(&wc, "resize:100x30", 13, 0x1, "(G) Quit", 5000, "WS resize control redraws the menu");
+
+			ws_send_pause(&wc, "E", 1);
+			ws_step(&wc, "\r", 1, 0x2, "E2E-Section", 5000, "WS section group menu");
+			ws_step(&wc, "\r", 1, 0x2, "\xe2\x97\x8f Hello E2E", 5000, "WS section article list");
+			ws_send_pause(&wc, "\x1b[D", 3);
+			ws_step(&wc, NULL, 0, 0x2, "E2E-Section", 5000, "WS left returns to the section group");
+			ws_send_pause(&wc, "\x1b[D", 3);
+			ws_step(&wc, NULL, 0, 0x2, "(G) Quit", 5000, "WS left returns to the main menu");
+
+			ws_send_pause(&wc, "G", 1);
+			ws_step(&wc, "\r", 1, 0x2,
+					"\xe6\x8c\x89\xe4\xbb\xbb\xe6\x84\x8f\xe9\x94\xae", 5000, "WS goodbye notice");
+			sleep_ms(STEP_PAUSE_MS);
+			(void)ws_frame_send(wc.fd, 0x2, " ", 1);
+			check_true(wait_eof(wc.fd, 5000), "WS session closes after logout");
+			close(wc.fd);
+			sleep_ms(200);
+		}
+	}
+
 	// Database side effects of the sessions
 	check_true(query_long(db, "SELECT visit_count FROM user_pubinfo WHERE UID = 1") >= 1,
 			   "login bumped user_pubinfo.visit_count");
@@ -1432,6 +2096,20 @@ int main(int argc, char *argv[])
 	check_true(query_long(db, "SELECT COUNT(*) FROM bbs b JOIN bbs_content c ON b.CID = c.CID "
 							  "WHERE b.title = 'Post Title' AND c.content LIKE '%Posted body line%'") == 1,
 			   "the posted article is stored with its body");
+	check_true(query_long(db, "SELECT COUNT(*) FROM bbs b JOIN bbs_content c ON b.CID = c.CID "
+							  "WHERE b.AID = 1 AND c.content LIKE '%修改本文%'") == 1,
+			   "the modified article carries its modification notice");
+	check_true(query_long(db, "SELECT COUNT(*) FROM bbs b JOIN bbs_content c ON b.CID = c.CID "
+							  "WHERE b.title = 'Re: Hello E2E' AND b.TID = 1 AND b.visible = 0 "
+							  "AND b.m_del = 0 AND c.content LIKE '%\xe7\x9a\x84\xe5\xa4\xa7\xe4\xbd\x9c\xe4\xb8\xad\xe6\x8f\x90\xe5\x88\xb0%'") == 1,
+			   "the reply was quoted, stored and deleted by its author");
+	check_true(query_long(db, "SELECT COUNT(*) FROM article_favorite WHERE UID = 1 AND AID = 1") == 1,
+			   "the favorited topic is saved for the user");
+	check_true(query_long(db, "SELECT excerption FROM bbs WHERE AID = 1") == 0,
+			   "excerption toggled on then off leaves the flag clear");
+	check_true(query_long(db, "SELECT COUNT(*) FROM bbs_article_op WHERE AID = 1 AND UID = 3 AND type = 'E'") == 1 &&
+				   query_long(db, "SELECT COUNT(*) FROM bbs_article_op WHERE AID = 1 AND UID = 3 AND type = 'O'") == 1,
+			   "excerption toggles logged E and O operations by the moderator");
 
 	// Daemon log shows the authenticated session and the relay
 	{
