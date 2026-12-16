@@ -271,7 +271,7 @@ int article_post(const SECTION_LIST *p_section, ARTICLE *p_article_new)
 			goto cleanup;
 		}
 
-		if ((row = mysql_fetch_row(rs)))
+		if ((row = mysql_fetch_row(rs)) && row[0] != NULL)
 		{
 			len_content += snprintf(content + len_content,
 									ARTICLE_CONTENT_MAX_LEN - (size_t)len_content,
@@ -876,14 +876,6 @@ int article_reply(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTIC
 	{
 		cid = atoi(row[0]);
 
-		content = malloc(ARTICLE_CONTENT_MAX_LEN);
-		if (content == NULL)
-		{
-			log_error("malloc(content) error: OOM");
-			ret = -1;
-			goto cleanup;
-		}
-
 		content_f = malloc(ARTICLE_CONTENT_MAX_LEN);
 		if (content_f == NULL)
 		{
@@ -918,6 +910,14 @@ int article_reply(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTIC
 	mysql_close(db);
 	db = NULL;
 
+	content = malloc(ARTICLE_CONTENT_MAX_LEN);
+	if (content == NULL)
+	{
+		log_error("malloc(content) error: OOM");
+		ret = -1;
+		goto cleanup;
+	}
+
 	// Set title and sign
 	for (ch = 'T'; !SYS_server_exit;)
 	{
@@ -937,8 +937,17 @@ int article_reply(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTIC
 			prints("    按[1;32m0[m~[1;32m3[m选签名档(0表示不使用)");
 
 			moveto(24, 1);
-			prints("[1;32mT[m改标题, [1;32mC[m取消, [1;32mN[m%s, [1;32mQ[m%s, [1;32mEnter[m继续: ",
-				   (reply_note ? "关闭回复通知" : "开启回复通知"), (full_quote ? "精简引用" : "完整引用"));
+			if (p_editor_data == NULL)
+			{
+				prints("[1;32mT[m改标题, [1;32mC[m取消, [1;32mN[m%s, [1;32mQ[m%s, [1;32mEnter[m继续: ",
+					   (reply_note ? "关闭回复通知" : "开启回复通知"), (full_quote ? "精简引用" : "完整引用"));
+			}
+			else
+			{
+				// Quote mode cannot change after editing started, or the edited text would be lost
+				prints("[1;32mT[m改标题, [1;32mC[m取消, [1;32mN[m%s, [1;32mEnter[m继续: ",
+					   (reply_note ? "关闭回复通知" : "开启回复通知"));
+			}
 			iflush();
 			ch = 0;
 		}
@@ -986,6 +995,11 @@ int article_reply(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTIC
 				reply_note = (reply_note ? 0 : 1);
 				break;
 			case 'Q':
+				if (p_editor_data != NULL)
+				{
+					ch = igetch_t(BBS_max_user_idle_time);
+					continue;
+				}
 				full_quote = (full_quote ? 0 : 1);
 				break;
 			case '0':
@@ -1007,46 +1021,43 @@ int article_reply(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTIC
 			continue;
 		}
 
-		len = snprintf(content, ARTICLE_CONTENT_MAX_LEN,
-					   "\n\n【 在 %s (%s) 的大作中提到: 】\n",
-					   p_article->username, p_article->nickname);
-
-		quote_content_lines = split_data_lines(content_f,
-											   MAX_EDITOR_DATA_LINE_LENGTH - 2, line_offsets,
-											   (full_quote ? (int)MAX_EDITOR_DATA_LINES : (int)ARTICLE_QUOTE_DEFAULT_LINES) + 1,
-											   0, NULL);
-		for (i = 0; i < quote_content_lines; i++)
+		if (p_editor_data == NULL)
 		{
-			memcpy(content + len, ": ", 2); // quote line prefix
-			len += 2;
-			memcpy(content + len, content_f + line_offsets[i], (size_t)(line_offsets[i + 1] - line_offsets[i]));
-			len += (line_offsets[i + 1] - line_offsets[i]);
+			len = snprintf(content, ARTICLE_CONTENT_MAX_LEN,
+						   "\n\n【 在 %s (%s) 的大作中提到: 】\n",
+						   p_article->username, p_article->nickname);
+
+			quote_content_lines = split_data_lines(content_f,
+												   MAX_EDITOR_DATA_LINE_LENGTH - 2, line_offsets,
+												   (full_quote ? (int)MAX_EDITOR_DATA_LINES : (int)ARTICLE_QUOTE_DEFAULT_LINES) + 1,
+												   0, NULL);
+			for (i = 0; i < quote_content_lines; i++)
+			{
+				memcpy(content + len, ": ", 2); // quote line prefix
+				len += 2;
+				memcpy(content + len, content_f + line_offsets[i], (size_t)(line_offsets[i + 1] - line_offsets[i]));
+				len += (line_offsets[i + 1] - line_offsets[i]);
+				if (content[len - 1] != '\n') // Appennd \n if not exist
+				{
+					content[len] = '\n';
+					len++;
+				}
+			}
 			if (content[len - 1] != '\n') // Appennd \n if not exist
 			{
 				content[len] = '\n';
 				len++;
 			}
-		}
-		if (content[len - 1] != '\n') // Appennd \n if not exist
-		{
-			content[len] = '\n';
-			len++;
-		}
-		content[len] = '\0';
+			content[len] = '\0';
 
-		free(content_f);
-		content_f = NULL;
-
-		p_editor_data = editor_data_load(content);
-		if (p_editor_data == NULL)
-		{
-			log_error("editor_data_load(aid=%d, cid=%d) error", p_article->aid, cid);
-			ret = -1;
-			goto cleanup;
+			p_editor_data = editor_data_load(content);
+			if (p_editor_data == NULL)
+			{
+				log_error("editor_data_load(aid=%d, cid=%d) error", p_article->aid, cid);
+				ret = -1;
+				goto cleanup;
+			}
 		}
-
-		free(content);
-		content = NULL;
 
 		for (ch = 'E'; !SYS_server_exit && toupper(ch) == 'E';)
 		{
@@ -1096,14 +1107,6 @@ int article_reply(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTIC
 		goto cleanup;
 	}
 
-	content = malloc(ARTICLE_CONTENT_MAX_LEN);
-	if (content == NULL)
-	{
-		log_error("malloc(content) error: OOM");
-		ret = -1;
-		goto cleanup;
-	}
-
 	len_content = editor_data_save(p_editor_data, content, ARTICLE_CONTENT_MAX_LEN);
 	if (len_content < 0)
 	{
@@ -1146,7 +1149,7 @@ int article_reply(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTIC
 			goto cleanup;
 		}
 
-		if ((row = mysql_fetch_row(rs)))
+		if ((row = mysql_fetch_row(rs)) && row[0] != NULL)
 		{
 			len_content += snprintf(content + len_content,
 									ARTICLE_CONTENT_MAX_LEN - (size_t)len_content,
