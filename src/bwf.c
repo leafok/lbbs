@@ -183,6 +183,17 @@ int check_badwords(char *str, char c_mask)
 				ret = -2;
 				break;
 			}
+			else if (ovector[i * 2] == ovector[i * 2 + 1])
+			{
+				// A pattern that matches the empty string (an empty pattern list compiles to
+				// one) would match at the same offset forever, masking nothing
+				if (str[ovector[i * 2 + 1]] == '\0')
+				{
+					ret = total_match_count;
+					break;
+				}
+				startoffset = ovector[i * 2 + 1] + 1;
+			}
 			else
 			{
 				log_debug("Debug: match pattern #%d of %d at offsets [%zu, %zu]",
