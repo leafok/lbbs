@@ -101,6 +101,7 @@ utils/innbbsd/innbbsd
 !/tests/test_*.c
 !/tests/test_*.sh
 !/tests/e2e_schema.sql
+!/tests/gcov_report.py
 !/tests/fuzz/
 
 # Legacy VCS

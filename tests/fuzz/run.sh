@@ -5,7 +5,7 @@
 set -e
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-OUT=${TMPDIR:-/tmp}/lbbs-fuzz
+OUT=${OUT:-${TMPDIR:-/tmp}/lbbs-fuzz}
 SECS=${1:-60}
 CLANG=${CLANG:-clang}
 CC_FLAGS="-g -O1 -fsanitize=fuzzer,address,undefined -DHAVE_CONFIG_H -I$ROOT -I$ROOT/include -I$ROOT/src"
