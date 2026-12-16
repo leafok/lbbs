@@ -1013,10 +1013,15 @@ int io_buf_conv(iconv_t cd, char *p_buf, int *p_buf_len, int *p_buf_offset, char
 					return -2;
 				}
 
-				// reset in_bytes when "//IGNORE" is applied
+				// "//IGNORE" consumes the whole buffer and still reports EILSEQ for the bytes
+				// it dropped: in_buf is already at the end, so record the conversion and stop.
+				// Re-arming in_bytes alone left in_buf past the buffer and copied past its end
 				if (in_bytes == 0)
 				{
-					in_bytes = (size_t)(*p_buf_len - *p_buf_offset);
+					*p_buf_len = 0;
+					*p_buf_offset = 0;
+					*p_conv_len = (int)(conv_size - out_bytes);
+					break;
 				}
 
 				*out_buf = *in_buf;
