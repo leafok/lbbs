@@ -31,6 +31,7 @@ jobs:
           # arm64 (Apple Silicon) image, so the macOS code paths get compiled and tested natively
           - name: macos-arm64
             os: macos-26
+            db_server: mysql
           # configure selects epoll whenever sys/epoll.h exists, so without this cell the poll fallback
           # behind every HAVE_SYS_EPOLL_H conditional is never compiled
           - name: linux-x86_64-poll
@@ -90,7 +91,7 @@ jobs:
     # DB-backed testers print SKIP and exit 0 when LBBS_TEST_DB_* is unset; start a real server
     # only in the cells that request db_server, then require the tests to have run.
     - name: Start database
-      if: matrix.db_server == 'mysql' || matrix.db_server == 'mariadb'
+      if: runner.os == 'Linux' && (matrix.db_server == 'mysql' || matrix.db_server == 'mariadb')
       env:
         DB_SERVER: ${{ matrix.db_server }}
         DB_IMAGE: ${{ matrix.db_image }}
@@ -130,6 +131,50 @@ jobs:
           fi
           sleep 1
         done
+        echo "LBBS_TEST_DB_HOST=127.0.0.1" >> "$GITHUB_ENV"
+        echo "LBBS_TEST_DB_USER=lbbs" >> "$GITHUB_ENV"
+        echo "LBBS_TEST_DB_PASSWORD=lbbs_pass" >> "$GITHUB_ENV"
+        echo "LBBS_TEST_DB_DATABASE=lbbs_test" >> "$GITHUB_ENV"
+
+    # macOS runners have no Docker, so the server comes from Homebrew and runs from a temp data dir
+    - name: Start database (macOS)
+      if: runner.os == 'macOS' && matrix.db_server == 'mysql'
+      run: |
+        brew install mysql@8.4
+        MYSQL_PREFIX="$(brew --prefix mysql@8.4)"
+        MYSQL_DATA="$RUNNER_TEMP/mysql-data"
+        mkdir -p "$MYSQL_DATA"
+        "$MYSQL_PREFIX/bin/mysqld" --no-defaults --initialize-insecure --basedir="$MYSQL_PREFIX" --datadir="$MYSQL_DATA"
+        "$MYSQL_PREFIX/bin/mysqld" --no-defaults --basedir="$MYSQL_PREFIX" --datadir="$MYSQL_DATA" \
+          --socket="$RUNNER_TEMP/mysql.sock" --pid-file="$RUNNER_TEMP/mysqld.pid" \
+          --port=3306 --bind-address=127.0.0.1 --mysqlx=0 --log-error="$RUNNER_TEMP/mysqld.err" &
+        ready=no
+        for i in $(seq 1 60); do
+          if "$MYSQL_PREFIX/bin/mysqladmin" --no-defaults --socket="$RUNNER_TEMP/mysql.sock" -uroot ping --silent >/dev/null 2>&1; then
+            ready=yes
+            break
+          fi
+          sleep 1
+        done
+        if [ "$ready" != yes ]; then
+          cat "$RUNNER_TEMP/mysqld.err" >&2
+          exit 1
+        fi
+        "$MYSQL_PREFIX/bin/mysql" --no-defaults --socket="$RUNNER_TEMP/mysql.sock" -uroot -e \
+          "CREATE DATABASE lbbs_test CHARACTER SET utf8mb4; CREATE USER 'lbbs'@'127.0.0.1' IDENTIFIED BY 'lbbs_pass'; GRANT ALL ON lbbs_test.* TO 'lbbs'@'127.0.0.1'; FLUSH PRIVILEGES;"
+        ready=no
+        for i in $(seq 1 30); do
+          if "$MYSQL_PREFIX/bin/mysqladmin" --no-defaults -h127.0.0.1 -P3306 -ulbbs -plbbs_pass ping --silent >/dev/null 2>&1; then
+            ready=yes
+            break
+          fi
+          sleep 1
+        done
+        if [ "$ready" != yes ]; then
+          cat "$RUNNER_TEMP/mysqld.err" >&2
+          exit 1
+        fi
+        echo "MYSQL_BIN=$MYSQL_PREFIX/bin" >> "$GITHUB_ENV"
         echo "LBBS_TEST_DB_HOST=127.0.0.1" >> "$GITHUB_ENV"
         echo "LBBS_TEST_DB_USER=lbbs" >> "$GITHUB_ENV"
         echo "LBBS_TEST_DB_PASSWORD=lbbs_pass" >> "$GITHUB_ENV"
@@ -240,8 +285,15 @@ jobs:
       run: cat config.log
 
     - name: Stop database
-      if: always() && (matrix.db_server == 'mysql' || matrix.db_server == 'mariadb')
+      if: always() && runner.os == 'Linux' && (matrix.db_server == 'mysql' || matrix.db_server == 'mariadb')
       run: docker rm -f lbbs-db || true
+
+    - name: Stop database (macOS)
+      if: always() && runner.os == 'macOS' && matrix.db_server == 'mysql'
+      run: |
+        if [ -f "$RUNNER_TEMP/mysqld.pid" ]; then
+          kill "$(cat "$RUNNER_TEMP/mysqld.pid")" || true
+        fi
 
   fuzz:
     name: fuzz-smoke
