@@ -71,6 +71,7 @@ jobs:
             cflags: "-O1 -g -fsanitize=address,undefined"
             ldflags: "-fsanitize=address,undefined"
             expect_cflags: "-fsanitize=address"
+            ubsan_options: "halt_on_error=1:print_stacktrace=1"
 
     steps:
     - uses: actions/checkout@v6
@@ -183,6 +184,8 @@ jobs:
 
     - name: Run make check
       if: matrix.abi_check != 'i386'
+      env:
+        UBSAN_OPTIONS: ${{ matrix.ubsan_options }}
       run: make check
 
     - name: Verify database tests ran
