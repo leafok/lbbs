@@ -58,6 +58,12 @@ lt_*.c
 *.Po
 *.Plo
 
+# GCC coverage instrumentation and reports
+*.gcno
+*.gcda
+*.gcov
+/coverage.txt
+
 # Generated conf / logrotate / systemd unit files (from .in templates)
 conf/lbbs.logrotate
 conf/lbbs.logrotate~
