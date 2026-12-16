@@ -1703,8 +1703,9 @@ int main(int argc, char *argv[])
 				   "@VERSION    6, 2, 1, 0,   \"V\",    \"(V) Version\"\n"
 				   "@FAVOR_TOPIC 7, 2, 1, 0,   \"F\",    \"(F) Favorites\"\n"
 				   "@EDIT_INTRO 8, 2, 1, 0,   \"N\",    \"(N) Intro\"\n"
-				   "@EDIT_SIGN  9, 2, 1, 0,   \"S\",    \"(S) Sign\"\n"
-				   "!..         10, 2, 0, 0,   \"Back\",   \"(B) Back\"\n"
+				   "@EDIT_SIGN  9, 2, 1, 0,   \"G\",    \"(G) Sign\"\n"
+				   "@LOCATE_ARTICLE 10, 2, 1, 0, \"S1|1\", \"(S) Locate\"\n"
+				   "!..         11, 2, 0, 0,   \"Back\",   \"(B) Back\"\n"
 				   "%\n") != 0)
 	{
 		goto cleanup;
@@ -1990,7 +1991,7 @@ int main(int argc, char *argv[])
 	step(client_fd, "S\r", 2,
 		 "\xe6\x8c\x89\xe4\xbb\xbb\xe6\x84\x8f\xe9\x94\xae", 5000, "intro save confirmation");
 	step(client_fd, " ", 1, "(U) Users", 5000, "intro returns to the info menu");
-	send_pause(client_fd, "S", 1);
+	send_pause(client_fd, "G", 1);
 	step(client_fd, "\r", 1,
 		 "\xe8\xaf\xb7\xe8\xbe\x93\xe5\x85\xa5\xe9\x9c\x80\xe8\xa6\x81\xe7\xbc\x96\xe8\xbe\x91\xe7\x9a\x84"
 		 "\xe7\xad\xbe\xe5\x90\x8d\xe6\xa1\xa3\xe7\xbc\x96\xe5\x8f\xb7", 5000, "sign slot prompt");
@@ -2000,6 +2001,9 @@ int main(int argc, char *argv[])
 	step(client_fd, "S\r", 2,
 		 "\xe6\x8c\x89\xe4\xbb\xbb\xe6\x84\x8f\xe9\x94\xae", 5000, "sign save confirmation");
 	step(client_fd, " ", 1, "(U) Users", 5000, "sign returns to the info menu");
+	send_pause(client_fd, "S", 1);
+	step(client_fd, "\r", 1, "\xe2\x97\x8f Hello E2E", 5000, "locate action opens the section article list");
+	step(client_fd, "\x1b[D", 3, "(U) Users", 5000, "left returns from locate to the info menu");
 	send_pause(client_fd, "V", 1);
 	step(client_fd, "\r", 1, "\xe6\x9b\xb4\xe6\x96\xb0\xe6\x97\xa5\xe5\xbf\x97", 5000, "version pager opens");
 	step(client_fd, "\x1b[F", 3,
@@ -2227,6 +2231,17 @@ int main(int argc, char *argv[])
 			ssh_send_pause(&sc, "m", 1);
 			sleep_ms(300);
 
+			{
+				ssh_channel extra = ssh_channel_new(sc.session);
+
+				check_true(extra != NULL && ssh_channel_open_session(extra) != SSH_OK,
+						   "SSH refuses a second channel on the same session");
+				if (extra != NULL)
+				{
+					ssh_channel_free(extra);
+				}
+			}
+
 			// Notify the requested pty size change; the menu is redrawn at the new size
 			check_true(ssh_channel_request_pty_size(sc.channel, "xterm", 100, 30) == SSH_OK,
 					   "SSH window-change request is accepted");
@@ -2242,6 +2257,30 @@ int main(int argc, char *argv[])
 					 "\xe6\x8c\x89\xe4\xbb\xbb\xe6\x84\x8f\xe9\x94\xae", 5000, "SSH goodbye notice");
 			ssh_send_pause(&sc, " ", 1);
 			check_true(ssh_wait_eof(&sc, 5000), "SSH session closes after logout");
+			ssh_close(&sc);
+			sleep_ms(200);
+		}
+	}
+
+	// SSH guest login bypasses password authentication and gets the guest menu
+	{
+		struct ssh_client sc;
+
+		check_true(ssh_open(ssh_port, "guest", "ignored", &sc) == 0, "SSH guest authenticates without a password");
+		if (sc.session != NULL)
+		{
+			check_true(ssh_wait_marker(&sc, "[U]: ", 8000, NULL, 0), "SSH guest charset prompt");
+			ssh_step(&sc, "U\r", 2, "[V]: ", 5000, "SSH guest UTF-8 selection");
+			ssh_step(&sc, "F\r", 2, "ssh\xe6\x96\xb9\xe5\xbc\x8f\xe8\xae\xbf\xe9\x97\xae", 8000,
+					 "SSH guest welcome notice");
+			ssh_step(&sc, " ", 1,
+					 "\xe6\x8c\x89\xe4\xbb\xbb\xe6\x84\x8f\xe9\x94\xae", 5000, "SSH guest top notice");
+			ssh_step(&sc, " ", 1, "(G) Quit", 5000, "SSH guest main menu");
+			ssh_send_pause(&sc, "G", 1);
+			ssh_step(&sc, "\r", 1,
+					 "\xe6\x8c\x89\xe4\xbb\xbb\xe6\x84\x8f\xe9\x94\xae", 5000, "SSH guest goodbye notice");
+			ssh_send_pause(&sc, " ", 1);
+			check_true(ssh_wait_eof(&sc, 5000), "SSH guest session closes after logout");
 			ssh_close(&sc);
 			sleep_ms(200);
 		}
