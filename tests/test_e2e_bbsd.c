@@ -1732,6 +1732,31 @@ int main(int argc, char *argv[])
 		goto cleanup;
 	}
 
+	// gen_ex menu for S1, activated later by the SIGHUP reload
+	path_join(path_tmp, sizeof(path_tmp), path_var, "gen_ex");
+	if (mkdir(path_tmp, 0755) != 0)
+	{
+		goto cleanup;
+	}
+	{
+		char gen_path[PATH_LEN_MAX];
+
+		path_join(gen_path, sizeof(gen_path), path_tmp, "1");
+		if (write_text(gen_path,
+					   "%S_EX\n"
+					   "Excerption\n"
+					   "%\n"
+					   "%menu M_EX\n"
+					   "title       0, 0, \"Excerption\"\n"
+					   "screen      2, 0, S_EX\n"
+					   "@VIEW_EX_ARTICLE 4, 2, 0, 0, \"1\", \"(1) Hello E2E\"\n"
+					   "!..         5, 2, 0, 0, \"Back\", \"(B) Back\"\n"
+					   "%\n") != 0)
+		{
+			goto cleanup;
+		}
+	}
+
 	// Data files the daemon loads at startup
 	{
 		static const char *data_files[] = {
@@ -2011,15 +2036,29 @@ int main(int argc, char *argv[])
 		 "\xe8\xaf\xb7\xe8\xbe\x93\xe5\x85\xa5\xe9\x9c\x80\xe8\xa6\x81\xe7\xbc\x96\xe8\xbe\x91\xe7\x9a\x84"
 		 "\xe6\x96\x87\xe4\xbb\xb6\xe7\xbc\x96\xe5\x8f\xb7", 5000, "data manager asks for a file number");
 	step(client_fd, "0\r", 2, "(U) Users", 5000, "invalid data file number returns to the info menu");
+	check_true(run_sql(db, "UPDATE section_config SET ex_menu_tm = NOW() WHERE SID = 1") == 0,
+			   "set section gen_ex timestamp");
 	send_pause(client_fd, "R", 1);
 	step(client_fd, "\r", 1, "已发送指令", 5000, "reloadconf reports the signal");
 	step(client_fd, " ", 1, "(U) Users", 5000, "reloadconf returns to the info menu");
+	sleep_ms(400);
 	send_pause(client_fd, "V", 1);
 	step(client_fd, "\r", 1, "\xe6\x9b\xb4\xe6\x96\xb0\xe6\x97\xa5\xe5\xbf\x97", 5000, "version pager opens");
 	step(client_fd, "\x1b[F", 3,
 		 "\xe6\x8c\x89\xe4\xbb\xbb\xe6\x84\x8f\xe9\x94\xae", 5000, "version reaches its end");
 	step(client_fd, " ", 1, "(U) Users", 5000, "version returns to the info menu");
 	step(client_fd, "\x1b[D", 3, "(G) Quit", 5000, "left returns to the main menu");
+
+	// Open the gen_ex directory loaded by the SIGHUP reload and read its excerption article
+	send_pause(client_fd, "E", 1);
+	step(client_fd, "\r", 1, "E2E-Section", 5000, "section group re-entered for ex directory");
+	step(client_fd, "\r", 1, "\xe2\x97\x8f Hello E2E", 5000, "article list re-entered for ex directory");
+	step(client_fd, "x", 1, "(1) Hello E2E", 5000, "open gen_ex directory");
+	step(client_fd, "1\r", 2, "bold", 5000, "view excerption article from the directory");
+	step(client_fd, "\x1b[D", 3, "(1) Hello E2E", 5000, "left returns from reader to the ex menu");
+	step(client_fd, "\x1b[D", 3, "\xe2\x97\x8f Hello E2E", 5000, "left closes the ex menu");
+	step(client_fd, "\x1b[D", 3, "E2E-Section", 5000, "left returns to the section group");
+	step(client_fd, "\x1b[D", 3, "(G) Quit", 5000, "left returns to the main menu before the hopper");
 
 	// Station hopper: menu navigation and relay to the fake remote site
 	if (have_libbbs)
