@@ -364,7 +364,7 @@ int get_data(int row, int col, char *prompt, char *buffer, int buffer_length, in
 		}
 		return -1;
 	}
-	snprintf(buffer, (size_t)buffer_length, "%s", get_data_value);
+	snprintf(buffer, (size_t)buffer_length, "%.*s", buffer_length > 0 ? buffer_length - 1 : 0, get_data_value);
 
 	return get_data_ret;
 }
