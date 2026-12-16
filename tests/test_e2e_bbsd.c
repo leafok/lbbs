@@ -389,6 +389,18 @@ static int seed_rows(MYSQL *db)
 		"VALUES (3, 'ModUser', 'mod@example.com', 'M', 333, 100, 0, NOW(), '')",
 		"INSERT INTO user_reginfo (UID, name, birthday, signup_dt, signup_ip) "
 		"VALUES (3, 'E2M', NOW(), NOW(), '127.0.0.1')",
+		"INSERT INTO user_list (UID, username, password, temp_password, enable, verified, p_login, p_post, p_msg) "
+		"VALUES (4, 'e2elock', SHA2('e2epass', 256), '', 1, 1, 1, 1, 1)",
+		"INSERT INTO user_pubinfo (UID, nickname, email, gender, life, exp, visit_count, last_login_dt, user_timezone) "
+		"VALUES (4, 'LockUser', 'lock@example.com', 'M', 333, 10, 0, NOW(), '')",
+		"INSERT INTO user_list (UID, username, password, temp_password, enable, verified, p_login, p_post, p_msg) "
+		"VALUES (5, 'e2edeny', SHA2('e2epass', 256), '', 1, 1, 0, 1, 1)",
+		"INSERT INTO user_pubinfo (UID, nickname, email, gender, life, exp, visit_count, last_login_dt, user_timezone) "
+		"VALUES (5, 'DenyUser', 'deny@example.com', 'M', 333, 10, 0, NOW(), '')",
+		"INSERT INTO user_list (UID, username, password, temp_password, enable, verified, p_login, p_post, p_msg) "
+		"VALUES (6, 'e2edead', SHA2('e2epass', 256), '', 1, 1, 1, 1, 1)",
+		"INSERT INTO user_pubinfo (UID, nickname, email, gender, life, exp, visit_count, last_login_dt, user_timezone) "
+		"VALUES (6, 'DeadUser', 'dead@example.com', 'M', 1, 10, 0, DATE_SUB(NOW(), INTERVAL 10 DAY), '')",
 		"INSERT INTO section_master (MID, SID, UID, begin_dt, end_dt, enable, major) "
 		"VALUES (1, 1, 3, DATE_SUB(NOW(), INTERVAL 1 DAY), DATE_ADD(NOW(), INTERVAL 1 DAY), 1, 1)",
 		"INSERT INTO bbs (AID, SID, TID, UID, username, nickname, title, CID, sub_dt, sub_ip, reply_note, "
@@ -1202,44 +1214,47 @@ static void fake_site_child(int listen_fd)
 {
 	int c;
 	char buf[4096];
-	size_t len = 0;
-
-	c = accept(listen_fd, NULL, NULL);
-	if (c < 0)
-	{
-		_exit(1);
-	}
-
-	(void)write_all(c, "REMOTE_BANNER\r\n", 15);
+	size_t len;
 
 	for (;;)
 	{
-		ssize_t n = read(c, buf + len, sizeof(buf) - 1 - len);
+		c = accept(listen_fd, NULL, NULL);
+		if (c < 0)
+		{
+			_exit(1);
+		}
+		len = 0;
+		buf[0] = '\0';
 
-		if (n <= 0)
-		{
-			break;
-		}
-		len += (size_t)n;
-		buf[len] = '\0';
+		(void)write_all(c, "REMOTE_BANNER\r\n", 15);
 
-		if (strstr(buf, "PING") != NULL)
+		for (;;)
 		{
-			(void)write_all(c, "PONG\r\n", 6);
-			len = 0;
-			buf[0] = '\0';
+			ssize_t n = read(c, buf + len, sizeof(buf) - 1 - len);
+
+			if (n <= 0)
+			{
+				break;
+			}
+			len += (size_t)n;
+			buf[len] = '\0';
+
+			if (strstr(buf, "PING") != NULL)
+			{
+				(void)write_all(c, "PONG\r\n", 6);
+				len = 0;
+				buf[0] = '\0';
+			}
+			else if (strstr(buf, "QUIT") != NULL)
+			{
+				(void)write_all(c, "BYE\r\n", 5);
+				sleep_ms(50);
+				break;
+			}
 		}
-		else if (strstr(buf, "QUIT") != NULL)
-		{
-			(void)write_all(c, "BYE\r\n", 5);
-			sleep_ms(50);
-			break;
-		}
+
+		close(c);
 	}
-
-	close(c);
-	close(listen_fd);
-	_exit(0);
 }
 
 static pid_t spawn_bbsd(const char *bbsd_path, const char *out_path)
@@ -1358,6 +1373,58 @@ static void stop_process(pid_t pid, int group)
 		}
 		(void)waitpid(pid, &status, 0);
 	}
+}
+
+static int open_telnet_login(int port, int *p_fd)
+{
+	int fd = connect_tcp(port);
+
+	if (fd < 0)
+	{
+		check_true(0, "auth session connects");
+		return -1;
+	}
+	if (!wait_marker(fd, "[U]: ", 8000, NULL, 0))
+	{
+		close(fd);
+		check_true(0, "auth charset prompt");
+		return -1;
+	}
+	if (!step(fd, "U\r", 2, "[V]: ", 5000, "auth UTF-8 selection") ||
+		!step(fd, "F\r", 2, "guest", 5000, "auth fixed width selection"))
+	{
+		close(fd);
+		return -1;
+	}
+	*p_fd = fd;
+	return 0;
+}
+
+static int ssh_password_auth(int port, const char *user, const char *pass)
+{
+	unsigned int p = (unsigned int)port;
+	ssh_session s;
+	int connected = 0;
+	int ret = -1;
+
+	if ((s = ssh_new()) == NULL)
+	{
+		return -1;
+	}
+	if (ssh_options_set(s, SSH_OPTIONS_HOST, "127.0.0.1") >= 0 &&
+		ssh_options_set(s, SSH_OPTIONS_PORT, &p) >= 0 &&
+		ssh_options_set(s, SSH_OPTIONS_USER, user) >= 0 &&
+		ssh_connect(s) == SSH_OK)
+	{
+		connected = 1;
+		ret = (ssh_userauth_password(s, user, pass) == SSH_AUTH_SUCCESS) ? 0 : -1;
+	}
+	if (connected)
+	{
+		ssh_disconnect(s);
+	}
+	ssh_free(s);
+	return ret;
 }
 
 static int find_source_file(const char *name, char *out, size_t out_len)
@@ -1635,7 +1702,9 @@ int main(int argc, char *argv[])
 				   "@LIST_ONLINE_USER 5, 2, 1, 0,   \"O\",    \"(O) Online\"\n"
 				   "@VERSION    6, 2, 1, 0,   \"V\",    \"(V) Version\"\n"
 				   "@FAVOR_TOPIC 7, 2, 1, 0,   \"F\",    \"(F) Favorites\"\n"
-				   "!..         8, 2, 0, 0,   \"Back\",   \"(B) Back\"\n"
+				   "@EDIT_INTRO 8, 2, 1, 0,   \"N\",    \"(N) Intro\"\n"
+				   "@EDIT_SIGN  9, 2, 1, 0,   \"S\",    \"(S) Sign\"\n"
+				   "!..         10, 2, 0, 0,   \"Back\",   \"(B) Back\"\n"
 				   "%\n") != 0)
 	{
 		goto cleanup;
@@ -1914,6 +1983,23 @@ int main(int argc, char *argv[])
 	send_pause(client_fd, "F", 1);
 	step(client_fd, "\r", 1, "Hello E2E", 5000, "favorite list shows the favorited topic");
 	step(client_fd, "\x1b[D", 3, "(U) Users", 5000, "left returns from the favorite list");
+	send_pause(client_fd, "N", 1);
+	step(client_fd, "\r", 1, "Ctrl-X", 5000, "intro editor opens");
+	step(client_fd, "E2E intro line", 14, "E2E intro line", 5000, "intro text is typed in the editor");
+	step(client_fd, "\x18", 1, "(S)", 5000, "intro save prompt");
+	step(client_fd, "S\r", 2,
+		 "\xe6\x8c\x89\xe4\xbb\xbb\xe6\x84\x8f\xe9\x94\xae", 5000, "intro save confirmation");
+	step(client_fd, " ", 1, "(U) Users", 5000, "intro returns to the info menu");
+	send_pause(client_fd, "S", 1);
+	step(client_fd, "\r", 1,
+		 "\xe8\xaf\xb7\xe8\xbe\x93\xe5\x85\xa5\xe9\x9c\x80\xe8\xa6\x81\xe7\xbc\x96\xe8\xbe\x91\xe7\x9a\x84"
+		 "\xe7\xad\xbe\xe5\x90\x8d\xe6\xa1\xa3\xe7\xbc\x96\xe5\x8f\xb7", 5000, "sign slot prompt");
+	step(client_fd, "1\r", 2, "Ctrl-X", 5000, "sign editor opens");
+	step(client_fd, "E2E sign line", 13, "E2E sign line", 5000, "sign text is typed in the editor");
+	step(client_fd, "\x18", 1, "(S)", 5000, "sign save prompt");
+	step(client_fd, "S\r", 2,
+		 "\xe6\x8c\x89\xe4\xbb\xbb\xe6\x84\x8f\xe9\x94\xae", 5000, "sign save confirmation");
+	step(client_fd, " ", 1, "(U) Users", 5000, "sign returns to the info menu");
 	send_pause(client_fd, "V", 1);
 	step(client_fd, "\r", 1, "\xe6\x9b\xb4\xe6\x96\xb0\xe6\x97\xa5\xe5\xbf\x97", 5000, "version pager opens");
 	step(client_fd, "\x1b[F", 3,
@@ -1950,6 +2036,122 @@ int main(int argc, char *argv[])
 	close(client_fd);
 	client_fd = -1;
 	sleep_ms(200);
+
+	// Authentication failures over telnet
+	{
+		// Wrong password once, then the correct password in the same session
+		if (open_telnet_login(bbsd_port, &client_fd) == 0)
+		{
+			step(client_fd, "e2euser\r", 8, "请输入密码", 5000, "retry username prompt");
+			step(client_fd, "wrongpass\r", 10, "错误的用户名或密码", 5000, "wrong password is reported");
+			step(client_fd, "e2euser\r", 8, "请输入密码", 5000, "retry password prompt");
+			step(client_fd, "e2epass\r", 8,
+				 "\xe6\x8c\x89\xe4\xbb\xbb\xe6\x84\x8f\xe9\x94\xae", 8000,
+				 "correct password after retry logs in");
+			step(client_fd, " ", 1, "(G) Quit", 5000, "retry login reaches the main menu");
+			send_pause(client_fd, "G", 1);
+			step(client_fd, "\r", 1,
+				 "\xe6\x8c\x89\xe4\xbb\xbb\xe6\x84\x8f\xe9\x94\xae", 5000, "retry logout notice");
+			send_pause(client_fd, " ", 1);
+			check_true(wait_eof(client_fd, 5000), "retry session closes after logout");
+			close(client_fd);
+			client_fd = -1;
+			sleep_ms(200);
+		}
+
+		// Three wrong passwords lock the account
+		if (open_telnet_login(bbsd_port, &client_fd) == 0)
+		{
+			for (int attempt = 0; attempt < 3; attempt++)
+			{
+				step(client_fd, "e2elock\r", 8, "请输入密码", 5000, "lock test username");
+				if (attempt < 2)
+				{
+					step(client_fd, "wrongp\r", 7, "错误的用户名或密码", 5000, "wrong password is reported");
+				}
+				else
+				{
+					step(client_fd, "wrongp\r", 7, "曾经有三次输入密码", 5000,
+						 "third failure shows the login error notice");
+				}
+			}
+			send_pause(client_fd, " ", 1);
+			check_true(wait_eof(client_fd, 5000), "failed login session closes");
+			close(client_fd);
+			client_fd = -1;
+			sleep_ms(200);
+		}
+		if (open_telnet_login(bbsd_port, &client_fd) == 0)
+		{
+			step(client_fd, "e2elock\r", 8, "请输入密码", 5000, "locked account username");
+			step(client_fd, "e2epass\r", 8, "账户存在多次失败登陆尝试", 5000, "locked account is refused");
+			close(client_fd);
+			client_fd = -1;
+			sleep_ms(200);
+		}
+
+		// Too many recent failures from the same subnet block every account
+		{
+			char sql[2048];
+			size_t off = 0;
+
+			off += (size_t)snprintf(sql + off, sizeof(sql) - off,
+									"INSERT INTO user_err_login_log (username, password, login_dt, login_ip) VALUES ");
+			for (int k = 0; k < 10 && off + 96 < sizeof(sql); k++)
+			{
+				off += (size_t)snprintf(sql + off, sizeof(sql) - off,
+										"%s('e2esrc%d', 'wrongpass', NOW(), '127.0.0.1')",
+										k == 0 ? "" : ",", k);
+			}
+			check_true(run_sql(db, sql) == 0, "synthetic failed login rows are seeded");
+			if (open_telnet_login(bbsd_port, &client_fd) == 0)
+			{
+				step(client_fd, "e2euser\r", 8, "请输入密码", 5000, "source limit username");
+				step(client_fd, "e2epass\r", 8, "来源存在多次失败登陆尝试", 5000,
+					 "source failure limit blocks login");
+				close(client_fd);
+				client_fd = -1;
+				sleep_ms(200);
+			}
+			check_true(run_sql(db, "DELETE FROM user_err_login_log WHERE username LIKE 'e2esrc%'") == 0,
+					   "synthetic failed login rows are removed");
+		}
+
+		// Disabled login, expired account, moderator over telnet and the registration notice
+		if (open_telnet_login(bbsd_port, &client_fd) == 0)
+		{
+			step(client_fd, "e2edeny\r", 8, "请输入密码", 5000, "disabled user username");
+			step(client_fd, "e2epass\r", 8, "无权登陆", 5000, "p_login=0 user is refused");
+			close(client_fd);
+			client_fd = -1;
+			sleep_ms(200);
+		}
+		if (open_telnet_login(bbsd_port, &client_fd) == 0)
+		{
+			step(client_fd, "e2edead\r", 8, "请输入密码", 5000, "expired account username");
+			step(client_fd, "e2epass\r", 8, "永远离开了我们的世界", 5000, "expired life account is refused");
+			close(client_fd);
+			client_fd = -1;
+			sleep_ms(200);
+		}
+		if (open_telnet_login(bbsd_port, &client_fd) == 0)
+		{
+			step(client_fd, "e2emod\r", 7, "请输入密码", 5000, "moderator telnet username");
+			step(client_fd, "e2epass\r", 8, "必须使用SSH方式登录", 5000, "moderator is refused on telnet");
+			close(client_fd);
+			client_fd = -1;
+			sleep_ms(200);
+		}
+		if (open_telnet_login(bbsd_port, &client_fd) == 0)
+		{
+			step(client_fd, "new\r", 4, "该功能尚未完成", 5000, "new user points at web registration");
+			send_pause(client_fd, " ", 1);
+			check_true(wait_eof(client_fd, 5000), "registration notice closes the session");
+			close(client_fd);
+			client_fd = -1;
+			sleep_ms(200);
+		}
+	}
 
 	// A user whose previous login predates the EULA is asked to accept it and sent back to log in
 	client_fd = connect_tcp(bbsd_port);
@@ -2002,6 +2204,7 @@ int main(int argc, char *argv[])
 	{
 		struct ssh_client sc;
 
+		check_true(ssh_password_auth(ssh_port, "e2emod", "badpass") != 0, "SSH rejects a wrong password");
 		check_true(ssh_open(ssh_port, "e2emod", "e2epass", &sc) == 0, "SSH client connects and authenticates");
 		if (sc.session != NULL)
 		{
@@ -2044,6 +2247,43 @@ int main(int argc, char *argv[])
 		}
 	}
 
+	// WebSocket handshake rejects malformed requests
+	{
+		static const struct
+		{
+			const char *req;
+			const char *marker;
+			const char *what;
+		} cases[] = {
+			{"POST / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", "405 Method Not Allowed",
+			 "WS rejects a non-GET handshake"},
+			{"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n",
+			 "400 Bad Request", "WS rejects a handshake without a key"},
+			{"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+			 "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 12\r\n\r\n",
+			 "426 Upgrade Required", "WS rejects an unsupported version"},
+		};
+
+		for (i = 0; i < (int)(sizeof(cases) / sizeof(cases[0])); i++)
+		{
+			int hfd = connect_tcp(ws_port);
+
+			check_true(hfd >= 0, "WS bad handshake connects");
+			if (hfd >= 0)
+			{
+				if (write_all(hfd, cases[i].req, strlen(cases[i].req)) == 0)
+				{
+					check_true(wait_marker(hfd, cases[i].marker, 5000, NULL, 0), cases[i].what);
+				}
+				else
+				{
+					check_true(0, cases[i].what);
+				}
+				close(hfd);
+			}
+		}
+	}
+
 	// WebSocket session: handshake, password login over masked frames, section list, resize
 	// control message and logout
 	{
@@ -2069,6 +2309,20 @@ int main(int argc, char *argv[])
 			ws_step(&wc, NULL, 0, 0x2, "E2E-Section", 5000, "WS left returns to the section group");
 			ws_send_pause(&wc, "\x1b[D", 3);
 			ws_step(&wc, NULL, 0, 0x2, "(G) Quit", 5000, "WS left returns to the main menu");
+
+			if (have_libbbs)
+			{
+				ws_send_pause(&wc, "S", 1);
+				ws_step(&wc, "\r", 1, 0x2, "(N) Net", 5000, "WS service menu");
+				ws_step(&wc, "\r", 1, 0x2, "TestSite", 5000, "WS bbs_net station menu");
+				ws_step(&wc, "\r", 1, 0x2, "REMOTE_BANNER", 10000, "WS relay shows the remote banner");
+				ws_step(&wc, "PING\r", 5, 0x2, "PONG", 5000, "WS relay forwards client input");
+				ws_step(&wc, "QUIT\r", 5, 0x2, "BYE", 5000, "WS relay returns the remote reply");
+				ws_step(&wc, NULL, 0, 0x2, "TestSite", 8000, "WS relay returns to the station menu");
+				ws_step(&wc, "\x03", 1, 0x2, "(N) Net", 5000, "WS Ctrl+C leaves the station menu");
+				ws_send_pause(&wc, "\x1b[D", 3);
+				ws_step(&wc, NULL, 0, 0x2, "(G) Quit", 5000, "WS left returns to the main menu");
+			}
 
 			ws_send_pause(&wc, "G", 1);
 			ws_step(&wc, "\r", 1, 0x2,
@@ -2110,6 +2364,17 @@ int main(int argc, char *argv[])
 	check_true(query_long(db, "SELECT COUNT(*) FROM bbs_article_op WHERE AID = 1 AND UID = 3 AND type = 'E'") == 1 &&
 				   query_long(db, "SELECT COUNT(*) FROM bbs_article_op WHERE AID = 1 AND UID = 3 AND type = 'O'") == 1,
 			   "excerption toggles logged E and O operations by the moderator");
+	check_true(query_long(db, "SELECT COUNT(*) FROM user_pubinfo WHERE UID = 1 AND introduction LIKE '%E2E intro line%' "
+							  "AND sign_1 LIKE '%E2E sign line%'") == 1,
+			   "intro and signature menu edits are stored");
+	check_true(query_long(db, "SELECT COUNT(*) FROM user_err_login_log WHERE username = 'e2euser'") >= 1,
+			   "failed password attempt is recorded");
+	check_true(query_long(db, "SELECT COUNT(*) FROM user_err_login_log WHERE username = 'e2elock'") == 3,
+			   "three failed attempts are recorded for the locked account");
+	check_true(query_long(db, "SELECT COUNT(*) FROM user_err_login_log WHERE username = 'e2emod'") >= 1,
+			   "failed SSH password attempt is recorded");
+	check_true(query_long(db, "SELECT COUNT(*) FROM user_err_login_log WHERE username LIKE 'e2esrc%'") == 0,
+			   "synthetic source-limit rows were removed");
 
 	// Daemon log shows the authenticated session and the relay
 	{
