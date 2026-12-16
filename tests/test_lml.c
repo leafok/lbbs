@@ -265,6 +265,101 @@ static int test_narrow_width(void)
 	return 0;
 }
 
+// Width limits, tab expansion and unclosed/unknown constructs exercise the remaining render paths
+static int test_branch_paths(void)
+{
+	char out[STR_OUT_BUF_SIZE];
+	int len;
+
+	printf("Test #6: width limits, tabs and unclosed constructs\n");
+
+	lml_cleanup();
+	len = lml_render("x", out, sizeof(out), 80, 0);
+	if (len != -1)
+	{
+		printf("Render after cleanup returned %d, expected -1\n", len);
+		return -1;
+	}
+	if (lml_init() != 0)
+	{
+		printf("lml_init() after cleanup failed\n");
+		return -1;
+	}
+
+	// width <= 0 means unlimited width
+	len = lml_render("abc", out, sizeof(out), 0, 0);
+	if (len != 3 || strcmp(out, "abc") != 0)
+	{
+		printf("width 0 mismatch: len=%d [%s]\n", len, out);
+		return -1;
+	}
+	len = lml_render("abc", out, sizeof(out), -3, 1);
+	if (len != 3 || strcmp(out, "abc") != 0)
+	{
+		printf("negative width mismatch: len=%d [%s]\n", len, out);
+		return -1;
+	}
+
+	// Tab expands to the next 4-column stop, and a tab at the line edge wraps instead of overflowing
+	len = lml_render("ab\tc", out, sizeof(out), 80, 0);
+	if (len != 5 || strcmp(out, "ab  c") != 0)
+	{
+		printf("tab expansion mismatch: len=%d [%s]\n", len, out);
+		return -1;
+	}
+	len = lml_render("abc\tx", out, sizeof(out), 3, 0);
+	if (len != 5 || strcmp(out, "abc\nx") != 0)
+	{
+		printf("tab wrap mismatch: len=%d [%s]\n", len, out);
+		return -1;
+	}
+
+	// An incomplete UTF-8 tail copies its bytes without reading past the terminator
+	len = lml_render("\xe4\xb8", out, sizeof(out), 80, 0);
+	if (len != 2 || memcmp(out, "\xe4\xb8", 2) != 0)
+	{
+		printf("incomplete UTF-8 mismatch: len=%d\n", len);
+		return -1;
+	}
+
+	// An unclosed tag at the end of the input is copied literally
+	len = lml_render("abc[b", out, sizeof(out), 80, 0);
+	if (len != 5 || strcmp(out, "abc[b") != 0)
+	{
+		printf("unclosed tag mismatch: len=%d [%s]\n", len, out);
+		return -1;
+	}
+
+	// An unknown tag that would overflow the line wraps first, then stays literal
+	len = lml_render("abcde[unknown]", out, sizeof(out), 5, 0);
+	if (len != (int)strlen(out) || strstr(out, "[unknown]") == NULL || strstr(out, "abcde\n") == NULL)
+	{
+		printf("unknown tag wrap mismatch: len=%d [%s]\n", len, out);
+		return -1;
+	}
+
+	// A tag output that does not fit the rest of the line moves to the next line
+	len = lml_render("abcde[url http://x]y[/url]", out, sizeof(out), 8, 0);
+	if (len != (int)strlen(out) || strstr(out, "abcde") == NULL ||
+		strstr(out, "（链接: http://x）") == NULL || strstr(out, "y") == NULL)
+	{
+		printf("tag wrap mismatch: len=%d [%s]\n", len, out);
+		return -1;
+	}
+
+	// A tag with a default parameter renders without an explicit parameter
+	len = lml_render("[image]", out, sizeof(out), 80, 0);
+	if (len <= 0 || strstr(out, "图片") == NULL)
+	{
+		printf("default param mismatch: len=%d [%s]\n", len, out);
+		return -1;
+	}
+
+	printf("Test #6: Done\n\n");
+
+	return 0;
+}
+
 int main(int argc, char *argv[])
 {
 	clock_t clock_begin;
@@ -361,6 +456,11 @@ int main(int argc, char *argv[])
 	}
 
 	if (test_narrow_width() != 0)
+	{
+		return -1;
+	}
+
+	if (test_branch_paths() != 0)
 	{
 		return -1;
 	}

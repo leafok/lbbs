@@ -6186,6 +6186,51 @@ static void test_recovery(void)
 	check_int(access(path, F_OK), -1, "#36 a normal exit writes no draft");
 	check_int(access(path_tmp, F_OK), -1, "#36 a normal exit leaves no temporary copy");
 
+	// A draft path that cannot be created is reported without disturbing the session
+	snprintf(BBS_username, sizeof(BBS_username), "%s", "bad/sub");
+	p_ed = editor_data_load("path fails\n");
+	reset_keys();
+	reset_screen_log();
+	push_keys("X");
+	ret = editor_display(p_ed);
+	check_int(ret, KEY_NULL, "#36 an uncreatable draft path still returns when input ends");
+	editor_data_cleanup(p_ed);
+	check_int(access("var/edit_temp/bad/sub", F_OK), -1, "#36 no draft is created under a missing path");
+
+	p_ed = editor_data_load("");
+	reset_keys();
+	reset_screen_log();
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#36 an empty editor with an uncreatable draft path skips the offer");
+	editor_data_cleanup(p_ed);
+	BBS_username[0] = '\0';
+
+	// A write failure on the temporary draft removes it and leaves no draft behind
+	if (access("/dev/full", W_OK) == 0)
+	{
+		static const char fail_path[] = "var/edit_temp/tst_full";
+		static const char fail_tmp[] = "var/edit_temp/tst_full.tmp";
+
+		unlink(fail_path);
+		unlink(fail_tmp);
+		if (symlink("/dev/full", fail_tmp) == 0)
+		{
+			snprintf(BBS_username, sizeof(BBS_username), "%s", "tst_full");
+			p_ed = editor_data_load("disk full\n");
+			reset_keys();
+			reset_screen_log();
+			push_keys("X");
+			ret = editor_display(p_ed);
+			check_int(ret, KEY_NULL, "#36 a failed draft write still returns when input ends");
+			editor_data_cleanup(p_ed);
+			check_int(access(fail_tmp, F_OK), -1, "#36 a failed draft write removes the temporary copy");
+			check_int(access(fail_path, F_OK), -1, "#36 a failed draft write leaves no draft");
+			BBS_username[0] = '\0';
+		}
+		unlink(fail_tmp);
+	}
+
 	unlink(path);
 	unlink(path_tmp);
 	unlink(path_bak);
