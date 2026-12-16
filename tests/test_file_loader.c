@@ -169,6 +169,25 @@ static void test_error_paths(void)
 			   "missing shm lookup returns NULL");
 	check_int(detach_file_shm(NULL), -1, "detaching NULL shm is rejected");
 
+	check_int(file_shm_exists(files[0]), 0, "unloaded file shm is absent");
+	check_int(load_file(files[0]), 0, "reload file for existence probe");
+	check_int(file_shm_exists(files[0]), 1, "loaded file shm is found");
+	check_int(unload_file(files[0]), 0, "unload file after existence probe");
+	check_int(file_shm_exists(files[0]), 0, "file shm is absent after probe unload");
+
+	{
+		const char *empty_path = "~test_file_loader_empty.txt";
+		FILE *fp = fopen(empty_path, "w");
+
+		check_true(fp != NULL, "create empty fixture");
+		if (fp != NULL)
+		{
+			fclose(fp);
+		}
+		check_int(load_file(empty_path), -1, "empty file cannot be mapped");
+		unlink(empty_path);
+	}
+
 	section_report(6);
 }
 
