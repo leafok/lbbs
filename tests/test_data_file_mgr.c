@@ -431,6 +431,75 @@ int main(void)
 	}
 	section_report(8);
 
+	// #9: only the base file exists, so the editor opens that copy
+	printf("Testing #9 ...\n");
+	remove_files();
+	write_file(BASE_FILE, "base\n");
+	reset_keys();
+	push_key(Ctrl('X'));
+	push_key('S');
+	ret = data_file_mgr(NULL);
+	check_int(ret, REDRAW, "base-only file still saves");
+	read_file(USER_FILE, content, sizeof(content));
+	check_str(content, "base\n", "base-only load creates and saves the .user copy");
+	read_file(BASE_FILE, content, sizeof(content));
+	check_str(content, "base\n", "base-only load preserves the base file");
+	section_report(9);
+
+	// #10: an empty file cannot be mapped and is refused without touching it
+	printf("Testing #10 ...\n");
+	remove_files();
+	write_file(USER_FILE, "");
+	reset_keys();
+	push_key('S');
+	ret = data_file_mgr(NULL);
+	check_int(ret, REDRAW, "empty file still returns REDRAW");
+	read_file(USER_FILE, content, sizeof(content));
+	check_str(content, "", "empty file is left empty");
+	section_report(10);
+
+	// #11: an invalid key re-prompts; timeout exits without saving
+	printf("Testing #11 ...\n");
+	remove_files();
+	write_file(USER_FILE, "hello\n");
+	reset_keys();
+	push_key(Ctrl('X'));
+	push_key('?');
+	push_key('S');
+	ret = data_file_mgr(NULL);
+	check_int(ret, REDRAW, "invalid key then save returns REDRAW");
+	read_file(USER_FILE, content, sizeof(content));
+	check_str(content, "hello\n", "invalid key preserves the text before save");
+
+	remove_files();
+	write_file(USER_FILE, "hello\n");
+	reset_keys();
+	push_key(Ctrl('X'));
+	push_key(KEY_TIMEOUT);
+	ret = data_file_mgr(NULL);
+	check_int(ret, REDRAW, "timeout returns REDRAW");
+	read_file(USER_FILE, content, sizeof(content));
+	check_str(content, "hello\n", "timeout leaves the .user copy alone");
+	section_report(11);
+
+	// #12: the .user copy cannot be opened for writing
+	printf("Testing #12 ...\n");
+	remove_files();
+	write_file(USER_FILE, "hello\n");
+	if (chmod(USER_FILE, 0444) == 0)
+	{
+		reset_keys();
+		push_key(Ctrl('X'));
+		push_key('S');
+		ret = data_file_mgr(NULL);
+		check_int(ret, REDRAW, "read-only .user save returns REDRAW");
+		read_file(USER_FILE, content, sizeof(content));
+		check_str(content, "hello\n", "read-only .user copy is preserved");
+		check_int(read_file(BASE_FILE, content, sizeof(content)), -1, "read-only .user save creates no base file");
+		chmod(USER_FILE, 0644);
+	}
+	section_report(12);
+
 	remove_files();
 	rmdir("data");
 
