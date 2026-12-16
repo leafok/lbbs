@@ -377,6 +377,12 @@ static int seed_rows(MYSQL *db)
 		"VALUES (1, 'E2EUser', 'e2e@example.com', 'M', 333, 100, 0, NOW(), '')",
 		"INSERT INTO user_reginfo (UID, name, birthday, signup_dt, signup_ip) "
 		"VALUES (1, 'E2E', NOW(), NOW(), '127.0.0.1')",
+		"INSERT INTO user_list (UID, username, password, temp_password, enable, verified, p_login, p_post, p_msg) "
+		"VALUES (2, 'e2eold', SHA2('e2epass', 256), '', 1, 1, 1, 1, 1)",
+		"INSERT INTO user_pubinfo (UID, nickname, email, gender, life, exp, visit_count, last_login_dt, user_timezone) "
+		"VALUES (2, 'OldUser', 'old@example.com', 'M', 333, 50, 0, '2020-01-01 00:00:00', '')",
+		"INSERT INTO user_reginfo (UID, name, birthday, signup_dt, signup_ip) "
+		"VALUES (2, 'E2O', NOW(), NOW(), '127.0.0.1')",
 		"INSERT INTO bbs (AID, SID, TID, UID, username, nickname, title, CID, sub_dt, sub_ip, reply_note, "
 		"visible, exp, last_reply_dt, last_reply_UID, last_reply_username, last_reply_nickname, transship, "
 		"`lock`, reply_count, icon, length, excerption, ontop, `static`, gen_ex, m_del, old_SID) "
@@ -384,11 +390,34 @@ static int seed_rows(MYSQL *db)
 		"1, 'e2euser', 'E2EUser', 0, 0, 0, 0, 20, 0, 0, 0, 0, 0, 0)",
 		"INSERT INTO bbs_content (CID, AID, content) "
 		"VALUES (1, 1, 'Hello E2E [b]bold[/b]\\nsecond line')",
+		"INSERT INTO bbs (AID, SID, TID, UID, username, nickname, title, CID, sub_dt, sub_ip, reply_note, "
+		"visible, exp, last_reply_dt, last_reply_UID, last_reply_username, last_reply_nickname, transship, "
+		"`lock`, reply_count, icon, length, excerption, ontop, `static`, gen_ex, m_del, old_SID) "
+		"VALUES (2, 1, 0, 1, 'e2euser', 'E2EUser', 'Long E2E', 2, NOW(), '127.0.0.1', 1, 1, 0, NOW(), "
+		"1, 'e2euser', 'E2EUser', 0, 0, 0, 0, 1200, 0, 0, 0, 0, 0, 0)",
 		NULL};
 
 	for (int i = 0; inserts[i] != NULL; i++)
 	{
 		if (run_sql(db, inserts[i]) != 0)
+		{
+			return -1;
+		}
+	}
+
+	{
+		char sql[8192];
+		size_t off;
+		int line;
+
+		off = (size_t)snprintf(sql, sizeof(sql),
+							   "INSERT INTO bbs_content (CID, AID, content) VALUES (2, 2, '");
+		for (line = 1; line <= 60 && off + 32 < sizeof(sql); line++)
+		{
+			off += (size_t)snprintf(sql + off, sizeof(sql) - off, "Line-%02d pagercontent\\n", line);
+		}
+		snprintf(sql + off, sizeof(sql) - off, "')");
+		if (run_sql(db, sql) != 0)
 		{
 			return -1;
 		}
@@ -1065,7 +1094,8 @@ int main(int argc, char *argv[])
 				   "screen      2, 0, S_INFO\n"
 				   "@LIST_USER 4, 2, 1, 0,   \"U\",    \"(U) Users\"\n"
 				   "@LIST_ONLINE_USER 5, 2, 1, 0,   \"O\",    \"(O) Online\"\n"
-				   "!..         6, 2, 0, 0,   \"Back\",   \"(B) Back\"\n"
+				   "@VERSION    6, 2, 1, 0,   \"V\",    \"(V) Version\"\n"
+				   "!..         7, 2, 0, 0,   \"Back\",   \"(B) Back\"\n"
 				   "%\n") != 0)
 	{
 		goto cleanup;
@@ -1271,6 +1301,19 @@ int main(int argc, char *argv[])
 	step(client_fd, "\x1b[D", 3, "E2E-Section", 5000, "left returns to the section group");
 	sleep_ms(2000);
 	step(client_fd, "\r", 1, "Post Title", 5000, "board list shows the posted article");
+
+	// Long article: Home selects the first row, Down the second (Long E2E)
+	send_pause(client_fd, "\x1b[H", 3);
+	send_pause(client_fd, "\x1b[B", 3);
+	step(client_fd, "\r", 1, "Line-01 pagercontent", 5000, "long article first page");
+	send_pause(client_fd, "\x1b[6~", 4);
+	send_pause(client_fd, "\x1b[5~", 4);
+	send_pause(client_fd, "\x1b[B", 3);
+	send_pause(client_fd, "\x1b[A", 3);
+	step(client_fd, "\x1b[F", 3, "Line-60 pagercontent", 5000, "End shows the article tail");
+	step(client_fd, "\x1b[H", 3, "Line-01 pagercontent", 5000, "Home returns to the article head");
+	step(client_fd, "\x1b[D", 3, "\xe2\x97\x8f Hello E2E", 5000, "left returns to the article list");
+
 	step(client_fd, "\x1b[D", 3, "E2E-Section", 5000, "left returns to the section group");
 	step(client_fd, "\x1b[D", 3, "(G) Quit", 5000, "left returns to the main menu");
 
@@ -1282,12 +1325,20 @@ int main(int argc, char *argv[])
 	send_pause(client_fd, "\x1b[A", 3);
 	send_pause(client_fd, "\x1b[6~", 4);
 	send_pause(client_fd, "\x1b[5~", 4);
+	step(client_fd, "s", 1, "\xe6\x9f\xa5\xe6\x89\xbe\xe8\xb0\x81", 5000, "user search prompt");
+	step(client_fd, "e2eu\r", 5, "\xe4\xb8\x8a\xe7\xab\x99", 5000, "search shows the user detail");
+	step(client_fd, " ", 1, "E2EUser", 5000, "user detail returns to the user list");
 	step(client_fd, "\x1b[D", 3, "(U) Users", 5000, "left returns to the info menu");
 	send_pause(client_fd, "O", 1);
 	step(client_fd, "\r", 1, "e2euser", 5000, "online user list shows the session");
 	send_pause(client_fd, "\x1b[B", 3);
 	send_pause(client_fd, "\x1b[A", 3);
 	step(client_fd, "\x1b[D", 3, "(U) Users", 5000, "left returns to the info menu");
+	send_pause(client_fd, "V", 1);
+	step(client_fd, "\r", 1, "\xe6\x9b\xb4\xe6\x96\xb0\xe6\x97\xa5\xe5\xbf\x97", 5000, "version pager opens");
+	step(client_fd, "\x1b[F", 3,
+		 "\xe6\x8c\x89\xe4\xbb\xbb\xe6\x84\x8f\xe9\x94\xae", 5000, "version reaches its end");
+	step(client_fd, " ", 1, "(U) Users", 5000, "version returns to the info menu");
 	step(client_fd, "\x1b[D", 3, "(G) Quit", 5000, "left returns to the main menu");
 
 	// Station hopper: menu navigation and relay to the fake remote site
@@ -1320,13 +1371,64 @@ int main(int argc, char *argv[])
 	client_fd = -1;
 	sleep_ms(200);
 
-	// Database side effects of the session
+	// A user whose previous login predates the EULA is asked to accept it and sent back to log in
+	client_fd = connect_tcp(bbsd_port);
+	check_true(client_fd >= 0, "EULA session connects");
+	if (client_fd >= 0)
+	{
+		check_true(wait_marker(client_fd, "[U]: ", 8000, NULL, 0), "EULA charset prompt");
+		step(client_fd, "U\r", 2, "[V]: ", 5000, "EULA UTF-8 selection");
+		step(client_fd, "F\r", 2, "guest", 5000, "EULA fixed width selection");
+		step(client_fd, "e2eold\r", 8,
+			 "\xe8\xaf\xb7\xe8\xbe\x93\xe5\x85\xa5\xe5\xaf\x86\xe7\xa0\x81", 5000, "EULA username");
+		step(client_fd, "e2epass\r", 8,
+			 "\xe6\x8c\x89\xe4\xbb\xbb\xe6\x84\x8f\xe9\x94\xae", 8000, "EULA update notice");
+		step(client_fd, " ", 1, "(2025", 5000, "EULA agreement text opens");
+		step(client_fd, "\x1b[F", 3,
+			 "\xe6\x8c\x89\xe4\xbb\xbb\xe6\x84\x8f\xe9\x94\xae", 5000, "EULA text reaches its end");
+		step(client_fd, " ", 1, "\xe6\x98\xaf\xe5\x90\xa6\xe6\x8e\xa5\xe5\x8f\x97", 5000, "EULA accept prompt");
+		step(client_fd, "A", 1,
+			 "\xe6\x8c\x89\xe4\xbb\xbb\xe6\x84\x8f\xe9\x94\xae", 5000, "EULA accepted notice");
+		send_pause(client_fd, " ", 1);
+		check_true(wait_eof(client_fd, 5000), "EULA session closes after acceptance");
+		close(client_fd);
+		client_fd = -1;
+		sleep_ms(200);
+	}
+
+	// Guest login skips the password and gets the shared guest privileges
+	client_fd = connect_tcp(bbsd_port);
+	check_true(client_fd >= 0, "guest session connects");
+	if (client_fd >= 0)
+	{
+		check_true(wait_marker(client_fd, "[U]: ", 8000, NULL, 0), "guest charset prompt");
+		step(client_fd, "U\r", 2, "[V]: ", 5000, "guest UTF-8 selection");
+		step(client_fd, "F\r", 2, "guest", 5000, "guest fixed width selection");
+		step(client_fd, "guest\r", 6,
+			 "\xe6\x8c\x89\xe4\xbb\xbb\xe6\x84\x8f\xe9\x94\xae", 8000, "guest login notice");
+		step(client_fd, " ", 1, "(G) Quit", 5000, "guest main menu");
+		send_pause(client_fd, "G", 1);
+		step(client_fd, "\r", 1,
+			 "\xe6\x8c\x89\xe4\xbb\xbb\xe6\x84\x8f\xe9\x94\xae", 5000, "guest goodbye notice");
+		send_pause(client_fd, " ", 1);
+		check_true(wait_eof(client_fd, 5000), "guest session closes after logout");
+		close(client_fd);
+		client_fd = -1;
+		sleep_ms(200);
+	}
+
+	// Database side effects of the sessions
 	check_true(query_long(db, "SELECT visit_count FROM user_pubinfo WHERE UID = 1") >= 1,
 			   "login bumped user_pubinfo.visit_count");
 	check_true(query_long(db, "SELECT COUNT(*) FROM view_article_log WHERE UID = 1 AND AID = 1") >= 1,
 			   "reading the article wrote view_article_log");
 	check_true(query_long(db, "SELECT COUNT(*) FROM user_online WHERE UID = 1") == 0,
 			   "logout removed the user_online row");
+	check_true(query_long(db, "SELECT COUNT(*) FROM user_pubinfo WHERE UID = 2 AND visit_count >= 1 "
+							  "AND last_login_dt >= DATE_SUB(NOW(), INTERVAL 1 DAY)") == 1,
+			   "EULA acceptance recorded the new login time");
+	check_true(query_long(db, "SELECT COUNT(*) FROM user_online") == 0,
+			   "no session left an online row behind");
 	check_true(query_long(db, "SELECT COUNT(*) FROM bbs b JOIN bbs_content c ON b.CID = c.CID "
 							  "WHERE b.title = 'Post Title' AND c.content LIKE '%Posted body line%'") == 1,
 			   "the posted article is stored with its body");

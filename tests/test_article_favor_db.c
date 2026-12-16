@@ -28,25 +28,56 @@ static MYSQL *test_db = NULL;
 #undef db_open
 #undef mysql_close
 
+// Article and section pool lookups for query_favor_articles(); default empty so the other tests
+// keep the no-op behavior.
+static ARTICLE stub_articles[8];
+static int stub_article_cnt = 0;
+static SECTION_LIST stub_sections[2];
+static int stub_section_missing[2] = {0, 0};
+static int stub_info_fail_sid = -1;
+
 ARTICLE *article_block_find_by_aid(int32_t aid)
 {
-	(void)aid;
+	int i;
+
+	for (i = 0; i < stub_article_cnt; i++)
+	{
+		if (stub_articles[i].aid == aid)
+		{
+			return &stub_articles[i];
+		}
+	}
 	return NULL;
 }
 
 SECTION_LIST *section_list_find_by_sid(int32_t sid)
 {
-	(void)sid;
+	int i;
+
+	for (i = 0; i < 2; i++)
+	{
+		if (stub_sections[i].sid == sid && !stub_section_missing[i])
+		{
+			return &stub_sections[i];
+		}
+	}
 	return NULL;
 }
 
 int get_section_info(SECTION_LIST *p_section, char *sname, char *stitle, char *master_list)
 {
-	(void)p_section;
-	(void)sname;
 	(void)stitle;
 	(void)master_list;
-	return -1;
+
+	if (p_section == NULL || p_section->sid == stub_info_fail_sid)
+	{
+		return -1;
+	}
+	if (sname != NULL)
+	{
+		snprintf(sname, BBS_section_name_max_len + 1, "S%d", p_section->sid);
+	}
+	return 0;
 }
 
 static int check_count = 0;
@@ -225,6 +256,110 @@ int main(int argc, char *argv[])
 		  "reloaded favorites include 105 new rows");
 	CHECK(article_favor_unload(&loaded) == 0, "unload favorites");
 	CHECK(article_favor_unload(&favor) == 0, "unload original favorites");
+
+	printf("Testing query_favor_articles() ...\n");
+	{
+		ARTICLE_FAVOR qf;
+		const ARTICLE *pages[4];
+		char snames[4][BBS_section_name_max_len + 1];
+		int count;
+		int page_count;
+		int i;
+
+		memset(&qf, 0, sizeof(qf));
+		qf.uid = 3;
+		CHECK(query_favor_articles(NULL, 0, 2, pages, snames, &count, &page_count) == -1,
+			  "NULL favorite list is rejected");
+		count = 0;
+		page_count = 0;
+		CHECK(query_favor_articles(&qf, 0, 0, pages, snames, &count, &page_count) == -1,
+			  "zero page size is rejected");
+		CHECK(query_favor_articles(&qf, 0, 2, NULL, snames, &count, &page_count) == -1,
+			  "NULL article output is rejected");
+		CHECK(query_favor_articles(&qf, 0, 2, pages, snames, NULL, &page_count) == -1,
+			  "NULL article count is rejected");
+		CHECK(query_favor_articles(&qf, 0, 2, pages, snames, &count, NULL) == -1,
+			  "NULL page count is rejected");
+
+		count = -1;
+		page_count = -1;
+		CHECK(query_favor_articles(&qf, 0, 2, pages, snames, &count, &page_count) == 0,
+			  "empty favorite list returns 0");
+		CHECK(count == 0 && page_count == 0, "empty favorite list has no pages");
+
+		memset(stub_articles, 0, sizeof(stub_articles));
+		stub_article_cnt = 3;
+		stub_articles[0].aid = 10;
+		stub_articles[0].sid = 1;
+		stub_articles[1].aid = 11;
+		stub_articles[1].sid = 1;
+		stub_articles[2].aid = 12;
+		stub_articles[2].sid = 2;
+		memset(stub_sections, 0, sizeof(stub_sections));
+		stub_sections[0].sid = 1;
+		stub_sections[1].sid = 2;
+		stub_section_missing[0] = stub_section_missing[1] = 0;
+		stub_info_fail_sid = -1;
+
+		qf.aid_base_cnt = 3;
+		qf.aid_base[0] = 10;
+		qf.aid_base[1] = 11;
+		qf.aid_base[2] = 12;
+
+		count = 0;
+		page_count = 0;
+		CHECK(query_favor_articles(&qf, 0, 2, pages, snames, &count, &page_count) == 0,
+			  "first page query returns 0");
+		CHECK(page_count == 2 && count == 2, "first page has two items over two pages");
+		CHECK(pages[0] == &stub_articles[0] && pages[1] == &stub_articles[1] &&
+				  strcmp(snames[0], "S1") == 0 && strcmp(snames[1], "S1") == 0,
+			  "first page articles and section names");
+
+		CHECK(query_favor_articles(&qf, 1, 2, pages, snames, &count, &page_count) == 0,
+			  "last page query returns 0");
+		CHECK(count == 1 && pages[0] == &stub_articles[2] && strcmp(snames[0], "S2") == 0,
+			  "last page has the odd item with its section name");
+
+		CHECK(query_favor_articles(&qf, -1, 2, pages, snames, &count, &page_count) == -1,
+			  "negative page id is rejected");
+		CHECK(query_favor_articles(&qf, 2, 2, pages, snames, &count, &page_count) == -1,
+			  "page id past the end is rejected");
+
+		// Article whose section is gone is skipped but kept in the list
+		stub_section_missing[1] = 1;
+		CHECK(query_favor_articles(&qf, 1, 2, pages, snames, &count, &page_count) == 0,
+			  "missing section does not fail the query");
+		CHECK(count == 0 && qf.aid_base_cnt == 3, "missing section item is skipped and kept");
+		stub_section_missing[1] = 0;
+
+		// Section name lookup failure is skipped the same way
+		stub_info_fail_sid = 2;
+		CHECK(query_favor_articles(&qf, 1, 2, pages, snames, &count, &page_count) == 0,
+			  "section info failure does not fail the query");
+		CHECK(count == 0 && qf.aid_base_cnt == 3, "section info failure item is skipped and kept");
+		stub_info_fail_sid = -1;
+
+		// An aid that no longer resolves to an article is removed from the favorite list
+		qf.aid_base_cnt = 3;
+		qf.aid_base[0] = 10;
+		qf.aid_base[1] = 99;
+		qf.aid_base[2] = 12;
+		count = 0;
+		page_count = 0;
+		CHECK(query_favor_articles(&qf, 0, 3, pages, snames, &count, &page_count) == 0,
+			  "missing article query returns 0");
+		CHECK(count == 2 && pages[0] == &stub_articles[0] && pages[1] == &stub_articles[2],
+			  "remaining articles fill the page around the removed one");
+		CHECK(qf.aid_base_cnt == 2 && qf.aid_base[0] == 10 && qf.aid_base[1] == 12,
+			  "missing article is removed from the baseline");
+		CHECK(qf.aid_inc_cnt == 0, "removal is merged after saving");
+		CHECK(query_long(db, "SELECT COUNT(*) FROM article_favorite WHERE UID = 3 AND AID = 99") == 0,
+			  "removed article is gone from the database");
+		for (i = 0; i < 4; i++)
+		{
+			snames[i][0] = '\0';
+		}
+	}
 
 	printf("article_favor_db: %d of %d checks passed\n", check_count - failed_count, check_count);
 
