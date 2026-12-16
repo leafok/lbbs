@@ -11,7 +11,7 @@ unit_TESTS = test_trie_dict test_file_loader test_section_list test_lml test_art
 
 TESTS = $(unit_TESTS)
 EXTRA_DIST = e2e_schema.sql
-check_PROGRAMS = $(unit_TESTS) test_ssh_server
+check_PROGRAMS = $(unit_TESTS)
 
 SRC = ${top_srcdir}/src
 INNBBSD = ${top_srcdir}/utils/innbbsd
@@ -27,7 +27,6 @@ test_ws_SOURCES = ${SRC}/base64.c ${SRC}/ws.c ${SRC}/log.c test_ws.c
 # src/bbsd from a private /tmp install directory.
 test_e2e_bbsd_CPPFLAGS = -DTOP_SRCDIR=\"$(abs_top_srcdir)\" -DTOP_BUILDDIR=\"$(abs_top_builddir)\"
 test_e2e_bbsd_SOURCES = test_e2e_bbsd.c
-test_ssh_server_SOURCES = ${SRC}/log.c test_ssh_server.c
 test_article_favor_SOURCES = ${SRC}/article_favor.c ${SRC}/bbs.c ${SRC}/common.c ${SRC}/database.c ${SRC}/log.c ${SRC}/section_list.c \
 							 test_article_favor.c ${SRC}/trie_dict.c ${SRC}/user_list.c ${SRC}/user_priv.c ${SRC}/user_stat.c
 # test_article_favor_db.c takes article_favor.c in as source so the module's db_open()/mysql_close()
