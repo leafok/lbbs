@@ -1427,6 +1427,32 @@ static int ssh_password_auth(int port, const char *user, const char *pass)
 	return ret;
 }
 
+static pid_t find_first_child(pid_t parent)
+{
+#ifdef __linux__
+	char path[64];
+	char buf[256];
+	FILE *fp;
+	long child = 0;
+
+	snprintf(path, sizeof(path), "/proc/%d/task/%d/children", (int)parent, (int)parent);
+	fp = fopen(path, "r");
+	if (fp == NULL)
+	{
+		return -1;
+	}
+	if (fgets(buf, sizeof(buf), fp) != NULL)
+	{
+		(void)sscanf(buf, "%ld", &child);
+	}
+	fclose(fp);
+	return (pid_t)child;
+#else
+	(void)parent;
+	return -1;
+#endif
+}
+
 static int find_source_file(const char *name, char *out, size_t out_len)
 {
 	char path[PATH_LEN_MAX];
@@ -2090,6 +2116,34 @@ int main(int argc, char *argv[])
 	client_fd = -1;
 	sleep_ms(200);
 
+	// Kill the loader child and verify the daemon relaunches it
+	{
+		pid_t old_loader;
+		pid_t new_loader = -1;
+		long long deadline;
+
+		sleep_ms(500);
+		old_loader = find_first_child(bbsd_pid);
+		check_true(old_loader > 0, "loader child process is present");
+		if (old_loader > 0)
+		{
+			check_true(kill(old_loader, SIGKILL) == 0, "loader child is killed");
+			deadline = monotonic_ms() + 8000;
+			while (monotonic_ms() < deadline)
+			{
+				sleep_ms(100);
+				new_loader = find_first_child(bbsd_pid);
+				if (new_loader > 0 && new_loader != old_loader)
+				{
+					break;
+				}
+				new_loader = -1;
+			}
+			check_true(new_loader > 0 && new_loader != old_loader, "loader is relaunched after being killed");
+		}
+		sleep_ms(500);
+	}
+
 	// Authentication failures over telnet
 	{
 		// Wrong password once, then the correct password in the same session
@@ -2466,17 +2520,33 @@ int main(int argc, char *argv[])
 
 	// Daemon log shows the authenticated session and the relay
 	{
-		char log_buf[8192];
+		char log_buf[65536];
 
 		path_join(path_tmp, sizeof(path_tmp), path_log, "bbsd.log");
 		if (read_file_head(path_tmp, log_buf, sizeof(log_buf)) == 0)
 		{
 			check_true(strstr(log_buf, "User [e2euser] authenticated successfully") != NULL,
 					   "bbsd log records the authentication");
+			check_true(strstr(log_buf, "was killed, status=9") != NULL,
+					   "bbsd log records the killed loader");
 			if (have_libbbs)
 			{
 				check_true(strstr(log_buf, "BBSNET connect to 127.0.0.1") != NULL,
 						   "bbsd log records the BBSNET connection");
+			}
+			{
+				char err_buf[4096];
+
+				path_join(path_tmp, sizeof(path_tmp), path_log, "error.log");
+				if (read_file_head(path_tmp, err_buf, sizeof(err_buf)) == 0)
+				{
+					check_true(strstr(err_buf, "section_list_loader process exited unexpectedly. Try restarting...") != NULL,
+							   "error log records the loader restart");
+				}
+				else
+				{
+					check_true(0, "error.log is readable");
+				}
 			}
 		}
 		else
