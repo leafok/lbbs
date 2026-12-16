@@ -1099,6 +1099,144 @@ int main(int argc, char *argv[])
 	}
 	printf("Completed testing #8\n");
 
+	printf("Testing #9 ...\n");
+	{
+		SECTION_LIST *p_sec = p_section[0];
+		int32_t base_aid = article_block_last_aid() + 10;
+		ARTICLE *p_root;
+		ARTICLE tmp;
+
+		if (section_list_rw_lock(p_sec) < 0)
+		{
+			printf("section_list_rw_lock() for #9 failed\n");
+			return -9;
+		}
+		section_list_reset_articles(p_sec);
+		section_list_rw_unlock(p_sec);
+
+		if (section_list_rw_lock(p_sec) < 0)
+		{
+			printf("section_list_rw_lock() for #9 append failed\n");
+			return -9;
+		}
+		memset(&article, 0, sizeof(article));
+		article.aid = base_aid;
+		article.tid = 0;
+		article.sid = p_sec->sid;
+		article.cid = base_aid;
+		article.uid = 1;
+		article.visible = 1;
+		article.ontop = 1;
+		if (section_list_append_article(p_sec, &article) < 0)
+		{
+			printf("append root for #9 failed\n");
+			return -9;
+		}
+		for (i = 1; i <= 2; i++)
+		{
+			memset(&article, 0, sizeof(article));
+			article.aid = base_aid + i;
+			article.tid = base_aid;
+			article.sid = p_sec->sid;
+			article.cid = base_aid + i;
+			article.uid = 2;
+			article.visible = 1;
+			if (section_list_append_article(p_sec, &article) < 0)
+			{
+				printf("append reply for #9 failed\n");
+				return -9;
+			}
+		}
+		memset(&article, 0, sizeof(article));
+		article.aid = base_aid + 10;
+		article.tid = 0;
+		article.sid = p_sec->sid;
+		article.cid = base_aid + 10;
+		article.uid = 1;
+		article.visible = 1;
+		if (section_list_append_article(p_sec, &article) < 0)
+		{
+			printf("append second root for #9 failed\n");
+			return -9;
+		}
+		section_list_rw_unlock(p_sec);
+
+		if (article_count_of_topic(base_aid) != 3)
+		{
+			printf("article_count_of_topic() = %d, expected 3\n", article_count_of_topic(base_aid));
+			return -9;
+		}
+		if (article_count_of_topic(base_aid + 10) != 1 || article_count_of_topic(9999999) != 0)
+		{
+			printf("article_count_of_topic() mismatched for root/missing\n");
+			return -9;
+		}
+		if (section_list_find_by_name("NoSuchSection_xyz") != NULL || section_list_find_by_sid(-99999) != NULL)
+		{
+			printf("missing section lookup returned a section\n");
+			return -9;
+		}
+		if (article_block_find_by_index(-1) != NULL || article_block_find_by_index(1000000000) != NULL)
+		{
+			printf("article_block_find_by_index() out of range returned non-NULL\n");
+			return -9;
+		}
+
+		p_root = article_block_find_by_aid(base_aid);
+		if (p_root == NULL)
+		{
+			printf("root article missing after append\n");
+			return -9;
+		}
+		if (section_list_rw_lock(p_sec) < 0)
+		{
+			return -9;
+		}
+		if (section_list_update_article_ontop(NULL, p_root) != -1 ||
+			section_list_update_article_ontop(p_sec, NULL) != -1)
+		{
+			printf("update_article_ontop() accepted NULL\n");
+			return -9;
+		}
+		tmp = *p_root;
+		tmp.sid = p_sec->sid + 1;
+		if (section_list_update_article_ontop(p_sec, &tmp) != -2)
+		{
+			printf("update_article_ontop() accepted mismatched sid\n");
+			return -9;
+		}
+		if (section_list_update_article_ontop(p_sec, p_root) != 0 || p_sec->ontop_article_count != 1)
+		{
+			printf("update_article_ontop() duplicate ontop state wrong\n");
+			return -9;
+		}
+		p_root->ontop = 0;
+		if (section_list_update_article_ontop(p_sec, p_root) != 0 || p_sec->ontop_article_count != 0)
+		{
+			printf("update_article_ontop() removal failed\n");
+			return -9;
+		}
+		if (section_list_update_article_ontop(p_sec, p_root) != 0)
+		{
+			printf("update_article_ontop() removing a non-ontop article failed\n");
+			return -9;
+		}
+		section_list_rw_unlock(p_sec);
+
+		if (section_list_page_article_count_with_ontop(NULL, 0) != -1)
+		{
+			printf("page_article_count_with_ontop(NULL) did not return -1\n");
+			return -9;
+		}
+		if (section_list_page_article_count_with_ontop(p_sec, 0) <= 0)
+		{
+			printf("page_article_count_with_ontop() returned %d\n",
+				   section_list_page_article_count_with_ontop(p_sec, 0));
+			return -9;
+		}
+	}
+	printf("Completed testing #9\n");
+
 	user_list_pool_cleanup();
 	section_list_cleanup();
 	article_block_cleanup();
