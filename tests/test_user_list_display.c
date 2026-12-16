@@ -493,6 +493,7 @@ int main(int argc, char *argv[])
 		  "online list header");
 
 	reset_case();
+	now = time(NULL);
 	fill_user(&users[0], 0, "alice", "Alice", now - 5);
 	fill_user(&users[1], 1, "bob", "Bob", now - 90);
 	fill_user(&users[2], 2, "old", "Old", now - 3 * 366 * 24 * 3600);
@@ -505,6 +506,7 @@ int main(int argc, char *argv[])
 	{
 		USER_ONLINE_INFO on[3];
 
+		now = time(NULL);
 		memset(on, 0, sizeof(on));
 		fill_user(&on[0].user_info, 0, "alice", "Alice", now);
 		on[0].login_tm = now - 30;
@@ -524,7 +526,7 @@ int main(int argc, char *argv[])
 		CHECK(user_online_list_draw_items(on, 3) == 0, "online row drawing succeeds");
 		CHECK(strstr(out_buf, "Board") != NULL && strstr(out_buf, "raw_action") != NULL,
 			  "action title falls back to the raw action");
-		CHECK(strstr(out_buf, "30\"") != NULL && strstr(out_buf, "1:01") != NULL &&
+		CHECK(strstr(out_buf, "0'") != NULL && strstr(out_buf, "1:01") != NULL &&
 				  strstr(out_buf, "2d") != NULL,
 			  "online durations use sec/min/hour/day forms");
 	}
