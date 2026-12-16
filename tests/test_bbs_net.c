@@ -720,6 +720,135 @@ static void test_write_peer_gone_rule(void)
 	check_int(io_write_peer_gone(1, 1, 1), 1, "both flags are a lost peer");
 }
 
+static void check_true(int ok, const char *what)
+{
+	check_count++;
+
+	if (!ok)
+	{
+		failed_count++;
+		printf("FAILED: %s\n", what);
+	}
+}
+
+static int write_conf(const char *path, const char *text)
+{
+	FILE *fp = fopen(path, "w");
+
+	if (fp == NULL)
+	{
+		return -1;
+	}
+	if (fputs(text, fp) == EOF)
+	{
+		fclose(fp);
+		return -1;
+	}
+	return fclose(fp) == 0 ? 0 : -1;
+}
+
+static void test_bbsnet_conf(void)
+{
+	static const char *path = "~test_bbs_net.conf";
+	char conf[8192];
+	char long_org[ORG_NAME_MAX_LEN + 2];
+	char long_site[SITE_NAME_MAX_LEN + 2];
+	char long_host[HOSTNAME_MAX_LEN + 2];
+	size_t off = 0;
+	MENU *pm;
+	MENU_ITEM *it;
+
+	printf("Testing #9: bbsnet.conf parsing ...\n");
+	unload_bbsnet_conf();
+	check_int(load_bbsnet_conf("/nonexistent/bbsnet.conf"), -2, "missing config returns -2");
+	check_true(bbsnet_menu.p_menu_pool == NULL && bbsnet_menu.p_menu_item_pool == NULL,
+			   "missing config releases the pools");
+
+	memset(long_org, 'o', sizeof(long_org) - 1);
+	long_org[sizeof(long_org) - 1] = '\0';
+	memset(long_site, 's', sizeof(long_site) - 1);
+	long_site[sizeof(long_site) - 1] = '\0';
+	memset(long_host, 'h', sizeof(long_host) - 1);
+	long_host[sizeof(long_host) - 1] = '\0';
+
+	off += (size_t)snprintf(conf + off, sizeof(conf) - off,
+							"# comment\n\n"
+							"org1 site1 host1 23 N UTF-8\n"
+							"org2 site2 host2 2323 Y GBK\n"
+							"org3 site3 host3 22 S UTF-8\n"
+							"org4 site4 host4 23 Z UTF-8\n"
+							"org5 site5 host5 23 s UTF-8\n"
+							"org6 site6 host6 23 y UTF-8\n"
+							"org7 site7 host7 23 N UTF-8 extra\n"
+							"%s site host 23 N UTF-8\n"
+							"org %s host 23 N UTF-8\n"
+							"org site %s 23 N UTF-8\n"
+							"org site host abc N UTF-8\n"
+							"org site host 0 N UTF-8\n"
+							"org site host 65536 N UTF-8\n"
+							"org site host 123456 N UTF-8\n"
+							"org site host\n"
+							"org site host 23\n"
+							"org site host 23 N\n"
+							"org site host 23 N UTF-8 extra1 extra2\n",
+							long_org, long_site, long_host);
+	check_int(write_conf(path, conf), 0, "write config fixture");
+	check_int(load_bbsnet_conf(path), 0, "valid entries load with errors skipped");
+	unlink(path);
+
+	check_int(bbsnet_menu.menu_item_count, 8, "eight valid entries are loaded");
+	pm = (MENU *)bbsnet_menu.p_menu_pool;
+	it = (MENU_ITEM *)bbsnet_menu.p_menu_item_pool;
+	check_true(pm != NULL && it != NULL, "menu and item pools exist");
+	if (pm != NULL && it != NULL)
+	{
+		check_int(pm->item_count, 8, "menu carries eight items");
+		check_str(bbsnet_conf[0].org_name, "org1", "org name loaded");
+		check_str(bbsnet_conf[0].site_name, "site1", "site name loaded");
+		check_str(bbsnet_conf[0].host_name, "host1", "host name loaded");
+		check_str(bbsnet_conf[0].port, "23", "port string loaded");
+		check_str(bbsnet_conf[0].charset, "UTF-8", "charset loaded");
+		check_int(bbsnet_conf[0].tunnel, BBSNET_TUNNEL_TELNET, "N selects telnet");
+		check_int(bbsnet_conf[1].tunnel, BBSNET_TUNNEL_SSH, "Y selects SSH");
+		check_int(bbsnet_conf[2].tunnel, BBSNET_TUNNEL_SSH_LOCAL_ONLY, "S selects SSH local only");
+		check_int(bbsnet_conf[3].tunnel, BBSNET_TUNNEL_TELNET, "unknown tunnel character falls back to telnet");
+		check_int(bbsnet_conf[4].tunnel, BBSNET_TUNNEL_TELNET, "lowercase s stays telnet");
+		check_int(bbsnet_conf[5].tunnel, BBSNET_TUNNEL_SSH, "lowercase y selects SSH");
+		check_str(bbsnet_conf[6].org_name, "org7", "extra fields are ignored");
+		check_str(it[0].name, "A", "first hot key is A");
+		check_str(it[0].action, "0", "first action id is 0");
+		check_true(strstr(it[0].text, "site1") != NULL, "menu text carries the site name");
+		check_int(it[5].row, 2 + 5 / STATION_PER_LINE, "row follows station index");
+		check_int(it[5].col, 5 + (5 % STATION_PER_LINE) * 20, "column follows station index");
+		check_str(it[6].name, "G", "seventh hot key is G");
+	}
+
+	// More entries than MAXSTATION stop at the table limit
+	off = 0;
+	for (int i = 0; i < MAXSTATION + 3 && off + 64 < sizeof(conf); i++)
+	{
+		off += (size_t)snprintf(conf + off, sizeof(conf) - off, "o%s%d s%d h%d 23 N UTF-8\n",
+								"x", i, i, i);
+	}
+	check_int(write_conf(path, conf), 0, "write overflow config fixture");
+	check_int(load_bbsnet_conf(path), 0, "overflow config loads up to the limit");
+	unlink(path);
+	check_int(bbsnet_menu.menu_item_count, MAXSTATION, "station count is capped");
+	pm = (MENU *)bbsnet_menu.p_menu_pool;
+	it = (MENU_ITEM *)bbsnet_menu.p_menu_item_pool;
+	if (pm != NULL && it != NULL)
+	{
+		check_int(pm->item_count, MAXSTATION, "menu item count is capped");
+		check_str(it[26].name, "a", "hot key case flips after the first half");
+		check_str(it[MAXSTATION - 1].name, "z", "last hot key is z");
+	}
+	unload_bbsnet_conf();
+	check_true(bbsnet_menu.menu_count == 0 && bbsnet_menu.p_menu_pool == NULL &&
+				   bbsnet_menu.p_menu_item_pool == NULL,
+			   "unload releases the menu pools");
+	unload_bbsnet_conf();
+}
+
 int main(int argc, char *argv[])
 {
 	(void)argc;
@@ -742,6 +871,7 @@ int main(int argc, char *argv[])
 	test_progress_bar();
 	test_connect_timeout();
 	test_write_peer_gone_rule();
+	test_bbsnet_conf();
 
 	if (failed_count > 0)
 	{
