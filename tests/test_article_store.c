@@ -154,6 +154,22 @@ static int create_temp_schema(MYSQL *db)
 	return 0;
 }
 
+static int drop_temp_schema(MYSQL *db)
+{
+	static const char *tables[] = {"bbs_content", "bbs", "bbs_article_op", "bbs_msg", "user_pubinfo", NULL};
+	char sql[64];
+
+	for (int i = 0; tables[i] != NULL; i++)
+	{
+		snprintf(sql, sizeof(sql), "DROP TEMPORARY TABLE IF EXISTS %s", tables[i]);
+		if (run_sql(db, sql) != 0)
+		{
+			return -1;
+		}
+	}
+	return 0;
+}
+
 int main(int argc, char *argv[])
 {
 	const char *host = getenv("LBBS_TEST_DB_HOST");
@@ -282,6 +298,170 @@ int main(int argc, char *argv[])
 	CHECK(strstr(msg, "[article ") != NULL, "reply notification sent to the root author");
 	snprintf(sql, sizeof(sql), "[article %d]", reply.aid);
 	CHECK(strstr(msg, sql) != NULL, "notification points at the reply");
+
+	// Guard arguments
+	CHECK(article_store_write(NULL, &req, &reply) == -1, "NULL connection is rejected");
+	CHECK(article_store_write(db, NULL, &reply) == -1, "NULL request is rejected");
+	CHECK(article_store_write(db, &req, NULL) == -1, "NULL result is rejected");
+	{
+		article_store_req bad = req;
+
+		bad.username = NULL;
+		CHECK(article_store_write(db, &bad, &reply) == -1, "NULL username is rejected");
+		bad = req;
+		bad.nickname = NULL;
+		CHECK(article_store_write(db, &bad, &reply) == -1, "NULL nickname is rejected");
+		bad = req;
+		bad.title = NULL;
+		CHECK(article_store_write(db, &bad, &reply) == -1, "NULL title is rejected");
+		bad = req;
+		bad.content = NULL;
+		CHECK(article_store_write(db, &bad, &reply) == -1, "NULL content is rejected");
+		bad = req;
+		bad.sub_ip = NULL;
+		CHECK(article_store_write(db, &bad, &reply) == -1, "NULL submission IP is rejected");
+	}
+
+	// Explicit content length and an epoch submission time
+	memset(&req, 0, sizeof(req));
+	req.sid = 1;
+	req.uid = 2;
+	req.sys_id = 99;
+	req.username = "u2";
+	req.nickname = "u2nick";
+	req.title = "Epoch post";
+	req.content = "abcdef";
+	req.content_len = 6;
+	req.sub_ip = "1.2.3.4";
+	req.sub_epoch = 1700000000;
+	req.exp_delta = 0;
+	req.notify = 1;
+	CHECK(article_store_write(db, &req, &reply) == 0, "explicit content length and epoch post succeeds");
+	snprintf(sql, sizeof(sql), "SELECT content FROM bbs_content WHERE CID = %d", reply.cid);
+	CHECK(strcmp(query_str(db, sql), "abcdef") == 0, "explicit content length stores the text");
+	snprintf(sql, sizeof(sql), "SELECT UNIX_TIMESTAMP(sub_dt) FROM bbs WHERE AID = %d", reply.aid);
+	CHECK(query_long(db, sql) == 1700000000, "sub_epoch is written as the submission time");
+	CHECK(query_long(db, "SELECT exp FROM user_pubinfo WHERE UID = 2") == 65, "exp_delta 0 leaves exp unchanged");
+	CHECK(query_long(db, "SELECT COUNT(*) FROM bbs_msg") == 1, "notify on a new topic sends no message");
+
+	// Notification excludes the author, invisible roots and reply_note=0 roots
+	{
+		long msg_before = query_long(db, "SELECT COUNT(*) FROM bbs_msg");
+		article_store_req self_req = req;
+		article_store_res r;
+
+		self_req.uid = 2; // root author replying to self
+		self_req.tid = root.aid;
+		self_req.parent_tid = 0;
+		self_req.parent_aid = root.aid;
+		self_req.notify = 1;
+		CHECK(article_store_write(db, &self_req, &r) == 0, "self reply succeeds");
+		CHECK(query_long(db, "SELECT COUNT(*) FROM bbs_msg") == msg_before, "self reply notifies nobody");
+
+		CHECK(run_sql(db, "UPDATE bbs SET reply_note = 0 WHERE AID = 1") == 0, "disable root reply notification");
+		self_req.uid = 1;
+		CHECK(article_store_write(db, &self_req, &r) == 0, "reply to muted root succeeds");
+		CHECK(query_long(db, "SELECT COUNT(*) FROM bbs_msg") == msg_before, "muted root is not notified");
+		CHECK(run_sql(db, "UPDATE bbs SET reply_note = 1, visible = 0 WHERE AID = 1") == 0, "hide the root");
+		CHECK(article_store_write(db, &self_req, &r) == 0, "reply to hidden root succeeds");
+		CHECK(query_long(db, "SELECT COUNT(*) FROM bbs_msg") == msg_before, "hidden root is not notified");
+		CHECK(run_sql(db, "UPDATE bbs SET visible = 1 WHERE AID = 1") == 0, "restore root visibility");
+	}
+
+	// A reply to a reply notifies both distinct authors in the thread
+	{
+		article_store_req r3 = req;
+		article_store_req r4 = req;
+		article_store_res res3;
+		article_store_res res4;
+
+		r3.uid = 3;
+		r3.username = "u3";
+		r3.nickname = "u3nick";
+		r3.title = "Re: u3 reply";
+		r3.tid = root.aid;
+		r3.parent_tid = 0;
+		r3.parent_aid = root.aid;
+		r3.reply_note = 1;
+		r3.notify = 0;
+		CHECK(article_store_write(db, &r3, &res3) == 0, "third author reply succeeds");
+		r4.uid = 1;
+		r4.username = "u1";
+		r4.nickname = "reader";
+		r4.title = "Re: Re: u3 reply";
+		r4.tid = root.aid;
+		r4.parent_tid = root.aid;
+		r4.parent_aid = res3.aid;
+		r4.reply_note = 1;
+		r4.notify = 1;
+		CHECK(article_store_write(db, &r4, &res4) == 0, "nested reply succeeds");
+		snprintf(sql, sizeof(sql),
+				 "SELECT COUNT(DISTINCT toUID) FROM bbs_msg WHERE toUID IN (2, 3) AND content LIKE '%%[article %d]%%'",
+				 res4.aid);
+		CHECK(query_long(db, sql) == 2, "both thread authors are notified once");
+	}
+
+	// Failure rollbacks at each table remove the whole transaction
+	CHECK(drop_temp_schema(db) == 0, "drop temporary schema");
+	{
+		article_store_req missing = req;
+		article_store_res res;
+
+		CHECK(create_temp_schema(db) == 0 && run_sql(db, "INSERT INTO user_pubinfo (UID, exp) VALUES (1, 100), (2, 50)") == 0,
+			  "recreate schema");
+		CHECK(run_sql(db, "DROP TEMPORARY TABLE bbs_content") == 0, "drop content table");
+		missing.content_len = -1;
+		missing.sub_epoch = 0;
+		res.aid = 99;
+		res.cid = 99;
+		CHECK(article_store_write(db, &missing, &res) == -1, "missing content table fails");
+		CHECK(res.aid == 0 && res.cid == 0, "failed write clears result ids");
+
+		CHECK(drop_temp_schema(db) == 0 && create_temp_schema(db) == 0 &&
+				  run_sql(db, "INSERT INTO user_pubinfo (UID, exp) VALUES (1, 100), (2, 50)") == 0,
+			  "recreate schema for notify failure");
+		{
+			article_store_req post = missing;
+			article_store_res proot;
+			article_store_req preply = missing;
+
+			post.uid = 2;
+			post.reply_note = 1;
+			post.notify = 0;
+			CHECK(article_store_write(db, &post, &proot) == 0, "seed root for rollback");
+			CHECK(run_sql(db, "DROP TEMPORARY TABLE bbs_msg") == 0, "drop message table");
+			preply.uid = 1;
+			preply.tid = proot.aid;
+			preply.parent_tid = 0;
+			preply.parent_aid = proot.aid;
+			preply.reply_note = 1;
+			preply.notify = 1;
+			preply.exp_delta = 3;
+			CHECK(article_store_write(db, &preply, &res) == -1, "notify failure returns -1");
+			CHECK(res.aid == 0 && res.cid == 0, "notify failure clears result ids");
+			CHECK(query_long(db, "SELECT COUNT(*) FROM bbs") == 1, "notify failure rolls back the reply row");
+			CHECK(query_long(db, "SELECT reply_count FROM bbs WHERE AID = 1") == 0, "notify failure rolls back counters");
+			CHECK(query_long(db, "SELECT exp FROM user_pubinfo WHERE UID = 1") == 100, "notify failure rolls back exp");
+			CHECK(query_long(db, "SELECT COUNT(*) FROM bbs_article_op") == 1, "notify failure rolls back the op log");
+		}
+
+		CHECK(drop_temp_schema(db) == 0 && create_temp_schema(db) == 0 &&
+				  run_sql(db, "INSERT INTO user_pubinfo (UID, exp) VALUES (1, 100), (2, 50)") == 0,
+			  "recreate schema for op log failure");
+		CHECK(run_sql(db, "DROP TEMPORARY TABLE bbs_article_op") == 0, "drop op log table");
+		{
+			article_store_req post = missing;
+			article_store_res proot;
+
+			post.uid = 2;
+			post.exp_delta = 15;
+			post.notify = 0;
+			CHECK(article_store_write(db, &post, &proot) == -1, "op log failure returns -1");
+			CHECK(query_long(db, "SELECT COUNT(*) FROM bbs") == 0, "op log failure rolls back the article");
+			CHECK(query_long(db, "SELECT COUNT(*) FROM bbs_content") == 0, "op log failure rolls back content");
+			CHECK(query_long(db, "SELECT exp FROM user_pubinfo WHERE UID = 2") == 50, "op log failure rolls back exp");
+		}
+	}
 
 	printf("article_store: %d of %d checks passed\n", check_count - failed_count, check_count);
 
