@@ -1705,7 +1705,8 @@ int main(int argc, char *argv[])
 				   "@EDIT_INTRO 8, 2, 1, 0,   \"N\",    \"(N) Intro\"\n"
 				   "@EDIT_SIGN  9, 2, 1, 0,   \"G\",    \"(G) Sign\"\n"
 				   "@LOCATE_ARTICLE 10, 2, 1, 0, \"S1|1\", \"(S) Locate\"\n"
-				   "!..         11, 2, 0, 0,   \"Back\",   \"(B) Back\"\n"
+				   "@DATAMGR 11, 2, 1, 0, \"D\", \"(D) Data\"\n"
+				   "!..         12, 2, 0, 0,   \"Back\",   \"(B) Back\"\n"
 				   "%\n") != 0)
 	{
 		goto cleanup;
@@ -2004,6 +2005,11 @@ int main(int argc, char *argv[])
 	send_pause(client_fd, "S", 1);
 	step(client_fd, "\r", 1, "\xe2\x97\x8f Hello E2E", 5000, "locate action opens the section article list");
 	step(client_fd, "\x1b[D", 3, "(U) Users", 5000, "left returns from locate to the info menu");
+	send_pause(client_fd, "D", 1);
+	step(client_fd, "\r", 1,
+		 "\xe8\xaf\xb7\xe8\xbe\x93\xe5\x85\xa5\xe9\x9c\x80\xe8\xa6\x81\xe7\xbc\x96\xe8\xbe\x91\xe7\x9a\x84"
+		 "\xe6\x96\x87\xe4\xbb\xb6\xe7\xbc\x96\xe5\x8f\xb7", 5000, "data manager asks for a file number");
+	step(client_fd, "0\r", 2, "(U) Users", 5000, "invalid data file number returns to the info menu");
 	send_pause(client_fd, "V", 1);
 	step(client_fd, "\r", 1, "\xe6\x9b\xb4\xe6\x96\xb0\xe6\x97\xa5\xe5\xbf\x97", 5000, "version pager opens");
 	step(client_fd, "\x1b[F", 3,
