@@ -6196,6 +6196,311 @@ static void test_recovery(void)
 	printf("Completed testing #36: %d of %d checks passed\n", check_count - failed_count, check_count);
 }
 
+// Key replay for cursor-control aliases, four-byte UTF-8 input, Backspace at a wrapped display
+// line start, deletes that scroll the window, block marks shifted by a delete, and page bounds
+static void test_key_replay_gaps(void)
+{
+	EDITOR_DATA *p_ed;
+	char text[1024];
+	char expected[1024];
+	char *p;
+	char emoji_expected[] = "a\xf0\x9f\x98\x80";
+	int ret;
+	int i;
+
+	printf("Testing #37 ...\n");
+
+	// Ctrl-S and KEY_CTRL_LEFT return to the start of the current line
+	p_ed = editor_data_load("abc\ndef");
+	reset_keys();
+	push_key(KEY_DOWN);
+	push_key(KEY_RIGHT);
+	push_key(KEY_RIGHT);
+	push_key(Ctrl('S'));
+	push_keys("X");
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#37 editor exits after Ctrl-S");
+	check_str(save_joined(p_ed, "#37 Ctrl-S"), "abc\nXdef", "#37 Ctrl-S moves to column 1");
+	check_model(p_ed, "#37 after Ctrl-S");
+	editor_data_cleanup(p_ed);
+
+	p_ed = editor_data_load("abcd");
+	reset_keys();
+	for (i = 0; i < 3; i++)
+	{
+		push_key(KEY_RIGHT);
+	}
+	push_key(KEY_CTRL_LEFT);
+	push_keys("Z");
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#37 editor exits after KEY_CTRL_LEFT");
+	check_str(save_joined(p_ed, "#37 KEY_CTRL_LEFT"), "Zabcd", "#37 KEY_CTRL_LEFT moves to column 1");
+	check_model(p_ed, "#37 after KEY_CTRL_LEFT");
+	editor_data_cleanup(p_ed);
+
+	// KEY_CTRL_RIGHT and Ctrl-E on the first and on the last line
+	p_ed = editor_data_load("abc\ndef");
+	reset_keys();
+	push_key(KEY_CTRL_RIGHT);
+	push_keys("!");
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#37 editor exits after KEY_CTRL_RIGHT");
+	check_str(save_joined(p_ed, "#37 KEY_CTRL_RIGHT"), "abc!\ndef", "#37 KEY_CTRL_RIGHT goes to the line end");
+	check_model(p_ed, "#37 after KEY_CTRL_RIGHT");
+	editor_data_cleanup(p_ed);
+
+	p_ed = editor_data_load("abc\ndef");
+	reset_keys();
+	push_key(KEY_DOWN);
+	push_key(Ctrl('E'));
+	push_keys("?");
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#37 editor exits after Ctrl-E on the last line");
+	check_str(save_joined(p_ed, "#37 Ctrl-E last line"), "abc\ndef?", "#37 Ctrl-E reaches the end of the last line");
+	check_model(p_ed, "#37 after Ctrl-E on the last line");
+	editor_data_cleanup(p_ed);
+
+	// Ctrl-B / KEY_CTRL_DOWN and KEY_CTRL_UP on a short and on a long document
+	p_ed = editor_data_load("abc");
+	reset_keys();
+	push_key(Ctrl('B'));
+	push_key(KEY_CTRL_UP);
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#37 editor exits after Ctrl-B/Ctrl-Up on a short document");
+	check_int(moveto_row, 1, "#37 short document stays on row 1");
+	check_str(save_joined(p_ed, "#37 short Ctrl-B"), "abc", "#37 short document unchanged");
+	check_model(p_ed, "#37 after short Ctrl-B/Up");
+	editor_data_cleanup(p_ed);
+
+	p = text;
+	for (i = 0; i < 30; i++)
+	{
+		p += snprintf(p, sizeof(text) - (size_t)(p - text), "line%02d\n", i);
+	}
+	p_ed = editor_data_load(text);
+	reset_keys();
+	push_key(KEY_CTRL_DOWN);
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#37 editor exits after KEY_CTRL_DOWN");
+	check_int(moveto_row, screen_rows - 1, "#37 KEY_CTRL_DOWN moves to the bottom screen row");
+	check_model(p_ed, "#37 after KEY_CTRL_DOWN");
+	editor_data_cleanup(p_ed);
+
+	p_ed = editor_data_load(text);
+	reset_keys();
+	push_key(KEY_CTRL_DOWN);
+	push_key(Ctrl('T'));
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#37 editor exits after Ctrl-Down/Ctrl-T");
+	check_int(moveto_row, 1, "#37 Ctrl-T returns to the top screen row");
+	check_model(p_ed, "#37 after Ctrl-Down/Ctrl-T");
+	editor_data_cleanup(p_ed);
+
+	// Four-byte UTF-8 character and its incomplete timeout
+	use_fixed_width(1);
+	p_ed = editor_data_load("a");
+	reset_keys();
+	push_key(Ctrl('E'));
+	push_key(0xf0);
+	push_key(0x9f);
+	push_key(0x98);
+	push_key(0x80);
+	push_key(0);
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#37 editor exits after a four-byte character");
+	check_str(save_joined(p_ed, "#37 four-byte UTF-8"), emoji_expected, "#37 four-byte UTF-8 character is stored whole");
+	check_model(p_ed, "#37 after a four-byte character");
+	editor_data_cleanup(p_ed);
+
+	p_ed = editor_data_load("a");
+	reset_keys();
+	push_key(Ctrl('E'));
+	push_key(0xf0);
+	push_key(0x9f);
+	push_key(KEY_TIMEOUT);
+	ret = editor_display(p_ed);
+	check_int(ret, KEY_TIMEOUT, "#37 incomplete four-byte character times out");
+	check_str(save_joined(p_ed, "#37 incomplete four-byte"), "a", "#37 incomplete four-byte character is dropped");
+	check_model(p_ed, "#37 after incomplete four-byte character");
+	editor_data_cleanup(p_ed);
+
+	// Backspace at the start of the second display line of a wrapped data line
+	memset(text, 'A', 80);
+	memset(text + 80, 'B', 80);
+	text[160] = '\0';
+	p_ed = editor_data_load(text);
+	check_int(dl_total(p_ed), 2, "#37 160 chars wrap to two display lines");
+	reset_keys();
+	push_key(KEY_DOWN);
+	push_key(BACKSPACE);
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#37 editor exits after Backspace on a wrapped row");
+	memset(expected, 'A', 79);
+	memset(expected + 79, 'B', 80);
+	expected[159] = '\0';
+	check_str(save_joined(p_ed, "#37 wrapped Backspace"), expected,
+			  "#37 Backspace at the start of a wrapped row removes the previous character");
+	check_model(p_ed, "#37 after wrapped Backspace");
+	editor_data_cleanup(p_ed);
+	restore_fixed_width();
+
+	// Deleting the last line of a scrolling document compensates the window position
+	p = text;
+	for (i = 0; i < 29; i++)
+	{
+		p += snprintf(p, sizeof(text) - (size_t)(p - text), "line%02d\n", i);
+	}
+	snprintf(p, sizeof(text) - (size_t)(p - text), "line29");
+	snprintf(expected, sizeof(expected), "%.*s", (int)(p - text), text);
+	p_ed = editor_data_load(text);
+	reset_keys();
+	push_key(KEY_END);
+	push_key(Ctrl('Y'));
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#37 editor exits after deleting the last line");
+	check_str(save_joined(p_ed, "#37 delete last line"), expected, "#37 deleting the last line removes it");
+	check_model(p_ed, "#37 after deleting the last line");
+	editor_data_cleanup(p_ed);
+
+	// A block mark is shifted by deleting a character inside it
+	p_ed = editor_data_load("abcdef");
+	reset_keys();
+	push_esc('h');
+	for (i = 0; i < 3; i++)
+	{
+		push_key(KEY_RIGHT);
+	}
+	push_esc('t');
+	push_key(BACKSPACE);
+	push_esc('k');
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#37 editor exits after deleting inside a block");
+	check_str(save_joined(p_ed, "#37 block delete"), "abdef", "#37 deleting inside a marked block removes the character");
+	check_model(p_ed, "#37 after deleting inside a block");
+	editor_data_cleanup(p_ed);
+
+	// PgUp/PgDn at the document bounds
+	p_ed = editor_data_load("one\ntwo\nthree\nfour\nfive");
+	reset_keys();
+	push_key(KEY_DOWN);
+	push_key(KEY_DOWN);
+	push_key(KEY_PGUP);
+	push_key(KEY_PGDN);
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#37 editor exits after page keys on a short document");
+	check_str(save_joined(p_ed, "#37 short page keys"), "one\ntwo\nthree\nfour\nfive",
+			  "#37 short document page keys keep the text");
+	check_model(p_ed, "#37 after short page keys");
+	editor_data_cleanup(p_ed);
+
+	p = text;
+	for (i = 0; i < 30; i++)
+	{
+		p += snprintf(p, sizeof(text) - (size_t)(p - text), "line%02d\n", i);
+	}
+	p_ed = editor_data_load(text);
+	reset_keys();
+	push_key(KEY_PGDN);
+	push_key(KEY_PGDN);
+	push_key(KEY_PGUP);
+	push_key(KEY_PGUP);
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#37 editor exits after page keys on a long document");
+	check_str(save_joined(p_ed, "#37 long page keys"), text, "#37 long document page keys keep the text");
+	check_model(p_ed, "#37 after long page keys");
+	editor_data_cleanup(p_ed);
+
+	// Home/End on a short document
+	p_ed = editor_data_load("abc\ndef");
+	reset_keys();
+	push_key(KEY_HOME);
+	push_key(KEY_HOME);
+	push_key(KEY_END);
+	push_keys("!");
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#37 editor exits after Home/End on a short document");
+	check_str(save_joined(p_ed, "#37 short Home/End"), "abc\ndef!", "#37 End appends on the last line");
+	check_model(p_ed, "#37 after short Home/End");
+	editor_data_cleanup(p_ed);
+
+	// Arrow/step motion across UTF-8 characters and a line break, and deleting a wide character
+	use_fixed_width(1);
+	p_ed = editor_data_load("a");
+	reset_keys();
+	push_key(Ctrl('E'));
+	push_key(0xf0);
+	push_key(0x9f);
+	push_key(0x98);
+	push_key(0x80);
+	push_key(KEY_LEFT);
+	push_key(KEY_LEFT);
+	push_keys("X");
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#37 editor exits after stepping over a four-byte character");
+	{
+		char expected_left[] = "Xa\xf0\x9f\x98\x80";
+
+		check_str(save_joined(p_ed, "#37 step left over UTF-8"), expected_left,
+				  "#37 KEY_LEFT steps back over the four-byte character and the ASCII before it");
+	}
+	check_model(p_ed, "#37 after stepping over UTF-8");
+	editor_data_cleanup(p_ed);
+
+	p_ed = editor_data_load("\xe4\xb8\xad" "a");
+	reset_keys();
+	push_key(Ctrl('E'));
+	push_key(KEY_LEFT);
+	push_key(BACKSPACE);
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#37 editor exits after Backspace on a wide character");
+	check_str(save_joined(p_ed, "#37 wide Backspace"), "a", "#37 Backspace removes the whole wide character");
+	check_model(p_ed, "#37 after wide Backspace");
+	editor_data_cleanup(p_ed);
+
+	p_ed = editor_data_load("a");
+	reset_keys();
+	push_key(Ctrl('E'));
+	push_key(0xf0);
+	push_key(0x9f);
+	push_key(KEY_NULL);
+	ret = editor_display(p_ed);
+	check_int(ret, KEY_NULL, "#37 incomplete four-byte character ends on EOF");
+	check_str(save_joined(p_ed, "#37 incomplete four-byte EOF"), "a", "#37 EOF drops the partial character");
+	check_model(p_ed, "#37 after incomplete four-byte EOF");
+	editor_data_cleanup(p_ed);
+	restore_fixed_width();
+
+	p_ed = editor_data_load("abc\ndef");
+	reset_keys();
+	push_key(Ctrl('E'));
+	push_key(KEY_RIGHT);
+	push_keys("X");
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#37 editor exits after stepping across a line break");
+	check_str(save_joined(p_ed, "#37 right across line"), "abc\nXdef", "#37 KEY_RIGHT from the end of a line enters the next line");
+	check_model(p_ed, "#37 after stepping across a line break");
+	editor_data_cleanup(p_ed);
+
+	printf("Completed testing #37\n");
+}
+
 int main(void)
 {
 	if (log_begin("~test_editor.log", "~test_editor_error.log") < 0)
@@ -6276,6 +6581,7 @@ int main(void)
 	test_ansi_preview();
 	test_block_edit();
 	test_recovery();
+	test_key_replay_gaps();
 
 	// Every document of the suite is closed above, so this releases the pools themselves and
 	// LeakSanitizer only has the log files left to complain about
