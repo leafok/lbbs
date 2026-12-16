@@ -19,6 +19,9 @@ jobs:
 
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    # macOS arm64 runners are capacity-constrained; keep that cell on main so branch pushes
+    # do not queue or cancel macOS jobs while Linux cells still cover every branch
+    if: ${{ matrix.name != 'macos-arm64' || github.ref == 'refs/heads/main' }}
 
     strategy:
       fail-fast: false
