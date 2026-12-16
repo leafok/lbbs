@@ -6,6 +6,10 @@
  * Copyright (C) 2004-2026  Leaflet <leaflet@leafok.com>
  */
 
+#ifndef _XOPEN_SOURCE
+#define _XOPEN_SOURCE 700
+#endif
+
 #ifdef HAVE_CONFIG_H
 #include "config.h"
 #endif
@@ -1163,7 +1167,7 @@ static void flow_reset(int article_count, int page_count)
 		fake_articles[i].tid = (i == 0 ? 0 : 100);
 		fake_articles[i].uid = 7;
 		fake_articles[i].visible = 1;
-		snprintf(fake_articles[i].username, sizeof(fake_articles[i].username), "user%d", i);
+		snprintf(fake_articles[i].username, sizeof(fake_articles[i].username), "u%02d", i);
 		snprintf(fake_articles[i].title, sizeof(fake_articles[i].title), "Topic %d", i);
 		fake_articles[i].sub_dt = time(NULL);
 	}
