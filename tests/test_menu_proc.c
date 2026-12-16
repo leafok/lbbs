@@ -28,12 +28,30 @@
 #include "user_list_display.h"
 #include "user_priv.h"
 #include <stdarg.h>
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
 
 extern int chicken_main(void);
+
+static pid_t kill_last_pid = 0;
+static int kill_last_sig = 0;
+static int kill_count = 0;
+static int kill_ret = 0;
+
+static int test_kill(pid_t pid, int sig)
+{
+	kill_last_pid = pid;
+	kill_last_sig = sig;
+	kill_count++;
+	return kill_ret;
+}
+
+#define kill test_kill
+#include <menu_proc.c>
+#undef kill
 
 ARTICLE_FAVOR BBS_article_favor;
 ARTICLE_VIEW_LOG BBS_article_view_log;
@@ -219,6 +237,8 @@ int screen_wait_min_size(void)
 	return wait_min_ret;
 }
 
+static char get_data_text[8] = "";
+
 int get_data(int row, int col, char *prompt, char *buffer, int buffer_length, int max_display_len)
 {
 	(void)row;
@@ -227,7 +247,14 @@ int get_data(int row, int col, char *prompt, char *buffer, int buffer_length, in
 	(void)max_display_len;
 	if (buffer_length > 0)
 	{
-		buffer[0] = '\0';
+		size_t l = strnlen(get_data_text, sizeof(get_data_text) - 1);
+
+		if (l > (size_t)buffer_length - 1)
+		{
+			l = (size_t)buffer_length - 1;
+		}
+		memcpy(buffer, get_data_text, l);
+		buffer[l] = '\0';
 	}
 	return 0;
 }
@@ -441,6 +468,11 @@ static void reset_state(void)
 	sign_edit_uid = -1;
 	SYS_server_exit = 0;
 	BBS_last_access_tm = time(NULL);
+	kill_last_pid = 0;
+	kill_last_sig = 0;
+	kill_count = 0;
+	kill_ret = 0;
+	get_data_text[0] = '\0';
 	memset(&BBS_priv, 0, sizeof(BBS_priv));
 	BBS_priv.uid = 7;
 	BBS_priv.level = P_USER;
@@ -598,6 +630,53 @@ int main(int argc, char *argv[])
 			  strstr(print_buf, "未知入口") != NULL,
 		  "unknown module entry is reported");
 #endif
+
+	printf("Testing #7: conf reload, shutdown and ex article keys ...\n");
+	{
+		int key;
+		DISPLAY_CTX ctx;
+
+		reset_state();
+		key = 0;
+		memset(&ctx, 0, sizeof(ctx));
+		CHECK(display_ex_article_key_handler(&key, &ctx) == 0 && strstr(ctx.msg, "返回") != NULL,
+			  "key 0 fills the ex article help bar");
+		key = 'x';
+		ctx.msg[0] = '\0';
+		CHECK(display_ex_article_key_handler(&key, &ctx) == 0 && ctx.msg[0] == '\0',
+			  "other keys leave the ex article bar untouched");
+
+		reset_state();
+		CHECK(reload_bbs_conf(NULL) == REDRAW, "reload_bbs_conf returns REDRAW");
+		CHECK(kill_count == 1 && kill_last_pid == getppid() && kill_last_sig == SIGHUP,
+			  "reload sends SIGHUP to the daemon parent");
+		CHECK(press_count == 1 && strstr(print_buf, "已发送指令") != NULL, "reload reports the signal");
+
+		reset_state();
+		kill_ret = -1;
+		CHECK(reload_bbs_conf(NULL) == REDRAW, "reload failure still returns REDRAW");
+		CHECK(kill_count == 1 && press_count == 1 && strstr(print_buf, "发送指令失败") != NULL,
+			  "reload failure is reported");
+
+		reset_state();
+		snprintf(get_data_text, sizeof(get_data_text), "Y");
+		CHECK(shutdown_bbs(NULL) == REDRAW, "shutdown with Y returns REDRAW");
+		CHECK(kill_count == 1 && kill_last_pid == getppid() && kill_last_sig == SIGTERM,
+			  "shutdown sends SIGTERM to the daemon parent");
+
+		reset_state();
+		snprintf(get_data_text, sizeof(get_data_text), "N");
+		CHECK(shutdown_bbs(NULL) == REDRAW && kill_count == 0, "shutdown with N sends no signal");
+
+		reset_state();
+		get_data_text[0] = '\0';
+		CHECK(shutdown_bbs(NULL) == REDRAW && kill_count == 0, "shutdown default stays N");
+
+		reset_state();
+		snprintf(get_data_text, sizeof(get_data_text), "Y");
+		kill_ret = -1;
+		CHECK(shutdown_bbs(NULL) == REDRAW && kill_count == 1, "shutdown signal failure still returns REDRAW");
+	}
 
 	printf("menu_proc: %d of %d checks passed\n", check_count - failed_count, check_count);
 

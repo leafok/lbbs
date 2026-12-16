@@ -110,7 +110,8 @@ test_user_info_update_db_SOURCES = ${SRC}/bbs.c ${SRC}/common.c ${SRC}/database.
 test_user_info_display_SOURCES = ${SRC}/common.c ${SRC}/log.c ${SRC}/user_info_display.c test_user_info_display.c
 test_article_favor_display_CPPFLAGS = -I${top_srcdir}/src
 test_article_favor_display_SOURCES = ${SRC}/common.c ${SRC}/log.c test_article_favor_display.c
-test_menu_proc_SOURCES = ${SRC}/bbs.c ${SRC}/common.c ${SRC}/log.c ${SRC}/menu_proc.c ${SRC}/user_priv.c test_menu_proc.c
+test_menu_proc_CPPFLAGS = -I${top_srcdir}/src
+test_menu_proc_SOURCES = ${SRC}/bbs.c ${SRC}/common.c ${SRC}/log.c ${SRC}/user_priv.c test_menu_proc.c
 test_bbsd_cli_CPPFLAGS = -DTOP_BUILDDIR=\"$(abs_top_builddir)\"
 test_bbsd_cli_SOURCES = test_bbsd_cli.c
 test_article_post_db_CPPFLAGS = -I${top_srcdir}/src
