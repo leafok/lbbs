@@ -152,6 +152,101 @@ int main(int argc, char *argv[])
 		bwf_cleanup();
 	}
 
+	// Error paths: use before load, missing/truncated/too-long files and invalid regex
+	bwf_cleanup();
+	strcpy(str, "abc");
+	if (check_badwords(str, '*') != -1)
+	{
+		printf("check_badwords without a compiled pattern should return -1\n");
+		return -1;
+	}
+	if (bwf_load(NULL) != -1)
+	{
+		printf("bwf_load(NULL) should return -1\n");
+		return -1;
+	}
+	if (bwf_load("/nonexistent/badwords.conf") != -2)
+	{
+		printf("missing config should return -2\n");
+		return -1;
+	}
+
+	{
+		const char *path = "~test_bwf_tmp.conf";
+		char longline[80];
+		FILE *fp;
+		int rc;
+
+		memset(longline, 'a', 64);
+		longline[63] = '\n';
+		longline[64] = '\0';
+		if ((fp = fopen(path, "w")) == NULL || fputs(longline, fp) == EOF)
+		{
+			printf("cannot write truncated fixture\n");
+			return -1;
+		}
+		fclose(fp);
+		if (bwf_load(path) != 0 || bwf_compile() != 0)
+		{
+			printf("64-char pattern failed to load or compile\n");
+			unlink(path);
+			return -1;
+		}
+		bwf_cleanup();
+
+		memset(longline, 'a', 66);
+		longline[65] = '\0';
+		if ((fp = fopen(path, "w")) == NULL || fputs(longline, fp) == EOF)
+		{
+			printf("cannot write truncated fixture\n");
+			return -1;
+		}
+		fclose(fp);
+		if (bwf_load(path) != -3)
+		{
+			printf("over-long line should return -3\n");
+			unlink(path);
+			return -1;
+		}
+
+		if ((fp = fopen(path, "w")) == NULL || fputs("(\n", fp) == EOF)
+		{
+			printf("cannot write invalid regex fixture\n");
+			return -1;
+		}
+		fclose(fp);
+		if (bwf_load(path) != 0 || bwf_compile() != -1)
+		{
+			printf("invalid regex should fail compile\n");
+			unlink(path);
+			return -1;
+		}
+		bwf_cleanup();
+
+		if ((fp = fopen(path, "w")) == NULL)
+		{
+			printf("cannot write limit fixture\n");
+			return -1;
+		}
+		for (int i = 0; i < 1100; i++)
+		{
+			if (fputs(longline, fp) == EOF)
+			{
+				fclose(fp);
+				unlink(path);
+				return -1;
+			}
+		}
+		fclose(fp);
+		rc = bwf_load(path);
+		unlink(path);
+		if (rc != -3)
+		{
+			printf("pattern buffer limit should return -3, got %d\n", rc);
+			return -1;
+		}
+	}
+
 	log_end();
 
 	unlink("~test_bwf.log");
