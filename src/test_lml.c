@@ -181,6 +181,48 @@ static int test_dangling_close_tag(void)
 	return 0;
 }
 
+// A width too small for the next character must wrap once and then emit it; retrying the same
+// position forever filled the output buffer from a 3-byte input
+static int test_narrow_width(void)
+{
+	char out[256];
+	int len;
+
+	printf("Test #5: width below a wide character width\n");
+
+	len = lml_render("\xe4\xb8\xad", out, sizeof(out), 1, 0);
+	if (len != 3 || strcmp(out, "\xe4\xb8\xad") != 0)
+	{
+		printf("A wide character at width 1 rendered [%s] (len=%d)\n", out, len);
+		return -1;
+	}
+
+	len = lml_render(": \xe4\xb8\xad", out, sizeof(out), 2, 0);
+	if (len <= 0 || len >= (int)sizeof(out) || strstr(out, "\xe4\xb8\xad") == NULL || len != (int)strlen(out))
+	{
+		printf("A multiline quote at width 2 rendered [%s] (len=%d)\n", out, len);
+		return -1;
+	}
+
+	len = lml_render("[b]\xe4\xb8\xad[/b]", out, sizeof(out), 1, 0);
+	if (len <= 0 || len >= (int)sizeof(out) || strstr(out, "\xe4\xb8\xad") == NULL || len != (int)strlen(out))
+	{
+		printf("A bold wide character at width 1 rendered [%s] (len=%d)\n", out, len);
+		return -1;
+	}
+
+	len = lml_render("[url http://example.com]\xe4\xb8\xad[/url]", out, sizeof(out), 1, 0);
+	if (len <= 0 || len >= (int)sizeof(out) || strstr(out, "\xe4\xb8\xad") == NULL || len != (int)strlen(out))
+	{
+		printf("A link at width 1 rendered [%s] (len=%d)\n", out, len);
+		return -1;
+	}
+
+	printf("Test #5: Done\n\n");
+
+	return 0;
+}
+
 int main(int argc, char *argv[])
 {
 	clock_t clock_begin;
@@ -246,6 +288,11 @@ int main(int argc, char *argv[])
 	}
 
 	if (test_dangling_close_tag() != 0)
+	{
+		return -1;
+	}
+
+	if (test_narrow_width() != 0)
 	{
 		return -1;
 	}
