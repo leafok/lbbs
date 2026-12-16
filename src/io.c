@@ -166,7 +166,9 @@ static int telnet_state = TELNET_STATE_DATA;
 static int telnet_option_cmd = 0;
 static int telnet_sb_option = 0;
 static int telnet_sb_len = 0;
-static unsigned char telnet_sb_data[TELNET_SB_DATA_MAX];
+// One extra byte keeps the payload NUL-terminated: the TERMINAL-TYPE name is handed to
+// io_client_term_set() as a C string, and a client may omit its own trailing NUL or fill the buffer
+static unsigned char telnet_sb_data[TELNET_SB_DATA_MAX + 1];
 
 int io_telnet_input_filter(unsigned char *buf, int len)
 {
@@ -205,6 +207,7 @@ int io_telnet_input_filter(unsigned char *buf, int len)
 				break;
 			case TELNET_SB:
 				telnet_sb_len = 0;
+				telnet_sb_data[0] = '\0';
 				telnet_state = TELNET_STATE_SB_OPTION;
 				break;
 			default: // Any other two-byte command
@@ -222,6 +225,7 @@ int io_telnet_input_filter(unsigned char *buf, int len)
 		case TELNET_STATE_SB_OPTION:
 			telnet_sb_option = ch;
 			telnet_sb_len = 0;
+			telnet_sb_data[0] = '\0';
 			telnet_state = TELNET_STATE_SB_DATA;
 			break;
 		case TELNET_STATE_SB_DATA:
@@ -232,6 +236,7 @@ int io_telnet_input_filter(unsigned char *buf, int len)
 			else if (telnet_sb_len < TELNET_SB_DATA_MAX)
 			{
 				telnet_sb_data[telnet_sb_len++] = ch;
+				telnet_sb_data[telnet_sb_len] = '\0';
 			}
 			break;
 		case TELNET_STATE_SB_IAC:
@@ -255,6 +260,7 @@ int io_telnet_input_filter(unsigned char *buf, int len)
 				if (telnet_sb_len < TELNET_SB_DATA_MAX)
 				{
 					telnet_sb_data[telnet_sb_len++] = ch;
+					telnet_sb_data[telnet_sb_len] = '\0';
 				}
 				telnet_state = TELNET_STATE_SB_DATA;
 			}
