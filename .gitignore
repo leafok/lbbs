@@ -100,6 +100,7 @@ utils/innbbsd/innbbsd
 !/tests/Makefile.am
 !/tests/test_*.c
 !/tests/test_*.sh
+!/tests/e2e_schema.sql
 !/tests/fuzz/
 
 # Legacy VCS

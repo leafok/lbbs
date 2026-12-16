@@ -1,0 +1,1398 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/*
+ * test_e2e_bbsd
+ *   - end-to-end tester for the running daemon
+ *
+ * Copyright (C) 2004-2026  Leaflet <leaflet@leafok.com>
+ */
+
+/*
+ * This runs a real bbsd from a private install directory against a real database, a telnet
+ * client over a socket and a fake remote site for the station hopper. The database tier is
+ * gated the same way as the *_db testers: without LBBS_TEST_DB_* the test prints SKIP and exits
+ * 0. Because it creates real (not TEMPORARY) tables in LBBS_TEST_DB_DATABASE, it refuses any
+ * database whose name does not contain "test", and it refuses a database where any of those
+ * tables already exist (the DDL starts with DROP TABLE IF EXISTS).
+ *
+ * Flow: login -> main menu -> section list -> article reader -> user list -> online user list ->
+ * bbs_net menu -> relay to the fake site (telnet, NAWS/echo negotiation, PING/PONG, QUIT) -> back
+ * and logout. The side effects of the session are checked in the database afterwards.
+ *
+ * Paths: TOP_SRCDIR and TOP_BUILDDIR are passed by tests/Makefile.am; the test falls back to the
+ * srcdir environment variable and the parent directory of the current directory.
+ */
+
+#ifdef HAVE_CONFIG_H
+#include "config.h"
+#endif
+
+#include <arpa/inet.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <libssh/libssh.h>
+#include <mysql.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+#ifndef TOP_SRCDIR
+#define TOP_SRCDIR ".."
+#endif
+#ifndef TOP_BUILDDIR
+#define TOP_BUILDDIR ".."
+#endif
+
+enum
+{
+	PATH_LEN_MAX = 1024,
+	STEP_PAUSE_MS = 200,
+	CONNECT_TIMEOUT_MS = 15000,
+};
+
+static int check_count = 0;
+static int failed_count = 0;
+
+static void check_true(int ok, const char *what)
+{
+	check_count++;
+
+	if (!ok)
+	{
+		failed_count++;
+		printf("FAIL: %s\n", what);
+		fflush(stdout);
+	}
+}
+
+static long long monotonic_ms(void)
+{
+	struct timespec ts;
+
+	if (clock_gettime(CLOCK_MONOTONIC, &ts) == -1)
+	{
+		return 0;
+	}
+
+	return (long long)ts.tv_sec * 1000 + (long long)ts.tv_nsec / 1000000;
+}
+
+static void sleep_ms(int ms)
+{
+	struct timespec ts;
+	struct timespec rem;
+
+	ts.tv_sec = ms / 1000;
+	ts.tv_nsec = (long)(ms % 1000) * 1000000L;
+
+	while (nanosleep(&ts, &rem) == -1 && errno == EINTR)
+	{
+		ts = rem;
+	}
+}
+
+static int write_all(int fd, const void *data, size_t len)
+{
+	const char *p = (const char *)data;
+	size_t off = 0;
+
+	while (off < len)
+	{
+		ssize_t n = write(fd, p + off, len - off);
+
+		if (n < 0)
+		{
+			if (errno == EINTR)
+			{
+				continue;
+			}
+			return -1;
+		}
+		off += (size_t)n;
+	}
+
+	return 0;
+}
+
+static int read_file_head(const char *path, char *buf, size_t buf_len)
+{
+	FILE *fp;
+	size_t n;
+
+	if (buf_len == 0)
+	{
+		return -1;
+	}
+	if ((fp = fopen(path, "r")) == NULL)
+	{
+		buf[0] = '\0';
+		return -1;
+	}
+	n = fread(buf, 1, buf_len - 1, fp);
+	buf[n] = '\0';
+	fclose(fp);
+
+	return 0;
+}
+
+static int write_text(const char *path, const char *text)
+{
+	FILE *fp;
+	size_t len = strlen(text);
+	size_t n;
+
+	if ((fp = fopen(path, "w")) == NULL)
+	{
+		printf("cannot write %s: %d\n", path, errno);
+		return -1;
+	}
+	n = fwrite(text, 1, len, fp);
+	if (n != len || fclose(fp) != 0)
+	{
+		printf("short write on %s\n", path);
+		return -1;
+	}
+
+	return 0;
+}
+
+static int copy_file(const char *src, const char *dst)
+{
+	char buf[8192];
+	int in_fd;
+	int out_fd;
+	ssize_t n;
+	int ret = 0;
+
+	if ((in_fd = open(src, O_RDONLY)) == -1)
+	{
+		printf("cannot open %s: %d\n", src, errno);
+		return -1;
+	}
+	if ((out_fd = open(dst, O_WRONLY | O_CREAT | O_TRUNC, 0644)) == -1)
+	{
+		printf("cannot create %s: %d\n", dst, errno);
+		close(in_fd);
+		return -1;
+	}
+
+	while ((n = read(in_fd, buf, sizeof(buf))) > 0)
+	{
+		if (write_all(out_fd, buf, (size_t)n) != 0)
+		{
+			ret = -1;
+			break;
+		}
+	}
+	if (n < 0)
+	{
+		ret = -1;
+	}
+
+	close(in_fd);
+	if (close(out_fd) != 0)
+	{
+		ret = -1;
+	}
+
+	return ret;
+}
+
+static void path_join(char *dst, size_t dst_len, const char *dir, const char *name)
+{
+	size_t dl = strlen(dir);
+	size_t nl = strlen(name);
+
+	if (dl >= dst_len)
+	{
+		dl = dst_len - 1;
+	}
+	memcpy(dst, dir, dl);
+	if (dl + 1 < dst_len)
+	{
+		dst[dl++] = '/';
+	}
+	if (dl + nl >= dst_len)
+	{
+		nl = dst_len - 1 - dl;
+	}
+	memcpy(dst + dl, name, nl);
+	dst[dl + nl] = '\0';
+}
+
+static int run_sql(MYSQL *db, const char *sql)
+{
+	if (mysql_query(db, sql) != 0)
+	{
+		printf("SQL error: %s\n  [%.240s]\n", mysql_error(db), sql);
+		return -1;
+	}
+
+	return 0;
+}
+
+static int load_schema(MYSQL *db, const char *path)
+{
+	FILE *fp;
+	char line[1024];
+	char stmt[8192];
+	size_t len = 0;
+	int ret = 0;
+
+	if ((fp = fopen(path, "r")) == NULL)
+	{
+		printf("cannot open schema %s: %d\n", path, errno);
+		return -1;
+	}
+
+	while (fgets(line, sizeof(line), fp) != NULL)
+	{
+		size_t line_len = strlen(line);
+		size_t end;
+
+		if (line[0] == '-' && line[1] == '-')
+		{
+			continue;
+		}
+		if (len + line_len + 1 >= sizeof(stmt))
+		{
+			printf("schema statement too long\n");
+			ret = -1;
+			break;
+		}
+		memcpy(stmt + len, line, line_len + 1);
+		len += line_len;
+
+		end = len;
+		while (end > 0 && (stmt[end - 1] == '\n' || stmt[end - 1] == '\r' ||
+						   stmt[end - 1] == ' ' || stmt[end - 1] == '\t'))
+		{
+			end--;
+		}
+		if (end > 0 && stmt[end - 1] == ';')
+		{
+			stmt[end] = '\0';
+			if (run_sql(db, stmt) != 0)
+			{
+				ret = -1;
+				break;
+			}
+			len = 0;
+		}
+	}
+
+	fclose(fp);
+
+	return ret;
+}
+
+static const char *e2e_tables[] = {
+	"admin_config", "article_favorite", "ban_user_list", "bbs", "bbs_article_op", "bbs_content",
+	"bbs_msg", "ex_file", "section_class", "section_config", "section_favorite", "section_master",
+	"upload_file", "user_err_login_log", "user_list", "user_login_log", "user_online",
+	"user_pubinfo", "user_reginfo", "view_article_log", "visit_log"};
+
+static void drop_tables(MYSQL *db)
+{
+	char sql[128];
+	size_t i;
+
+	for (i = 0; i < sizeof(e2e_tables) / sizeof(e2e_tables[0]); i++)
+	{
+		snprintf(sql, sizeof(sql), "DROP TABLE IF EXISTS `%s`", e2e_tables[i]);
+		(void)mysql_query(db, sql);
+	}
+}
+
+// The DDL starts with DROP TABLE IF EXISTS, so running against a database that already holds
+// these tables would erase them. CI hands every DB job an empty lbbs_test; anything else may be
+// someone's data and is refused before a single statement runs. Returns 1 when refused.
+static int check_existing_tables(MYSQL *db, const char *database)
+{
+	char sql[1024];
+	char names[512];
+	size_t sql_len;
+	size_t i;
+	MYSQL_RES *rs;
+	MYSQL_ROW row;
+
+	sql_len = (size_t)snprintf(sql, sizeof(sql),
+							   "SELECT GROUP_CONCAT(table_name ORDER BY table_name) FROM information_schema.tables "
+							   "WHERE table_schema = DATABASE() AND table_name IN (");
+	for (i = 0; i < sizeof(e2e_tables) / sizeof(e2e_tables[0]); i++)
+	{
+		int n = snprintf(sql + sql_len, sizeof(sql) - sql_len, "%s'%s'",
+						 (i == 0 ? "" : ","), e2e_tables[i]);
+		if (n < 0 || sql_len + (size_t)n >= sizeof(sql))
+		{
+			printf("FAIL: table list overflow\n");
+			return -1;
+		}
+		sql_len += (size_t)n;
+	}
+	snprintf(sql + sql_len, sizeof(sql) - sql_len, ")");
+
+	if (mysql_query(db, sql) != 0 || (rs = mysql_store_result(db)) == NULL)
+	{
+		printf("FAIL: cannot check existing tables: %s\n", mysql_error(db));
+		return -1;
+	}
+	names[0] = '\0';
+	if ((row = mysql_fetch_row(rs)) != NULL && row[0] != NULL)
+	{
+		snprintf(names, sizeof(names), "%s", row[0]);
+	}
+	mysql_free_result(rs);
+
+	if (names[0] != '\0')
+	{
+		printf("SKIP: tables already exist in database [%s]: %s; refusing to drop them\n",
+			   database, names);
+		return 1;
+	}
+
+	return 0;
+}
+
+static int seed_rows(MYSQL *db)
+{
+	static const char *inserts[] = {
+		"INSERT INTO section_class (CID, cname, title, enable, sort_order) "
+		"VALUES (1, 'e2e', 'E2E Class', 1, 10)",
+		"INSERT INTO section_config (SID, sname, CID, title, comment, enable, exp_get, sort_order, "
+		"read_user_level, write_user_level) VALUES (1, 'S1', 1, 'E2E Board', 'e2e board', 1, 0, 10, 0, 0)",
+		"INSERT INTO user_list (UID, username, password, temp_password, enable, verified, p_login, p_post, p_msg) "
+		"VALUES (1, 'e2euser', SHA2('e2epass', 256), '', 1, 1, 1, 1, 1)",
+		"INSERT INTO user_pubinfo (UID, nickname, email, gender, life, exp, visit_count, last_login_dt, user_timezone) "
+		"VALUES (1, 'E2EUser', 'e2e@example.com', 'M', 333, 100, 0, NOW(), '')",
+		"INSERT INTO user_reginfo (UID, name, birthday, signup_dt, signup_ip) "
+		"VALUES (1, 'E2E', NOW(), NOW(), '127.0.0.1')",
+		"INSERT INTO bbs (AID, SID, TID, UID, username, nickname, title, CID, sub_dt, sub_ip, reply_note, "
+		"visible, exp, last_reply_dt, last_reply_UID, last_reply_username, last_reply_nickname, transship, "
+		"`lock`, reply_count, icon, length, excerption, ontop, `static`, gen_ex, m_del, old_SID) "
+		"VALUES (1, 1, 0, 1, 'e2euser', 'E2EUser', 'Hello E2E', 1, NOW(), '127.0.0.1', 1, 1, 0, NOW(), "
+		"1, 'e2euser', 'E2EUser', 0, 0, 0, 0, 20, 0, 0, 0, 0, 0, 0)",
+		"INSERT INTO bbs_content (CID, AID, content) "
+		"VALUES (1, 1, 'Hello E2E [b]bold[/b]\\nsecond line')",
+		NULL};
+
+	for (int i = 0; inserts[i] != NULL; i++)
+	{
+		if (run_sql(db, inserts[i]) != 0)
+		{
+			return -1;
+		}
+	}
+
+	return 0;
+}
+
+static long long query_long(MYSQL *db, const char *sql)
+{
+	MYSQL_RES *rs;
+	MYSQL_ROW row;
+	long long value = -1;
+
+	if (mysql_query(db, sql) != 0 || (rs = mysql_store_result(db)) == NULL)
+	{
+		printf("SQL query error: %s\n  [%s]\n", mysql_error(db), sql);
+		return -1;
+	}
+	if ((row = mysql_fetch_row(rs)) != NULL && row[0] != NULL)
+	{
+		value = strtoll(row[0], NULL, 10);
+	}
+	mysql_free_result(rs);
+
+	return value;
+}
+
+static int pick_free_port(void)
+{
+	int fd = socket(AF_INET, SOCK_STREAM, 0);
+	struct sockaddr_in sin;
+	socklen_t sin_len = sizeof(sin);
+	int port = -1;
+
+	if (fd < 0)
+	{
+		return -1;
+	}
+
+	memset(&sin, 0, sizeof(sin));
+	sin.sin_family = AF_INET;
+	sin.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	sin.sin_port = 0;
+
+	if (bind(fd, (const struct sockaddr *)&sin, sizeof(sin)) == 0 &&
+		getsockname(fd, (struct sockaddr *)&sin, &sin_len) == 0)
+	{
+		port = (int)ntohs(sin.sin_port);
+	}
+	close(fd);
+
+	return port;
+}
+
+static int open_loopback_listener(int *p_port)
+{
+	int fd = socket(AF_INET, SOCK_STREAM, 0);
+	struct sockaddr_in sin;
+	socklen_t sin_len = sizeof(sin);
+	int one = 1;
+
+	if (fd < 0)
+	{
+		return -1;
+	}
+	(void)setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+
+	memset(&sin, 0, sizeof(sin));
+	sin.sin_family = AF_INET;
+	sin.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	sin.sin_port = 0;
+
+	if (bind(fd, (const struct sockaddr *)&sin, sizeof(sin)) != 0 ||
+		listen(fd, 4) != 0 ||
+		getsockname(fd, (struct sockaddr *)&sin, &sin_len) != 0)
+	{
+		close(fd);
+		return -1;
+	}
+
+	*p_port = (int)ntohs(sin.sin_port);
+
+	return fd;
+}
+
+static int connect_tcp(int port)
+{
+	int fd = socket(AF_INET, SOCK_STREAM, 0);
+	struct sockaddr_in sin;
+
+	if (fd < 0)
+	{
+		return -1;
+	}
+
+	memset(&sin, 0, sizeof(sin));
+	sin.sin_family = AF_INET;
+	sin.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	sin.sin_port = htons((uint16_t)port);
+
+	if (connect(fd, (const struct sockaddr *)&sin, sizeof(sin)) != 0)
+	{
+		close(fd);
+		return -1;
+	}
+
+	return fd;
+}
+
+static int wait_marker(int fd, const char *marker, int timeout_ms, char *tail, size_t tail_size)
+{
+	size_t acc_cap = 65536;
+	char *acc;
+	size_t len = 0;
+	long long deadline = monotonic_ms() + timeout_ms;
+	int found = 0;
+
+	if ((acc = malloc(acc_cap)) == NULL)
+	{
+		return 0;
+	}
+	acc[0] = '\0';
+
+	while (monotonic_ms() < deadline)
+	{
+		struct pollfd pfd;
+		ssize_t n;
+		long long left = deadline - monotonic_ms();
+
+		if (left <= 0)
+		{
+			break;
+		}
+
+		pfd.fd = fd;
+		pfd.events = POLLIN;
+		pfd.revents = 0;
+
+		if (poll(&pfd, 1, (int)(left > 1000 ? 1000 : left)) <= 0)
+		{
+			continue;
+		}
+
+		n = recv(fd, acc + len, acc_cap - 1 - len, 0);
+		if (n <= 0)
+		{
+			break;
+		}
+		len += (size_t)n;
+		acc[len] = '\0';
+
+		if (strstr(acc, marker) != NULL)
+		{
+			found = 1;
+			break;
+		}
+		if (len > acc_cap - 2049)
+		{
+			// Keep the tail so a marker split across reads still matches
+			memmove(acc, acc + len - 2048, 2048);
+			len = 2048;
+			acc[len] = '\0';
+		}
+	}
+
+	if (tail != NULL && tail_size > 0)
+	{
+		size_t keep = len < tail_size - 1 ? len : tail_size - 1;
+		size_t i;
+
+		memcpy(tail, acc + len - keep, keep);
+		tail[keep] = '\0';
+		for (i = 0; i < keep; i++)
+		{
+			if (tail[i] == '\n' || tail[i] == '\r')
+			{
+				tail[i] = ' ';
+			}
+		}
+	}
+
+	free(acc);
+
+	return found;
+}
+
+static int step(int fd, const char *data, size_t data_len, const char *marker, int timeout_ms,
+				const char *what)
+{
+	char tail[400];
+	int ok;
+
+	if (data != NULL)
+	{
+		sleep_ms(STEP_PAUSE_MS);
+		if (write_all(fd, data, data_len) != 0)
+		{
+			check_true(0, what);
+			return 0;
+		}
+	}
+
+	ok = wait_marker(fd, marker, timeout_ms, tail, sizeof(tail));
+	check_true(ok, what);
+	if (!ok)
+	{
+		printf("  missing [%s] on [%s]; tail=[%s]\n", marker, what, tail);
+		fflush(stdout);
+	}
+
+	return ok;
+}
+
+static void send_pause(int fd, const char *data, size_t data_len)
+{
+	sleep_ms(STEP_PAUSE_MS);
+	(void)write_all(fd, data, data_len);
+}
+
+static int wait_eof(int fd, int timeout_ms)
+{
+	long long deadline = monotonic_ms() + timeout_ms;
+
+	while (monotonic_ms() < deadline)
+	{
+		struct pollfd pfd;
+		char buf[1024];
+
+		pfd.fd = fd;
+		pfd.events = POLLIN;
+		pfd.revents = 0;
+
+		if (poll(&pfd, 1, 200) <= 0)
+		{
+			continue;
+		}
+		if (recv(fd, buf, sizeof(buf), 0) == 0)
+		{
+			return 1;
+		}
+	}
+
+	return 0;
+}
+
+static void fake_site_child(int listen_fd)
+{
+	int c;
+	char buf[4096];
+	size_t len = 0;
+
+	c = accept(listen_fd, NULL, NULL);
+	if (c < 0)
+	{
+		_exit(1);
+	}
+
+	(void)write_all(c, "REMOTE_BANNER\r\n", 15);
+
+	for (;;)
+	{
+		ssize_t n = read(c, buf + len, sizeof(buf) - 1 - len);
+
+		if (n <= 0)
+		{
+			break;
+		}
+		len += (size_t)n;
+		buf[len] = '\0';
+
+		if (strstr(buf, "PING") != NULL)
+		{
+			(void)write_all(c, "PONG\r\n", 6);
+			len = 0;
+			buf[0] = '\0';
+		}
+		else if (strstr(buf, "QUIT") != NULL)
+		{
+			(void)write_all(c, "BYE\r\n", 5);
+			sleep_ms(50);
+			break;
+		}
+	}
+
+	close(c);
+	close(listen_fd);
+	_exit(0);
+}
+
+static pid_t spawn_bbsd(const char *bbsd_path, const char *out_path)
+{
+	pid_t pid = fork();
+
+	if (pid != 0)
+	{
+		if (pid > 0)
+		{
+			(void)setpgid(pid, pid);
+		}
+		return pid;
+	}
+
+	(void)setpgid(0, 0);
+
+	{
+		int fd = open(out_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+		int dn = open("/dev/null", O_RDONLY);
+
+		if (fd >= 0)
+		{
+			(void)dup2(fd, STDOUT_FILENO);
+			(void)dup2(fd, STDERR_FILENO);
+			if (fd > 2)
+			{
+				close(fd);
+			}
+		}
+		if (dn >= 0)
+		{
+			(void)dup2(dn, STDIN_FILENO);
+			if (dn > 2)
+			{
+				close(dn);
+			}
+		}
+	}
+
+	execl(bbsd_path, bbsd_path, "-f", (char *)NULL);
+	_exit(127);
+}
+
+static int wait_port_open(int port, int timeout_ms, pid_t bbsd_pid, int *p_exited)
+{
+	long long deadline = monotonic_ms() + timeout_ms;
+	*p_exited = 0;
+
+	while (monotonic_ms() < deadline)
+	{
+		int fd = connect_tcp(port);
+		int status;
+
+		if (fd >= 0)
+		{
+			close(fd);
+			return 1;
+		}
+		if (waitpid(bbsd_pid, &status, WNOHANG) == bbsd_pid)
+		{
+			*p_exited = 1;
+			return 0;
+		}
+		sleep_ms(50);
+	}
+
+	return 0;
+}
+
+static void stop_process(pid_t pid, int group)
+{
+	int status;
+	long long deadline;
+	int alive = 0;
+
+	if (pid <= 0)
+	{
+		return;
+	}
+
+	if (waitpid(pid, &status, WNOHANG) == pid)
+	{
+		return;
+	}
+
+	if (group)
+	{
+		(void)kill(-pid, SIGTERM);
+	}
+	else
+	{
+		(void)kill(pid, SIGTERM);
+	}
+
+	deadline = monotonic_ms() + 10000;
+	while (monotonic_ms() < deadline)
+	{
+		if (waitpid(pid, &status, WNOHANG) == pid)
+		{
+			return;
+		}
+		alive = 1;
+		sleep_ms(50);
+	}
+
+	if (alive)
+	{
+		if (group)
+		{
+			(void)kill(-pid, SIGKILL);
+		}
+		else
+		{
+			(void)kill(pid, SIGKILL);
+		}
+		(void)waitpid(pid, &status, 0);
+	}
+}
+
+static int find_source_file(const char *name, char *out, size_t out_len)
+{
+	char path[PATH_LEN_MAX];
+	const char *srcdir = getenv("srcdir");
+
+	snprintf(path, sizeof(path), "%s/data/%s", TOP_SRCDIR, name);
+	if (access(path, R_OK) == 0)
+	{
+		snprintf(out, out_len, "%s", path);
+		return 0;
+	}
+	if (srcdir != NULL)
+	{
+		snprintf(path, sizeof(path), "%s/../data/%s", srcdir, name);
+		if (access(path, R_OK) == 0)
+		{
+			snprintf(out, out_len, "%s", path);
+			return 0;
+		}
+	}
+	snprintf(path, sizeof(path), "../data/%s", name);
+	if (access(path, R_OK) == 0)
+	{
+		snprintf(out, out_len, "%s", path);
+		return 0;
+	}
+
+	return -1;
+}
+
+static int find_source_path(const char *rel, char *out, size_t out_len)
+{
+	char path[PATH_LEN_MAX];
+	const char *srcdir = getenv("srcdir");
+
+	snprintf(path, sizeof(path), "%s/%s", TOP_SRCDIR, rel);
+	if (access(path, R_OK) == 0)
+	{
+		snprintf(out, out_len, "%s", path);
+		return 0;
+	}
+	if (srcdir != NULL)
+	{
+		snprintf(path, sizeof(path), "%s/%s", srcdir, rel);
+		if (access(path, R_OK) == 0)
+		{
+			snprintf(out, out_len, "%s", path);
+			return 0;
+		}
+	}
+	snprintf(path, sizeof(path), "%s", rel);
+	if (access(path, R_OK) == 0)
+	{
+		snprintf(out, out_len, "%s", path);
+		return 0;
+	}
+
+	return -1;
+}
+
+int main(int argc, char *argv[])
+{
+	const char *db_host = getenv("LBBS_TEST_DB_HOST");
+	const char *db_user = getenv("LBBS_TEST_DB_USER");
+	const char *db_password = getenv("LBBS_TEST_DB_PASSWORD");
+	const char *db_database = getenv("LBBS_TEST_DB_DATABASE");
+	MYSQL *db = NULL;
+	char sandbox[] = "/tmp/lbbs-e2e-XXXXXX";
+	char path_conf[PATH_LEN_MAX];
+	char path_data[PATH_LEN_MAX];
+	char path_var[PATH_LEN_MAX];
+	char path_log[PATH_LEN_MAX];
+	char path_bin[PATH_LEN_MAX];
+	char path_lib[PATH_LEN_MAX];
+	char path_tmp[PATH_LEN_MAX];
+	char path_bbsd[PATH_LEN_MAX];
+	char path_libbbs_src[PATH_LEN_MAX];
+	char path_schema[PATH_LEN_MAX];
+	char text[16384];
+	int bbsd_port;
+	int fake_port;
+	int fake_listen = -1;
+	pid_t fake_pid = -1;
+	pid_t bbsd_pid = -1;
+	int have_bbsd = 0;
+	int have_libbbs = 0;
+	int exit_ok = 1;
+	int client_fd = -1;
+	int i;
+
+	(void)argc;
+	(void)argv;
+
+	if (db_host == NULL || db_user == NULL || db_password == NULL || db_database == NULL)
+	{
+		printf("SKIP: set LBBS_TEST_DB_HOST/USER/PASSWORD/DATABASE to run the e2e tier\n");
+		return 0;
+	}
+
+	// This test creates real tables; never point it at a production database
+	if (strstr(db_database, "test") == NULL)
+	{
+		printf("SKIP: refusing to create tables in database [%s] without \"test\" in its name\n", db_database);
+		return 0;
+	}
+
+	if ((db = mysql_init(NULL)) == NULL)
+	{
+		printf("FAIL: mysql_init()\n");
+		return -1;
+	}
+	if (mysql_real_connect(db, db_host, db_user, db_password, db_database, 0, NULL, 0) == NULL)
+	{
+		printf("FAIL: mysql_real_connect(): %s\n", mysql_error(db));
+		mysql_close(db);
+		return -1;
+	}
+	(void)mysql_set_character_set(db, "utf8mb4");
+
+	{
+		int existing = check_existing_tables(db, db_database);
+
+		if (existing != 0)
+		{
+			mysql_close(db);
+			return existing > 0 ? 0 : -1;
+		}
+	}
+
+	if (find_source_path("tests/e2e_schema.sql", path_schema, sizeof(path_schema)) != 0)
+	{
+		printf("FAIL: cannot find tests/e2e_schema.sql\n");
+		mysql_close(db);
+		return -1;
+	}
+	if (load_schema(db, path_schema) != 0)
+	{
+		printf("FAIL: cannot create the schema\n");
+		drop_tables(db);
+		mysql_close(db);
+		return -1;
+	}
+	if (seed_rows(db) != 0)
+	{
+		printf("FAIL: cannot seed the database\n");
+		drop_tables(db);
+		mysql_close(db);
+		return -1;
+	}
+
+	bbsd_port = pick_free_port();
+	if (bbsd_port <= 0)
+	{
+		printf("FAIL: cannot pick a port\n");
+		drop_tables(db);
+		mysql_close(db);
+		return -1;
+	}
+	fake_listen = open_loopback_listener(&fake_port);
+	if (fake_listen < 0)
+	{
+		printf("FAIL: cannot open the fake site listener\n");
+		drop_tables(db);
+		mysql_close(db);
+		return -1;
+	}
+
+	if (mkdtemp(sandbox) == NULL)
+	{
+		printf("FAIL: mkdtemp(): %d\n", errno);
+		close(fake_listen);
+		drop_tables(db);
+		mysql_close(db);
+		return -1;
+	}
+
+	path_join(path_conf, sizeof(path_conf), sandbox, "conf");
+	path_join(path_data, sizeof(path_data), sandbox, "data");
+	path_join(path_var, sizeof(path_var), sandbox, "var");
+	path_join(path_log, sizeof(path_log), sandbox, "log");
+	path_join(path_bin, sizeof(path_bin), sandbox, "bin");
+	path_join(path_lib, sizeof(path_lib), sandbox, "lib");
+
+	if (mkdir(path_conf, 0755) != 0 || mkdir(path_data, 0755) != 0 || mkdir(path_var, 0755) != 0 ||
+		mkdir(path_log, 0755) != 0 || mkdir(path_bin, 0755) != 0 || mkdir(path_lib, 0755) != 0)
+	{
+		printf("FAIL: cannot create the sandbox directories: %d\n", errno);
+		goto cleanup;
+	}
+
+	// Configuration
+	snprintf(text, sizeof(text),
+			 "bbs_id LBBS-e2e\n"
+			 "bbs_name E2EBBS\n"
+			 "bbs_server 127.0.0.1\n"
+			 "bbs_address 127.0.0.1\n"
+			 "bbs_port %d\n"
+			 "bbs_ssh_port 0\n"
+			 "bbs_ws_port 0\n"
+			 "bbs_editor_scroll_region 1\n"
+			 "bbs_max_client 10\n"
+			 "bbs_max_client_per_ip 10\n"
+			 "bbs_start_dt 2003-12-31\n"
+			 "bbs_sys_id 1\n"
+			 "db_host %s\n"
+			 "db_username %s\n"
+			 "db_password %s\n"
+			 "db_database %s\n"
+			 "db_timezone +00:00\n",
+			 bbsd_port, db_host, db_user, db_password, db_database);
+	path_join(path_tmp, sizeof(path_tmp), path_conf, "bbsd.conf");
+	if (write_text(path_tmp, text) != 0)
+	{
+		goto cleanup;
+	}
+
+	path_join(path_tmp, sizeof(path_tmp), path_conf, "badwords.conf");
+	if (write_text(path_tmp, "e2etestbad\n") != 0)
+	{
+		goto cleanup;
+	}
+
+	snprintf(text, sizeof(text), "E2E      TestSite    127.0.0.1       %d  N   UTF-8\n", fake_port);
+	path_join(path_tmp, sizeof(path_tmp), path_conf, "bbsnet.conf");
+	if (write_text(path_tmp, text) != 0)
+	{
+		goto cleanup;
+	}
+
+	path_join(path_tmp, sizeof(path_tmp), path_var, "menu_merged.conf");
+	if (write_text(path_tmp,
+				   "%S_MAIN\n"
+				   "e2e main\n"
+				   "%\n"
+				   "%menu TOPMENU\n"
+				   "title       0, 0, \"E2E\"\n"
+				   "screen      2, 0, S_MAIN\n"
+				   "!M_EGROUP   4, 2, 1, 0,   \"EGroup\",    \"(E) Sections\"\n"
+				   "!M_SERVICE  5, 2, 1, 0,   \"Service\",   \"(S) Service\"\n"
+				   "!M_INFO     6, 2, 1, 0,   \"Info\",      \"(I) Info\"\n"
+				   "@EXITBBS    7, 2, 1, 0,   \"GoodBye\",   \"(G) Quit\"\n"
+				   "%\n"
+				   "%S_EGROUP\n"
+				   "e2e sections\n"
+				   "%\n"
+				   "%menu M_EGROUP\n"
+				   "title       0, 0, \"Sections\"\n"
+				   "screen      2, 0, S_EGROUP\n"
+				   "@LIST_SECTION 4, 2, 1, 0,   \"S1\",    \"(1) E2E-Section\"\n"
+				   "!..         6, 2, 0, 0,   \"Back\",   \"(B) Back\"\n"
+				   "%\n"
+				   "%S_SERVICE\n"
+				   "e2e service\n"
+				   "%\n"
+				   "%menu M_SERVICE\n"
+				   "title       0, 0, \"Service\"\n"
+				   "screen      2, 0, S_SERVICE\n"
+				   "@RunMBEM    4, 2, 0, 1, \"N@mod:lib/libbbs.so#bbs_net\", \"(N) Net\"\n"
+				   "!..         5, 2, 0, 0,   \"Back\",   \"(B) Back\"\n"
+				   "%\n"
+				   "%S_INFO\n"
+				   "e2e info\n"
+				   "%\n"
+				   "%menu M_INFO\n"
+				   "title       0, 0, \"Info\"\n"
+				   "screen      2, 0, S_INFO\n"
+				   "@LIST_USER 4, 2, 1, 0,   \"U\",    \"(U) Users\"\n"
+				   "@LIST_ONLINE_USER 5, 2, 1, 0,   \"O\",    \"(O) Online\"\n"
+				   "!..         6, 2, 0, 0,   \"Back\",   \"(B) Back\"\n"
+				   "%\n") != 0)
+	{
+		goto cleanup;
+	}
+
+	path_join(path_tmp, sizeof(path_tmp), path_var, "bbs_top_menu.conf");
+	if (write_text(path_tmp,
+				   "%menu M_TOP10\n"
+				   "title       0, 0, \"Top10\"\n"
+				   "screen      2, 0, S_TOP10\n"
+				   "%\n"
+				   "%S_TOP10\n"
+				   "Top10\n"
+				   "%\n") != 0)
+	{
+		goto cleanup;
+	}
+
+	path_join(path_tmp, sizeof(path_tmp), path_var, "bbs_top.txt");
+	if (write_text(path_tmp, "e2e\n") != 0)
+	{
+		goto cleanup;
+	}
+
+	// Data files the daemon loads at startup
+	{
+		static const char *data_files[] = {
+			"welcome.txt", "register.txt", "goodbye.txt", "eula.txt", "license.txt",
+			"copyright.txt", "version.txt", "login_error.txt", "active_board.txt",
+			"read_help.txt", "editor_help.txt"};
+		char src[PATH_LEN_MAX];
+
+		for (i = 0; i < (int)(sizeof(data_files) / sizeof(data_files[0])); i++)
+		{
+			if (find_source_file(data_files[i], src, sizeof(src)) != 0)
+			{
+				printf("FAIL: cannot find data/%s\n", data_files[i]);
+				goto cleanup;
+			}
+			path_join(path_tmp, sizeof(path_tmp), path_data, data_files[i]);
+			if (copy_file(src, path_tmp) != 0)
+			{
+				goto cleanup;
+			}
+		}
+	}
+
+	// SSH host key: net_server refuses to start without a valid key even when the SSH port is 0
+	{
+		ssh_key key = NULL;
+
+		path_join(path_tmp, sizeof(path_tmp), path_conf, "ssh_host_ed25519_key");
+		if (ssh_pki_generate(SSH_KEYTYPE_ED25519, 0, &key) != SSH_OK ||
+			ssh_pki_export_privkey_file(key, NULL, NULL, NULL, path_tmp) != SSH_OK)
+		{
+			printf("FAIL: cannot generate an SSH host key\n");
+			if (key != NULL)
+			{
+				ssh_key_free(key);
+			}
+			goto cleanup;
+		}
+		ssh_key_free(key);
+	}
+
+	// bbsd binary and the loadable bbs_net module
+	path_join(path_bbsd, sizeof(path_bbsd), path_bin, "bbsd");
+	{
+		char resolved[PATH_LEN_MAX];
+
+		snprintf(path_tmp, sizeof(path_tmp), "%s/src/bbsd", TOP_BUILDDIR);
+		if (access(path_tmp, X_OK) == 0 && realpath(path_tmp, resolved) != NULL)
+		{
+			have_bbsd = 1;
+		}
+		else if (access("../src/bbsd", X_OK) == 0 && realpath("../src/bbsd", resolved) != NULL)
+		{
+			have_bbsd = 1;
+		}
+		if (!have_bbsd)
+		{
+			printf("FAIL: cannot find the bbsd binary in the build tree\n");
+			goto cleanup;
+		}
+		if (symlink(resolved, path_bbsd) != 0)
+		{
+			printf("FAIL: symlink(%s): %d\n", path_bbsd, errno);
+			goto cleanup;
+		}
+	}
+
+	snprintf(path_libbbs_src, sizeof(path_libbbs_src), "%s/src/.libs/libbbs.so", TOP_BUILDDIR);
+	{
+		char resolved[PATH_LEN_MAX];
+
+		if (access(path_libbbs_src, R_OK) == 0 && realpath(path_libbbs_src, resolved) != NULL)
+		{
+			path_join(path_tmp, sizeof(path_tmp), path_lib, "libbbs.so");
+			if (copy_file(resolved, path_tmp) == 0)
+			{
+				have_libbbs = 1;
+			}
+		}
+	}
+	if (!have_libbbs)
+	{
+		printf("NOTE: libbbs.so not found in the build tree; the bbs_net part is skipped\n");
+	}
+
+	// Fake remote site
+	fake_pid = fork();
+	if (fake_pid == 0)
+	{
+		fake_site_child(fake_listen);
+	}
+	if (fake_pid < 0)
+	{
+		printf("FAIL: fork(fake site): %d\n", errno);
+		goto cleanup;
+	}
+	close(fake_listen);
+	fake_listen = -1;
+
+	// Start the daemon
+	path_join(path_tmp, sizeof(path_tmp), path_log, "out.log");
+	bbsd_pid = spawn_bbsd(path_bbsd, path_tmp);
+	if (bbsd_pid < 0)
+	{
+		printf("FAIL: fork(bbsd): %d\n", errno);
+		goto cleanup;
+	}
+	{
+		int exited = 0;
+		int ready = wait_port_open(bbsd_port, CONNECT_TIMEOUT_MS, bbsd_pid, &exited);
+
+		check_true(ready, "bbsd starts listening");
+		if (!ready)
+		{
+			char out[2048];
+			char err[2048];
+
+			path_join(path_tmp, sizeof(path_tmp), path_log, "out.log");
+			(void)read_file_head(path_tmp, out, sizeof(out));
+			path_join(path_tmp, sizeof(path_tmp), path_log, "error.log");
+			(void)read_file_head(path_tmp, err, sizeof(err));
+			printf("  bbsd exited=%d, out=[%.600s], error=[%.600s]\n", exited, out, err);
+			goto cleanup;
+		}
+	}
+	sleep_ms(300);
+
+	// Telnet client session
+	client_fd = connect_tcp(bbsd_port);
+	check_true(client_fd >= 0, "telnet client connects");
+	if (client_fd < 0)
+	{
+		goto cleanup;
+	}
+
+	// Startup: charset, width mode, login
+	check_true(wait_marker(client_fd, "[U]: ", 8000, NULL, 0), "charset selection prompt");
+	step(client_fd, "U\r", 2, "[V]: ", 5000, "UTF-8 selection");
+	step(client_fd, "F\r", 2, "guest", 5000, "fixed width selection");
+	step(client_fd, "e2euser\r", 8,
+		 "\xe8\xaf\xb7\xe8\xbe\x93\xe5\x85\xa5\xe5\xaf\x86\xe7\xa0\x81", 5000, "username prompt");
+	step(client_fd, "e2epass\r", 8,
+		 "\xe6\x8c\x89\xe4\xbb\xbb\xe6\x84\x8f\xe9\x94\xae", 8000, "login and welcome notice");
+	step(client_fd, " ", 1, "(G) Quit", 5000, "main menu");
+
+	// Section list: main -> group -> board
+	send_pause(client_fd, "E", 1);
+	step(client_fd, "\r", 1, "E2E-Section", 5000, "section group menu");
+	step(client_fd, "\r", 1, "\xe2\x97\x8f Hello E2E", 5000, "section article list");
+
+	// Navigate the article list (single article: keys must not lose the screen)
+	send_pause(client_fd, "\x1b[B", 3);
+	send_pause(client_fd, "\x1b[A", 3);
+	send_pause(client_fd, "\x1b[6~", 4);
+	send_pause(client_fd, "\x1b[5~", 4);
+	step(client_fd, "\r", 1, "bold", 5000, "article reader renders LML");
+
+	// Back to the article list (moving off the only topic would leave the reader, so only Left)
+	step(client_fd, "\x1b[D", 3, "\xe2\x97\x8f Hello E2E", 5000, "left returns to the article list");
+
+	// Post a new article: title, post options, editor body, send, then the list shows it
+	step(client_fd, "\x10", 1, "\xe6\xa0\x87\xe9\xa2\x98", 5000, "Ctrl-P opens the title prompt");
+	step(client_fd, "Post Title\r", 11, "Enter", 5000, "post options screen");
+	step(client_fd, "\r", 1, "Ctrl-X", 5000, "editor opens with the exit hint");
+	step(client_fd, "Posted body line", 16, "Posted body line", 5000, "editor echoes the typed body");
+	step(client_fd, "\x18", 1, "(S)", 5000, "Ctrl-X asks whether to send");
+	step(client_fd, "S\r", 2,
+		 "\xe6\x8c\x89\xe4\xbb\xbb\xe6\x84\x8f\xe9\x94\xae", 8000, "send confirmation");
+	step(client_fd, " ", 1, "\xe2\x97\x8f Hello E2E", 8000, "board list redraws after send");
+
+	// The loader publishes the new article on its next pass (~1 s); re-entering the board reads
+	// the shared pool again instead of the snapshot this session opened
+	step(client_fd, "\x1b[D", 3, "E2E-Section", 5000, "left returns to the section group");
+	sleep_ms(2000);
+	step(client_fd, "\r", 1, "Post Title", 5000, "board list shows the posted article");
+	step(client_fd, "\x1b[D", 3, "E2E-Section", 5000, "left returns to the section group");
+	step(client_fd, "\x1b[D", 3, "(G) Quit", 5000, "left returns to the main menu");
+
+	// User list and online list
+	send_pause(client_fd, "I", 1);
+	step(client_fd, "\r", 1, "(U) Users", 5000, "info menu");
+	step(client_fd, "\r", 1, "E2EUser", 5000, "user list shows the seeded user");
+	send_pause(client_fd, "\x1b[B", 3);
+	send_pause(client_fd, "\x1b[A", 3);
+	send_pause(client_fd, "\x1b[6~", 4);
+	send_pause(client_fd, "\x1b[5~", 4);
+	step(client_fd, "\x1b[D", 3, "(U) Users", 5000, "left returns to the info menu");
+	send_pause(client_fd, "O", 1);
+	step(client_fd, "\r", 1, "e2euser", 5000, "online user list shows the session");
+	send_pause(client_fd, "\x1b[B", 3);
+	send_pause(client_fd, "\x1b[A", 3);
+	step(client_fd, "\x1b[D", 3, "(U) Users", 5000, "left returns to the info menu");
+	step(client_fd, "\x1b[D", 3, "(G) Quit", 5000, "left returns to the main menu");
+
+	// Station hopper: menu navigation and relay to the fake remote site
+	if (have_libbbs)
+	{
+		send_pause(client_fd, "S", 1);
+		step(client_fd, "\r", 1, "(N) Net", 5000, "service menu");
+		step(client_fd, "\r", 1, "TestSite", 5000, "bbs_net station menu");
+
+		send_pause(client_fd, "\x1b[C", 3);
+		send_pause(client_fd, "\x1b[D", 3);
+		send_pause(client_fd, "\x1b[B", 3);
+		send_pause(client_fd, "\x1b[A", 3);
+
+		step(client_fd, "\r", 1, "REMOTE_BANNER", 10000, "relay connects and shows the remote banner");
+		step(client_fd, "PING\r", 5, "PONG", 5000, "client input reaches the remote site");
+		step(client_fd, "QUIT\r", 5, "BYE", 5000, "remote reply reaches the client");
+		step(client_fd, NULL, 0, "TestSite", 8000, "relay returns to the station menu");
+		step(client_fd, "\x03", 1, "(N) Net", 5000, "Ctrl+C leaves the station menu");
+		step(client_fd, "\x1b[D", 3, "(G) Quit", 5000, "left returns to the main menu");
+	}
+
+	// Logout
+	send_pause(client_fd, "G", 1);
+	step(client_fd, "\r", 1,
+		 "\xe6\x8c\x89\xe4\xbb\xbb\xe6\x84\x8f\xe9\x94\xae", 5000, "goodbye notice");
+	send_pause(client_fd, " ", 1);
+	check_true(wait_eof(client_fd, 5000), "session closes after logout");
+	close(client_fd);
+	client_fd = -1;
+	sleep_ms(200);
+
+	// Database side effects of the session
+	check_true(query_long(db, "SELECT visit_count FROM user_pubinfo WHERE UID = 1") >= 1,
+			   "login bumped user_pubinfo.visit_count");
+	check_true(query_long(db, "SELECT COUNT(*) FROM view_article_log WHERE UID = 1 AND AID = 1") >= 1,
+			   "reading the article wrote view_article_log");
+	check_true(query_long(db, "SELECT COUNT(*) FROM user_online WHERE UID = 1") == 0,
+			   "logout removed the user_online row");
+	check_true(query_long(db, "SELECT COUNT(*) FROM bbs b JOIN bbs_content c ON b.CID = c.CID "
+							  "WHERE b.title = 'Post Title' AND c.content LIKE '%Posted body line%'") == 1,
+			   "the posted article is stored with its body");
+
+	// Daemon log shows the authenticated session and the relay
+	{
+		char log_buf[8192];
+
+		path_join(path_tmp, sizeof(path_tmp), path_log, "bbsd.log");
+		if (read_file_head(path_tmp, log_buf, sizeof(log_buf)) == 0)
+		{
+			check_true(strstr(log_buf, "User [e2euser] authenticated successfully") != NULL,
+					   "bbsd log records the authentication");
+			if (have_libbbs)
+			{
+				check_true(strstr(log_buf, "BBSNET connect to 127.0.0.1") != NULL,
+						   "bbsd log records the BBSNET connection");
+			}
+		}
+		else
+		{
+			check_true(0, "bbsd.log is readable");
+		}
+	}
+
+	goto cleanup;
+
+cleanup:
+	if (client_fd >= 0)
+	{
+		close(client_fd);
+	}
+	if (bbsd_pid > 0)
+	{
+		stop_process(bbsd_pid, 1);
+	}
+	if (fake_pid > 0)
+	{
+		stop_process(fake_pid, 0);
+	}
+	if (fake_listen >= 0)
+	{
+		close(fake_listen);
+	}
+	if (db != NULL)
+	{
+		drop_tables(db);
+		mysql_close(db);
+	}
+	if (sandbox[0] != '\0' && strcmp(sandbox, "/tmp/lbbs-e2e-XXXXXX") != 0)
+	{
+		pid_t rm_pid = fork();
+
+		if (rm_pid == 0)
+		{
+			execl("/bin/rm", "rm", "-rf", "--", sandbox, (char *)NULL);
+			_exit(127);
+		}
+		if (rm_pid > 0)
+		{
+			(void)waitpid(rm_pid, NULL, 0);
+		}
+	}
+
+	exit_ok = (failed_count == 0);
+	if (exit_ok)
+	{
+		printf("e2e_bbsd: %d of %d checks passed\n", check_count - failed_count, check_count);
+	}
+	else
+	{
+		printf("e2e_bbsd: FAILED %d of %d checks\n", failed_count, check_count);
+	}
+
+	return exit_ok ? 0 : -1;
+}

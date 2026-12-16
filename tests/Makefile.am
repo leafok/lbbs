@@ -5,9 +5,10 @@ unit_TESTS = test_trie_dict test_file_loader test_section_list test_lml test_art
 			 test_memory_pool test_bbs test_bwf test_hash_dict test_ip_mask test_user_priv test_user_priv_db test_str_process \
 			 test_user_stat test_menu test_editor test_article_cache test_common test_bbs_cmd test_init test_io test_log \
 			 test_section_list_loader test_user_list test_bbs_net test_section_list_display test_database test_lru_cache \
-			 test_article_op test_data_file_mgr test_ws
+			 test_article_op test_data_file_mgr test_ws test_e2e_bbsd
 
 TESTS = $(unit_TESTS)
+EXTRA_DIST = e2e_schema.sql
 check_PROGRAMS = $(unit_TESTS) test_ssh_server
 
 SRC = ${top_srcdir}/src
@@ -19,6 +20,11 @@ test_section_list_SOURCES = ${SRC}/bbs.c ${SRC}/common.c ${SRC}/database.c ${SRC
 							${SRC}/trie_dict.c ${SRC}/user_list.c ${SRC}/user_priv.c ${SRC}/user_stat.c
 test_lml_SOURCES = ${SRC}/lml.c ${SRC}/log.c ${SRC}/str_process.c test_lml.c ${SRC}/trie_dict.c
 test_ws_SOURCES = ${SRC}/base64.c ${SRC}/ws.c ${SRC}/log.c test_ws.c
+# test_e2e_bbsd runs the built daemon against the LBBS_TEST_DB_* database; it prints SKIP without
+# those variables. The source/build paths are passed because the test copies data files and execs
+# src/bbsd from a private /tmp install directory.
+test_e2e_bbsd_CPPFLAGS = -DTOP_SRCDIR=\"$(abs_top_srcdir)\" -DTOP_BUILDDIR=\"$(abs_top_builddir)\"
+test_e2e_bbsd_SOURCES = test_e2e_bbsd.c
 test_ssh_server_SOURCES = ${SRC}/log.c test_ssh_server.c
 test_article_favor_SOURCES = ${SRC}/article_favor.c ${SRC}/bbs.c ${SRC}/common.c ${SRC}/database.c ${SRC}/log.c ${SRC}/section_list.c \
 							 test_article_favor.c ${SRC}/trie_dict.c ${SRC}/user_list.c ${SRC}/user_priv.c ${SRC}/user_stat.c
