@@ -94,6 +94,64 @@ int main(int argc, char *argv[])
 
 	bwf_cleanup();
 
+	// An empty pattern list compiles to an empty regex, and a pattern such as x* can match
+	// the empty string: either must finish and mask only the real matches
+	{
+		const char *path = "~test_bwf_tmp.conf";
+		FILE *fp;
+		int rc;
+
+		if ((fp = fopen(path, "w")) == NULL)
+		{
+			printf("fopen(%s) error\n", path);
+			return -1;
+		}
+		fclose(fp);
+
+		if (bwf_load(path) < 0 || bwf_compile() < 0)
+		{
+			printf("Empty bad words file failed to load\n");
+			unlink(path);
+			return -1;
+		}
+
+		strcpy(str, "abc");
+		rc = check_badwords(str, '*');
+		if (rc != 0 || strcmp(str, "abc") != 0)
+		{
+			printf("Empty pattern matched: rc=%d str=[%s]\n", rc, str);
+			unlink(path);
+			return -1;
+		}
+		bwf_cleanup();
+
+		if ((fp = fopen(path, "w")) == NULL)
+		{
+			printf("fopen(%s) error\n", path);
+			return -1;
+		}
+		fprintf(fp, "x*\n");
+		fclose(fp);
+
+		if (bwf_load(path) < 0 || bwf_compile() < 0)
+		{
+			printf("Empty-matching pattern failed to load\n");
+			unlink(path);
+			return -1;
+		}
+
+		strcpy(str, "axb");
+		rc = check_badwords(str, '*');
+		if (rc != 1 || strcmp(str, "a*b") != 0)
+		{
+			printf("Empty-matching pattern gave rc=%d str=[%s]\n", rc, str);
+			unlink(path);
+			return -1;
+		}
+		unlink(path);
+		bwf_cleanup();
+	}
+
 	log_end();
 
 	unlink("~test_bwf.log");
