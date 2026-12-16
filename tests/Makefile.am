@@ -33,6 +33,7 @@ test_article_store_SOURCES = ${SRC}/article_store.c ${SRC}/database.c ${SRC}/log
 test_innbbsd_nntp_SOURCES = ${SRC}/base64.c ${INNBBSD}/innbbsd_nntp.c test_innbbsd_nntp.c
 test_innbbsd_passive_SOURCES = ${SRC}/base64.c ${INNBBSD}/innbbsd_passive.c ${INNBBSD}/innbbsd_store.c ${INNBBSD}/innbbsd_nntp.c ${SRC}/article_store.c ${SRC}/database.c ${SRC}/log.c ${SRC}/str_process.c test_innbbsd_passive.c
 test_innbbsd_out_SOURCES = ${SRC}/base64.c ${INNBBSD}/innbbsd.c ${INNBBSD}/innbbsd_store.c ${SRC}/article_store.c ${INNBBSD}/innbbsd_nntp.c ${SRC}/database.c ${SRC}/log.c ${SRC}/str_process.c ${SRC}/trie_dict.c ${SRC}/lml.c test_innbbsd_out.c
+test_innbbsd_cli_CPPFLAGS = -I${top_srcdir}/src -DTEST_SRCDIR=\"$(srcdir)\"
 test_innbbsd_cli_SOURCES = ${SRC}/database.c ${SRC}/log.c test_innbbsd_cli.c
 test_memory_pool_SOURCES = ${SRC}/log.c ${SRC}/memory_pool.c test_memory_pool.c
 test_bbs_SOURCES = ${SRC}/bbs.c ${SRC}/log.c test_bbs.c ${SRC}/user_priv.c

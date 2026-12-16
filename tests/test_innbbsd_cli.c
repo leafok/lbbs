@@ -673,11 +673,28 @@ int main(int argc, char *argv[])
 
 	sandbox_a[0] = sandbox_b[0] = sandbox_c[0] = sandbox_s[0] = sandbox_i[0] = '\0';
 
-	if (find_repo_path(bin_path, sizeof(bin_path), "utils/innbbsd/innbbsd") == NULL ||
-		find_repo_path(default_conf, sizeof(default_conf), "conf/bbsd.conf.default") == NULL)
+	if (find_repo_path(bin_path, sizeof(bin_path), "utils/innbbsd/innbbsd") == NULL)
 	{
-		printf("FAIL: cannot locate innbbsd binary or conf/bbsd.conf.default\n");
+		printf("FAIL: cannot locate innbbsd binary\n");
 		return 1;
+	}
+	if (find_repo_path(default_conf, sizeof(default_conf), "conf/bbsd.conf.default") == NULL)
+	{
+#ifdef TEST_SRCDIR
+		char candidate[FILE_PATH_LEN];
+
+		if (snprintf(candidate, sizeof(candidate), "%s/../conf/bbsd.conf.default", TEST_SRCDIR) <
+				(int)sizeof(candidate) &&
+			realpath(candidate, default_conf) != NULL)
+		{
+			// VPATH build: conf lives in the source tree, not the build tree
+		}
+		else
+#endif
+		{
+			printf("FAIL: cannot locate conf/bbsd.conf.default\n");
+			return 1;
+		}
 	}
 
 	// CLI options
