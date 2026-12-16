@@ -524,6 +524,30 @@ static int open_loopback_listener(int *p_port)
 	return fd;
 }
 
+static int bind_loopback_port(int port)
+{
+	int fd = socket(AF_INET, SOCK_STREAM, 0);
+	struct sockaddr_in sin;
+	int one = 1;
+
+	if (fd < 0)
+	{
+		return -1;
+	}
+	(void)setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+	memset(&sin, 0, sizeof(sin));
+	sin.sin_family = AF_INET;
+	sin.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	sin.sin_port = htons((uint16_t)port);
+	if (bind(fd, (const struct sockaddr *)&sin, sizeof(sin)) != 0 || listen(fd, 1) != 0)
+	{
+		close(fd);
+		return -1;
+	}
+
+	return fd;
+}
+
 static int connect_tcp(int port)
 {
 	int fd = socket(AF_INET, SOCK_STREAM, 0);
@@ -1425,6 +1449,44 @@ static int ssh_password_auth(int port, const char *user, const char *pass)
 	}
 	ssh_free(s);
 	return ret;
+}
+
+static int ssh_password_retries(int port, const char *user, int attempts)
+{
+	unsigned int p = (unsigned int)port;
+	ssh_session s;
+	int denied = 0;
+
+	if ((s = ssh_new()) == NULL)
+	{
+		return -1;
+	}
+	if (ssh_options_set(s, SSH_OPTIONS_HOST, "127.0.0.1") >= 0 &&
+		ssh_options_set(s, SSH_OPTIONS_PORT, &p) >= 0 &&
+		ssh_options_set(s, SSH_OPTIONS_USER, user) >= 0 &&
+		ssh_connect(s) == SSH_OK)
+	{
+		for (int i = 0; i < attempts; i++)
+		{
+			int rc = ssh_userauth_password(s, user, "badpass");
+
+			if (rc == SSH_AUTH_SUCCESS)
+			{
+				break;
+			}
+			denied++;
+			if (rc == SSH_AUTH_ERROR)
+			{
+				break;
+			}
+			sleep_ms(50);
+		}
+		sleep_ms(300);
+		ssh_disconnect(s);
+	}
+	ssh_free(s);
+
+	return denied;
 }
 
 static pid_t find_first_child(pid_t parent)
@@ -2523,6 +2585,10 @@ int main(int argc, char *argv[])
 	check_true(query_long(db, "SELECT COUNT(*) FROM user_err_login_log WHERE username LIKE 'e2esrc%'") == 0,
 			   "synthetic source-limit rows were removed");
 
+	// SSH password authentication stops after the configured retry count
+	check_true(ssh_password_retries(ssh_port, "e2esshretry", 3) >= 3,
+			   "SSH password attempts reach the retry limit");
+
 	// Daemon log shows the authenticated session and the relay
 	{
 		char log_buf[65536];
@@ -2547,6 +2613,8 @@ int main(int argc, char *argv[])
 				{
 					check_true(strstr(err_buf, "section_list_loader process exited unexpectedly. Try restarting...") != NULL,
 							   "error log records the loader restart");
+					check_true(strstr(err_buf, "SSH auth error, tried 3 times") != NULL,
+							   "error log records SSH auth retry exhaustion");
 				}
 				else
 				{
@@ -2697,6 +2765,55 @@ int main(int argc, char *argv[])
 					   "missing host key is recorded in the error log");
 		}
 		check_true(rename(key_bak, key_path) == 0, "SSH host key is restored");
+	}
+
+	// A listener port already bound by another process makes startup fail through net_server
+	{
+		char busy_out[PATH_LEN_MAX];
+		char busy_buf[4096];
+		char err_buf[65536];
+		pid_t busy_pid;
+		int status = 0;
+		int reaped = 0;
+		int blocker;
+		long long deadline;
+
+		blocker = bind_loopback_port(bbsd_port);
+		check_true(blocker >= 0, "blocker binds the telnet port");
+		if (blocker >= 0)
+		{
+			path_join(busy_out, sizeof(busy_out), path_log, "busy.out");
+			busy_pid = spawn_bbsd(path_bbsd, busy_out);
+			check_true(busy_pid > 0, "port-conflict bbsd forks");
+			if (busy_pid > 0)
+			{
+				deadline = monotonic_ms() + 20000;
+				while (monotonic_ms() < deadline)
+				{
+					if (waitpid(busy_pid, &status, WNOHANG) == busy_pid)
+					{
+						reaped = 1;
+						break;
+					}
+					sleep_ms(50);
+				}
+				if (!reaped)
+				{
+					stop_process(busy_pid, 1);
+				}
+				check_true(reaped, "port-conflict bbsd exits without hanging");
+				check_true(reaped && WIFEXITED(status) && WEXITSTATUS(status) == 1,
+						   "port conflict exits with status 1");
+				(void)read_file_head(busy_out, busy_buf, sizeof(busy_buf));
+				check_true(strstr(busy_buf, "bbsd: server failed, see") != NULL,
+						   "port conflict names the error log");
+				path_join(path_tmp, sizeof(path_tmp), path_log, "error.log");
+				(void)read_file_head(path_tmp, err_buf, sizeof(err_buf));
+				check_true(strstr(err_buf, "Bind address 127.0.0.1:") != NULL,
+						   "busy listener port is recorded in the error log");
+			}
+			close(blocker);
+		}
 	}
 
 	goto cleanup;
