@@ -1733,7 +1733,8 @@ int main(int argc, char *argv[])
 				   "@LOCATE_ARTICLE 10, 2, 1, 0, \"S1|1\", \"(S) Locate\"\n"
 				   "@DATAMGR 11, 2, 1, 0, \"D\", \"(D) Data\"\n"
 				   "@RELOADCONF 12, 2, 1, 0, \"R\", \"(R) Reload\"\n"
-				   "!..         13, 2, 0, 0,   \"Back\",   \"(B) Back\"\n"
+				   "@TOP10     13, 2, 1, 0, \"T\", \"(T) Top10\"\n"
+				   "!..         14, 2, 0, 0,   \"Back\",   \"(B) Back\"\n"
 				   "%\n") != 0)
 	{
 		goto cleanup;
@@ -1741,12 +1742,13 @@ int main(int argc, char *argv[])
 
 	path_join(path_tmp, sizeof(path_tmp), path_var, "bbs_top_menu.conf");
 	if (write_text(path_tmp,
+				   "%S_TOP10\n"
+				   "Top10\n"
+				   "%\n"
 				   "%menu M_TOP10\n"
 				   "title       0, 0, \"Top10\"\n"
 				   "screen      2, 0, S_TOP10\n"
-				   "%\n"
-				   "%S_TOP10\n"
-				   "Top10\n"
+				   "@LOCATE_ARTICLE 4, 2, 0, 0, \"S1|1\", \"(1) Locate E2E\"\n"
 				   "%\n") != 0)
 	{
 		goto cleanup;
@@ -2068,6 +2070,9 @@ int main(int argc, char *argv[])
 	step(client_fd, "\r", 1, "已发送指令", 5000, "reloadconf reports the signal");
 	step(client_fd, " ", 1, "(U) Users", 5000, "reloadconf returns to the info menu");
 	sleep_ms(400);
+	send_pause(client_fd, "T", 1);
+	step(client_fd, "\r", 1, "(1) Locate E2E", 5000, "top10 menu opens with its item");
+	step(client_fd, "\x1b[D", 3, "(U) Users", 5000, "left closes the top10 menu");
 	send_pause(client_fd, "V", 1);
 	step(client_fd, "\r", 1, "\xe6\x9b\xb4\xe6\x96\xb0\xe6\x97\xa5\xe5\xbf\x97", 5000, "version pager opens");
 	step(client_fd, "\x1b[F", 3,
