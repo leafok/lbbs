@@ -2560,6 +2560,97 @@ int main(int argc, char *argv[])
 		}
 	}
 
+	// A second bbsd from the same install directory is refused while the first one holds the lock
+	{
+		char second_out[PATH_LEN_MAX];
+		char second_buf[4096];
+		char err_buf[65536];
+		pid_t second_pid;
+		int status = 0;
+		int reaped = 0;
+		long long deadline;
+
+		path_join(second_out, sizeof(second_out), path_log, "second.out");
+		second_pid = spawn_bbsd(path_bbsd, second_out);
+		check_true(second_pid > 0, "second bbsd forks");
+		if (second_pid > 0)
+		{
+			deadline = monotonic_ms() + 10000;
+			while (monotonic_ms() < deadline)
+			{
+				if (waitpid(second_pid, &status, WNOHANG) == second_pid)
+				{
+					reaped = 1;
+					break;
+				}
+				sleep_ms(50);
+			}
+			if (!reaped)
+			{
+				stop_process(second_pid, 1);
+			}
+			check_true(reaped, "second bbsd exits without hanging");
+			check_true(reaped && WIFEXITED(status) && WEXITSTATUS(status) != 0,
+					   "second bbsd refuses to start");
+			path_join(path_tmp, sizeof(path_tmp), path_log, "error.log");
+			(void)read_file_head(path_tmp, err_buf, sizeof(err_buf));
+			check_true(strstr(err_buf, "another bbsd is running from this install directory") != NULL,
+					   "lock contention is named in the error log");
+			(void)read_file_head(second_out, second_buf, sizeof(second_buf));
+			check_true(strstr(second_buf, "lbbs ") != NULL, "second bbsd reports its identity before refusing");
+		}
+	}
+
+	// Stop the running daemon, then a start without the EULA file must refuse through the cleanup tail
+	stop_process(bbsd_pid, 1);
+	bbsd_pid = -1;
+	{
+		char eula_path[PATH_LEN_MAX];
+		char eula_bak[PATH_LEN_MAX];
+		char refused_out[PATH_LEN_MAX];
+		char refused_buf[4096];
+		char err_buf[65536];
+		pid_t refused_pid;
+		int status = 0;
+		int reaped = 0;
+		long long deadline;
+
+		path_join(eula_path, sizeof(eula_path), path_data, "eula.txt");
+		path_join(eula_bak, sizeof(eula_bak), path_data, "eula.txt.bak");
+		check_true(rename(eula_path, eula_bak) == 0, "EULA file is moved aside");
+		path_join(refused_out, sizeof(refused_out), path_log, "refused.out");
+		refused_pid = spawn_bbsd(path_bbsd, refused_out);
+		check_true(refused_pid > 0, "refusing bbsd forks");
+		if (refused_pid > 0)
+		{
+			deadline = monotonic_ms() + 10000;
+			while (monotonic_ms() < deadline)
+			{
+				if (waitpid(refused_pid, &status, WNOHANG) == refused_pid)
+				{
+					reaped = 1;
+					break;
+				}
+				sleep_ms(50);
+			}
+			if (!reaped)
+			{
+				stop_process(refused_pid, 1);
+			}
+			check_true(reaped, "refusing bbsd exits without hanging");
+			check_true(reaped && WIFEXITED(status) && WEXITSTATUS(status) == 1,
+					   "startup refusal exits with status 1");
+			(void)read_file_head(refused_out, refused_buf, sizeof(refused_buf));
+			check_true(strstr(refused_buf, "bbsd: startup failed, see") != NULL,
+					   "startup refusal names the error log");
+			path_join(path_tmp, sizeof(path_tmp), path_log, "error.log");
+			(void)read_file_head(path_tmp, err_buf, sizeof(err_buf));
+			check_true(strstr(err_buf, "stat(data/eula.txt) error") != NULL,
+					   "missing EULA is recorded in the error log");
+		}
+		check_true(rename(eula_bak, eula_path) == 0, "EULA file is restored");
+	}
+
 	goto cleanup;
 
 cleanup:
