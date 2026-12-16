@@ -614,7 +614,11 @@ int article_modify(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTI
 
 	time(&now);
 	localtime_r(&now, &tm_modify_dt);
-	strftime(str_modify_dt, sizeof(str_modify_dt), "%Y-%m-%d %H:%M:%S (UTC %z)", &tm_modify_dt);
+	if (strftime(str_modify_dt, sizeof(str_modify_dt), "%Y-%m-%d %H:%M:%S (UTC %z)", &tm_modify_dt) == 0)
+	{
+		// On failure the CRT leaves the buffer contents indeterminate; force termination
+		str_modify_dt[0] = '\0';
+	}
 
 	len_content += snprintf(content + len_content, LINE_BUFFER_LEN,
 							"\n--\n※ 作者已于 %s 修改本文※\n",
