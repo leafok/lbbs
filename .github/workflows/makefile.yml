@@ -27,6 +27,7 @@ jobs:
             os: ubuntu-latest
             db_server: mysql
             db_image: mysql:8.4
+            distcheck: "yes"
           # arm64 (Apple Silicon) image, so the macOS code paths get compiled and tested natively
           - name: macos-arm64
             os: macos-26
@@ -199,6 +200,11 @@ jobs:
           echo "database-backed tests were skipped in a database cell" >&2
           exit 1
         fi
+
+    # the release tarball must configure, build, pass the tests and install/uninstall out of tree
+    - name: Run make distcheck
+      if: matrix.distcheck == 'yes'
+      run: make distcheck
 
     # the flags only say what configure was asked for; the linked binary says what actually happened,
     # and src/bbsd exists only once something has been built
