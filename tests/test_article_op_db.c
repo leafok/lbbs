@@ -300,6 +300,38 @@ int main(int argc, char *argv[])
 
 	CHECK(run_sql(db, "DROP TEMPORARY TABLE upload_file") == 0, "drop upload_file to force update error");
 	CHECK(article_excerption_set(&section, 105, 1) == -2, "SQL failure propagates as -2");
+	CHECK(run_sql(db, "ROLLBACK") == 0, "rollback failed upload_file transaction");
+
+	printf("Testing #9: more database failures ...\n");
+	reset_schema(db);
+	CHECK(run_sql(db, "DROP TEMPORARY TABLE bbs") == 0, "drop bbs to force article query error");
+	CHECK(article_excerption_set(&section, 100, 1) == -2, "missing bbs table returns -2");
+
+	reset_schema(db);
+	CHECK(run_sql(db, "INSERT INTO user_pubinfo (UID, exp) VALUES (10, 100)") == 0, "seed author exp again");
+	CHECK(run_sql(db, "INSERT INTO bbs (AID, SID, UID, TID, transship, excerption, gen_ex, `static`, visible) "
+					  "VALUES (100, 1, 10, 0, 0, 1, 0, 0, 1)") == 0,
+		  "seed excerpted root article");
+	CHECK(run_sql(db, "DROP TEMPORARY TABLE ex_file") == 0, "drop ex_file to force delete error");
+	CHECK(article_excerption_set(&section, 100, 0) == -2, "missing ex_file table returns -2");
+	CHECK(run_sql(db, "ROLLBACK") == 0, "rollback failed ex_file transaction");
+
+	reset_schema(db);
+	CHECK(run_sql(db, "INSERT INTO bbs (AID, SID, UID, TID, transship, excerption, gen_ex, `static`, visible) "
+					  "VALUES (100, 1, 10, 0, 0, 1, 0, 0, 1)") == 0,
+		  "seed article for exp failure");
+	CHECK(run_sql(db, "DROP TEMPORARY TABLE user_pubinfo") == 0, "drop user_pubinfo to force exp error");
+	CHECK(article_excerption_set(&section, 100, 0) == -2, "missing user_pubinfo table returns -2");
+	CHECK(run_sql(db, "ROLLBACK") == 0, "rollback failed exp transaction");
+
+	reset_schema(db);
+	CHECK(run_sql(db, "INSERT INTO user_pubinfo (UID, exp) VALUES (10, 100)") == 0, "seed author exp for log error");
+	CHECK(run_sql(db, "INSERT INTO bbs (AID, SID, UID, TID, transship, excerption, gen_ex, `static`, visible) "
+					  "VALUES (100, 1, 10, 0, 0, 0, 0, 0, 1)") == 0,
+		  "seed article for op-log error");
+	CHECK(run_sql(db, "DROP TEMPORARY TABLE bbs_article_op") == 0, "drop bbs_article_op to force insert error");
+	CHECK(article_excerption_set(&section, 100, 1) == -2, "missing bbs_article_op table returns -2");
+	CHECK(run_sql(db, "ROLLBACK") == 0, "rollback failed log transaction");
 
 	if (p_article_excerption_cache != NULL)
 	{
