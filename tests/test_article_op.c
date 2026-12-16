@@ -19,6 +19,7 @@
 #include "screen.h"
 #include "section_list.h"
 #include "user_priv.h"
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -75,25 +76,40 @@ MYSQL *db_open(void)
 	return NULL;
 }
 
+static int clearscr_count = 0;
+static int moveto_row = -1;
+static int moveto_col = -1;
+static int press_count = 0;
+static char printed[512];
+
 void clearscr(void)
 {
+	clearscr_count++;
 }
 
 void moveto(int row, int col)
 {
-	(void)row;
-	(void)col;
+	moveto_row = row;
+	moveto_col = col;
 }
 
 int prints(const char *format, ...)
 {
-	(void)format;
+	va_list ap;
+	size_t used = strlen(printed);
+	int n;
 
-	return 0;
+	va_start(ap, format);
+	n = vsnprintf(printed + used, sizeof(printed) - used, format, ap);
+	va_end(ap);
+
+	return n;
 }
 
 int press_any_key(void)
 {
+	press_count++;
+
 	return 0;
 }
 
@@ -289,6 +305,30 @@ static void test_expired_entries_cost_only_slots(void)
 	printf("Completed testing #4\n");
 }
 
+// The Web link screen prints the configured server and the article id twice; it is pure output
+static void test_display_article_meta(void)
+{
+	printf("Testing #5 ...\n");
+
+	strncpy(BBS_server, "meta.example", sizeof(BBS_server) - 1);
+	BBS_server[sizeof(BBS_server) - 1] = '\0';
+	clearscr_count = 0;
+	moveto_row = -1;
+	moveto_col = -1;
+	press_count = 0;
+	printed[0] = '\0';
+
+	check_int(display_article_meta(4242), 0, "display_article_meta returns 0");
+	check_int(clearscr_count, 1, "screen cleared once");
+	check_int(moveto_row, 4, "URL is printed on row 4");
+	check_int(moveto_col, 1, "URL starts at column 1");
+	check_int(press_count, 1, "waits for a key once");
+	check_true(strstr(printed, "Web") != NULL && strstr(printed, "https://meta.example/bbs/view_article.php?id=4242#4242") != NULL,
+			   "prints the web view URL for the article");
+
+	printf("Completed testing #5\n");
+}
+
 int main(int argc, char *argv[])
 {
 	(void)argc;
@@ -308,6 +348,7 @@ int main(int argc, char *argv[])
 	test_cached_expires();
 	test_mid_not_cached();
 	test_expired_entries_cost_only_slots();
+	test_display_article_meta();
 
 	printf("article_op: %d of %d checks passed\n", check_count - failed_count, check_count);
 

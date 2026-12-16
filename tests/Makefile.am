@@ -4,7 +4,8 @@ unit_TESTS = test_trie_dict test_file_loader test_section_list test_lml test_art
 			 test_memory_pool test_bbs test_bwf test_hash_dict test_ip_mask test_user_priv test_user_priv_db test_str_process \
 			 test_user_stat test_menu test_editor test_article_cache test_common test_bbs_cmd test_init test_io test_log \
 			 test_section_list_loader test_user_list test_bbs_net test_section_list_display test_database test_lru_cache \
-			 test_article_op test_data_file_mgr test_ws test_e2e_bbsd
+			 test_article_op test_data_file_mgr test_ws test_e2e_bbsd test_base64 test_article_op_db \
+			 test_article_del_db test_user_info_update_db test_user_info_display test_article_favor_display
 
 TESTS = $(unit_TESTS)
 EXTRA_DIST = e2e_schema.sql
@@ -91,6 +92,18 @@ test_lru_cache_SOURCES = ${SRC}/hash_dict.c ${SRC}/log.c ${SRC}/memory_pool.c ${
 test_article_op_CPPFLAGS = -I${top_srcdir}/src
 test_article_op_SOURCES = ${SRC}/bbs.c ${SRC}/common.c ${SRC}/hash_dict.c ${SRC}/log.c ${SRC}/lru_cache.c \
 						  ${SRC}/memory_pool.c ${SRC}/user_priv.c test_article_op.c
+test_base64_SOURCES = ${SRC}/base64.c test_base64.c
+test_article_op_db_CPPFLAGS = -I${top_srcdir}/src
+test_article_op_db_SOURCES = ${SRC}/database.c ${SRC}/hash_dict.c ${SRC}/log.c ${SRC}/lru_cache.c ${SRC}/memory_pool.c \
+							 ${SRC}/user_priv.c test_article_op_db.c
+test_article_del_db_CPPFLAGS = -I${top_srcdir}/src
+test_article_del_db_SOURCES = ${SRC}/bbs.c ${SRC}/common.c ${SRC}/database.c ${SRC}/log.c ${SRC}/user_priv.c test_article_del_db.c
+test_user_info_update_db_CPPFLAGS = -I${top_srcdir}/src
+test_user_info_update_db_SOURCES = ${SRC}/bbs.c ${SRC}/common.c ${SRC}/database.c ${SRC}/log.c ${SRC}/user_priv.c \
+								   test_user_info_update_db.c
+test_user_info_display_SOURCES = ${SRC}/common.c ${SRC}/log.c ${SRC}/user_info_display.c test_user_info_display.c
+test_article_favor_display_CPPFLAGS = -I${top_srcdir}/src
+test_article_favor_display_SOURCES = ${SRC}/common.c ${SRC}/log.c test_article_favor_display.c
 
 AM_CFLAGS = -I${top_srcdir}/include -I${top_srcdir}/utils/game \
 			-std=c17 -Wall -Werror -Wformat -Wpedantic -Wformat-security -Wconversion \
