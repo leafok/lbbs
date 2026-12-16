@@ -1572,6 +1572,108 @@ static void test_ignore_invalid_input(void)
 	section_report(22);
 }
 
+// Keys beyond the basic arrows/Home/End: function-key families, modified keys and Fterm codes
+static void test_igetch_extended_keys(void)
+{
+	static const struct
+	{
+		const char *seq;
+		int key;
+		const char *what;
+	} keys[] = {
+		{"\033[C", KEY_RIGHT, "ESC [ C is Right"},
+		{"\033[D", KEY_LEFT, "ESC [ D is Left"},
+		{"\033[3~", KEY_DEL, "ESC [ 3 ~ is Delete"},
+		{"\033[5~", KEY_PGUP, "ESC [ 5 ~ is PageUp"},
+		{"\033[6~", KEY_PGDN, "ESC [ 6 ~ is PageDown"},
+		{"\033OP", KEY_F1, "xterm F1"},
+		{"\033OQ", KEY_F2, "xterm F2"},
+		{"\033OR", KEY_F3, "xterm F3"},
+		{"\033OS", KEY_F4, "xterm F4"},
+		{"\033[11~", KEY_F1, "Fterm F1"},
+		{"\033[12~", KEY_F2, "Fterm F2"},
+		{"\033[13~", KEY_F3, "Fterm F3"},
+		{"\033[14~", KEY_F4, "Fterm F4"},
+		{"\033[15~", KEY_F5, "Fterm F5"},
+		{"\033[17~", KEY_F6, "Fterm F6"},
+		{"\033[18~", KEY_F7, "Fterm F7"},
+		{"\033[19~", KEY_F8, "Fterm F8"},
+		{"\033[20~", KEY_F9, "Fterm F9"},
+		{"\033[21~", KEY_F10, "Fterm F10"},
+		{"\033[22~", KEY_F11, "Fterm F11"},
+		{"\033[23~", KEY_F11, "xterm F11 alternate"},
+		{"\033[24~", KEY_F12, "xterm F12"},
+		{"\033[V", KEY_SHIFT_F1, "Fterm Shift-F1"},
+		{"\033[Z", KEY_SHIFT_F2, "Fterm Shift-F2"},
+		{"\033[a", KEY_SHIFT_F3, "Fterm Shift-F3"},
+		{"\033[b", KEY_SHIFT_F4, "Fterm Shift-F4"},
+		{"\033[c", KEY_SHIFT_F5, "Fterm Shift-F5"},
+		{"\033[d", KEY_SHIFT_F6, "Fterm Shift-F6"},
+		{"\033[e", KEY_SHIFT_F7, "Fterm Shift-F7"},
+		{"\033[f", KEY_SHIFT_F8, "Fterm Shift-F8"},
+		{"\033[g", KEY_SHIFT_F9, "Fterm Shift-F9"},
+		{"\033[h", KEY_SHIFT_F10, "Fterm Shift-F10"},
+		{"\033[k", KEY_CTRL_F1, "Fterm Ctrl-F1"},
+		{"\033[l", KEY_CTRL_F2, "Fterm Ctrl-F2"},
+		{"\033[m", KEY_CTRL_F3, "Fterm Ctrl-F3"},
+		{"\033[p", KEY_CTRL_F6, "Fterm Ctrl-F6"},
+		{"\033[q", KEY_CTRL_F7, "Fterm Ctrl-F7"},
+		{"\033[r", KEY_CTRL_F8, "Fterm Ctrl-F8"},
+		{"\033[s", KEY_CTRL_F9, "Fterm Ctrl-F9"},
+		{"\033[t", KEY_CTRL_F10, "Fterm Ctrl-F10"},
+		{"\033[1;5A", KEY_CTRL_UP, "xterm Ctrl-Up"},
+		{"\033[1;5B", KEY_CTRL_DOWN, "xterm Ctrl-Down"},
+		{"\033[1;5C", KEY_CTRL_RIGHT, "xterm Ctrl-Right"},
+		{"\033[1;5D", KEY_CTRL_LEFT, "xterm Ctrl-Left"},
+		{"\033[1;5F", KEY_CTRL_END, "xterm Ctrl-End"},
+		{"\033[1;5H", KEY_CTRL_HOME, "xterm Ctrl-Home"},
+		{"\033[1;5P", KEY_CTRL_F1, "xterm Ctrl-F1"},
+		{"\033[1;5Q", KEY_CTRL_F2, "xterm Ctrl-F2"},
+		{"\033[1;5R", KEY_CTRL_F3, "xterm Ctrl-F3"},
+		{"\033[15;5~", KEY_CTRL_F5, "xterm Ctrl-F5"},
+		{"\033[17;5~", KEY_CTRL_F6, "xterm Ctrl-F6"},
+		{"\033[18;5~", KEY_CTRL_F7, "xterm Ctrl-F7"},
+		{"\033[19;5~", KEY_CTRL_F8, "xterm Ctrl-F8"},
+		{"\033[20;5~", KEY_CTRL_F9, "xterm Ctrl-F9"},
+		{"\033[21;5~", KEY_CTRL_F10, "xterm Ctrl-F10"},
+		{"\033[23;5~", KEY_CTRL_F11, "xterm Ctrl-F11"},
+		{"\033[24;5~", KEY_CTRL_F12, "xterm Ctrl-F12"},
+		{"\033[1;2P", KEY_SHIFT_F1, "xterm Shift-F1"},
+		{"\033[1;2Q", KEY_SHIFT_F2, "xterm Shift-F2"},
+		{"\033[1;2R", KEY_SHIFT_F3, "xterm Shift-F3"},
+		{"\033[1;2S", KEY_SHIFT_F4, "xterm Shift-F4"},
+		{"\033[15;2~", KEY_SHIFT_F5, "xterm Shift-F5"},
+		{"\033[17;2~", KEY_SHIFT_F6, "xterm Shift-F6"},
+		{"\033[18;2~", KEY_SHIFT_F7, "xterm Shift-F7"},
+		{"\033[19;2~", KEY_SHIFT_F8, "xterm Shift-F8"},
+		{"\033[20;2~", KEY_SHIFT_F9, "xterm Shift-F9"},
+		{"\033[21;2~", KEY_SHIFT_F10, "xterm Shift-F10"},
+		{"\033[23;2~", KEY_SHIFT_F11, "xterm Shift-F11"},
+		{"\033[24;2~", KEY_SHIFT_F12, "xterm Shift-F12"},
+		{NULL, 0, NULL}};
+	int fd;
+	int i;
+
+	printf("Testing #23 ...\n");
+
+	if (igetch_pipe_open(&fd) < 0)
+	{
+		section_report(23);
+		return;
+	}
+
+	for (i = 0; keys[i].seq != NULL; i++)
+	{
+		igetch_pipe_write(fd, keys[i].seq, strlen(keys[i].seq));
+		check_int(igetch(100), keys[i].key, keys[i].what);
+	}
+
+	close(fd);
+	igetch_pipe_teardown();
+
+	section_report(23);
+}
+
 int main(void)
 {
 	if (log_begin("~test_io.log", "~test_io_error.log") < 0)
@@ -1607,6 +1709,7 @@ int main(void)
 	test_telnet_negotiate_transport();
 	test_igetch_crlf_split();
 	test_ignore_invalid_input();
+	test_igetch_extended_keys();
 
 	if (failed_count > 0)
 	{
