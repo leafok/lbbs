@@ -122,6 +122,8 @@ static void test_cached_wins(void)
 
 	printf("Testing #1 ...\n");
 
+	check_int(article_excerption_of(NULL), 0, "NULL article falls back to no excerption");
+
 	memset(&article, 0, sizeof(article));
 	article.aid = 5001;
 	article.excerption = 0;
