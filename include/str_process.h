@@ -73,6 +73,7 @@ extern int str_filter(char *buffer, int skip_ctrl_seq);
 
 // strftime("%z") writes an offset as +HHMM while the web side prints +HH:MM; insert the colon
 // when the value is an offset and copy anything else (a zone name, an offset that has one) as is
+// Returns 0 on success, or -1 when out is NULL, out_len is 0, or the result does not fit
 extern int str_tz_colon(const char *tz, char *out, size_t out_len);
 
 #endif //_STR_PROCESS_H_

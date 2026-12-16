@@ -648,6 +648,9 @@ static void test_tz_colon(void)
 	snprintf(same, sizeof(same), "%s", "+0800");
 	check_int(str_tz_colon(same, same, sizeof(same)), 0, "str_tz_colon: an in-place buffer is accepted");
 	check_true(strcmp(same, "+08:00") == 0, "str_tz_colon: in-place conversion produces the offset");
+	snprintf(same, sizeof(same), "%s", "CST");
+	check_int(str_tz_colon(same, same, sizeof(same)), 0, "str_tz_colon: an in-place non-offset is accepted");
+	check_true(strcmp(same, "CST") == 0, "str_tz_colon: in-place non-offset is copied unchanged");
 }
 
 int main(int argc, char *argv[])

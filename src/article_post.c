@@ -528,10 +528,8 @@ int article_modify(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTI
 			tz_str[0] = '\0';
 		}
 		// The marker reads the same as the web version's format P, which puts a colon in the offset
-		if (str_tz_colon(tz_str, tz_fmt, sizeof(tz_fmt)) < 0)
-		{
-			snprintf(tz_fmt, sizeof(tz_fmt), "%s", tz_str);
-		}
+		// tz_str is at most 15 bytes and a converted offset is 7 bytes, so tz_fmt always fits
+		str_tz_colon(tz_str, tz_fmt, sizeof(tz_fmt));
 		snprintf(str_modify_dt, sizeof(str_modify_dt), "%s (UTC %s)", date_str, tz_fmt);
 	}
 
