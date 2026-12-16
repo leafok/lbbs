@@ -71,4 +71,8 @@ extern long split_data_lines(const char *p_buf, int max_display_len, long *p_lin
 
 extern int str_filter(char *buffer, int skip_ctrl_seq);
 
+// strftime("%z") writes an offset as +HHMM while the web side prints +HH:MM; insert the colon
+// when the value is an offset and copy anything else (a zone name, an offset that has one) as is
+extern int str_tz_colon(const char *tz, char *out, size_t out_len);
+
 #endif //_STR_PROCESS_H_
