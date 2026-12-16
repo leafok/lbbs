@@ -102,6 +102,49 @@ static int query_page_count = 1;
 static int query_ontop_offset = 0;
 static ARTICLE fake_articles[BBS_article_limit_per_page];
 
+static int article_post_ret = 0;
+static int article_post_count = 0;
+static int article_reply_ret = 0;
+static int article_modify_ret = 0;
+static int article_del_ret = 0;
+static int article_reply_count = 0;
+static int article_modify_count = 0;
+static int article_del_count = 0;
+static int favor_set_ret = 0;
+static int favor_set_count = 0;
+static int32_t favor_set_aid = 0;
+static int favor_set_state = -1;
+static int excerption_set_ret = 0;
+static int excerption_set_count = 0;
+static int excerption_set_value = -1;
+static int view_set_ret = 0;
+static int view_set_count = 0;
+static int last_article_ret = 0;
+static ARTICLE *last_article_ptr = NULL;
+static int last_article_count = 0;
+static int scan_unread_ret = 0;
+static ARTICLE *scan_unread_ptr = NULL;
+static int scan_uid_ret = 0;
+static ARTICLE *scan_uid_ptr = NULL;
+static int scan_username_ret = 0;
+static ARTICLE *scan_username_ptr = NULL;
+static int scan_title_ret = 0;
+static ARTICLE *scan_title_ptr = NULL;
+static int query_user_uid_ret = 0;
+static int user_info_display_ret = 0;
+static int query_user_by_name_ret = 0;
+static int32_t query_user_uid_value = 0;
+static int get_data_ret = -1;
+static char get_data_value[64];
+static int display_data_keys[16];
+static int display_data_key_len = 1;
+static int display_data_key_pos = 0;
+static int display_data_calls = 0;
+static int display_meta_count = 0;
+static int show_top10_count = 0;
+static int cache_load_ret = 0;
+static int cache_unload_ret = 0;
+
 int query_section_articles(SECTION_LIST *p_section, int page_id, int page_size, const ARTICLE *p_articles[],
 						   int *p_article_count, int *p_page_count, int *p_ontop_start_offset)
 {
@@ -284,18 +327,24 @@ int display_file(const char *filename, int eof_exit)
 int display_data_ex(const void *p_data, long display_line_total, const long *p_line_offsets, int eof_exit,
 					display_data_key_handler key_handler, const char *help_filename, long *p_line_start)
 {
+	int ret;
+
 	(void)p_data;
 	(void)display_line_total;
 	(void)p_line_offsets;
 	(void)eof_exit;
 	(void)key_handler;
 	(void)help_filename;
+	display_data_calls++;
+	ret = display_data_key_pos < display_data_key_len
+			  ? display_data_keys[display_data_key_pos++]
+			  : KEY_LEFT;
 	if (p_line_start != NULL)
 	{
 		*p_line_start = 0;
 	}
 
-	return KEY_LEFT;
+	return ret;
 }
 
 int get_data(int row, int col, char *prompt, char *buffer, int buffer_length, int max_display_len)
@@ -305,12 +354,17 @@ int get_data(int row, int col, char *prompt, char *buffer, int buffer_length, in
 	(void)prompt;
 	(void)max_display_len;
 
-	if (buffer_length > 0)
+	if (get_data_ret < 0 || buffer_length <= 0)
 	{
-		buffer[0] = '\0';
+		if (buffer_length > 0)
+		{
+			buffer[0] = '\0';
+		}
+		return -1;
 	}
+	snprintf(buffer, (size_t)buffer_length, "%s", get_data_value);
 
-	return -1;
+	return get_data_ret;
 }
 
 int show_top(const char *str_left, const char *str_center, const char *str_right)
@@ -345,6 +399,7 @@ int menu_control(MENU_SET *p_menu_set, int key)
 int display_article_meta(int32_t aid)
 {
 	(void)aid;
+	display_meta_count++;
 
 	return 0;
 }
@@ -353,8 +408,9 @@ int article_post(const SECTION_LIST *p_section, ARTICLE *p_article_new)
 {
 	(void)p_section;
 	(void)p_article_new;
+	article_post_count++;
 
-	return 0;
+	return article_post_ret;
 }
 
 int article_reply(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTICLE *p_article_new)
@@ -362,8 +418,9 @@ int article_reply(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTIC
 	(void)p_section;
 	(void)p_article;
 	(void)p_article_new;
+	article_reply_count++;
 
-	return 0;
+	return article_reply_ret;
 }
 
 int article_modify(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTICLE *p_article_new)
@@ -371,25 +428,28 @@ int article_modify(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTI
 	(void)p_section;
 	(void)p_article;
 	(void)p_article_new;
+	article_modify_count++;
 
-	return 0;
+	return article_modify_ret;
 }
 
 int article_del(const SECTION_LIST *p_section, const ARTICLE *p_article)
 {
 	(void)p_section;
 	(void)p_article;
+	article_del_count++;
 
-	return 0;
+	return article_del_ret;
 }
 
 int article_excerption_set(SECTION_LIST *p_section, int32_t aid, int8_t set)
 {
 	(void)p_section;
 	(void)aid;
-	(void)set;
+	excerption_set_count++;
+	excerption_set_value = set;
 
-	return 0;
+	return excerption_set_ret;
 }
 
 // section_list_display.c reads the flag through this accessor, whose cache lives in
@@ -413,11 +473,12 @@ int article_favor_check(int32_t aid, const ARTICLE_FAVOR *p_favor)
 
 int article_favor_set(int32_t aid, ARTICLE_FAVOR *p_favor, int state)
 {
-	(void)aid;
 	(void)p_favor;
-	(void)state;
+	favor_set_count++;
+	favor_set_aid = aid;
+	favor_set_state = state;
 
-	return 0;
+	return favor_set_ret;
 }
 
 int article_view_log_is_viewed(int32_t aid, const ARTICLE_VIEW_LOG *p_view_log)
@@ -432,8 +493,9 @@ int article_view_log_set_viewed(int32_t aid, ARTICLE_VIEW_LOG *p_view_log)
 {
 	(void)aid;
 	(void)p_view_log;
+	view_set_count++;
 
-	return 0;
+	return view_set_ret;
 }
 
 ARTICLE_FAVOR BBS_article_favor;
@@ -500,10 +562,10 @@ int get_section_info(SECTION_LIST *p_section, char *sname, char *stitle, char *m
 int last_article_in_section(SECTION_LIST *p_section, const ARTICLE **pp_article)
 {
 	(void)p_section;
+	last_article_count++;
+	*pp_article = last_article_ptr;
 
-	*pp_article = NULL;
-
-	return 0;
+	return last_article_ret;
 }
 
 int scan_article_in_section_by_uid(SECTION_LIST *p_section, const ARTICLE *p_article_cur, int direction,
@@ -514,9 +576,9 @@ int scan_article_in_section_by_uid(SECTION_LIST *p_section, const ARTICLE *p_art
 	(void)direction;
 	(void)uid;
 
-	*pp_article = NULL;
+	*pp_article = scan_uid_ptr;
 
-	return 0;
+	return scan_uid_ret;
 }
 
 int scan_article_in_section_by_username(SECTION_LIST *p_section, const ARTICLE *p_article_cur, int direction,
@@ -527,9 +589,9 @@ int scan_article_in_section_by_username(SECTION_LIST *p_section, const ARTICLE *
 	(void)direction;
 	(void)username;
 
-	*pp_article = NULL;
+	*pp_article = scan_username_ptr;
 
-	return 0;
+	return scan_username_ret;
 }
 
 int scan_article_in_section_by_title(SECTION_LIST *p_section, const ARTICLE *p_article_cur, int direction,
@@ -540,9 +602,9 @@ int scan_article_in_section_by_title(SECTION_LIST *p_section, const ARTICLE *p_a
 	(void)direction;
 	(void)title;
 
-	*pp_article = NULL;
+	*pp_article = scan_title_ptr;
 
-	return 0;
+	return scan_title_ret;
 }
 
 int scan_unread_article_in_section(SECTION_LIST *p_section, const ARTICLE *p_article_cur,
@@ -551,9 +613,9 @@ int scan_unread_article_in_section(SECTION_LIST *p_section, const ARTICLE *p_art
 	(void)p_section;
 	(void)p_article_cur;
 
-	*pp_article_unread = NULL;
+	*pp_article_unread = scan_unread_ptr;
 
-	return 0;
+	return scan_unread_ret;
 }
 
 int query_user_info_by_uid(int32_t uid, USER_INFO *p_user, char *p_intro_buf, size_t intro_buf_len)
@@ -564,25 +626,26 @@ int query_user_info_by_uid(int32_t uid, USER_INFO *p_user, char *p_intro_buf, si
 
 	p_intro_buf[0] = '\0';
 
-	return 0;
+	return query_user_uid_ret;
 }
 
 int query_user_info_by_username(const char *username_prefix, int max_user_cnt, int32_t uid_list[],
 								char username_list[][BBS_username_max_len + 1])
 {
 	(void)username_prefix;
-	(void)max_user_cnt;
-	(void)uid_list;
 	(void)username_list;
+	(void)max_user_cnt;
 
-	return 0;
+	uid_list[0] = query_user_uid_value;
+
+	return query_user_by_name_ret;
 }
 
 int user_info_display(USER_INFO *p_user_info)
 {
 	(void)p_user_info;
 	user_info_display_count++;
-	return 0;
+	return user_info_display_ret;
 }
 
 int user_list_search(void)
@@ -620,6 +683,7 @@ int get_section_ex_menu_set(SECTION_LIST *p_section, MENU_SET *p_ex_menu_set)
 int show_top10_menu(void *param)
 {
 	(void)param;
+	show_top10_count++;
 
 	return 0;
 }
@@ -635,10 +699,16 @@ int article_cache_width_select(int cols)
 
 int article_cache_load_width(ARTICLE_CACHE *p_cache, const char *cache_dir, const ARTICLE *p_article, int cols)
 {
-	(void)p_cache;
 	(void)cache_dir;
 	(void)p_article;
 	(void)cols;
+
+	memset(p_cache, 0, sizeof(*p_cache));
+	if (cache_load_ret < 0)
+	{
+		return cache_load_ret;
+	}
+	p_cache->line_total = 1;
 
 	return 0;
 }
@@ -647,7 +717,7 @@ int article_cache_unload(ARTICLE_CACHE *p_cache)
 {
 	(void)p_cache;
 
-	return 0;
+	return cache_unload_ret;
 }
 
 // The grid every test starts from: a 20-row window on the first page, a loader that answers, and
@@ -1007,6 +1077,51 @@ static void display_reset(void)
 	BBS_priv.uid = 7;
 	BBS_priv.level = P_USER;
 	setpriv(&BBS_priv, 1, S_LIST | S_POST, 0);
+	memset(fake_articles, 0, sizeof(fake_articles));
+	article_post_ret = 0;
+	article_post_count = 0;
+	article_reply_ret = 0;
+	article_modify_ret = 0;
+	article_del_ret = 0;
+	article_reply_count = 0;
+	article_modify_count = 0;
+	article_del_count = 0;
+	favor_set_ret = 0;
+	favor_set_count = 0;
+	favor_set_aid = 0;
+	favor_set_state = -1;
+	excerption_set_ret = 0;
+	excerption_set_count = 0;
+	excerption_set_value = -1;
+	view_set_ret = 0;
+	view_set_count = 0;
+	last_article_ret = 0;
+	last_article_ptr = NULL;
+	last_article_count = 0;
+	scan_unread_ret = 0;
+	scan_unread_ptr = NULL;
+	scan_uid_ret = 0;
+	scan_uid_ptr = NULL;
+	scan_username_ret = 0;
+	scan_username_ptr = NULL;
+	scan_title_ret = 0;
+	scan_title_ptr = NULL;
+	query_user_uid_ret = 0;
+	user_info_display_ret = 0;
+	query_user_by_name_ret = 0;
+	query_user_uid_value = 0;
+	get_data_ret = -1;
+	get_data_value[0] = '\0';
+	display_data_keys[0] = KEY_LEFT;
+	display_data_key_len = 1;
+	display_data_key_pos = 0;
+	display_data_calls = 0;
+	display_meta_count = 0;
+	show_top10_count = 0;
+	cache_load_ret = 0;
+	cache_unload_ret = 0;
+	section_aid_locations[0] = 0;
+	section_topic_view_tid = -1;
 	grid_reset(BBS_article_limit_per_page);
 }
 
@@ -1015,6 +1130,35 @@ static void set_select_keys(const int *keys, int count)
 	memcpy(key_queue, keys, (size_t)count * sizeof(int));
 	key_len = count;
 	key_pos = 0;
+}
+
+static void set_display_data_keys(const int *keys, int count)
+{
+	memcpy(display_data_keys, keys, (size_t)count * sizeof(int));
+	display_data_key_len = count;
+	display_data_key_pos = 0;
+}
+
+static void flow_reset(int article_count, int page_count)
+{
+	int i;
+
+	display_reset();
+	section_find_result = &fake_section;
+	fake_section.sid = 1;
+	query_article_count = article_count;
+	query_page_count = page_count;
+	query_ontop_offset = article_count;
+	for (i = 0; i < article_count; i++)
+	{
+		fake_articles[i].aid = 100 + i;
+		fake_articles[i].tid = (i == 0 ? 0 : 100);
+		fake_articles[i].uid = 7;
+		fake_articles[i].visible = 1;
+		snprintf(fake_articles[i].username, sizeof(fake_articles[i].username), "user%d", i);
+		snprintf(fake_articles[i].title, sizeof(fake_articles[i].title), "Topic %d", i);
+		fake_articles[i].sub_dt = time(NULL);
+	}
 }
 
 static void test_draw_helpers(void)
@@ -1412,6 +1556,508 @@ static void test_display_flow(void)
 	check_int(section_list_ex_dir_display(&fake_section), 0, "idle timeout exits the ex menu");
 }
 
+static void test_display_commands(void)
+{
+	const int k_left[] = {KEY_LEFT};
+	const int k_down_left[] = {KEY_DOWN, KEY_LEFT};
+	const int k_resize[] = {KEY_RESIZE};
+	const int k_resize_left[] = {KEY_RESIZE, KEY_LEFT};
+	const int k_cr_left[] = {CR, KEY_LEFT};
+	const int k_down_cr_left[] = {KEY_DOWN, CR, KEY_LEFT};
+	const int k_end_left[] = {KEY_END, KEY_LEFT};
+	const int k_end[] = {KEY_END};
+	const int k_post_left[] = {Ctrl('P'), KEY_LEFT};
+	const int k_edit_left[] = {'E', KEY_LEFT};
+	const int k_del_left[] = {'d', KEY_LEFT};
+	const int k_meta_left[] = {Ctrl('Q'), KEY_LEFT};
+	const int k_user[] = {Ctrl('A')};
+	const int k_user_left[] = {Ctrl('A'), KEY_LEFT};
+	const int k_favor_left[] = {'F', KEY_LEFT};
+	const int k_unfavor_left[] = {'-', KEY_LEFT};
+	const int k_exc_left[] = {'m', KEY_LEFT};
+	const int k_first_topic_left[] = {'=', KEY_LEFT};
+	const int k_last_topic_left[] = {'\\', KEY_LEFT};
+	const int k_scan_new[] = {'S'};
+	const int k_scan_new_left[] = {'S', KEY_LEFT};
+	const int k_scan_back_left[] = {'A', KEY_LEFT};
+		const int k_scan_fwd_left[] = {'a', KEY_LEFT};
+	const int k_scan_fwd[] = {'a'};
+	const int k_title_back[] = {'?'};
+	const int k_title_fwd_left[] = {'/', KEY_LEFT};
+	const int k_search_left[] = {'u', KEY_LEFT};
+	const int k_help_left[] = {'h', KEY_LEFT};
+	const int k_exdir_left[] = {'x', KEY_LEFT};
+	const int k_top10_left[] = {'H', KEY_LEFT};
+	const int k_inner_up_left[] = {KEY_UP, KEY_LEFT};
+	const int k_inner_down_left[] = {KEY_DOWN, KEY_LEFT};
+	const int k_inner_pgdn_left[] = {KEY_PGDN, KEY_LEFT};
+	const int k_inner_resize_left[] = {KEY_RESIZE, KEY_LEFT};
+	const int k_inner_eq_left[] = {'=', KEY_LEFT};
+	const int k_inner_reply_left[] = {'r', KEY_LEFT};
+
+	printf("Testing #8: list command flows ...\n");
+
+	// Exit updates the remembered article, including pinned and invisible rows
+	flow_reset(1, 1);
+	query_ontop_offset = 0;
+	last_article_ret = 1;
+	last_article_ptr = &fake_articles[0];
+	set_select_keys(k_left, 1);
+	check_int(section_list_display("S1", 0), 0, "exit with pinned row remembers the last article");
+	check_int(last_article_count, 1, "last article lookup on pinned exit");
+
+	flow_reset(1, 1);
+	query_ontop_offset = 0;
+	last_article_ret = 0;
+	set_select_keys(k_left, 1);
+	check_int(section_list_display("S1", 0), 0, "exit with empty section clears location");
+	check_int(last_article_count, 1, "last article lookup on empty pinned section");
+
+	flow_reset(1, 1);
+	query_ontop_offset = 0;
+	last_article_ret = -1;
+	set_select_keys(k_left, 1);
+	check_int(section_list_display("S1", 0), -3, "last article lookup failure returns -3");
+
+	flow_reset(1, 1);
+	fake_articles[0].visible = 0;
+	set_select_keys(k_left, 1);
+	check_int(section_list_display("S1", 0), 0, "exit on invisible row clears location");
+
+	// Page change and redraw
+	flow_reset(1, 2);
+	set_select_keys(k_down_left, 2);
+	check_int(section_list_display("S1", 0), 0, "Down at tail requests the next page");
+	check_int(query_page_id, 1, "next page queried");
+
+	flow_reset(1, 1);
+	wait_min_size_result = 0;
+	set_select_keys(k_resize_left, 2);
+	check_int(section_list_display("S1", 0), 0, "resize redraws and returns to the list");
+	check_int(wait_min_size_count >= 1, 1, "resize waits for the minimum size");
+
+	flow_reset(1, 1);
+	wait_min_size_result = -1;
+	set_select_keys(k_resize, 1);
+	check_int(section_list_display("S1", 0), 0, "too-small resize leaves the list");
+	check_int(wait_min_size_count, 1, "too-small resize checked the size");
+
+	// Reading an article and its failures
+	flow_reset(2, 1);
+	set_display_data_keys(k_left, 1);
+	set_select_keys(k_cr_left, 2);
+	check_int(section_list_display("S1", 0), 0, "Enter reads the selected article");
+	check_int(display_data_calls >= 1, 1, "reader was opened");
+	check_int(view_set_count >= 1, 1, "viewed article is marked read");
+
+	flow_reset(1, 1);
+	cache_load_ret = -1;
+	set_select_keys(k_cr_left, 2);
+	check_int(section_list_display("S1", 0), 0, "article cache load failure returns to the list");
+	check_int(display_data_calls, 0, "reader is not opened on cache failure");
+
+	flow_reset(1, 1);
+	cache_unload_ret = -1;
+	set_select_keys(k_cr_left, 2);
+	check_int(section_list_display("S1", 0), 0, "article cache unload failure returns to the list");
+	check_int(display_data_calls, 1, "reader ran before unload failure");
+	check_int(view_set_count, 0, "viewed is not marked when unload fails");
+
+	flow_reset(1, 2);
+	set_display_data_keys(k_inner_down_left, 2);
+	set_select_keys(k_cr_left, 2);
+	check_int(section_list_display("S1", 0), 0, "Down in the reader pages forward");
+	check_int(display_data_calls, 2, "reader ran for the next page");
+	check_int(query_page_id, 1, "reader next page queried");
+
+	flow_reset(1, 2);
+	set_display_data_keys(k_inner_up_left, 2);
+	set_select_keys(k_down_cr_left, 3);
+	check_int(section_list_display("S1", 0), 0, "Up in the reader pages back");
+	check_int(display_data_calls, 2, "reader ran for the previous page");
+	check_int(query_page_id, 0, "reader previous page queried");
+
+	flow_reset(1, 1);
+	locate_result = 1;
+	locate_page20 = 1;
+	locate_offset20 = 0;
+	locate_article_count = 1;
+	set_display_data_keys(k_inner_pgdn_left, 2);
+	set_select_keys(k_cr_left, 2);
+	check_int(section_list_display("S1", 0), 0, "PgDn in the reader jumps a page");
+	check_int(query_page_id, 1, "reader page jump queried");
+
+	flow_reset(1, 1);
+	set_display_data_keys(k_inner_resize_left, 2);
+	set_select_keys(k_cr_left, 2);
+	check_int(section_list_display("S1", 0), 0, "resize in the reader redraws and exits");
+	check_int(display_data_calls, 2, "reader reopened after resize");
+
+	flow_reset(1, 1);
+	locate_result = 1;
+	locate_page20 = 1;
+	locate_offset20 = 0;
+	locate_article_count = 1;
+	set_display_data_keys(k_inner_eq_left, 2);
+	set_select_keys(k_cr_left, 2);
+	check_int(section_list_display("S1", 0), 0, "topic jump in the reader changes page");
+	check_int(query_page_id, 1, "reader topic jump queried");
+
+	flow_reset(1, 1);
+	article_reply_ret = 1;
+	set_display_data_keys(k_inner_reply_left, 2);
+	set_select_keys(k_cr_left, 2);
+	check_int(section_list_display("S1", 0), 0, "reply from the reader returns to the list");
+	check_int(article_reply_count, 1, "reply was invoked");
+
+	// Post, edit and delete
+	flow_reset(1, 1);
+	article_post_ret = 1;
+	set_select_keys(k_post_left, 2);
+	check_int(section_list_display("S1", 0), 0, "post from the list returns");
+	check_int(article_post_count, 1, "post success invoked");
+
+	flow_reset(1, 1);
+	article_post_ret = -1;
+	set_select_keys(k_post_left, 2);
+	check_int(section_list_display("S1", 0), 0, "post failure returns to the list");
+	check_int(article_post_count, 1, "post failure invoked");
+
+	flow_reset(1, 1);
+	setpriv(&BBS_priv, 1, S_LIST, 0);
+	set_select_keys(k_edit_left, 2);
+	check_int(section_list_display("S1", 0), 0, "edit without post privilege is ignored");
+	check_int(article_modify_count, 0, "edit did not run without privilege");
+
+	flow_reset(1, 1);
+	fake_articles[0].uid = 99;
+	set_select_keys(k_edit_left, 2);
+	check_int(section_list_display("S1", 0), 0, "edit of another user's article is ignored");
+	check_int(article_modify_count, 0, "edit did not run for another user");
+
+	flow_reset(1, 1);
+	article_modify_ret = 1;
+	set_select_keys(k_edit_left, 2);
+	check_int(section_list_display("S1", 0), 0, "edit success returns to the list");
+	check_int(article_modify_count, 1, "edit success invoked");
+
+	flow_reset(1, 1);
+	article_modify_ret = -1;
+	set_select_keys(k_edit_left, 2);
+	check_int(section_list_display("S1", 0), 0, "edit failure returns to the list");
+	check_int(article_modify_count, 1, "edit failure invoked");
+
+	flow_reset(1, 1);
+	setpriv(&BBS_priv, 1, S_LIST, 0);
+	set_select_keys(k_del_left, 2);
+	check_int(section_list_display("S1", 0), 0, "delete without post privilege is ignored");
+	check_int(article_del_count, 0, "delete did not run without privilege");
+
+	flow_reset(1, 1);
+	fake_articles[0].uid = 99;
+	set_select_keys(k_del_left, 2);
+	check_int(section_list_display("S1", 0), 0, "delete of another user's article is ignored");
+	check_int(article_del_count, 0, "delete did not run for another user");
+
+	flow_reset(1, 1);
+	setpriv(&BBS_priv, 1, S_LIST | S_POST | S_MAN_S, 0);
+	fake_articles[0].uid = 99;
+	article_del_ret = 1;
+	set_select_keys(k_del_left, 2);
+	check_int(section_list_display("S1", 0), 0, "moderator delete succeeds");
+	check_int(article_del_count, 1, "moderator delete invoked");
+
+	flow_reset(1, 1);
+	article_del_ret = -1;
+	set_select_keys(k_del_left, 2);
+	check_int(section_list_display("S1", 0), 0, "delete failure returns to the list");
+	check_int(article_del_count, 1, "delete failure invoked");
+
+	// Article metadata and user query
+	flow_reset(1, 1);
+	set_select_keys(k_meta_left, 2);
+	check_int(section_list_display("S1", 0), 0, "article metadata returns to the list");
+	check_int(display_meta_count, 1, "metadata viewer invoked");
+
+	flow_reset(1, 1);
+	query_user_uid_ret = -1;
+	set_select_keys(k_user, 1);
+	check_int(section_list_display("S1", 0), -2, "user lookup failure returns -2");
+
+	flow_reset(1, 1);
+	query_user_uid_ret = 0;
+	set_select_keys(k_user_left, 2);
+	check_int(section_list_display("S1", 0), 0, "deleted user notice returns to the list");
+	check_contains(out_buf, "该用户已升天", "deleted user notice shown");
+	check_int(user_info_display_count, 0, "deleted user has no profile");
+
+	flow_reset(1, 1);
+	query_user_uid_ret = 1;
+	set_select_keys(k_user_left, 2);
+	check_int(section_list_display("S1", 0), 0, "user profile returns to the list");
+	check_int(user_info_display_count, 1, "user profile displayed");
+
+	flow_reset(1, 1);
+	query_user_uid_ret = 1;
+	user_info_display_ret = -1;
+	set_select_keys(k_user_left, 2);
+	check_int(section_list_display("S1", 0), 0, "user profile failure returns to the list");
+	check_int(user_info_display_count, 1, "user profile attempted");
+
+	// Favorites and excerption
+	flow_reset(1, 1);
+	set_select_keys(k_favor_left, 2);
+	check_int(section_list_display("S1", 0), 0, "favor returns to the list");
+	check_int(favor_set_count, 1, "favor invoked");
+	check_int(favor_set_aid, 100, "favor uses the topic article");
+	check_int(favor_set_state, 1, "favor sets the flag");
+
+	flow_reset(1, 1);
+	set_select_keys(k_unfavor_left, 2);
+	check_int(section_list_display("S1", 0), 0, "unfavor returns to the list");
+	check_int(favor_set_state, 0, "unfavor clears the flag");
+
+	flow_reset(1, 1);
+	favor_set_ret = -1;
+	set_select_keys(k_favor_left, 2);
+	check_int(section_list_display("S1", 0), 0, "favor failure returns to the list");
+	check_int(favor_set_count, 1, "favor failure invoked");
+
+	flow_reset(1, 1);
+	setpriv(&BBS_priv, 1, S_LIST | S_POST | S_MAN_S, 0);
+	fake_articles[0].excerption = 0;
+	set_select_keys(k_exc_left, 2);
+	check_int(section_list_display("S1", 0), 0, "excerption set returns to the list");
+	check_int(excerption_set_count, 1, "excerption set invoked");
+	check_int(excerption_set_value, 1, "excerption toggles on");
+
+	flow_reset(1, 1);
+	setpriv(&BBS_priv, 1, S_LIST | S_POST | S_MAN_S, 0);
+	fake_articles[0].excerption = 1;
+	set_select_keys(k_exc_left, 2);
+	check_int(section_list_display("S1", 0), 0, "excerption unset returns to the list");
+	check_int(excerption_set_value, 0, "excerption toggles off");
+
+	flow_reset(1, 1);
+	set_select_keys(k_exc_left, 2);
+	check_int(section_list_display("S1", 0), 0, "excerption without privilege is ignored");
+	check_int(excerption_set_count, 0, "excerption did not run without privilege");
+
+	flow_reset(1, 1);
+	setpriv(&BBS_priv, 1, S_LIST | S_POST | S_MAN_S, 0);
+	excerption_set_ret = -1;
+	set_select_keys(k_exc_left, 2);
+	check_int(section_list_display("S1", 0), 0, "excerption failure returns to the list");
+	check_int(excerption_set_count, 1, "excerption failure invoked");
+
+	// Topic navigation and last section article
+	flow_reset(1, 1);
+	locate_result = 1;
+	locate_page20 = 1;
+	locate_offset20 = 0;
+	locate_article_count = 1;
+	set_select_keys(k_first_topic_left, 2);
+	check_int(section_list_display("S1", 0), 0, "first topic jump returns");
+	check_int(locate_direction, -1, "first topic scans backward");
+	check_int(locate_step, BBS_article_limit_per_section, "topic jump uses the section limit");
+	check_int(query_page_id, 1, "first topic page queried");
+
+	flow_reset(1, 1);
+	locate_result = 1;
+	locate_page20 = 1;
+	locate_offset20 = 0;
+	locate_article_count = 1;
+	set_select_keys(k_last_topic_left, 2);
+	check_int(section_list_display("S1", 0), 0, "last topic jump returns");
+	check_int(locate_direction, 1, "last topic scans forward");
+	check_int(query_page_id, 1, "last topic page queried");
+
+	flow_reset(1, 1);
+	last_article_ret = 0;
+	set_select_keys(k_end_left, 2);
+	check_int(section_list_display("S1", 0), 0, "last section article on empty page");
+	check_int(last_article_count, 1, "last section article checked");
+
+	flow_reset(1, 1);
+	last_article_ret = -1;
+	set_select_keys(k_end, 1);
+	check_int(section_list_display("S1", 0), -3, "last section article failure returns -3");
+
+	flow_reset(1, 1);
+	last_article_ret = 1;
+	last_article_ptr = &fake_articles[0];
+	locate_result = 1;
+	locate_page20 = 1;
+	locate_offset20 = 0;
+	locate_article_count = 1;
+	set_select_keys(k_end_left, 2);
+	check_int(section_list_display("S1", 0), 0, "last section article locates the page");
+	check_int(last_article_count, 1, "last section article located");
+	check_int(query_page_id, 1, "last section article page queried");
+
+	// Scans
+	flow_reset(1, 1);
+	scan_unread_ret = 0;
+	set_select_keys(k_scan_new_left, 2);
+	check_int(section_list_display("S1", 0), 0, "no unread article stays on the list");
+
+	flow_reset(1, 1);
+	scan_unread_ret = -1;
+	set_select_keys(k_scan_new, 1);
+	check_int(section_list_display("S1", 0), -3, "unread scan failure returns -3");
+
+	flow_reset(1, 1);
+	scan_unread_ret = 1;
+	scan_unread_ptr = &fake_articles[0];
+	locate_result = 1;
+	locate_page20 = 1;
+	locate_offset20 = 0;
+	locate_article_count = 1;
+	set_select_keys(k_scan_new_left, 2);
+	check_int(section_list_display("S1", 0), 0, "unread article is located");
+	check_int(query_page_id, 1, "unread article page queried");
+
+	flow_reset(1, 1);
+	get_data_ret = 0;
+	get_data_value[0] = '\0';
+	set_select_keys(k_scan_fwd_left, 2);
+	check_int(section_list_display("S1", 0), 0, "empty author search stays on the list");
+
+	flow_reset(1, 1);
+	get_data_ret = 4;
+	strcpy(get_data_value, "1bad");
+	set_select_keys(k_scan_back_left, 2);
+	check_int(section_list_display("S1", 0), 0, "invalid author name is ignored");
+
+	flow_reset(1, 1);
+	get_data_ret = 4;
+	strcpy(get_data_value, "user");
+	query_user_by_name_ret = -1;
+	set_select_keys(k_scan_fwd_left, 2);
+	check_int(section_list_display("S1", 0), 0, "author lookup failure stays on the list");
+
+	flow_reset(1, 1);
+	get_data_ret = 4;
+	strcpy(get_data_value, "user");
+	query_user_by_name_ret = 0;
+	query_user_uid_value = 0;
+	scan_username_ret = 0;
+	set_select_keys(k_scan_back_left, 2);
+	check_int(section_list_display("S1", 0), 0, "author name scan not found stays on the list");
+
+	flow_reset(1, 1);
+	get_data_ret = 4;
+	strcpy(get_data_value, "user");
+	query_user_by_name_ret = 0;
+	query_user_uid_value = 0;
+	scan_username_ret = -1;
+	set_select_keys(k_scan_fwd, 1);
+	check_int(section_list_display("S1", 0), -3, "author name scan failure returns -3");
+
+	flow_reset(1, 1);
+	get_data_ret = 4;
+	strcpy(get_data_value, "user");
+	query_user_by_name_ret = 0;
+	query_user_uid_value = 0;
+	scan_username_ret = 1;
+	scan_username_ptr = &fake_articles[0];
+	locate_result = 1;
+	locate_page20 = 1;
+	locate_offset20 = 0;
+	locate_article_count = 1;
+	set_select_keys(k_scan_fwd_left, 2);
+	check_int(section_list_display("S1", 0), 0, "author name scan locates the article");
+	check_int(query_page_id, 1, "author name scan page queried");
+
+	flow_reset(1, 1);
+	get_data_ret = 4;
+	strcpy(get_data_value, "user");
+	query_user_by_name_ret = 1;
+	query_user_uid_value = 42;
+	scan_uid_ret = 0;
+	set_select_keys(k_scan_back_left, 2);
+	check_int(section_list_display("S1", 0), 0, "author uid scan not found stays on the list");
+
+	flow_reset(1, 1);
+	get_data_ret = 4;
+	strcpy(get_data_value, "user");
+	query_user_by_name_ret = 1;
+	query_user_uid_value = 42;
+	scan_uid_ret = -1;
+	set_select_keys(k_scan_fwd, 1);
+	check_int(section_list_display("S1", 0), -3, "author uid scan failure returns -3");
+
+	flow_reset(1, 1);
+	get_data_ret = 4;
+	strcpy(get_data_value, "user");
+	query_user_by_name_ret = 1;
+	query_user_uid_value = 42;
+	scan_uid_ret = 1;
+	scan_uid_ptr = &fake_articles[0];
+	locate_result = 1;
+	locate_page20 = 1;
+	locate_offset20 = 0;
+	locate_article_count = 1;
+	set_select_keys(k_scan_fwd_left, 2);
+	check_int(section_list_display("S1", 0), 0, "author uid scan locates the article");
+	check_int(query_page_id, 1, "author uid scan page queried");
+
+	flow_reset(1, 1);
+	get_data_ret = 0;
+	get_data_value[0] = '\0';
+	set_select_keys(k_title_fwd_left, 2);
+	check_int(section_list_display("S1", 0), 0, "empty title search stays on the list");
+
+	flow_reset(1, 1);
+	get_data_ret = 3;
+	strcpy(get_data_value, "foo");
+	scan_title_ret = -1;
+	set_select_keys(k_title_back, 1);
+	check_int(section_list_display("S1", 0), -3, "title scan failure returns -3");
+
+	flow_reset(1, 1);
+	get_data_ret = 3;
+	strcpy(get_data_value, "foo");
+	scan_title_ret = 0;
+	set_select_keys(k_title_fwd_left, 2);
+	check_int(section_list_display("S1", 0), 0, "title scan not found stays on the list");
+
+	flow_reset(1, 1);
+	get_data_ret = 3;
+	strcpy(get_data_value, "foo");
+	scan_title_ret = 1;
+	scan_title_ptr = &fake_articles[0];
+	locate_result = 1;
+	locate_page20 = 1;
+	locate_offset20 = 0;
+	locate_article_count = 1;
+	set_select_keys(k_title_fwd_left, 2);
+	check_int(section_list_display("S1", 0), 0, "title scan locates the article");
+	check_int(query_page_id, 1, "title scan page queried");
+
+	// Other list helpers
+	flow_reset(1, 1);
+	set_select_keys(k_search_left, 2);
+	check_int(section_list_display("S1", 0), 0, "user search returns to the list");
+	check_int(user_list_search_count, 1, "user search invoked");
+
+	flow_reset(1, 1);
+	set_select_keys(k_help_left, 2);
+	check_int(section_list_display("S1", 0), 0, "help returns to the list");
+	check_int(display_file_count, 1, "help file shown");
+
+	flow_reset(1, 1);
+	fake_section.ex_menu_tm = 0;
+	set_select_keys(k_exdir_left, 2);
+	check_int(section_list_display("S1", 0), 0, "closed excerption directory returns to the list");
+	check_contains(out_buf, "该版块精华区未开放", "closed excerption notice shown");
+
+	flow_reset(1, 1);
+	set_select_keys(k_top10_left, 2);
+	check_int(section_list_display("S1", 0), 0, "top10 returns to the list");
+	check_int(show_top10_count, 1, "top10 menu invoked");
+}
+
 int main(int argc, char *argv[])
 {
 	(void)argc;
@@ -1433,6 +2079,7 @@ int main(int argc, char *argv[])
 	test_draw_helpers();
 	test_select_commands();
 	test_display_flow();
+	test_display_commands();
 
 	if (failed_count > 0)
 	{
