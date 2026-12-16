@@ -66,9 +66,13 @@ jobs:
             cflags: "-O0 -g"
             expect_cflags: "-O0"
           # sanitizers see the stack buffers the editor writes into (screen rows, data lines, status
-          # line), and LeakSanitizer runs by default, so this cell also guards the IPC the testers create
+          # line), and LeakSanitizer runs by default, so this cell also guards the IPC the testers create.
+          # It gets a database too, so the DB-tier testers and the e2e daemon session run under the
+          # sanitizers instead of skipping.
           - name: linux-x86_64-asan
             os: ubuntu-latest
+            db_server: mysql
+            db_image: mysql:8.4
             cflags: "-O1 -g -fsanitize=address,undefined"
             ldflags: "-fsanitize=address,undefined"
             expect_cflags: "-fsanitize=address"
@@ -84,7 +88,7 @@ jobs:
         sudo apt-get install -y gcc make autoconf automake libtool pkg-config libpcre2-dev libssh-dev libsystemd-dev ${{ matrix.db_dev_package || 'libmysqlclient-dev' }} systemd-dev
 
     # DB-backed testers print SKIP and exit 0 when LBBS_TEST_DB_* is unset; start a real server
-    # only in the two cells that stay in the matrix, then require the tests to have run.
+    # only in the cells that request db_server, then require the tests to have run.
     - name: Start database
       if: matrix.db_server == 'mysql' || matrix.db_server == 'mariadb'
       env:
