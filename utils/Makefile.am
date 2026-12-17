@@ -9,4 +9,4 @@ dist_lbbsutilslib_DATA = lib/db_open.inc.php lib/section_list.inc.php lib/str_pr
 lbbsutilsconfdir = $(prefix)/$(subdir)/conf
 dist_lbbsutilsconf_DATA = conf/db_conn.conf.php.default
 
-SUBDIRS=game
+SUBDIRS = game innbbsd

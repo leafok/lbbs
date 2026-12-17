@@ -11,8 +11,15 @@
 
 #include "common.h"
 #include <mysql.h>
+#include <stdbool.h>
 #include <stdlib.h>
 #include <time.h>
+
+#ifdef HAVE_MARIADB_CLIENT
+typedef my_bool db_stmt_null_t;
+#else
+typedef bool db_stmt_null_t;
+#endif
 
 enum database_constant_t
 {
@@ -61,5 +68,17 @@ extern int db_set_timeouts(MYSQL *db);
 
 // Escape one value for a quoted string literal of a SQL statement, see db_escape_string()
 extern size_t db_escape_string(MYSQL *db, char *dst, size_t dst_size, const char *src, size_t src_len);
+
+// Prepared statements cached per connection; sql must be a string literal with a stable lifetime
+extern MYSQL_STMT *db_stmt_get(MYSQL *db, const char *sql);
+extern void db_stmt_forget(MYSQL *db);
+extern int db_stmt_execute(MYSQL_STMT *stmt, const char *what);
+extern void db_stmt_bind_text(MYSQL_BIND *b, const char *s, unsigned long len);
+extern void db_stmt_bind_int(MYSQL_BIND *b, int *v);
+extern void db_stmt_bind_llong(MYSQL_BIND *b, long long *v);
+extern void db_stmt_bind_result_int(MYSQL_BIND *b, int *v, db_stmt_null_t *is_null);
+extern void db_stmt_bind_result_llong(MYSQL_BIND *b, long long *v, db_stmt_null_t *is_null);
+extern void db_stmt_bind_result_text(MYSQL_BIND *b, char *buf, unsigned long cap,
+                                     unsigned long *len, db_stmt_null_t *is_null);
 
 #endif //_DATABASE_H_

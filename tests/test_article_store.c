@@ -221,6 +221,8 @@ int main(int argc, char *argv[])
 		return 0;
 	}
 
+	CHECK(run_sql(db, "SET SESSION sql_mode = 'STRICT_TRANS_TABLES,STRICT_ALL_TABLES'") == 0,
+		  "enable strict SQL mode");
 	CHECK(run_sql(db, "INSERT INTO user_pubinfo (UID, exp) VALUES (1, 100), (2, 50)") == 0,
 		  "seed user_pubinfo");
 
@@ -298,6 +300,53 @@ int main(int argc, char *argv[])
 	CHECK(strstr(msg, "[article ") != NULL, "reply notification sent to the root author");
 	snprintf(sql, sizeof(sql), "[article %d]", reply.aid);
 	CHECK(strstr(msg, sql) != NULL, "notification points at the reply");
+
+	// Field width boundary: truncate by UTF-8 character to the bbs column widths
+	{
+		char long_user[64];
+		char long_nick[128];
+		char long_title[512];
+		article_store_res long_res;
+
+		memset(long_user, 'u', 25);
+		long_user[25] = '\0';
+		for (int i = 0; i < 21; i++)
+		{
+			memcpy(long_nick + i * 3, "\xE4\xB8\xAD", 3);
+		}
+		long_nick[21 * 3] = '\0';
+		for (int i = 0; i < 85; i++)
+		{
+			memcpy(long_title + i * 3, "\xE4\xB8\xAD", 3);
+		}
+		long_title[85 * 3] = '\0';
+
+		memset(&req, 0, sizeof(req));
+		req.sid = 1;
+		req.tid = 0;
+		req.uid = 2;
+		req.sys_id = 99;
+		req.username = long_user;
+		req.nickname = long_nick;
+		req.title = long_title;
+		req.content = "long fields body";
+		req.content_len = -1;
+		req.transship = 1;
+		req.sub_ip = "1.2.3.4";
+		req.reply_note = 1;
+		req.exp_snapshot = 65;
+		req.icon = 1;
+		req.exp_delta = 0;
+		req.notify = 0;
+
+		CHECK(article_store_write(db, &req, &long_res) == 0,
+			  "article_store_write(long fields) == 0 under strict SQL");
+		snprintf(sql, sizeof(sql),
+				 "SELECT CONCAT(CHAR_LENGTH(username), '/', CHAR_LENGTH(nickname), '/', "
+				 "CHAR_LENGTH(title), '/', LENGTH(title)) FROM bbs WHERE AID = %d", long_res.aid);
+		CHECK(strcmp(query_str(db, sql), "20/20/80/240") == 0,
+			  "long fields truncate by character to column widths");
+	}
 
 	// Guard arguments
 	CHECK(article_store_write(NULL, &req, &reply) == -1, "NULL connection is rejected");
@@ -409,12 +458,12 @@ int main(int argc, char *argv[])
 
 		CHECK(create_temp_schema(db) == 0 && run_sql(db, "INSERT INTO user_pubinfo (UID, exp) VALUES (1, 100), (2, 50)") == 0,
 			  "recreate schema");
-		CHECK(run_sql(db, "DROP TEMPORARY TABLE bbs_content") == 0, "drop content table");
+		CHECK(run_sql(db, "ALTER TABLE bbs_content DROP COLUMN content") == 0, "break content table");
 		missing.content_len = -1;
 		missing.sub_epoch = 0;
 		res.aid = 99;
 		res.cid = 99;
-		CHECK(article_store_write(db, &missing, &res) == -1, "missing content table fails");
+		CHECK(article_store_write(db, &missing, &res) == -1, "broken content table fails");
 		CHECK(res.aid == 0 && res.cid == 0, "failed write clears result ids");
 
 		CHECK(drop_temp_schema(db) == 0 && create_temp_schema(db) == 0 &&
@@ -429,7 +478,7 @@ int main(int argc, char *argv[])
 			post.reply_note = 1;
 			post.notify = 0;
 			CHECK(article_store_write(db, &post, &proot) == 0, "seed root for rollback");
-			CHECK(run_sql(db, "DROP TEMPORARY TABLE bbs_msg") == 0, "drop message table");
+			CHECK(run_sql(db, "ALTER TABLE bbs_msg DROP COLUMN content") == 0, "break message table");
 			preply.uid = 1;
 			preply.tid = proot.aid;
 			preply.parent_tid = 0;
@@ -448,7 +497,7 @@ int main(int argc, char *argv[])
 		CHECK(drop_temp_schema(db) == 0 && create_temp_schema(db) == 0 &&
 				  run_sql(db, "INSERT INTO user_pubinfo (UID, exp) VALUES (1, 100), (2, 50)") == 0,
 			  "recreate schema for op log failure");
-		CHECK(run_sql(db, "DROP TEMPORARY TABLE bbs_article_op") == 0, "drop op log table");
+		CHECK(run_sql(db, "ALTER TABLE bbs_article_op DROP COLUMN type") == 0, "break op log table");
 		{
 			article_store_req post = missing;
 			article_store_res proot;
@@ -465,6 +514,7 @@ int main(int argc, char *argv[])
 
 	printf("article_store: %d of %d checks passed\n", check_count - failed_count, check_count);
 
+	db_stmt_forget(db);
 	mysql_close(db);
 	log_end();
 	unlink("~test_article_store.log");

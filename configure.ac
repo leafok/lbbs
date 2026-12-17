@@ -2,7 +2,7 @@
 # Process this file with autoconf to produce a configure script.
 
 AC_PREREQ([2.69])
-AC_INIT([lbbs],[1.12.3])
+AC_INIT([lbbs],[1.13.0])
 AC_CONFIG_SRCDIR([src/])
 AC_CONFIG_HEADERS([config.h])
 AM_INIT_AUTOMAKE([foreign])
@@ -37,6 +37,13 @@ AC_ARG_WITH([epoll],
             [AS_HELP_STRING([--with-epoll], [Use epoll instead of poll [default: epoll when sys/epoll.h exists]])],
             [],
             [AC_CHECK_HEADERS([sys/epoll.h], [with_epoll="yes"], [with_epoll="no"])])
+AC_ARG_WITH([innbbsd-version],
+            [AS_HELP_STRING([--with-innbbsd-version=VER], [Set the standalone innbbsd version string [default=2.0.0]])],
+            [innbbsd_version="$withval"],
+            [innbbsd_version="2.0.0"])
+AS_IF([test "x$innbbsd_version" = "x" || test "x$innbbsd_version" = "xyes" || test "x$innbbsd_version" = "xno"],
+      [AC_MSG_ERROR([--with-innbbsd-version requires an explicit version string])])
+AC_DEFINE_UNQUOTED([INNBBSD_VERSION], ["$innbbsd_version"], [Version string of standalone innbbsd])
 
 PKG_PROG_PKG_CONFIG
 PKG_CHECK_MODULES([LIBSSH], [libssh], [], [AC_MSG_ERROR([libssh is required.])])
@@ -136,7 +143,9 @@ AC_CONFIG_FILES([Makefile
                  tests/Makefile
                  utils/Makefile
                  utils/game/Makefile
+                 utils/innbbsd/Makefile
                  conf/lbbs.service
+                 conf/lbbs-innbbsd.service
                  conf/lbbs.logrotate])
 
 AC_OUTPUT

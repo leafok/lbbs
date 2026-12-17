@@ -187,6 +187,118 @@ int load_conf(const char *conf_file)
 			}
 			BBS_sys_id = v;
 		}
+		else if (strcasecmp(p, "news_server") == 0)
+		{
+			strncpy(NEWS_server, q, sizeof(NEWS_server) - 1);
+			NEWS_server[sizeof(NEWS_server) - 1] = '\0';
+		}
+		else if (strcasecmp(p, "news_port") == 0)
+		{
+			v = atoi(q);
+			if (v < 1 || v > 65535)
+			{
+				log_error("Ignore config news_port with incorrect value %d", v);
+				NEWS_port = NEWS_port_default;
+			}
+			else
+			{
+				NEWS_port = (in_port_t)v;
+			}
+		}
+		else if (strcasecmp(p, "innd_port") == 0)
+		{
+			v = atoi(q);
+			if (v < 0 || v > 65535)
+			{
+				log_error("Ignore config innd_port with incorrect value %d", v);
+				INND_port = INND_port_default;
+			}
+			else
+			{
+				INND_port = (in_port_t)v;
+			}
+		}
+		else if (strcasecmp(p, "innd_uid") == 0)
+		{
+			v = atoi(q);
+			if (v <= 0)
+			{
+				log_error("Ignore config innd_uid with incorrect value %d", v);
+				INND_uid = INND_uid_default;
+			}
+			else
+			{
+				INND_uid = v;
+			}
+		}
+		else if (strcasecmp(p, "innd_interval") == 0)
+		{
+			v = atoi(q);
+			if (v < INND_interval_min || v > INND_interval_max)
+			{
+				log_error("Ignore config innd_interval with incorrect value %d", v);
+				INND_interval = INND_interval_default;
+			}
+			else
+			{
+				INND_interval = v;
+			}
+		}
+		else if (strcasecmp(p, "innd_out_mode") == 0)
+		{
+			if (strcasecmp(q, "post") == 0)
+			{
+				INND_out_mode = INND_out_mode_post;
+			}
+			else if (strcasecmp(q, "ihave") == 0)
+			{
+				INND_out_mode = INND_out_mode_ihave;
+			}
+			else
+			{
+				log_error("Ignore config innd_out_mode with incorrect value %s", q);
+				INND_out_mode = INND_out_mode_post;
+			}
+		}
+		else if (strcasecmp(p, "innd_timeout") == 0)
+		{
+			v = atoi(q);
+			if (v < INND_timeout_min || v > INND_timeout_max)
+			{
+				log_error("Ignore config innd_timeout with incorrect value %d", v);
+				INND_timeout = INND_timeout_default;
+			}
+			else
+			{
+				INND_timeout = v;
+			}
+		}
+		else if (strcasecmp(p, "innd_peer_idle") == 0)
+		{
+			v = atoi(q);
+			if (v < INND_peer_idle_min || v > INND_peer_idle_max)
+			{
+				log_error("Ignore config innd_peer_idle with incorrect value %d", v);
+				INND_peer_idle = INND_peer_idle_default;
+			}
+			else
+			{
+				INND_peer_idle = v;
+			}
+		}
+		else if (strcasecmp(p, "innd_max_article") == 0)
+		{
+			v = atoi(q);
+			if (v < INND_max_article_min || v > INND_max_article_max)
+			{
+				log_error("Ignore config innd_max_article with incorrect value %d", v);
+				INND_max_article = INND_max_article_default;
+			}
+			else
+			{
+				INND_max_article = v;
+			}
+		}
 		else if (strcasecmp(p, "db_host") == 0)
 		{
 			strncpy(DB_host, q, sizeof(DB_host) - 1);

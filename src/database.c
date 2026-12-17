@@ -161,3 +161,195 @@ MYSQL *db_open(void)
 
 	return db;
 }
+
+enum db_stmt_cache_constant_t
+{
+	DB_STMT_MAX_CONNECTIONS = 8,
+	DB_STMT_MAX_STATEMENTS = 64,
+};
+
+typedef struct
+{
+	const char *sql;
+	MYSQL_STMT *stmt;
+} DB_STMT_ENTRY;
+
+typedef struct
+{
+	MYSQL *db;
+	unsigned long thread_id;
+	int count;
+	DB_STMT_ENTRY entries[DB_STMT_MAX_STATEMENTS];
+} DB_STMT_CONN;
+
+static DB_STMT_CONN db_stmt_conns[DB_STMT_MAX_CONNECTIONS];
+
+static void db_stmt_reset_conn(DB_STMT_CONN *conn)
+{
+	for (int i = 0; i < conn->count; i++)
+	{
+		if (conn->entries[i].stmt != NULL)
+		{
+			(void)mysql_stmt_close(conn->entries[i].stmt);
+		}
+	}
+	memset(conn, 0, sizeof(*conn));
+}
+
+void db_stmt_forget(MYSQL *db)
+{
+	if (db == NULL)
+	{
+		return;
+	}
+	for (int i = 0; i < DB_STMT_MAX_CONNECTIONS; i++)
+	{
+		if (db_stmt_conns[i].db == db)
+		{
+			db_stmt_reset_conn(&db_stmt_conns[i]);
+		}
+	}
+}
+
+MYSQL_STMT *db_stmt_get(MYSQL *db, const char *sql)
+{
+	DB_STMT_CONN *conn = NULL;
+	unsigned long thread_id;
+	MYSQL_STMT *stmt;
+
+	if (db == NULL || sql == NULL)
+	{
+		return NULL;
+	}
+	thread_id = mysql_thread_id(db);
+
+	for (int i = 0; i < DB_STMT_MAX_CONNECTIONS; i++)
+	{
+		if (db_stmt_conns[i].db == db)
+		{
+			conn = &db_stmt_conns[i];
+			if (conn->thread_id != thread_id)
+			{
+				db_stmt_reset_conn(conn);
+				conn->db = db;
+				conn->thread_id = thread_id;
+			}
+			break;
+		}
+	}
+	if (conn == NULL)
+	{
+		for (int i = 0; i < DB_STMT_MAX_CONNECTIONS; i++)
+		{
+			if (db_stmt_conns[i].db == NULL)
+			{
+				conn = &db_stmt_conns[i];
+				conn->db = db;
+				conn->thread_id = thread_id;
+				conn->count = 0;
+				break;
+			}
+		}
+	}
+	if (conn == NULL)
+	{
+		log_error("db_stmt_get() connection cache full");
+		return NULL;
+	}
+
+	for (int i = 0; i < conn->count; i++)
+	{
+		if (strcmp(conn->entries[i].sql, sql) == 0)
+		{
+			return conn->entries[i].stmt;
+		}
+	}
+	if (conn->count >= DB_STMT_MAX_STATEMENTS)
+	{
+		log_error("db_stmt_get() statement cache full");
+		return NULL;
+	}
+
+	stmt = mysql_stmt_init(db);
+	if (stmt == NULL)
+	{
+		log_error("mysql_stmt_init() error: %s", mysql_error(db));
+		return NULL;
+	}
+	if (mysql_stmt_prepare(stmt, sql, (unsigned long)strlen(sql)) != 0)
+	{
+		log_error("mysql_stmt_prepare() error: %s [%s]", mysql_stmt_error(stmt), sql);
+		(void)mysql_stmt_close(stmt);
+		return NULL;
+	}
+	conn->entries[conn->count].sql = sql;
+	conn->entries[conn->count].stmt = stmt;
+	conn->count++;
+
+	return stmt;
+}
+
+int db_stmt_execute(MYSQL_STMT *stmt, const char *what)
+{
+	if (stmt == NULL)
+	{
+		return -1;
+	}
+	if (mysql_stmt_execute(stmt) != 0)
+	{
+		log_error("%s: %s", what, mysql_stmt_error(stmt));
+		return -1;
+	}
+
+	return 0;
+}
+
+void db_stmt_bind_text(MYSQL_BIND *b, const char *s, unsigned long len)
+{
+	memset(b, 0, sizeof(*b));
+	b->buffer_type = MYSQL_TYPE_STRING;
+	b->buffer = (void *)s;
+	b->buffer_length = len;
+	b->length = &b->buffer_length;
+}
+
+void db_stmt_bind_int(MYSQL_BIND *b, int *v)
+{
+	memset(b, 0, sizeof(*b));
+	b->buffer_type = MYSQL_TYPE_LONG;
+	b->buffer = v;
+}
+
+void db_stmt_bind_llong(MYSQL_BIND *b, long long *v)
+{
+	memset(b, 0, sizeof(*b));
+	b->buffer_type = MYSQL_TYPE_LONGLONG;
+	b->buffer = v;
+}
+
+void db_stmt_bind_result_int(MYSQL_BIND *b, int *v, db_stmt_null_t *is_null)
+{
+	memset(b, 0, sizeof(*b));
+	b->buffer_type = MYSQL_TYPE_LONG;
+	b->buffer = v;
+	b->is_null = is_null;
+}
+
+void db_stmt_bind_result_llong(MYSQL_BIND *b, long long *v, db_stmt_null_t *is_null)
+{
+	memset(b, 0, sizeof(*b));
+	b->buffer_type = MYSQL_TYPE_LONGLONG;
+	b->buffer = v;
+	b->is_null = is_null;
+}
+
+void db_stmt_bind_result_text(MYSQL_BIND *b, char *buf, unsigned long cap,
+							  unsigned long *len, db_stmt_null_t *is_null)
+{
+	memset(b, 0, sizeof(*b));
+	b->buffer_type = MYSQL_TYPE_STRING;
+	b->buffer = buf;
+	b->buffer_length = cap;
+	b->length = len;
+	b->is_null = is_null;
+}

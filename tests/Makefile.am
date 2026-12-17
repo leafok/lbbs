@@ -1,5 +1,6 @@
+EXTRA_DIST = test_innbbsd_inn.sh
 unit_TESTS = test_trie_dict test_file_loader test_section_list test_lml test_article_favor test_article_view_log test_article_favor_db \
-			 test_article_view_log_db test_article_store \
+			 test_article_view_log_db test_article_store test_innbbsd_nntp test_innbbsd_passive test_innbbsd_out test_innbbsd_cli \
 			 test_memory_pool test_bbs test_bwf test_hash_dict test_ip_mask test_user_priv test_user_priv_db test_str_process \
 			 test_user_stat test_menu test_editor test_article_cache test_common test_bbs_cmd test_init test_io test_log \
 			 test_section_list_loader test_user_list test_bbs_net test_section_list_display test_database test_lru_cache \
@@ -12,6 +13,7 @@ EXTRA_DIST = e2e_schema.sql
 check_PROGRAMS = $(unit_TESTS)
 
 SRC = ${top_srcdir}/src
+INNBBSD = ${top_srcdir}/utils/innbbsd
 
 test_trie_dict_SOURCES = ${SRC}/log.c test_trie_dict.c ${SRC}/trie_dict.c
 test_file_loader_SOURCES = ${SRC}/file_loader.c ${SRC}/log.c ${SRC}/str_process.c test_file_loader.c
@@ -34,6 +36,11 @@ test_article_view_log_SOURCES = ${SRC}/article_view_log.c ${SRC}/database.c ${SR
 test_article_view_log_db_CPPFLAGS = -I${top_srcdir}/src
 test_article_view_log_db_SOURCES = ${SRC}/database.c ${SRC}/log.c test_article_view_log_db.c
 test_article_store_SOURCES = ${SRC}/article_store.c ${SRC}/database.c ${SRC}/log.c ${SRC}/str_process.c test_article_store.c
+test_innbbsd_nntp_SOURCES = ${SRC}/base64.c ${INNBBSD}/innbbsd_nntp.c test_innbbsd_nntp.c
+test_innbbsd_passive_SOURCES = ${SRC}/base64.c ${INNBBSD}/innbbsd_passive.c ${INNBBSD}/innbbsd_store.c ${INNBBSD}/innbbsd_nntp.c ${SRC}/article_store.c ${SRC}/database.c ${SRC}/log.c ${SRC}/str_process.c test_innbbsd_passive.c
+test_innbbsd_out_SOURCES = ${SRC}/base64.c ${INNBBSD}/innbbsd.c ${INNBBSD}/innbbsd_store.c ${SRC}/article_store.c ${INNBBSD}/innbbsd_nntp.c ${SRC}/database.c ${SRC}/log.c ${SRC}/str_process.c ${SRC}/trie_dict.c ${SRC}/lml.c test_innbbsd_out.c
+test_innbbsd_cli_CPPFLAGS = -I${top_srcdir}/src -DTEST_SRCDIR=\"$(srcdir)\"
+test_innbbsd_cli_SOURCES = ${SRC}/database.c ${SRC}/log.c test_innbbsd_cli.c
 test_memory_pool_SOURCES = ${SRC}/log.c ${SRC}/memory_pool.c test_memory_pool.c
 test_bbs_SOURCES = ${SRC}/bbs.c ${SRC}/log.c test_bbs.c ${SRC}/user_priv.c
 test_bwf_SOURCES = ${SRC}/bwf.c ${SRC}/log.c test_bwf.c
@@ -125,7 +132,7 @@ test_user_list_db_CPPFLAGS = -I${top_srcdir}/src
 test_user_list_db_SOURCES = ${SRC}/bbs.c ${SRC}/common.c ${SRC}/database.c ${SRC}/log.c ${SRC}/section_list.c \
 							 ${SRC}/trie_dict.c ${SRC}/user_priv.c ${SRC}/user_stat.c test_user_list_db.c
 
-AM_CFLAGS = -I${top_srcdir}/include -I${top_srcdir}/utils/game \
+AM_CFLAGS = -I${top_srcdir}/include -I${top_srcdir}/utils/game -I${INNBBSD} \
 			-std=c17 -Wall -Werror -Wformat -Wpedantic -Wformat-security -Wconversion \
 			-Wdeprecated -finline-functions
 LIBS = ${LIBSSH_LIBS} ${MYSQLCLIENT_LIBS} ${SYSTEMD_LIBS} ${LIBPCRE2_LIBS} ${ICONV_LIBS} -ldl

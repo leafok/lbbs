@@ -43,7 +43,7 @@ jobs:
     - name: Check the archive contents
       run: |
         tarball=$(ls lbbs-*.tar.gz)
-        if forbidden=$(tar -tzf "${tarball}" | grep -E '(conf/(bbsd|bbsnet|badwords)\.conf|conf/ssh_host_[a-z0-9]*key(\.pub)?|conf/ca_cert\.pem|utils/conf/db_conn\.conf\.php|conf/lbbs\.(service|logrotate))$'); then
+        if forbidden=$(tar -tzf "${tarball}" | grep -E '(conf/(bbsd|bbsnet|badwords)\.conf|conf/ssh_host_[a-z0-9]*key(\.pub)?|conf/ca_cert\.pem|utils/conf/db_conn\.conf\.php|conf/lbbs(-innbbsd)?\.(service|logrotate))$'); then
         	echo "${forbidden}" >&2
         	echo "${tarball} carries generated configuration or host keys" >&2
         	exit 1
@@ -124,6 +124,7 @@ jobs:
         # DESTDIR keeps every installed path under PACKAGE_ROOT, install-strip drops the debug info
         make install-strip DESTDIR="${PACKAGE_ROOT}"
         "${PACKAGE_ROOT}${INSTALL_PREFIX}/bin/bbsd" -v
+        "${PACKAGE_ROOT}${INSTALL_PREFIX}/bin/innbbsd" -v
 
     # the installed tree is what the package contains, and a builder's own configuration would carry its
     # database password and host keys into the published asset
@@ -169,7 +170,7 @@ jobs:
         	"${root}/bin/bbsd" -C 2>&1 | sed 's/^/  /'
         	echo
         	echo "Shared library dependencies:"
-        	for module in "${root}"/bin/bbsd "${root}"/lib/libbbs.so.*.* "${root}"/game/so/libgame.so.*.*; do
+        	for module in "${root}"/bin/bbsd "${root}"/bin/innbbsd "${root}"/lib/libbbs.so.*.* "${root}"/game/so/libgame.so.*.*; do
         		[ -f "${module}" ] || continue
         		echo "  ${module#"${root}/"}"
         		if [ "$(uname -s)" = Darwin ]; then

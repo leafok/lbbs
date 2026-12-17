@@ -34,6 +34,16 @@ int BBS_editor_scroll_region;
 char BBS_start_dt[BBS_start_dt_max_len + 1];
 int BBS_sys_id;
 
+char NEWS_server[NEWS_server_max_len + 1];
+in_port_t NEWS_port;
+in_port_t INND_port;
+int INND_uid;
+int INND_interval;
+int INND_out_mode;
+int INND_timeout;
+int INND_peer_idle;
+int INND_max_article;
+
 char DB_host[DB_host_max_len + 1];
 char DB_username[DB_username_max_len + 1];
 char DB_password[DB_password_max_len + 1];
@@ -91,6 +101,15 @@ static void reset_globals(void)
 	BBS_max_client_per_ip = 0;
 	BBS_start_dt[0] = '\0';
 	BBS_sys_id = 0;
+	NEWS_server[0] = '\0';
+	NEWS_port = NEWS_port_default;
+	INND_port = INND_port_default;
+	INND_uid = INND_uid_default;
+	INND_interval = INND_interval_default;
+	INND_out_mode = INND_out_mode_post;
+	INND_timeout = INND_timeout_default;
+	INND_peer_idle = INND_peer_idle_default;
+	INND_max_article = INND_max_article_default;
 	DB_host[0] = '\0';
 	DB_username[0] = '\0';
 	DB_password[0] = '\0';
@@ -117,6 +136,50 @@ static int write_conf(const char *content)
 static void section_report(int n)
 {
 	printf("Completed testing #%d: %d of %d checks passed\n", n, check_count - failed_count, check_count);
+}
+
+static void test_bridge_config(void)
+{
+	printf("Testing #12 ...\n");
+
+	reset_globals();
+	check_true(write_conf("news_server news.example.com\n"
+						  "news_port 1119\n"
+						  "innd_port 7778\n"
+						  "innd_uid 4242\n"
+						  "innd_interval 120\n"
+						  "innd_out_mode ihave\n"
+						  "innd_timeout 12\n"
+						  "innd_peer_idle 90\n"
+						  "innd_max_article 8192\n") == 0,
+			   "write_conf(bridge)");
+	check_int(load_conf(CONF_FILE), 0, "load_conf(bridge)");
+	check_str(NEWS_server, "news.example.com", "news_server");
+	check_int(NEWS_port, 1119, "news_port");
+	check_int(INND_port, 7778, "innd_port");
+	check_int(INND_uid, 4242, "innd_uid");
+	check_int(INND_interval, 120, "innd_interval");
+	check_int(INND_out_mode, INND_out_mode_ihave, "innd_out_mode");
+	check_int(INND_timeout, 12, "innd_timeout");
+	check_int(INND_peer_idle, 90, "innd_peer_idle");
+	check_int(INND_max_article, 8192, "innd_max_article");
+
+	// Out-of-range values fall back to the defaults and parsing continues
+	reset_globals();
+	check_true(write_conf("innd_port 70000\n"
+						  "innd_uid -1\n"
+						  "innd_interval 1\n"
+						  "innd_out_mode nntp\n"
+						  "innd_max_article 10\n") == 0,
+			   "write_conf(bridge-bad)");
+	check_int(load_conf(CONF_FILE), 0, "load_conf(bridge-bad)");
+	check_int(INND_port, INND_port_default, "bad innd_port -> default");
+	check_int(INND_uid, INND_uid_default, "bad innd_uid -> default");
+	check_int(INND_interval, INND_interval_default, "bad innd_interval -> default");
+	check_int(INND_out_mode, INND_out_mode_post, "bad innd_out_mode -> post");
+	check_int(INND_max_article, INND_max_article_default, "bad innd_max_article -> default");
+
+	section_report(12);
 }
 
 static void test_missing_file(void)
@@ -388,6 +451,7 @@ int main(void)
 	test_sys_id_guard();
 	test_start_dt();
 	test_empty_file();
+	test_bridge_config();
 
 	remove(CONF_FILE);
 

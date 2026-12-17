@@ -2,6 +2,12 @@
 
 The Chinese version of this changelog is available at [ChangeLog.zh_CN.md](ChangeLog.zh_CN.md).
 
+## 2026-12-14 v1.13
+
+### Major Features Added
+
+1. A standalone `innbbsd` daemon brings back the BBS<->Usenet NNTP bridge.
+
 ## 2026-12-12 v1.12
 
 ### Major Features Added

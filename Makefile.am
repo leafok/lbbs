@@ -42,7 +42,8 @@ install-data-local:
 	done
 	@if test -n "$(SYSTEMD_UNIT_DIR)"; then \
 		install -d -m 755 $(DESTDIR)$(SYSTEMD_UNIT_DIR) && \
-		install -m 644 -p conf/lbbs.service $(DESTDIR)$(SYSTEMD_UNIT_DIR)/lbbs.service; \
+		install -m 644 -p conf/lbbs.service $(DESTDIR)$(SYSTEMD_UNIT_DIR)/lbbs.service && \
+		install -m 644 -p conf/lbbs-innbbsd.service $(DESTDIR)$(SYSTEMD_UNIT_DIR)/lbbs-innbbsd.service; \
 	fi
 
 uninstall-local:
@@ -51,5 +52,5 @@ uninstall-local:
 		rm -f "$(DESTDIR)$(lbsdatadir)/`basename $$f`"; \
 	done
 	@if test -n "$(SYSTEMD_UNIT_DIR)"; then \
-		rm -f $(DESTDIR)$(SYSTEMD_UNIT_DIR)/lbbs.service; \
+		rm -f $(DESTDIR)$(SYSTEMD_UNIT_DIR)/lbbs.service $(DESTDIR)$(SYSTEMD_UNIT_DIR)/lbbs-innbbsd.service; \
 	fi
