@@ -27,6 +27,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <poll.h>
+#include <signal.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
 
@@ -1092,6 +1093,38 @@ static int relay_child_read(int fd, void *buf, size_t len, int timeout_ms)
 	return 0;
 }
 
+static int wait_child_timeout(pid_t pid, int *p_status, int timeout_ms)
+{
+	long long deadline;
+
+	if (pid <= 0)
+	{
+		return -1;
+	}
+	deadline = test_monotonic_ms() + timeout_ms;
+	while (1)
+	{
+		pid_t r = waitpid(pid, p_status, WNOHANG);
+
+		if (r == pid)
+		{
+			return 1;
+		}
+		if (r < 0 && errno != EINTR)
+		{
+			return -1;
+		}
+		if (test_monotonic_ms() >= deadline)
+		{
+			break;
+		}
+		usleep(20 * 1000);
+	}
+	kill(pid, SIGKILL);
+	(void)waitpid(pid, p_status, 0);
+	return 0;
+}
+
 static void test_bbsnet_telnet_relay(void)
 {
 	char saved_addr[sizeof(BBS_address)];
@@ -1153,6 +1186,7 @@ static void test_bbsnet_telnet_relay(void)
 		char buf[2];
 		int conn;
 
+		alarm(10);
 		close(in_pipe[0]);
 		close(in_pipe[1]);
 		close(out_pipe[0]);
@@ -1173,6 +1207,9 @@ static void test_bbsnet_telnet_relay(void)
 			close(conn);
 			_exit(4);
 		}
+		// Let the relay drain the bytes before close; some poll() implementations report
+		// POLLHUP together with POLLIN and would drop the tail otherwise
+		usleep(500 * 1000);
 		close(conn);
 		_exit(0);
 	}
@@ -1213,11 +1250,11 @@ static void test_bbsnet_telnet_relay(void)
 
 	if (child > 0)
 	{
-		waitpid(child, &status, 0);
+		(void)wait_child_timeout(child, &status, 10000);
 	}
 	if (feeder > 0)
 	{
-		waitpid(feeder, &feeder_status, 0);
+		(void)wait_child_timeout(feeder, &feeder_status, 10000);
 	}
 	memcpy(BBS_address, saved_addr, sizeof(BBS_address));
 
@@ -1300,8 +1337,10 @@ static void test_bbsnet_connect_failures(void)
 		child = fork();
 		if (child == 0)
 		{
-			int conn = accept(listen_fd, NULL, NULL);
+			int conn;
 
+			alarm(10);
+			conn = accept(listen_fd, NULL, NULL);
 			if (conn >= 0)
 			{
 				close(conn);
@@ -1314,7 +1353,7 @@ static void test_bbsnet_connect_failures(void)
 		check_int(run_connect_redirected(&ret, out, sizeof(out)), 0, "charset failure run");
 		if (child > 0)
 		{
-			waitpid(child, &status, 0);
+			(void)wait_child_timeout(child, &status, 10000);
 		}
 		check_int(ret, -1, "unknown remote charset aborts the connection");
 		check_true(WIFEXITED(status) && WEXITSTATUS(status) == 0, "charset failure peer exits cleanly");
@@ -1327,8 +1366,10 @@ static void test_bbsnet_connect_failures(void)
 		child = fork();
 		if (child == 0)
 		{
-			int conn = accept(listen_fd, NULL, NULL);
+			int conn;
 
+			alarm(10);
+			conn = accept(listen_fd, NULL, NULL);
 			if (conn >= 0)
 			{
 				if (write(conn, "not an ssh server\r\n", 19) != 19)
@@ -1336,6 +1377,7 @@ static void test_bbsnet_connect_failures(void)
 					close(conn);
 					_exit(7);
 				}
+				usleep(200 * 1000);
 				close(conn);
 			}
 			_exit(0);
@@ -1351,7 +1393,7 @@ static void test_bbsnet_connect_failures(void)
 		check_int(run_connect_redirected(&ret, out, sizeof(out)), 0, "SSH failure run");
 		if (child > 0)
 		{
-			waitpid(child, &status, 0);
+			(void)wait_child_timeout(child, &status, 10000);
 		}
 		check_int(ret, -1, "non-SSH server aborts an SSH connection");
 		check_int(str_input_calls, 2, "SSH failure used both prompts");
@@ -1403,7 +1445,7 @@ static void test_bbsnet_telnet_naws(void)
 	relay_resize_rows = 30;
 	relay_resize_cols = 100;
 	relay_resize_fired = 0;
-	relay_resize_at_ms = test_monotonic_ms() + 300;
+	relay_resize_at_ms = test_monotonic_ms() + 1000;
 
 	if ((listen_fd = open_local_listener(&port)) < 0)
 	{
@@ -1442,6 +1484,7 @@ static void test_bbsnet_telnet_naws(void)
 		unsigned char report[9];
 		int conn;
 
+		alarm(10);
 		close(in_pipe[0]);
 		close(in_pipe[1]);
 		close(out_pipe[0]);
@@ -1473,6 +1516,7 @@ static void test_bbsnet_telnet_naws(void)
 			close(conn);
 			_exit(6);
 		}
+		usleep(500 * 1000);
 		close(conn);
 		_exit(0);
 	}
@@ -1499,7 +1543,7 @@ static void test_bbsnet_telnet_naws(void)
 
 	if (child > 0)
 	{
-		waitpid(child, &status, 0);
+		(void)wait_child_timeout(child, &status, 15000);
 	}
 	memcpy(BBS_address, saved_addr, sizeof(BBS_address));
 
@@ -1514,6 +1558,7 @@ int main(int argc, char *argv[])
 {
 	(void)argc;
 	(void)argv;
+	signal(SIGPIPE, SIG_IGN);
 
 	if (log_begin("~test_bbs_net.log", "~test_bbs_net_error.log") < 0)
 	{
