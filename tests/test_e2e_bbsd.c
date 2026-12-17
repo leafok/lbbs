@@ -43,6 +43,9 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#ifdef __APPLE__
+#include <sys/sysctl.h>
+#endif
 #include <time.h>
 #include <unistd.h>
 
@@ -1509,6 +1512,35 @@ static pid_t find_first_child(pid_t parent)
 	}
 	fclose(fp);
 	return (pid_t)child;
+#elif defined(__APPLE__)
+	int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0};
+	struct kinfo_proc *procs;
+	size_t size = 0;
+	pid_t child = -1;
+
+	if (sysctl(mib, 4, NULL, &size, NULL, 0) != 0 || size == 0)
+	{
+		return -1;
+	}
+	if ((procs = malloc(size)) == NULL)
+	{
+		return -1;
+	}
+	if (sysctl(mib, 4, procs, &size, NULL, 0) != 0)
+	{
+		free(procs);
+		return -1;
+	}
+	for (size_t i = 0; i < size / sizeof(struct kinfo_proc); i++)
+	{
+		if (procs[i].kp_eproc.e_ppid == parent)
+		{
+			child = procs[i].kp_proc.p_pid;
+			break;
+		}
+	}
+	free(procs);
+	return child;
 #else
 	(void)parent;
 	return -1;
