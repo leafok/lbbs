@@ -183,6 +183,10 @@ jobs:
         UBSAN_OPTIONS: ${{ matrix.ubsan_options }}
       run: make check
 
+    - name: Show failed test logs
+      if: failure()
+      run: cat tests/test-suite.log 2>/dev/null || true
+
     - name: Verify database tests ran
       if: matrix.db_server == 'mysql' || matrix.db_server == 'mariadb'
       run: |
@@ -302,6 +306,10 @@ jobs:
 
     - name: Run make check
       run: make check
+
+    - name: Show failed test logs
+      if: failure()
+      run: cat tests/test-suite.log 2>/dev/null || true
 
     - name: Verify database tests ran
       run: |
@@ -424,6 +432,10 @@ jobs:
 
     - name: Run make check
       run: make check -j1
+
+    - name: Show failed test logs
+      if: failure()
+      run: cat tests/test-suite.log 2>/dev/null || true
 
     - name: Check database tests ran
       run: |
