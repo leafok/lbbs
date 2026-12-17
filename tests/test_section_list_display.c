@@ -2074,7 +2074,8 @@ static void test_aid_locations_io(void)
 	char rid[64];
 	struct stat sb;
 	FILE *fp;
-	SECTION_LIST_POOL pool;
+	// The pool is 4.5 MB; on Cygwin the main thread stack is smaller than that
+	static SECTION_LIST_POOL pool;
 
 	printf("Testing #9: section aid location save and load ...\n");
 
