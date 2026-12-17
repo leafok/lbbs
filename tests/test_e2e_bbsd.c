@@ -742,47 +742,42 @@ static int ssh_wait_marker(struct ssh_client *c, const char *marker, int timeout
 	{
 		struct pollfd pfd;
 		long long left = deadline - monotonic_ms();
+		int n;
 		int pr;
+
+		// libssh may have buffered channel data during another blocking call (e.g. a pty
+		// resize request), when the socket itself no longer polls readable. Drain it first.
+		while ((n = ssh_channel_read_nonblocking(c->channel, acc + len,
+												  (uint32_t)(acc_cap - 1 - len), 0)) > 0)
+		{
+			len += (size_t)n;
+			acc[len] = '\0';
+			if (strstr(acc, marker) != NULL)
+			{
+				found = 1;
+				break;
+			}
+			if (len > acc_cap - 2049)
+			{
+				memmove(acc, acc + len - 2048, 2048);
+				len = 2048;
+				acc[len] = '\0';
+			}
+		}
+		if (found)
+		{
+			break;
+		}
+		if (n == SSH_ERROR || ssh_channel_is_eof(c->channel))
+		{
+			break;
+		}
 
 		pfd.fd = fd;
 		pfd.events = POLLIN;
 		pfd.revents = 0;
 		pr = poll(&pfd, 1, (int)(left > 50 ? 50 : left));
-		if (pr < 0)
-		{
-			if (errno != EINTR)
-			{
-				break;
-			}
-			continue;
-		}
-		if (pr > 0)
-		{
-			int n;
-
-			while ((n = ssh_channel_read_nonblocking(c->channel, acc + len,
-													  (uint32_t)(acc_cap - 1 - len), 0)) > 0)
-			{
-				len += (size_t)n;
-				acc[len] = '\0';
-				if (strstr(acc, marker) != NULL)
-				{
-					found = 1;
-					break;
-				}
-				if (len > acc_cap - 2049)
-				{
-					memmove(acc, acc + len - 2048, 2048);
-					len = 2048;
-					acc[len] = '\0';
-				}
-			}
-			if (n == SSH_ERROR || ssh_channel_is_eof(c->channel))
-			{
-				break;
-			}
-		}
-		if (ssh_channel_is_eof(c->channel))
+		if (pr < 0 && errno != EINTR)
 		{
 			break;
 		}
