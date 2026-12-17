@@ -359,7 +359,7 @@ jobs:
     - name: Run fuzz smoke
       env:
         OUT: ${{ runner.temp }}/lbbs-fuzz
-      run: tests/fuzz/run.sh 30
+      run: sh tests/fuzz/run.sh 30
 
     - name: Upload fuzz artifacts
       if: failure()
