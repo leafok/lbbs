@@ -228,6 +228,33 @@ static int test_narrow_width(void)
 	return 0;
 }
 
+static int test_quote_level_underflow(void)
+{
+	static const char input[] = ": : [/quote]\n: : [/quote]\n[quote]";
+	char out[256];
+	int len;
+
+	printf("Test #7: quote level stays non-negative after nested prefixes and closes\n");
+
+	len = lml_render(input, out, sizeof(out), 80, 0);
+	if (len < 0 || len != (int)strlen(out))
+	{
+		printf("Quote underflow rendered len=%d out=[%s]\n", len, out);
+		return -1;
+	}
+
+	len = lml_render(input, out, sizeof(out), 80, 1);
+	if (len < 0 || len != (int)strlen(out))
+	{
+		printf("Quote underflow in quote mode rendered len=%d out=[%s]\n", len, out);
+		return -1;
+	}
+
+	printf("Test #7: Done\n\n");
+
+	return 0;
+}
+
 int main(int argc, char *argv[])
 {
 	clock_t clock_begin;
@@ -319,6 +346,11 @@ int main(int argc, char *argv[])
 	}
 
 	if (test_narrow_width() != 0)
+	{
+		return -1;
+	}
+
+	if (test_quote_level_underflow() != 0)
 	{
 		return -1;
 	}
