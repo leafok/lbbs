@@ -368,6 +368,12 @@ int lml_render(const char *str_in, char *str_out, int buf_len, int width, int qu
 			if (!lml_tag_disabled && fb_quote_level > 0)
 			{
 				lml_tag_quote_level -= fb_quote_level;
+				if (lml_tag_quote_level < 0)
+				{
+					// A closing [/quote] inside the line can consume the level added by its
+					// leading ": " prefixes; never let the shared counter go negative
+					lml_tag_quote_level = 0;
+				}
 
 				tag_output_len = snprintf(tag_output_buf, LML_TAG_OUTPUT_BUF_LEN, (quote_mode ? "" : "\033[m"));
 				CHECK_AND_APPEND_OUTPUT(str_out, buf_len, j, tag_output_buf, tag_output_len, line_width);
