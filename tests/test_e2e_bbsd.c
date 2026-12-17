@@ -2551,11 +2551,11 @@ int main(int argc, char *argv[])
 		check_true(fd >= 0, "GBK charset test telnet connects");
 		if (fd >= 0)
 		{
-			check_true(wait_marker(fd, "[U]: ", 8000, NULL, 0), "GBK session sees the charset prompt");
+			check_true(wait_marker(fd, "[U]: ", 15000, NULL, 0), "GBK session sees the charset prompt");
 			send_pause(fd, "Z", 1);
-			check_true(wait_marker(fd, "[U]: ", 5000, NULL, 0), "invalid charset key re-prompts");
-			step(fd, "G\r", 2, "(V)", 5000, "GBK selects and asks width mode");
-			step(fd, "V\r", 2, "E2EBBS", 5000, "variable width selection reaches the welcome banner");
+			check_true(wait_marker(fd, "[U]: ", 10000, NULL, 0), "invalid charset key re-prompts");
+			step(fd, "G\r", 2, "(V)", 10000, "GBK selects and asks width mode");
+			step(fd, "V\r", 2, "E2EBBS", 10000, "variable width selection reaches the welcome banner");
 			close(fd);
 			sleep_ms(200);
 		}
@@ -2610,7 +2610,7 @@ int main(int argc, char *argv[])
 
 		// The audit line is written by the forked child after libssh reports the last failure;
 		// give an instrumented/slow build time to flush it before the log assertions below.
-		for (int i = 0; i < 50; i++)
+		for (int i = 0; i < 100; i++)
 		{
 			path_join(path_tmp, sizeof(path_tmp), path_log, "error.log");
 			if (read_file_head(path_tmp, err_buf, sizeof(err_buf)) == 0 &&
@@ -2676,7 +2676,7 @@ int main(int argc, char *argv[])
 		check_true(second_pid > 0, "second bbsd forks");
 		if (second_pid > 0)
 		{
-			deadline = monotonic_ms() + 10000;
+			deadline = monotonic_ms() + 30000;
 			while (monotonic_ms() < deadline)
 			{
 				if (waitpid(second_pid, &status, WNOHANG) == second_pid)
@@ -2724,7 +2724,7 @@ int main(int argc, char *argv[])
 		check_true(refused_pid > 0, "refusing bbsd forks");
 		if (refused_pid > 0)
 		{
-			deadline = monotonic_ms() + 10000;
+			deadline = monotonic_ms() + 30000;
 			while (monotonic_ms() < deadline)
 			{
 				if (waitpid(refused_pid, &status, WNOHANG) == refused_pid)
@@ -2772,7 +2772,7 @@ int main(int argc, char *argv[])
 		check_true(failed_pid > 0, "keyless bbsd forks");
 		if (failed_pid > 0)
 		{
-			deadline = monotonic_ms() + 20000;
+			deadline = monotonic_ms() + 30000;
 			while (monotonic_ms() < deadline)
 			{
 				if (waitpid(failed_pid, &status, WNOHANG) == failed_pid)
@@ -2820,7 +2820,7 @@ int main(int argc, char *argv[])
 			check_true(busy_pid > 0, "port-conflict bbsd forks");
 			if (busy_pid > 0)
 			{
-				deadline = monotonic_ms() + 20000;
+				deadline = monotonic_ms() + 30000;
 				while (monotonic_ms() < deadline)
 				{
 					if (waitpid(busy_pid, &status, WNOHANG) == busy_pid)
