@@ -21,6 +21,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 static int failed_checks = 0;
@@ -187,6 +188,34 @@ static void send_all(int fd, const void *buf, size_t len)
 			return;
 		}
 		sent += (size_t)n;
+	}
+}
+
+static void send_draining(int tx_fd, int rx_fd, const unsigned char *buf, size_t len,
+						  unsigned char *rxbuf, size_t rxbuf_len)
+{
+	size_t sent = 0;
+
+	while (sent < len)
+	{
+		ssize_t n = write(tx_fd, buf + sent, len - sent);
+
+		if (n > 0)
+		{
+			sent += (size_t)n;
+		}
+		else if (n < 0 && errno == EINTR)
+		{
+			continue;
+		}
+		else if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+		{
+			(void)ws_read(rx_fd, rxbuf, rxbuf_len);
+		}
+		else
+		{
+			break;
+		}
 	}
 }
 
@@ -777,7 +806,7 @@ static void handshake_raw(const char *req, char *ip, size_t ip_len, int *p_ret, 
 {
 	int sv[2];
 
-	if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) < 0)
+	if (tcp_pair(sv) < 0)
 	{
 		printf("FAIL: socketpair() error (%d)\n", errno);
 		failed_checks++;
@@ -896,17 +925,39 @@ static void test_write_edges(void)
 		(void)setsockopt(sv[0], SOL_SOCKET, SO_SNDBUF, &buf_size, sizeof(buf_size));
 		(void)setsockopt(sv[1], SOL_SOCKET, SO_RCVBUF, &buf_size, sizeof(buf_size));
 	}
-	ret = ws_write(sv[0], big, sizeof(big));
-	CHECK(ret == (ssize_t)sizeof(big), "a 70000 byte frame is written whole");
-	CHECK(read_exact(sv[1], hdr, 10) == 10, "the 64-bit header is read");
-	CHECK(hdr[0] == 0x82 && hdr[1] == 127, "opcode and 64-bit length marker");
-	CHECK(hdr[2] == 0 && hdr[3] == 0 && hdr[4] == 0 && hdr[5] == 0 && hdr[6] == 0 &&
-			  hdr[7] == 0x01 && hdr[8] == 0x11 && hdr[9] == 0x70,
-		  "64-bit length is big-endian 70000");
-	CHECK(read_exact(sv[1], got, sizeof(big)) == (int)sizeof(big) && memcmp(got, big, sizeof(big)) == 0,
-		  "the 64-bit frame payload arrives intact");
-	close(sv[0]);
-	close(sv[1]);
+	{
+		pid_t reader = fork();
+		int status = 0;
+
+		if (reader == 0)
+		{
+			close(sv[0]);
+			if (read_exact(sv[1], hdr, 10) != 10 ||
+				hdr[0] != 0x82 || hdr[1] != 127 ||
+				hdr[2] != 0 || hdr[3] != 0 || hdr[4] != 0 || hdr[5] != 0 || hdr[6] != 0 ||
+				hdr[7] != 0x01 || hdr[8] != 0x11 || hdr[9] != 0x70)
+			{
+				_exit(2);
+			}
+			if (read_exact(sv[1], got, sizeof(big)) != (int)sizeof(big) ||
+				memcmp(got, big, sizeof(big)) != 0)
+			{
+				_exit(3);
+			}
+			close(sv[1]);
+			_exit(0);
+		}
+		close(sv[1]);
+		ret = ws_write(sv[0], big, sizeof(big));
+		CHECK(ret == (ssize_t)sizeof(big), "a 70000 byte frame is written whole");
+		if (reader > 0)
+		{
+			(void)waitpid(reader, &status, 0);
+		}
+		CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0,
+			  "the 64-bit header and payload arrive intact");
+		close(sv[0]);
+	}
 
 	// Empty payload
 	ws_reset();
@@ -1156,6 +1207,7 @@ static void test_read_edges(void)
 		return;
 	}
 	set_nonblock(sv[0]);
+	set_nonblock(sv[1]);
 	{
 		unsigned char hdr[14];
 		static const unsigned char mask[4] = {1, 2, 3, 4};
@@ -1171,7 +1223,7 @@ static void test_read_edges(void)
 			hdr[2 + i] = (unsigned char)(plen >> (56 - i * 8));
 		}
 		memcpy(hdr + 10, mask, 4);
-		send_all(sv[1], hdr, 14);
+		send_draining(sv[1], sv[0], hdr, 14, buf, sizeof(buf));
 		memset(chunk, 'M', sizeof(chunk));
 		for (i = 0; i < 4; i++)
 		{
@@ -1180,12 +1232,12 @@ static void test_read_edges(void)
 			while (sent < 65536)
 			{
 				size_t take = (65536 - sent) < sizeof(chunk) ? (65536 - sent) : sizeof(chunk);
-				send_all(sv[1], chunk, take);
+				send_draining(sv[1], sv[0], chunk, take, buf, sizeof(buf));
 				sent += take;
 			}
 			CHECK(ws_read(sv[0], buf, 16) == 0, "a growing oversized message waits for more bytes");
 		}
-		send_all(sv[1], chunk, 1);
+		send_draining(sv[1], sv[0], chunk, 1, buf, sizeof(buf));
 		CHECK(ws_read(sv[0], buf, sizeof(buf)) == -1, "a message larger than the limit is refused");
 	}
 	close(sv[0]);
