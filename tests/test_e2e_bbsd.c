@@ -2605,6 +2605,22 @@ int main(int argc, char *argv[])
 	// SSH password authentication stops after the configured retry count
 	check_true(ssh_password_retries(ssh_port, "e2esshretry", 3) >= 3,
 			   "SSH password attempts reach the retry limit");
+	{
+		char err_buf[65536];
+
+		// The audit line is written by the forked child after libssh reports the last failure;
+		// give an instrumented/slow build time to flush it before the log assertions below.
+		for (int i = 0; i < 50; i++)
+		{
+			path_join(path_tmp, sizeof(path_tmp), path_log, "error.log");
+			if (read_file_head(path_tmp, err_buf, sizeof(err_buf)) == 0 &&
+				strstr(err_buf, "SSH auth error, tried 3 times") != NULL)
+			{
+				break;
+			}
+			sleep_ms(100);
+		}
+	}
 
 	// Daemon log shows the authenticated session and the relay
 	{
