@@ -93,7 +93,7 @@ int main(int argc, char *argv[])
 		}
 		fclose(fp);
 
-		if (bwf_load(path) < 0 || bwf_compile() < 0)
+		if (bwf_load(path) < 0)
 		{
 			printf("Empty bad words file failed to load\n");
 			unlink(path);
@@ -108,7 +108,7 @@ int main(int argc, char *argv[])
 			unlink(path);
 			return -1;
 		}
-		bwf_cleanup();
+		bwf_unload();
 
 		if ((fp = fopen(path, "w")) == NULL)
 		{
@@ -118,7 +118,7 @@ int main(int argc, char *argv[])
 		fprintf(fp, "x*\n");
 		fclose(fp);
 
-		if (bwf_load(path) < 0 || bwf_compile() < 0)
+		if (bwf_load(path) < 0)
 		{
 			printf("Empty-matching pattern failed to load\n");
 			unlink(path);
@@ -134,7 +134,7 @@ int main(int argc, char *argv[])
 			return -1;
 		}
 		unlink(path);
-		bwf_cleanup();
+		bwf_unload();
 	}
 
 	log_end();
