@@ -13,41 +13,10 @@
 #include "hash_dict.h"
 #include "log.h"
 #include <errno.h>
+#include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
-
-// Checking every node in the pool is O(chunk_count), which is far too costly per
-// free; verify a few stored items at each phase boundary instead. The first occupied
-// bucket is small, so walking its chain stays cheap while still covering more than a
-// single node
-static int check_item_node(HASH_DICT *p_dict)
-{
-	HASH_ITEM *p_item;
-	int checked = 0;
-
-	for (unsigned int i = 0; i < p_dict->bucket_count; i++)
-	{
-		for (unsigned int j = 0; j < HASH_DICT_BUCKET_SIZE; j++)
-		{
-			for (p_item = p_dict->buckets[i][j]; p_item != NULL; p_item = p_item->p_next)
-			{
-				if (memory_pool_check_node(p_dict->p_item_pool, p_item) != 0)
-				{
-					printf("memory_pool_check_node(item) error\n");
-					return -1;
-				}
-
-				if (++checked >= 4)
-				{
-					return 0;
-				}
-			}
-		}
-	}
-
-	return 0;
-}
 
 // The pids the shutdown escalation walks are not all in one bucket, so the walk has to carry
 // across the bucket border too. A limit above the first prime buys a dict of two buckets
