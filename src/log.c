@@ -17,6 +17,7 @@
 #include "common.h"
 #include "io.h"
 #include "log.h"
+#include <errno.h>
 #include <stdarg.h>
 #include <string.h>
 #include <time.h>
