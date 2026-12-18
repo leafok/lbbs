@@ -6,8 +6,8 @@ Email : leaflet@leafok.com
 
 2025-07-01  v1.3
 =================
-Support UTF8 instead of GBK
-
+1. UTF-8 encoding support (replacing GBK)
+2. Character set conversion support in BBSNET
 
 2025-06-28  v1.2
 =================
