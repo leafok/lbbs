@@ -121,6 +121,10 @@ jobs:
       if: matrix.abi_check != 'i386'
       run: make check
 
+    - name: Show failed test logs
+      if: failure()
+      run: cat tests/test-suite.log 2>/dev/null || true
+
     # the flags only say what configure was asked for; the linked binary says what actually happened,
     # and src/bbsd exists only once something has been built
     - name: Check the sanitizer was linked
@@ -180,6 +184,10 @@ jobs:
 
     - name: Run make check
       run: make check
+
+    - name: Show failed test logs
+      if: failure()
+      run: cat tests/test-suite.log 2>/dev/null || true
 
     # everything must land inside DESTDIR, run from there, and come back out on uninstall
     - name: Stage a relocatable install
