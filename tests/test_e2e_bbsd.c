@@ -48,6 +48,7 @@
 #endif
 #include <time.h>
 #include <unistd.h>
+#include <utime.h>
 
 #ifndef TOP_SRCDIR
 #define TOP_SRCDIR ".."
@@ -1892,6 +1893,21 @@ int main(int argc, char *argv[])
 			path_join(path_tmp, sizeof(path_tmp), path_data, data_files[i]);
 			if (copy_file(src, path_tmp) != 0)
 			{
+				goto cleanup;
+			}
+		}
+
+		// Seed rows get last_login_dt = NOW() before the copy; backdate the copied EULA so a
+		// slow setup cannot make its mtime later than the seeded login and force every user
+		// through the EULA prompt. e2eold's 2020 login still predates it.
+		{
+			struct utimbuf eula_tm;
+
+			path_join(path_tmp, sizeof(path_tmp), path_data, "eula.txt");
+			eula_tm.actime = eula_tm.modtime = time(NULL) - 86400;
+			if (utime(path_tmp, &eula_tm) != 0)
+			{
+				printf("FAIL: cannot backdate data/eula.txt: %d\n", errno);
 				goto cleanup;
 			}
 		}
