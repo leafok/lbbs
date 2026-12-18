@@ -47,6 +47,10 @@ jobs:
     - name: Run check
       run: make check
 
+    - name: Show failed test logs
+      if: failure()
+      run: cat tests/test-suite.log 2>/dev/null || true
+
     # everything must land inside DESTDIR, run from there, and come back out on uninstall
     - name: Stage a relocatable install
       run: |
@@ -98,6 +102,10 @@ jobs:
 
     - name: Run check
       run: make check
+
+    - name: Show failed test logs
+      if: failure()
+      run: cat tests/test-suite.log 2>/dev/null || true
 
     # everything must land inside DESTDIR, run from there, and come back out on uninstall
     - name: Stage a relocatable install
