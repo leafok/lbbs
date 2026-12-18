@@ -2,7 +2,7 @@
 # Process this file with autoconf to produce a configure script.
 
 AC_PREREQ([2.69])
-AC_INIT([lbbs],[1.13.0])
+AC_INIT([lbbs],[1.13.1])
 AC_CONFIG_SRCDIR([src/])
 AC_CONFIG_HEADERS([config.h])
 AM_INIT_AUTOMAKE([foreign])
@@ -23,8 +23,8 @@ AC_ARG_WITH([sysv],
             [with_sysv="yes"])
 AC_ARG_ENABLE([debug],
               [AS_HELP_STRING([--enable-debug], [Enable debug log [default=no]])],
-              [AS_IF([test "x$enable_debug" = xyes],
-                     [AC_DEFINE([_DEBUG], [1], [Define if debug log is enabled])])])
+              [],
+              [enable_debug="no"])
 AC_ARG_WITH([mariadb],
             [AS_HELP_STRING([--with-mariadb], [Use MariaDB library instead of MySQL client library [default=yes]])],
             [],
@@ -44,6 +44,14 @@ AC_ARG_WITH([innbbsd-version],
 AS_IF([test "x$innbbsd_version" = "x" || test "x$innbbsd_version" = "xyes" || test "x$innbbsd_version" = "xno"],
       [AC_MSG_ERROR([--with-innbbsd-version requires an explicit version string])])
 AC_DEFINE_UNQUOTED([INNBBSD_VERSION], ["$innbbsd_version"], [Version string of standalone innbbsd])
+
+AS_CASE([$with_sysv], [yes|no], [], [AC_MSG_ERROR([--with-sysv must be yes or no])])
+AS_CASE([$enable_debug], [yes|no], [], [AC_MSG_ERROR([--enable-debug must be yes or no])])
+AS_CASE([$with_mariadb], [yes|no], [], [AC_MSG_ERROR([--with-mariadb must be yes or no])])
+AS_CASE([$enable_systemd], [yes|no], [], [AC_MSG_ERROR([--enable-systemd must be yes or no])])
+AS_CASE([$with_epoll], [yes|no], [], [AC_MSG_ERROR([--with-epoll must be yes or no])])
+AS_IF([test "x$enable_debug" = xyes],
+      [AC_DEFINE([_DEBUG], [1], [Define if debug log is enabled])])
 
 PKG_PROG_PKG_CONFIG
 PKG_CHECK_MODULES([LIBSSH], [libssh], [], [AC_MSG_ERROR([libssh is required.])])
@@ -69,7 +77,9 @@ PKG_CHECK_MODULES([ICONV], [iconv], [],
                   dnl iconv() is part of libc on glibc, macOS keeps it in libiconv
                   AC_LINK_IFELSE([AC_LANG_PROGRAM([[#include <iconv.h>]],
                                                    [[iconv_open("UTF-8", "ISO-8859-1");]])],
-                                 [], [ICONV_LIBS="-liconv"])])
+                                 [],
+                                 [AC_CHECK_LIB([iconv], [iconv_open], [ICONV_LIBS="-liconv"],
+                                               [AC_MSG_ERROR([iconv_open() is required.])])])])
 
 AS_IF([test "x$with_mariadb" = xyes],
       [PKG_CHECK_MODULES([MYSQLCLIENT], [libmariadb],
@@ -81,17 +91,23 @@ AS_IF([test "x$with_mariadb" = xno],
                          [AC_MSG_ERROR([mysqlclient is required.])])])
 
 AS_IF([test "x$enable_systemd" = xyes],
-      [PKG_CHECK_MODULES([SYSTEMD], [libsystemd], 
-                         [AC_CHECK_HEADERS([systemd/sd-daemon.h], [], [AC_MSG_ERROR([systemd/sd-daemon.h not found.])])], 
-                         [AC_MSG_NOTICE([libsystemd not found.])])])
+      [PKG_CHECK_MODULES([SYSTEMD], [libsystemd],
+                         [have_systemd=yes],
+                         [have_systemd=no
+                          AC_MSG_NOTICE([libsystemd not found.])])],
+      [have_systemd=no])
 
 AC_ARG_WITH([systemdsystemunitdir],
             [AS_HELP_STRING([--with-systemdsystemunitdir=DIR],
                             [directory for the systemd unit file])],
-            [SYSTEMD_UNIT_DIR=$withval],
-            [AS_IF([test "x$enable_systemd" = xyes],
-                   [SYSTEMD_UNIT_DIR=$($PKG_CONFIG --variable=systemdsystemunitdir libsystemd 2>/dev/null)
-                    AS_IF([test -z "$SYSTEMD_UNIT_DIR"],
+            [AS_IF([test -z "$withval" || test "x$withval" = xyes || test "x$withval" = xno],
+                    [AC_MSG_ERROR([--with-systemdsystemunitdir requires a directory])])
+             SYSTEMD_UNIT_DIR=$withval],
+            [AS_IF([test "x$have_systemd" = xyes],
+                   [SYSTEMD_UNIT_DIR=""
+                    AS_IF([test -n "$PKG_CONFIG"],
+                          [SYSTEMD_UNIT_DIR=$($PKG_CONFIG --variable=systemdsystemunitdir libsystemd 2>/dev/null)])
+                    AS_IF([test -z "$SYSTEMD_UNIT_DIR" && test -n "$PKG_CONFIG"],
                           [SYSTEMD_UNIT_DIR=$($PKG_CONFIG --variable=systemdsystemunitdir systemd 2>/dev/null)])
                     AS_IF([test -z "$SYSTEMD_UNIT_DIR"],
                           [AC_MSG_NOTICE([systemd.pc not found (install systemd-dev/systemd-devel); falling back to ${sysconfdir}/systemd/system])
@@ -102,7 +118,9 @@ AC_SUBST([SYSTEMD_UNIT_DIR])
 AC_ARG_WITH([logrotatedir],
             [AS_HELP_STRING([--with-logrotatedir=DIR],
                             [directory for the logrotate drop-in])],
-            [LOGROTATE_DIR=$withval],
+            [AS_IF([test -z "$withval" || test "x$withval" = xyes || test "x$withval" = xno],
+                    [AC_MSG_ERROR([--with-logrotatedir requires a directory])])
+             LOGROTATE_DIR=$withval],
             [LOGROTATE_DIR=/etc/logrotate.d])
 AC_SUBST([LOGROTATE_DIR])
 
@@ -116,6 +134,9 @@ AM_CONDITIONAL([STATIC_LINK], [test "x$enable_shared" != xyes])
 
 # The pkg-config include paths are needed by configure's own probes as well as by the compiles
 CPPFLAGS="$CPPFLAGS $LIBSSH_CFLAGS $MYSQLCLIENT_CFLAGS $SYSTEMD_CFLAGS $LIBPCRE2_CFLAGS $ICONV_CFLAGS"
+
+AS_IF([test "x$have_systemd" = xyes],
+      [AC_CHECK_HEADERS([systemd/sd-daemon.h], [], [AC_MSG_ERROR([systemd/sd-daemon.h not found.])])])
 
 # Checks for libraries.
 # openpty() lives in libutil on older glibc, BSDs and macOS, and in libc elsewhere

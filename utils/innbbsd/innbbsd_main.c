@@ -137,7 +137,7 @@ static void arg_compile_info(void)
 	fprintf(stderr, "%s\n"
 					"--enable-shared\t\t[%s]\n"
 					"--enable-systemd\t[%s]\n"
-					"--with-debug\t\t[%s]\n"
+					"--enable-debug\t\t[%s]\n"
 					"--with-epoll\t\t[%s]\n"
 					"--with-mariadb\t\t[%s]\n"
 					"--with-sysv\t\t[%s]\n",

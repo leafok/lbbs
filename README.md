@@ -34,7 +34,7 @@ The terminal server reads the same database as the web site, and keeps the artic
 ## System Requirements
 
 1. GNU C Compiler (version 13.3 or higher)
-2. autoconf (version 2.68 or higher) and automake (version 1.16 or higher)
+2. autoconf (version 2.69 or higher) and automake (version 1.16 or higher)
 3. PHP (version 8.4 or higher)
 4. MySQL database (version 8.4 or higher)
 5. libssh and PCRE2 development files, and a MySQL or MariaDB client library

@@ -34,7 +34,7 @@
 ## 系统需求
 
 1. GNU C 编译器 (版本 13.3 或更高)
-2. autoconf (版本 2.68 或更高) 与 automake (版本 1.16 或更高)
+2. autoconf (版本 2.69 或更高) 与 automake (版本 1.16 或更高)
 3. PHP (版本 8.4 或更高)
 4. MySQL数据库 (版本 8.4 或更高)
 5. libssh 与 PCRE2 的开发文件，以及 MySQL 或 MariaDB 客户端库

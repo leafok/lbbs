@@ -13,7 +13,7 @@
 ## 1. 通用要求
 
 - gcc >= 13.3
-- autoconf >= 2.68
+- autoconf >= 2.69
 - automake >= 1.16
 - php >= 8.4
 - mysql >= 8.4
