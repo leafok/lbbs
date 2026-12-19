@@ -569,7 +569,7 @@ static void mail_draw_items(const MAIL_LIST *list, int box, int page_id, int pag
 			   "",
 			   seq,
 			   ' ',
-			   (box != MAIL_BOX_SENT && p_item->is_new ? 'N' : ' '),
+			   (p_item->is_new ? 'N' : ' '),
 			   name,
 			   (BBS_username_max_len - str_length(name, 1) > 0 ? BBS_username_max_len - str_length(name, 1) : 0),
 			   "",
