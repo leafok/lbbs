@@ -30,6 +30,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 
 enum mail_box_t
@@ -57,6 +58,8 @@ enum mail_list_cmd_t
 	MAIL_CMD_COMPOSE,
 	MAIL_CMD_SCAN_UNREAD,
 	MAIL_CMD_CHANGE_NAME,
+	MAIL_CMD_SCAN_USER_BACKWARD,
+	MAIL_CMD_SCAN_USER_FORWARD,
 };
 
 struct mail_item_t
@@ -697,6 +700,18 @@ static int mail_list_select(int total_page, int item_count, int *p_page_id, int 
 		case 'h':
 		case 'H':
 			return MAIL_CMD_HELP;
+		case 'A':
+			if (item_count > 0)
+			{
+				return MAIL_CMD_SCAN_USER_BACKWARD;
+			}
+			break;
+		case 'a':
+			if (item_count > 0)
+			{
+				return MAIL_CMD_SCAN_USER_FORWARD;
+			}
+			break;
 		case KEY_HOME:
 			*p_page_id = 0;
 			*p_selected_index = 0;
@@ -1616,6 +1631,36 @@ cleanup:
 	return ret;
 }
 
+static int mail_scan_by_user(const MAIL_LIST *list, int cur_index, int direction,
+							 int32_t uid, const char *username)
+{
+	int i;
+	int j;
+
+	if (list == NULL || list->count <= 1 || cur_index < 0 || cur_index >= list->count ||
+		direction == 0 || username == NULL)
+	{
+		return -1;
+	}
+
+	for (i = 1; i < list->count; i++)
+	{
+		j = (cur_index + (direction > 0 ? i : -i)) % list->count;
+		if (j < 0)
+		{
+			j += list->count;
+		}
+
+		if ((uid > 0 && list->items[j].other_uid == uid) ||
+			(uid <= 0 && strcasecmp(list->items[j].other_username, username) == 0))
+		{
+			return j;
+		}
+	}
+
+	return -1;
+}
+
 static int mail_open_reply_article(const MAIL_ITEM *p_item)
 {
 	const char *sname;
@@ -1868,6 +1913,71 @@ static int mail_list_display(int box)
 		case MAIL_CMD_CHANGE_NAME:
 			display_nickname = !display_nickname;
 			mail_draw_screen(box, display_nickname);
+			break;
+		case MAIL_CMD_SCAN_USER_BACKWARD:
+		case MAIL_CMD_SCAN_USER_FORWARD:
+			if (rows > 0)
+			{
+				char username[BBS_username_max_len + 1];
+				char username_list[1][BBS_username_max_len + 1];
+				int direction = (ret == MAIL_CMD_SCAN_USER_FORWARD ? 1 : -1);
+				int cur_index = page_id * page_size + selected_index;
+				int32_t uid = 0;
+				int ok;
+				int i;
+				int target;
+
+				mail_copy_str(username, sizeof(username), list.items[cur_index].other_username);
+				moveto(screen_rows, 1);
+				clrtoeol();
+				get_data(screen_rows, 1,
+						 (direction == 1 ? "↓搜寻用户: " : "↑搜寻用户: "),
+						 username, sizeof(username), BBS_username_max_len);
+				mail_draw_screen(box, display_nickname);
+
+				if (username[0] == '\0')
+				{
+					break;
+				}
+
+				for (i = 0, ok = 1; ok && username[i] != '\0'; i++)
+				{
+					if (!(isalpha((unsigned char)username[i]) ||
+						  (i > 0 && (isdigit((unsigned char)username[i]) || username[i] == '_'))))
+					{
+						ok = 0;
+					}
+				}
+				if (ok && i > BBS_username_max_len)
+				{
+					ok = 0;
+				}
+				if (!ok)
+				{
+					break;
+				}
+
+				if (query_user_info_by_username(username, 1, &uid, username_list) < 0)
+				{
+					log_error("query_user_info_by_username(%s) error", username);
+					break;
+				}
+
+				target = mail_scan_by_user(&list, cur_index, direction, uid, username);
+				if (target >= 0)
+				{
+					if (screen_list_rows() != page_size)
+					{
+						page_size = screen_list_rows();
+						if (page_size <= 0)
+						{
+							page_size = 1;
+						}
+					}
+					page_id = target / page_size;
+					selected_index = target % page_size;
+				}
+			}
 			break;
 		case MAIL_CMD_SCAN_UNREAD:
 			if (box == MAIL_BOX_INBOX && list.count > 0)
