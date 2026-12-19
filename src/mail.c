@@ -56,6 +56,7 @@ enum mail_list_cmd_t
 	MAIL_CMD_HELP,
 	MAIL_CMD_COMPOSE,
 	MAIL_CMD_SCAN_UNREAD,
+	MAIL_CMD_CHANGE_NAME,
 };
 
 struct mail_item_t
@@ -517,26 +518,42 @@ static void mail_redraw_top(int box)
 	show_top(mail_box_title(box), BBS_name, "");
 }
 
-static void mail_draw_screen(int box)
+static void mail_draw_screen(int box, int display_nickname)
 {
 	clearscr();
 	mail_redraw_top(box);
 	moveto(2, 0);
-	prints("返回[\033[1;32mESC\033[0;37m] 选择[\033[1;32m↑↓\033[0;37m] 阅读[\033[1;32mEnter\033[0;37m] "
+	prints("返回[\033[1;32mESC\033[0;37m] 阅读[\033[1;32mEnter\033[0;37m] "
 		   "回复[\033[1;32mR\033[0;37m] 删除[\033[1;32mD\033[0;37m] 刷新[\033[1;32mF5\033[0;37m] "
-		   "写信[\033[1;32mCtrl-P\033[0;37m] 帮助[\033[1;32mH\033[0;37m]");
+		   "写信[\033[1;32mCtrl-P\033[0;37m] %s[\033[1;32mn\033[0;37m] 帮助[\033[1;32mH\033[0;37m]",
+		   (display_nickname ? "用户名" : "昵称"));
 	moveto(3, 0);
 	if (box == MAIL_BOX_SENT)
 	{
-		prints("\033[44;37m  \033[1;37m 编  号   收 信 者     日  期  信件标题                                       \033[m");
+		if (display_nickname)
+		{
+			prints("\033[44;37m  \033[1;37m 编  号   收信者昵称           日  期  信件标题                               \033[m");
+		}
+		else
+		{
+			prints("\033[44;37m  \033[1;37m 编  号   收 信 者     日  期  信件标题                                       \033[m");
+		}
 	}
 	else
 	{
-		prints("\033[44;37m  \033[1;37m 编  号   发 信 者     日  期  信件标题                                       \033[m");
+		if (display_nickname)
+		{
+			prints("\033[44;37m  \033[1;37m 编  号   发信者昵称           日  期  信件标题                               \033[m");
+		}
+		else
+		{
+			prints("\033[44;37m  \033[1;37m 编  号   发 信 者     日  期  信件标题                                       \033[m");
+		}
 	}
 }
 
-static void mail_draw_items(const MAIL_LIST *list, int box, int page_id, int page_size, int selected_index)
+static void mail_draw_items(const MAIL_LIST *list, int box, int page_id, int page_size, int selected_index,
+							int display_nickname)
 {
 	const MAIL_ITEM *p_item;
 	char str_time[32];
@@ -546,10 +563,12 @@ static void mail_draw_items(const MAIL_LIST *list, int box, int page_id, int pag
 	int start;
 	int rows;
 	int title_width;
+	int name_width;
 	int seq;
 	int i;
 	time_t tm_now;
 
+	(void)box;
 	(void)selected_index;
 
 	clrline(4, screen_rows - 1);
@@ -562,7 +581,8 @@ static void mail_draw_items(const MAIL_LIST *list, int box, int page_id, int pag
 	time(&tm_now);
 	start = page_id * page_size;
 	rows = mail_page_rows(list->count, page_id, page_size);
-	title_width = 59 - BBS_username_max_len;
+	name_width = (display_nickname ? BBS_nickname_max_len / 2 : BBS_username_max_len);
+	title_width = 59 - name_width;
 
 	for (i = 0; i < rows; i++)
 	{
@@ -583,11 +603,9 @@ static void mail_draw_items(const MAIL_LIST *list, int box, int page_id, int pag
 			}
 		}
 
-		if (p_item->other_username[0] != '\0')
-		{
-			mail_copy_str(name, sizeof(name), p_item->other_username);
-		}
-		else
+		mail_copy_str(name, sizeof(name),
+					  (display_nickname ? p_item->other_nickname : p_item->other_username));
+		if (name[0] == '\0')
 		{
 			mail_copy_str(name, sizeof(name), "已升天用户");
 		}
@@ -601,7 +619,7 @@ static void mail_draw_items(const MAIL_LIST *list, int box, int page_id, int pag
 			   ' ',
 			   (p_item->is_new ? 'N' : ' '),
 			   name,
-			   (BBS_username_max_len - str_length(name, 1) > 0 ? BBS_username_max_len - str_length(name, 1) : 0),
+			   (name_width - str_length(name, 1) > 0 ? name_width - str_length(name, 1) : 0),
 			   "",
 			   str_time,
 			   "",
@@ -694,13 +712,14 @@ static int mail_list_select(int total_page, int item_count, int *p_page_id, int 
 				*p_selected_index = 0;
 			}
 			break;
-		case 'n':
-		case 'N':
+		case Ctrl('N'):
 			if (item_count > 0)
 			{
 				return MAIL_CMD_SCAN_UNREAD;
 			}
 			break;
+		case 'n':
+			return MAIL_CMD_CHANGE_NAME;
 		case KEY_PGDN:
 			if (*p_page_id + 1 < total_page)
 			{
@@ -1631,6 +1650,8 @@ static int mail_open_reply_article(const MAIL_ITEM *p_item)
 
 static int mail_list_display(int box)
 {
+	static int display_nickname = 0;
+
 	MAIL_LIST list;
 	char page_info_str[LINE_BUFFER_LEN];
 	int page_size;
@@ -1671,7 +1692,7 @@ static int mail_list_display(int box)
 	{
 		page_size = 1;
 	}
-	mail_draw_screen(box);
+	mail_draw_screen(box, display_nickname);
 
 	while (!SYS_server_exit)
 	{
@@ -1695,7 +1716,7 @@ static int mail_list_display(int box)
 			selected_index = 0;
 		}
 
-		mail_draw_items(&list, box, page_id, page_size, selected_index);
+		mail_draw_items(&list, box, page_id, page_size, selected_index, display_nickname);
 
 		snprintf(page_info_str, sizeof(page_info_str),
 				 "\033[33m[第\033[36m%d\033[33m/\033[36m%d\033[33m页] 共\033[36m%d\033[33m封",
@@ -1749,7 +1770,7 @@ static int mail_list_display(int box)
 						prints("对应文章不存在或已被删除");
 						press_any_key();
 					}
-					mail_draw_screen(box);
+					mail_draw_screen(box, display_nickname);
 				}
 				else
 				{
@@ -1760,20 +1781,20 @@ static int mail_list_display(int box)
 						{
 							list.items[idx].is_new = item.is_new;
 						}
-						mail_draw_screen(box);
+						mail_draw_screen(box, display_nickname);
 						if (read_ret > 0)
 						{
 							if (mail_compose_to(item.other_uid, &item) < 0)
 							{
 								log_error("mail_compose_to(uid=%d) error", item.other_uid);
 							}
-							mail_draw_screen(box);
+							mail_draw_screen(box, display_nickname);
 						}
 					}
 					else
 					{
 						log_error("mail_read_item(mid=%d) error", item.mid);
-						mail_draw_screen(box);
+						mail_draw_screen(box, display_nickname);
 					}
 				}
 			}
@@ -1787,7 +1808,7 @@ static int mail_list_display(int box)
 				{
 					log_error("mail_compose_to(uid=%d) error", item.other_uid);
 				}
-				mail_draw_screen(box);
+				mail_draw_screen(box, display_nickname);
 			}
 			break;
 		case MAIL_CMD_DELETE:
@@ -1822,7 +1843,7 @@ static int mail_list_display(int box)
 				log_error("mail_list_reload(box=%d) error", box);
 			}
 			mail_clamp_position(&list, &page_id, &selected_index, page_size);
-			mail_draw_screen(box);
+			mail_draw_screen(box, display_nickname);
 			break;
 		case MAIL_CMD_REDRAW:
 			if (screen_wait_min_size() < 0)
@@ -1830,18 +1851,22 @@ static int mail_list_display(int box)
 				mail_list_free(&list);
 				return 0;
 			}
-			mail_draw_screen(box);
+			mail_draw_screen(box, display_nickname);
 			break;
 		case MAIL_CMD_HELP:
 			display_file(DATA_MAIL_HELP, 1);
-			mail_draw_screen(box);
+			mail_draw_screen(box, display_nickname);
 			break;
 		case MAIL_CMD_COMPOSE:
 			if (mail_compose_to(0, NULL) < 0)
 			{
 				log_error("mail_compose_to() error");
 			}
-			mail_draw_screen(box);
+			mail_draw_screen(box, display_nickname);
+			break;
+		case MAIL_CMD_CHANGE_NAME:
+			display_nickname = !display_nickname;
+			mail_draw_screen(box, display_nickname);
 			break;
 		case MAIL_CMD_SCAN_UNREAD:
 			if (box == MAIL_BOX_INBOX && list.count > 0)
