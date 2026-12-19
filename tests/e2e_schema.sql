@@ -81,8 +81,10 @@ CREATE TABLE `bbs_content` (
 
 CREATE TABLE `bbs_msg` (
   `MID` int NOT NULL,
+  `type` enum('private','reply','sysop','mention','like') NOT NULL,
   `fromUID` mediumint NOT NULL DEFAULT '0',
   `toUID` mediumint NOT NULL DEFAULT '0',
+  `subject` varchar(80) NOT NULL,
   `content` longtext,
   `send_dt` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `send_ip` varchar(20) NOT NULL DEFAULT '',

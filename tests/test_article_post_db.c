@@ -404,7 +404,10 @@ static int create_tables(MYSQL *db)
 		"  op_dt datetime DEFAULT NULL, op_ip varchar(45) DEFAULT NULL,"
 		"  PRIMARY KEY (MID)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
 		"CREATE TEMPORARY TABLE bbs_msg ("
-		"  MID int NOT NULL AUTO_INCREMENT, fromUID mediumint NOT NULL DEFAULT 0,"
+		"  MID int NOT NULL AUTO_INCREMENT,"
+		"  type enum('private','reply','sysop','mention','like') NOT NULL,"
+		"  subject varchar(80) NOT NULL DEFAULT '',"
+		"  fromUID mediumint NOT NULL DEFAULT 0,"
 		"  toUID mediumint NOT NULL DEFAULT 0, content longtext,"
 		"  send_dt datetime DEFAULT NULL, send_ip varchar(45) DEFAULT NULL,"
 		"  PRIMARY KEY (MID)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",

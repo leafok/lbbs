@@ -57,8 +57,8 @@ int article_store_write(MYSQL *db, const article_store_req *req, article_store_r
 		"SELECT DISTINCT UID FROM bbs WHERE (AID = ? OR AID = ?) "
 		"AND visible AND reply_note AND UID <> ?";
 	static const char msg_insert_sql[] =
-		"INSERT INTO bbs_msg(fromUID, toUID, content, send_dt, send_ip) "
-		"VALUES(?, ?, ?, NOW(), ?)";
+		"INSERT INTO bbs_msg(type, fromUID, toUID, subject, content, send_dt, send_ip) "
+		"VALUES('reply', ?, ?, '', ?, NOW(), ?)";
 	static const char exp_update_sql[] =
 		"UPDATE user_pubinfo SET exp = exp + ? WHERE UID = ?";
 	static const char op_insert_sql[] =

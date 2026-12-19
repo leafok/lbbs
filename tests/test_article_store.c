@@ -131,6 +131,8 @@ static int create_temp_schema(MYSQL *db)
 		"  PRIMARY KEY (MID)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
 		"CREATE TEMPORARY TABLE bbs_msg ("
 		"  MID int NOT NULL AUTO_INCREMENT,"
+		"  type enum('private','reply','sysop','mention','like') NOT NULL,"
+		"  subject varchar(80) NOT NULL DEFAULT '',"
 		"  fromUID mediumint NOT NULL DEFAULT 0,"
 		"  toUID mediumint NOT NULL DEFAULT 0,"
 		"  content longtext,"
