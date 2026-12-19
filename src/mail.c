@@ -351,9 +351,10 @@ static int mail_list_load(MAIL_LIST *list, int box)
 				 "FROM bbs_msg m "
 				 "LEFT JOIN user_list u ON m.%s = u.UID "
 				 "LEFT JOIN user_pubinfo p ON m.%s = p.UID "
-				 "WHERE m.type = 'private' AND m.%s = %d AND m.%s = 0 "
+				 "WHERE m.type IN ('private', 'sysop') AND m.%s = %d AND m.%s = 0 "
 				 "ORDER BY m.MID DESC",
-				 other_col, MAIL_PREVIEW_CHARS, other_col, other_col, owner_col, BBS_priv.uid, deleted_col);
+				 other_col, MAIL_PREVIEW_CHARS, other_col, other_col,
+				 owner_col, BBS_priv.uid, deleted_col);
 	}
 
 	db = db_open();
@@ -855,7 +856,7 @@ static int mail_message_load(int box, int32_t mid, MAIL_MESSAGE *msg)
 				 "LEFT JOIN user_pubinfo fp ON m.fromUID = fp.UID "
 				 "LEFT JOIN user_list tu ON m.toUID = tu.UID "
 				 "LEFT JOIN user_pubinfo tp ON m.toUID = tp.UID "
-				 "WHERE m.MID = %d AND m.type = 'private' AND m.fromUID = %d AND m.s_deleted = 0 LIMIT 1",
+				 "WHERE m.MID = %d AND m.type IN ('private', 'sysop') AND m.fromUID = %d AND m.s_deleted = 0 LIMIT 1",
 				 mid, BBS_priv.uid);
 	}
 	else
@@ -868,7 +869,7 @@ static int mail_message_load(int box, int32_t mid, MAIL_MESSAGE *msg)
 				 "LEFT JOIN user_pubinfo fp ON m.fromUID = fp.UID "
 				 "LEFT JOIN user_list tu ON m.toUID = tu.UID "
 				 "LEFT JOIN user_pubinfo tp ON m.toUID = tp.UID "
-				 "WHERE m.MID = %d AND m.type = 'private' AND m.toUID = %d AND m.deleted = 0 LIMIT 1",
+				 "WHERE m.MID = %d AND m.type IN ('private', 'sysop') AND m.toUID = %d AND m.deleted = 0 LIMIT 1",
 				 mid, BBS_priv.uid);
 	}
 
@@ -956,7 +957,7 @@ static int mail_mark_read(int32_t mid)
 	char sql[LINE_BUFFER_LEN];
 
 	snprintf(sql, sizeof(sql),
-			 "UPDATE bbs_msg SET new = 0 WHERE MID = %d AND toUID = %d AND type IN ('private', 'reply') AND deleted = 0 AND new = 1",
+			 "UPDATE bbs_msg SET new = 0 WHERE MID = %d AND toUID = %d AND type IN ('private', 'reply', 'sysop') AND deleted = 0 AND new = 1",
 			 mid, BBS_priv.uid);
 
 	db = db_open();
@@ -986,13 +987,13 @@ static int mail_mark_deleted(int box, int32_t mid)
 	if (box == MAIL_BOX_SENT)
 	{
 		snprintf(sql, sizeof(sql),
-				 "UPDATE bbs_msg SET s_deleted = 1 WHERE MID = %d AND fromUID = %d AND type IN ('private', 'reply') AND s_deleted = 0",
+				 "UPDATE bbs_msg SET s_deleted = 1 WHERE MID = %d AND fromUID = %d AND type IN ('private', 'reply', 'sysop') AND s_deleted = 0",
 				 mid, BBS_priv.uid);
 	}
 	else
 	{
 		snprintf(sql, sizeof(sql),
-				 "UPDATE bbs_msg SET deleted = 1 WHERE MID = %d AND toUID = %d AND type IN ('private', 'reply') AND deleted = 0",
+				 "UPDATE bbs_msg SET deleted = 1 WHERE MID = %d AND toUID = %d AND type IN ('private', 'reply', 'sysop') AND deleted = 0",
 				 mid, BBS_priv.uid);
 	}
 
