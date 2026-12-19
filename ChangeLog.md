@@ -2,6 +2,12 @@
 
 The Chinese version of this changelog is available at [ChangeLog.zh_CN.md](ChangeLog.zh_CN.md).
 
+## 2026-12-19 v1.14
+
+### Major Features Added
+
+1. Private mail supports inbox/sent lists, reading, replying, composing and soft deletion.
+
 ## 2026-12-14 v1.13
 
 ### Major Features Added
