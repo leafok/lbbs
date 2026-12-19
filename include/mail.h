@@ -21,6 +21,7 @@ enum mail_constant_t
 
 extern int mail_inbox_view(void);
 extern int mail_sent_view(void);
+extern int mail_reply_articles_view(void);
 extern int mail_compose_view(void);
 extern int mail_compose_to_user(int32_t uid);
 

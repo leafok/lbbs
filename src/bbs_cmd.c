@@ -39,6 +39,7 @@ static const BBS_CMD bbs_cmd_list[] = {
 	{"EDIT_SIGN", edit_sign},
 	{"MAIL_INBOX", mail_inbox},
 	{"MAIL_SENT", mail_sent},
+	{"MAIL_REPLY_ARTICLES", mail_reply_articles},
 	{"MAIL_COMPOSE", mail_compose},
 };
 

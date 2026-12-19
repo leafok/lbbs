@@ -30,6 +30,7 @@ extern int edit_intro(void *param);
 extern int edit_sign(void *param);
 extern int mail_inbox(void *param);
 extern int mail_sent(void *param);
+extern int mail_reply_articles(void *param);
 extern int mail_compose(void *param);
 
 #endif //_MENU_PROC_H_

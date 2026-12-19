@@ -79,6 +79,7 @@ int edit_intro(void *param) { return stub_handler(param); }
 int edit_sign(void *param) { return stub_handler(param); }
 int mail_inbox(void *param) { return stub_handler(param); }
 int mail_sent(void *param) { return stub_handler(param); }
+int mail_reply_articles(void *param) { return stub_handler(param); }
 int mail_compose(void *param) { return stub_handler(param); }
 int data_file_mgr(void *param) { return stub_handler(param); }
 

@@ -478,6 +478,17 @@ int mail_sent(void *param)
 	return REDRAW;
 }
 
+int mail_reply_articles(void *param)
+{
+	(void)param;
+	if (mail_reply_articles_view() < 0)
+	{
+		log_error("mail_reply_articles_view() error");
+	}
+
+	return REDRAW;
+}
+
 int mail_compose(void *param)
 {
 	(void)param;

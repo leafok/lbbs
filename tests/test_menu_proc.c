@@ -419,6 +419,11 @@ int mail_sent_view(void)
 	return 0;
 }
 
+int mail_reply_articles_view(void)
+{
+	return 0;
+}
+
 int mail_compose_view(void)
 {
 	return 0;

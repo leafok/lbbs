@@ -21,6 +21,8 @@
 #include "log.h"
 #include "login.h"
 #include "screen.h"
+#include "section_list.h"
+#include "section_list_display.h"
 #include "str_process.h"
 #include "user_list_display.h"
 #include "user_priv.h"
@@ -34,6 +36,7 @@ enum mail_box_t
 {
 	MAIL_BOX_INBOX = 0,
 	MAIL_BOX_SENT,
+	MAIL_BOX_REPLY,
 };
 
 enum mail_ui_constant_t
@@ -59,6 +62,8 @@ struct mail_item_t
 {
 	int32_t mid;
 	int32_t other_uid;
+	int32_t article_aid;
+	char article_sname[BBS_section_name_max_len + 1];
 	char other_username[BBS_username_max_len + 1];
 	char other_nickname[BBS_nickname_max_len + 1];
 	char subject[MAIL_SUBJECT_BUF_LEN];
@@ -322,15 +327,33 @@ static int mail_list_load(MAIL_LIST *list, int box)
 		deleted_col = "deleted";
 	}
 
-	snprintf(sql, sizeof(sql),
-			 "SELECT m.MID, m.%s, m.subject, LEFT(m.content, %d), UNIX_TIMESTAMP(m.send_dt), m.send_ip, m.new, "
-			 "IFNULL(u.username, ''), IFNULL(p.nickname, '') "
-			 "FROM bbs_msg m "
-			 "LEFT JOIN user_list u ON m.%s = u.UID "
-			 "LEFT JOIN user_pubinfo p ON m.%s = p.UID "
-			 "WHERE m.type = 'private' AND m.%s = %d AND m.%s = 0 "
-			 "ORDER BY m.MID DESC",
-			 other_col, MAIL_PREVIEW_CHARS, other_col, other_col, owner_col, BBS_priv.uid, deleted_col);
+	if (box == MAIL_BOX_REPLY)
+	{
+		snprintf(sql, sizeof(sql),
+				 "SELECT m.MID, m.fromUID, IFNULL(b.title, ''), LEFT(m.content, %d), UNIX_TIMESTAMP(m.send_dt), m.send_ip, m.new, "
+				 "IFNULL(u.username, ''), IFNULL(p.nickname, ''), IFNULL(b.AID, 0), IFNULL(sc.sname, '') "
+				 "FROM bbs_msg m "
+				 "LEFT JOIN bbs b ON b.AID = CASE WHEN LOCATE('[article ', m.content) > 0 "
+				 "THEN CAST(SUBSTRING_INDEX(SUBSTRING_INDEX(m.content, '[article ', -1), ']', 1) AS UNSIGNED) ELSE 0 END "
+				 "LEFT JOIN section_config sc ON sc.SID = b.SID "
+				 "LEFT JOIN user_list u ON m.fromUID = u.UID "
+				 "LEFT JOIN user_pubinfo p ON m.fromUID = p.UID "
+				 "WHERE m.type = 'reply' AND m.toUID = %d AND m.deleted = 0 "
+				 "ORDER BY m.MID DESC",
+				 MAIL_PREVIEW_CHARS, BBS_priv.uid);
+	}
+	else
+	{
+		snprintf(sql, sizeof(sql),
+				 "SELECT m.MID, m.%s, m.subject, LEFT(m.content, %d), UNIX_TIMESTAMP(m.send_dt), m.send_ip, m.new, "
+				 "IFNULL(u.username, ''), IFNULL(p.nickname, '') "
+				 "FROM bbs_msg m "
+				 "LEFT JOIN user_list u ON m.%s = u.UID "
+				 "LEFT JOIN user_pubinfo p ON m.%s = p.UID "
+				 "WHERE m.type = 'private' AND m.%s = %d AND m.%s = 0 "
+				 "ORDER BY m.MID DESC",
+				 other_col, MAIL_PREVIEW_CHARS, other_col, other_col, owner_col, BBS_priv.uid, deleted_col);
+	}
 
 	db = db_open();
 	if (db == NULL)
@@ -366,6 +389,11 @@ static int mail_list_load(MAIL_LIST *list, int box)
 		item.is_new = (row[6] != NULL && atoi(row[6]) != 0 ? 1 : 0);
 		mail_copy_str(item.other_username, sizeof(item.other_username), row[7]);
 		mail_copy_str(item.other_nickname, sizeof(item.other_nickname), row[8]);
+		if (box == MAIL_BOX_REPLY)
+		{
+			item.article_aid = (row[9] != NULL ? atoi(row[9]) : 0);
+			mail_copy_str(item.article_sname, sizeof(item.article_sname), row[10]);
+		}
 
 		if (mail_list_add(list, &item) < 0)
 		{
@@ -477,6 +505,8 @@ static const char *mail_box_title(int box)
 		return "[收件箱]";
 	case MAIL_BOX_SENT:
 		return "[发件箱]";
+	case MAIL_BOX_REPLY:
+		return "[回复我的文章]";
 	default:
 		return "[信件]";
 	}
@@ -907,7 +937,7 @@ static int mail_mark_read(int32_t mid)
 	char sql[LINE_BUFFER_LEN];
 
 	snprintf(sql, sizeof(sql),
-			 "UPDATE bbs_msg SET new = 0 WHERE MID = %d AND toUID = %d AND type = 'private' AND deleted = 0 AND new = 1",
+			 "UPDATE bbs_msg SET new = 0 WHERE MID = %d AND toUID = %d AND type IN ('private', 'reply') AND deleted = 0 AND new = 1",
 			 mid, BBS_priv.uid);
 
 	db = db_open();
@@ -937,13 +967,13 @@ static int mail_mark_deleted(int box, int32_t mid)
 	if (box == MAIL_BOX_SENT)
 	{
 		snprintf(sql, sizeof(sql),
-				 "UPDATE bbs_msg SET s_deleted = 1 WHERE MID = %d AND fromUID = %d AND type = 'private' AND s_deleted = 0",
+				 "UPDATE bbs_msg SET s_deleted = 1 WHERE MID = %d AND fromUID = %d AND type IN ('private', 'reply') AND s_deleted = 0",
 				 mid, BBS_priv.uid);
 	}
 	else
 	{
 		snprintf(sql, sizeof(sql),
-				 "UPDATE bbs_msg SET deleted = 1 WHERE MID = %d AND toUID = %d AND type = 'private' AND deleted = 0",
+				 "UPDATE bbs_msg SET deleted = 1 WHERE MID = %d AND toUID = %d AND type IN ('private', 'reply') AND deleted = 0",
 				 mid, BBS_priv.uid);
 	}
 
@@ -1566,6 +1596,39 @@ cleanup:
 	return ret;
 }
 
+static int mail_open_reply_article(const MAIL_ITEM *p_item)
+{
+	const char *sname;
+	ARTICLE *p_article;
+	SECTION_LIST *p_section;
+
+	if (p_item == NULL || p_item->article_aid <= 0)
+	{
+		return 0;
+	}
+
+	sname = p_item->article_sname;
+	if (sname[0] == '\0')
+	{
+		p_article = article_block_find_by_aid(p_item->article_aid);
+		if (p_article != NULL)
+		{
+			p_section = section_list_find_by_sid(p_article->sid);
+			if (p_section != NULL)
+			{
+				sname = p_section->sname;
+			}
+		}
+	}
+
+	if (sname[0] == '\0')
+	{
+		return 0;
+	}
+
+	return (section_list_display(sname, p_item->article_aid) >= 0 ? 1 : -1);
+}
+
 static int mail_list_display(int box)
 {
 	MAIL_LIST list;
@@ -1659,27 +1722,59 @@ static int mail_list_display(int box)
 			{
 				idx = page_id * page_size + selected_index;
 				item = list.items[idx];
-				read_ret = mail_read_item(box, &item);
-				if (read_ret >= 0)
+				if (box == MAIL_BOX_REPLY)
 				{
-					if (box == MAIL_BOX_INBOX && idx < list.count)
+					int open_ret;
+
+					if (item.is_new)
 					{
-						list.items[idx].is_new = item.is_new;
+						if (mail_mark_read(item.mid) < 0)
+						{
+							log_error("mail_mark_read(mid=%d) error", item.mid);
+						}
+						else
+						{
+							item.is_new = 0;
+							if (idx < list.count)
+							{
+								list.items[idx].is_new = 0;
+							}
+						}
+					}
+					open_ret = mail_open_reply_article(&item);
+					if (open_ret <= 0)
+					{
+						clearscr();
+						moveto(1, 1);
+						prints("对应文章不存在或已被删除");
+						press_any_key();
 					}
 					mail_draw_screen(box);
-					if (read_ret > 0)
-					{
-						if (mail_compose_to(item.other_uid, &item) < 0)
-						{
-							log_error("mail_compose_to(uid=%d) error", item.other_uid);
-						}
-						mail_draw_screen(box);
-					}
 				}
 				else
 				{
-					log_error("mail_read_item(mid=%d) error", item.mid);
-					mail_draw_screen(box);
+					read_ret = mail_read_item(box, &item);
+					if (read_ret >= 0)
+					{
+						if (box == MAIL_BOX_INBOX && idx < list.count)
+						{
+							list.items[idx].is_new = item.is_new;
+						}
+						mail_draw_screen(box);
+						if (read_ret > 0)
+						{
+							if (mail_compose_to(item.other_uid, &item) < 0)
+							{
+								log_error("mail_compose_to(uid=%d) error", item.other_uid);
+							}
+							mail_draw_screen(box);
+						}
+					}
+					else
+					{
+						log_error("mail_read_item(mid=%d) error", item.mid);
+						mail_draw_screen(box);
+					}
 				}
 			}
 			break;
@@ -1791,6 +1886,11 @@ int mail_inbox_view(void)
 int mail_sent_view(void)
 {
 	return mail_list_display(MAIL_BOX_SENT);
+}
+
+int mail_reply_articles_view(void)
+{
+	return mail_list_display(MAIL_BOX_REPLY);
 }
 
 int mail_compose_view(void)
