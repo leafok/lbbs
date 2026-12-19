@@ -104,14 +104,17 @@ const USER_ACTION_MAP user_action_map[] =
 		{"CHICKEN", "电子小鸡"},
 		{"EDIT_ARTICLE", "修改文章"},
 		{"LOGIN", "进入大厅"},
+		{"MAIL_LIST", "查收信件"},
 		{"MENU", "菜单选择"},
 		{"POST_ARTICLE", "撰写文章"},
 		{"REPLY_ARTICLE", "回复文章"},
+		{"SEND_MAIL", "寄语信鸽"},
 		{"TOP10_MENU", "十大热门"},
 		{"USER_LIST", "查花名册"},
 		{"USER_ONLINE", "环顾四周"},
 		{"VIEW_ARTICLE", "阅读文章"},
 		{"VIEW_FILE", "查看文档"},
+		{"VIEW_MAIL", "查看信件"},
 		{"WWW", "Web浏览"}};
 
 const int user_action_map_size = sizeof(user_action_map) / sizeof(USER_ACTION_MAP);

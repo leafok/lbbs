@@ -409,6 +409,21 @@ int chicken_main(void)
 	return 0;
 }
 
+int mail_inbox_view(void)
+{
+	return 0;
+}
+
+int mail_sent_view(void)
+{
+	return 0;
+}
+
+int mail_compose_view(void)
+{
+	return 0;
+}
+
 static void reset_state(void)
 {
 	clearscr_count = 0;

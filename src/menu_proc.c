@@ -21,6 +21,7 @@
 #include "io.h"
 #include "log.h"
 #include "login.h"
+#include "mail.h"
 #include "menu.h"
 #include "section_list_display.h"
 #include "screen.h"
@@ -450,6 +451,39 @@ int edit_sign(void *param)
 	if (user_sign_edit(BBS_priv.uid) < 0)
 	{
 		log_error("user_sign_edit(%d) error", BBS_priv.uid);
+	}
+
+	return REDRAW;
+}
+
+int mail_inbox(void *param)
+{
+	(void)param;
+	if (mail_inbox_view() < 0)
+	{
+		log_error("mail_inbox_view() error");
+	}
+
+	return REDRAW;
+}
+
+int mail_sent(void *param)
+{
+	(void)param;
+	if (mail_sent_view() < 0)
+	{
+		log_error("mail_sent_view() error");
+	}
+
+	return REDRAW;
+}
+
+int mail_compose(void *param)
+{
+	(void)param;
+	if (mail_compose_view() < 0)
+	{
+		log_error("mail_compose_view() error");
 	}
 
 	return REDRAW;

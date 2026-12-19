@@ -77,6 +77,9 @@ int list_user(void *param) { return stub_handler(param); }
 int list_online_user(void *param) { return stub_handler(param); }
 int edit_intro(void *param) { return stub_handler(param); }
 int edit_sign(void *param) { return stub_handler(param); }
+int mail_inbox(void *param) { return stub_handler(param); }
+int mail_sent(void *param) { return stub_handler(param); }
+int mail_compose(void *param) { return stub_handler(param); }
 int data_file_mgr(void *param) { return stub_handler(param); }
 
 static void section_report(int n)

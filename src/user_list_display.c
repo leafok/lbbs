@@ -14,6 +14,7 @@
 #include "io.h"
 #include "log.h"
 #include "login.h"
+#include "mail.h"
 #include "screen.h"
 #include "str_process.h"
 #include "user_list.h"
@@ -34,6 +35,7 @@ enum select_cmd_t
 	REFRESH_LIST,
 	SHOW_HELP,
 	SEARCH_USER,
+	COMPOSE_MAIL,
 };
 
 static int user_list_draw_screen(int online_user)
@@ -43,7 +45,7 @@ static int user_list_draw_screen(int online_user)
 	moveto(2, 0);
 	prints("返回[\033[1;32m←\033[0;37m,\033[1;32mESC\033[0;37m] 选择[\033[1;32m↑\033[0;37m,\033[1;32m↓\033[0;37m] "
 		   "查看[\033[1;32m→\033[0;37m,\033[1;32mENTER\033[0;37m] 查找[\033[1;32ms\033[0;37m] "
-		   "帮助[\033[1;32mh\033[0;37m]\033[m");
+		   "写信[\033[1;32mCtrl-P\033[0;37m] 帮助[\033[1;32mh\033[0;37m]\033[m");
 	moveto(3, 0);
 
 	if (online_user)
@@ -322,6 +324,12 @@ static enum select_cmd_t user_list_select(int total_page, int item_count, int *p
 			break;
 		case 's':
 			return SEARCH_USER;
+		case Ctrl('P'):
+			if (item_count > 0)
+			{
+				return COMPOSE_MAIL;
+			}
+			break;
 		case KEY_F5:
 			return REFRESH_LIST;
 		case 'h':
@@ -508,6 +516,17 @@ int user_list_display(int online_user)
 			user_list_search();
 			user_list_draw_screen(online_user);
 			break;
+		case COMPOSE_MAIL:
+		{
+			int32_t uid = (online_user ? online_users[selected_index].user_info.uid : users[selected_index].uid);
+
+			if (mail_compose_to_user(uid) < 0)
+			{
+				log_error("mail_compose_to_user(uid=%d) error", uid);
+			}
+			user_list_draw_screen(online_user);
+			break;
+		}
 		case SHOW_HELP:
 			// Display help information
 			display_file(DATA_READ_HELP, 1);
@@ -521,7 +540,7 @@ int user_list_display(int online_user)
 	return 0;
 }
 
-int user_list_search(void)
+int user_list_search_select(int32_t *p_uid, char *p_username, size_t username_size)
 {
 	const int users_per_line = 5;
 	const int max_user_lines = 20;
@@ -532,11 +551,17 @@ int user_list_search(void)
 	char username_list[max_user_cnt][BBS_username_max_len + 1];
 	int ret;
 	int i;
-	USER_INFO user_info;
-	char user_intro[BBS_user_intro_max_len + 1];
 	int ok;
 	int ch;
 
+	if (p_uid == NULL || p_username == NULL || username_size == 0)
+	{
+		log_error("NULL pointer error");
+		return -1;
+	}
+
+	*p_uid = 0;
+	p_username[0] = '\0';
 	username[0] = '\0';
 
 	clearscr();
@@ -630,19 +655,39 @@ int user_list_search(void)
 		}
 		else // ret == 1
 		{
-			if (query_user_info_by_uid(uid_list[0], &user_info, user_intro, sizeof(user_intro)) <= 0)
-			{
-				log_error("query_user_info_by_uid(uid=%d) error", uid_list[0]);
-				return -2;
-			}
-			else if (user_info_display(&user_info) < 0)
-			{
-				log_error("user_info_display(uid=%d) error", uid_list[0]);
-				return -3;
-			}
+			*p_uid = uid_list[0];
+			snprintf(p_username, username_size, "%s", username_list[0]);
 			return 1;
 		}
 	}
 
 	return 0;
+}
+
+int user_list_search(void)
+{
+	int32_t uid = 0;
+	char username[BBS_username_max_len + 1];
+	USER_INFO user_info;
+	char user_intro[BBS_user_intro_max_len + 1];
+	int ret;
+
+	ret = user_list_search_select(&uid, username, sizeof(username));
+	if (ret != 1)
+	{
+		return ret;
+	}
+
+	if (query_user_info_by_uid(uid, &user_info, user_intro, sizeof(user_intro)) <= 0)
+	{
+		log_error("query_user_info_by_uid(uid=%d) error", uid);
+		return -2;
+	}
+	else if (user_info_display(&user_info) < 0)
+	{
+		log_error("user_info_display(uid=%d) error", uid);
+		return -3;
+	}
+
+	return 1;
 }

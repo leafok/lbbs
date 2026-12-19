@@ -353,7 +353,7 @@ int main(void)
 	printf("Testing #3 ...\n");
 	remove_files();
 	write_file(USER_FILE, "hello\n");
-	file_index = "9";
+	file_index = "10";
 	reset_keys();
 	ret = data_file_mgr(NULL);
 	check_int(ret, REDRAW, "data_file_mgr() returns REDRAW for an invalid file number");

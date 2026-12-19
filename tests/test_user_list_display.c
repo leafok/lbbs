@@ -49,6 +49,12 @@ time_t BBS_last_access_tm = 0;
 char BBS_name[BBS_name_max_len + 1] = "TestBBS";
 const char DATA_READ_HELP[] = "data/read_help.txt";
 
+int mail_compose_to_user(int32_t uid)
+{
+	(void)uid;
+	return 0;
+}
+
 static int clearscr_count = 0;
 static int clrline_count = 0;
 static int press_count = 0;

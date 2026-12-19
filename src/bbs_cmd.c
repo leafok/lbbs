@@ -37,6 +37,9 @@ static const BBS_CMD bbs_cmd_list[] = {
 	{"LIST_ONLINE_USER", list_online_user},
 	{"EDIT_INTRO", edit_intro},
 	{"EDIT_SIGN", edit_sign},
+	{"MAIL_INBOX", mail_inbox},
+	{"MAIL_SENT", mail_sent},
+	{"MAIL_COMPOSE", mail_compose},
 };
 
 static const int bbs_cmd_count = sizeof(bbs_cmd_list) / sizeof(BBS_CMD);

@@ -22,7 +22,7 @@ dist_lbbsconf_DATA = conf/bbsd.conf.default conf/bbsnet.conf.default conf/badwor
 # refresh the ctime on every `make install`, and `install -C` -- which does skip identical content -- is
 # GNU-specific and cannot combine with `-p`, so compare with cmp first: copy with `-p` only when the content
 # differs, which also leaves a locally tuned mtime on an installed file alone.
-lbsdatafiles = data/active_board.txt data/active_board.txt.eaw data/copyright.txt data/editor_help.txt data/eula.txt data/goodbye.txt data/license.txt data/login_error.txt data/read_help.txt data/read_help.txt.eaw data/register.txt data/version.txt data/welcome.txt data/welcome.txt.eaw
+lbsdatafiles = data/active_board.txt data/active_board.txt.eaw data/copyright.txt data/editor_help.txt data/eula.txt data/goodbye.txt data/license.txt data/login_error.txt data/mail_help.txt data/mail_help.txt.eaw data/read_help.txt data/read_help.txt.eaw data/register.txt data/version.txt data/welcome.txt data/welcome.txt.eaw
 EXTRA_DIST += $(lbsdatafiles)
 
 lbsdatadir = $(prefix)/data

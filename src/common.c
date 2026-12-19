@@ -58,6 +58,7 @@ const char DATA_VERSION[] = "data/version.txt";
 const char DATA_LOGIN_ERROR[] = "data/login_error.txt";
 const char DATA_ACTIVE_BOARD[] = "data/active_board.txt";
 const char DATA_READ_HELP[] = "data/read_help.txt";
+const char DATA_MAIL_HELP[] = "data/mail_help.txt";
 const char DATA_EDITOR_HELP[] = "data/editor_help.txt";
 
 const char VAR_BBS_TOP[] = "var/bbs_top.txt";
@@ -89,6 +90,7 @@ const char *data_files_load_startup[] = {
 	DATA_LOGIN_ERROR,
 	DATA_ACTIVE_BOARD,
 	DATA_READ_HELP,
+	DATA_MAIL_HELP,
 	DATA_EDITOR_HELP,
 	VAR_BBS_TOP};
 

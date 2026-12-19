@@ -45,6 +45,7 @@ static const DATA_FILE_ITEM data_file_list[] = {
 	{"登陆错误", DATA_LOGIN_ERROR},
 	{"活动看板", DATA_ACTIVE_BOARD},
 	{"浏览帮助", DATA_READ_HELP},
+	{"信件帮助", DATA_MAIL_HELP},
 	{"编辑帮助", DATA_EDITOR_HELP},
 	{"敏感词表", CONF_BWF},
 	{"穿梭配置", CONF_BBSNET},
