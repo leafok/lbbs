@@ -1330,11 +1330,6 @@ static int bbsnet_connect(int n)
 					}
 					else if (ret == 0)
 					{
-						// Send NO-OP to remote server
-						input_buf[input_buf_len] = '\0';
-						input_buf_len++;
-
-						BBS_last_access_tm = time(NULL);
 						stdin_read_wait = 0;
 						break; // Check whether channel is still open
 					}
