@@ -27,7 +27,7 @@ sudo apt-get install -y gcc make autoconf automake libtool pkg-config libpcre2-d
 
 **MSYS2 with MinGW-w64 工具链：**
 ```bash
-pacman -S --needed base-devel msys2-runtime-devel libssh libssh-devel pcre2-devel libiconv libiconv-devel mingw-w64-ucrt-x86_64-libmariadbclient
+pacman -S --needed base-devel gcc autotools msys2-runtime-devel libssh libssh-devel pcre2-devel libiconv libiconv-devel mingw-w64-ucrt-x86_64-libmariadbclient
 ```
 
 ## 2. 提取源代码文件

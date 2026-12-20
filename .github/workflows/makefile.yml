@@ -259,6 +259,8 @@ jobs:
         update: true
         install: >-
           base-devel
+          gcc
+          autotools
           msys2-runtime-devel
           libssh
           libssh-devel
