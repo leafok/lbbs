@@ -19,11 +19,13 @@
 #include "io.h"
 #include "lml.h"
 #include "log.h"
+#include "link_page.h"
 #include "login.h"
 #include "screen.h"
 #include "section_list.h"
 #include "section_list_display.h"
 #include "str_process.h"
+#include "user_info_display.h"
 #include "user_list_display.h"
 #include "user_priv.h"
 #include <ctype.h>
@@ -60,6 +62,7 @@ enum mail_list_cmd_t
 	MAIL_CMD_CHANGE_NAME,
 	MAIL_CMD_SCAN_USER_BACKWARD,
 	MAIL_CMD_SCAN_USER_FORWARD,
+	MAIL_CMD_QUERY_USER,
 };
 
 struct mail_item_t
@@ -700,6 +703,12 @@ static int mail_list_select(int total_page, int item_count, int *p_page_id, int 
 		case 'h':
 		case 'H':
 			return MAIL_CMD_HELP;
+		case Ctrl('A'):
+			if (item_count > 0)
+			{
+				return MAIL_CMD_QUERY_USER;
+			}
+			break;
 		case 'A':
 			if (item_count > 0)
 			{
@@ -1049,8 +1058,28 @@ static int mail_read_key_handler(int *p_key, DISPLAY_CTX *p_ctx)
 				 "移动[\033[32m↑\033[33m/\033[32m↓\033[33m/\033[32mPgUp\033[33m/\033[32mPgDn\033[33m] | "
 				 "帮助[\033[32mh\033[33m] |");
 		break;
+	case KEY_UP:
+	case KEY_PGUP:
+	case KEY_HOME:
+		if (p_ctx->reach_begin)
+		{
+			*p_key = KEY_UP;
+			return 1;
+		}
+		break;
+	case KEY_DOWN:
+	case KEY_PGDN:
+	case KEY_END:
+		if (p_ctx->reach_end)
+		{
+			*p_key = KEY_DOWN;
+			return 1;
+		}
+		break;
 	case 'r':
 	case 'R':
+		return 1;
+	case Ctrl('A'):
 		return 1;
 	default:
 		break;
@@ -1150,7 +1179,7 @@ static int mail_render_message(const MAIL_MESSAGE *msg, int cols, char **p_buf, 
 	return 0;
 }
 
-static int mail_read_item(int box, MAIL_ITEM *p_item)
+static int mail_read_item(int box, MAIL_LIST *list, int *p_idx)
 {
 	MAIL_MESSAGE msg;
 	char *buf = NULL;
@@ -1162,76 +1191,135 @@ static int mail_read_item(int box, MAIL_ITEM *p_item)
 	int load_ret;
 	int display_ret;
 	int result = 0;
+	int idx;
+	int moved;
 
-	load_ret = mail_message_load(box, p_item->mid, &msg);
-	if (load_ret <= 0)
+	if (list == NULL || p_idx == NULL || *p_idx < 0 || *p_idx >= list->count)
 	{
-		if (load_ret == 0)
-		{
-			clearscr();
-			moveto(1, 1);
-			prints("信件不存在或已被删除");
-			press_any_key();
-		}
-		mail_message_free(&msg);
 		return -1;
 	}
 
-	if (box != MAIL_BOX_SENT && msg.to_uid == BBS_priv.uid && msg.is_new)
-	{
-		if (mail_mark_read(msg.mid) < 0)
-		{
-			log_error("mail_mark_read(mid=%d) error", msg.mid);
-		}
-		else
-		{
-			msg.is_new = 0;
-			p_item->is_new = 0;
-		}
-	}
+	idx = *p_idx;
 
-	if (user_online_update("VIEW_MAIL") < 0)
+	for (;;)
 	{
-		log_error("user_online_update(VIEW_MAIL) error");
-	}
-
-	do
-	{
-		if (mail_render_message(&msg, screen_cols, &buf, &offsets, &line_total) < 0)
+		moved = 0;
+		load_ret = mail_message_load(box, list->items[idx].mid, &msg);
+		if (load_ret <= 0)
 		{
-			log_error("mail_render_message(mid=%d) error", msg.mid);
+			if (load_ret == 0)
+			{
+				clearscr();
+				moveto(1, 1);
+				prints("信件不存在或已被删除");
+				press_any_key();
+			}
 			mail_message_free(&msg);
 			return -1;
 		}
 
-		line_start = 0;
-		if (line_top > 0)
+		if (box != MAIL_BOX_SENT && msg.to_uid == BBS_priv.uid && msg.is_new)
 		{
-			line_start = line_top * line_total / line_top_total;
-			line_start = (line_start >= line_total ? (line_total > 0 ? line_total - 1 : 0) : line_start);
+			if (mail_mark_read(msg.mid) < 0)
+			{
+				log_error("mail_mark_read(mid=%d) error", msg.mid);
+			}
+			else
+			{
+				msg.is_new = 0;
+				list->items[idx].is_new = 0;
+			}
 		}
 
-		display_ret = display_data_ex(buf, line_total, offsets, 0, mail_read_key_handler, DATA_MAIL_HELP, &line_start);
-
-		if (display_ret == KEY_RESIZE)
+		if (user_online_update("VIEW_MAIL") < 0)
 		{
-			line_top = line_start;
-			line_top_total = (line_total > 0 ? line_total : 1);
+			log_error("user_online_update(VIEW_MAIL) error");
 		}
 
-		free(buf);
-		free(offsets);
-		buf = NULL;
-		offsets = NULL;
-	} while (display_ret == KEY_RESIZE && !SYS_server_exit);
+		line_top = 0;
+		line_top_total = 1;
+		result = 0;
 
-	if (display_ret == 'r' || display_ret == 'R')
-	{
-		result = 1;
+		do
+		{
+			if (mail_render_message(&msg, screen_cols, &buf, &offsets, &line_total) < 0)
+			{
+				log_error("mail_render_message(mid=%d) error", msg.mid);
+				free(buf);
+				free(offsets);
+				mail_message_free(&msg);
+				return -1;
+			}
+
+			line_start = 0;
+			if (line_top > 0)
+			{
+				line_start = line_top * line_total / line_top_total;
+				line_start = (line_start >= line_total ? (line_total > 0 ? line_total - 1 : 0) : line_start);
+			}
+
+			display_ret = display_data_ex(buf, line_total, offsets, 0, mail_read_key_handler, DATA_MAIL_HELP, &line_start);
+
+			if (display_ret == KEY_RESIZE)
+			{
+				line_top = line_start;
+				line_top_total = (line_total > 0 ? line_total : 1);
+			}
+
+			free(buf);
+			free(offsets);
+			buf = NULL;
+			offsets = NULL;
+
+			if (display_ret == Ctrl('A'))
+			{
+				TEXT_META meta;
+
+				text_meta_init(&meta);
+				text_meta_extract_articles(&meta, (msg.content != NULL ? msg.content : ""));
+				link_page_show(&meta);
+				line_top = 0;
+				line_top_total = 1;
+				display_ret = KEY_RESIZE;
+			}
+			else if (display_ret == KEY_UP)
+			{
+				if (idx > 0)
+				{
+					idx--;
+					*p_idx = idx;
+					moved = 1;
+					break;
+				}
+				display_ret = KEY_ESC;
+			}
+			else if (display_ret == KEY_DOWN)
+			{
+				if (idx + 1 < list->count)
+				{
+					idx++;
+					*p_idx = idx;
+					moved = 1;
+					break;
+				}
+				display_ret = KEY_ESC;
+			}
+		} while (display_ret == KEY_RESIZE && !SYS_server_exit);
+
+		mail_message_free(&msg);
+
+		if (moved && !SYS_server_exit)
+		{
+			continue;
+		}
+
+		if (display_ret == 'r' || display_ret == 'R')
+		{
+			result = 1;
+		}
+
+		return result;
 	}
-
-	mail_message_free(&msg);
-	return result;
 }
 
 static int mail_lookup_recipient_by_uid(int32_t uid, int32_t *p_uid,
@@ -1820,19 +1908,17 @@ static int mail_list_display(int box)
 				}
 				else
 				{
-					read_ret = mail_read_item(box, &item);
+					read_ret = mail_read_item(box, &list, &idx);
 					if (read_ret >= 0)
 					{
-						if (box == MAIL_BOX_INBOX && idx < list.count)
-						{
-							list.items[idx].is_new = item.is_new;
-						}
+						page_id = idx / page_size;
+						selected_index = idx % page_size;
 						mail_draw_screen(box, display_nickname);
 						if (read_ret > 0)
 						{
-							if (mail_compose_to(item.other_uid, &item) < 0)
+							if (mail_compose_to(list.items[idx].other_uid, &list.items[idx]) < 0)
 							{
-								log_error("mail_compose_to(uid=%d) error", item.other_uid);
+								log_error("mail_compose_to(uid=%d) error", list.items[idx].other_uid);
 							}
 							mail_draw_screen(box, display_nickname);
 						}
@@ -1977,6 +2063,32 @@ static int mail_list_display(int box)
 					page_id = target / page_size;
 					selected_index = target % page_size;
 				}
+			}
+			break;
+		case MAIL_CMD_QUERY_USER:
+			if (rows > 0)
+			{
+				USER_INFO user_info;
+				char user_intro[BBS_user_intro_max_len + 1];
+
+				idx = page_id * page_size + selected_index;
+				item = list.items[idx];
+				if ((ret = query_user_info_by_uid(item.other_uid, &user_info, user_intro, sizeof(user_intro))) < 0)
+				{
+					log_error("query_user_info_by_uid(uid=%d) error", item.other_uid);
+				}
+				else if (ret == 0)
+				{
+					clearscr();
+					moveto(1, 1);
+					prints("该用户已升天");
+					press_any_key();
+				}
+				else if (user_info_display(&user_info) < 0)
+				{
+					log_error("user_info_display(uid=%d) error", item.other_uid);
+				}
+				mail_draw_screen(box, display_nickname);
 			}
 			break;
 		case MAIL_CMD_SCAN_UNREAD:
