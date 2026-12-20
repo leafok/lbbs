@@ -669,6 +669,85 @@ static int display_article_key_handler(int *p_key, DISPLAY_CTX *p_ctx)
 	return 0;
 }
 
+static int section_list_display_deleted_article(const SECTION_LIST *p_section, const ARTICLE *p_article)
+{
+	ARTICLE_CACHE cache;
+	int width;
+	int ret;
+	int loop;
+	long line_top = 0;
+	long line_top_total = 1;
+	long line_start;
+
+	do
+	{
+		loop = 0;
+		width = article_cache_width_select(screen_cols);
+		if (article_cache_load_width(&cache, VAR_ARTICLE_CACHE_DIR, p_article, width) < 0)
+		{
+			log_error("article_cache_load_width(aid=%d, cid=%d, cols=%d) error",
+					  p_article->aid, p_article->cid, width);
+			return 0;
+		}
+
+		if (user_online_update("VIEW_ARTICLE") < 0)
+		{
+			log_error("user_online_update(VIEW_ARTICLE) error");
+		}
+
+		line_start = 0;
+		if (line_top > 0)
+		{
+			line_start = line_top * cache.line_total / line_top_total;
+			line_start = MIN(line_start, MAX(0, cache.line_total - 1));
+		}
+
+		ret = display_data_ex(cache.p_data, cache.line_total, cache.line_offsets, 0,
+							  display_article_key_handler, DATA_READER_HELP, &line_start);
+
+		if (ret == KEY_RESIZE)
+		{
+			line_top = line_start;
+			line_top_total = MAX(1, cache.line_total);
+		}
+		else
+		{
+			line_top = 0;
+		}
+
+		if (article_cache_unload(&cache) < 0)
+		{
+			log_error("article_cache_unload(aid=%d, cid=%d) error", p_article->aid, p_article->cid);
+			break;
+		}
+
+		if (article_view_log_set_viewed(p_article->aid, &BBS_article_view_log) < 0)
+		{
+			log_error("article_view_log_set_viewed(aid=%d) error", p_article->aid);
+		}
+
+		if (ret == KEY_RESIZE)
+		{
+			loop = 1;
+		}
+		else if (ret == Ctrl('A'))
+		{
+			TEXT_META meta;
+
+			if (article_cache_load_meta(VAR_ARTICLE_CACHE_DIR, p_article, &meta) < 0)
+			{
+				text_meta_init(&meta);
+			}
+			link_page_show(&meta);
+			line_top = 0;
+			line_top_total = 1;
+			loop = 1;
+		}
+	} while (loop && !SYS_server_exit);
+
+	return 0;
+}
+
 int section_list_display(const char *sname, int32_t aid)
 {
 	static int display_nickname = 0;
@@ -756,6 +835,12 @@ int section_list_display(const char *sname, int32_t aid)
 				log_error("locate_article_in_section(sid=%d, aid=%d, direction=0, step=0) error",
 						  p_section->sid, p_article_locate->aid);
 				return -3;
+			}
+			else if (aid > 0 && ret == 0 && p_article_locate->visible == 0 &&
+					 p_article_locate->sid == p_section->sid &&
+					 checkpriv(&BBS_priv, p_article_locate->sid, S_LIST))
+			{
+				return section_list_display_deleted_article(p_section, p_article_locate);
 			}
 		}
 	}

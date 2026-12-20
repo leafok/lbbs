@@ -1499,6 +1499,52 @@ static void test_display_flow(void)
 	display_reset();
 	section_find_result = &fake_section;
 	fake_section.sid = 1;
+	memset(&fake_article, 0, sizeof(fake_article));
+	fake_article.aid = 10;
+	fake_article.sid = 1;
+	fake_article.visible = 0;
+	article_find_result = &fake_article;
+	locate_result = 0;
+	set_display_data_keys(keys_left, 1);
+	ret = section_list_display("S1", 10);
+	check_int(ret, 0, "deleted located article is viewed and exits directly");
+	check_int(display_data_calls, 1, "deleted located article opens the content viewer");
+
+	display_reset();
+	section_find_result = &fake_section;
+	fake_section.sid = 1;
+	memset(&fake_article, 0, sizeof(fake_article));
+	fake_article.aid = 10;
+	fake_article.sid = 1;
+	fake_article.visible = 0;
+	article_find_result = &fake_article;
+	locate_result = 0;
+	{
+		const int resize_left[] = {KEY_RESIZE, KEY_LEFT};
+
+		set_display_data_keys(resize_left, 2);
+	}
+	ret = section_list_display("S1", 10);
+	check_int(ret, 0, "deleted located article exits after resize");
+	check_int(display_data_calls, 2, "deleted located article reloads after resize");
+
+	display_reset();
+	section_find_result = &fake_section;
+	fake_section.sid = 1;
+	memset(&fake_article, 0, sizeof(fake_article));
+	fake_article.aid = 10;
+	fake_article.sid = 2;
+	fake_article.visible = 0;
+	article_find_result = &fake_article;
+	locate_result = 0;
+	set_select_keys(keys_left, 1);
+	ret = section_list_display("S1", 10);
+	check_int(ret, 0, "deleted article from another section falls back to the list");
+	check_int(display_data_calls, 0, "article from another section is not viewed");
+
+	display_reset();
+	section_find_result = &fake_section;
+	fake_section.sid = 1;
 	section_info_stitle = "My Board";
 	section_info_master = "boss";
 	query_article_count = 2;
