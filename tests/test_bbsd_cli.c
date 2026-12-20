@@ -3,7 +3,7 @@
  * test_bbsd_cli
  *   - tester for the command line options of bbsd that exit before startup
  *
- * Copyright (C) 2004-2026  Leaflet <leaflet@leafok.com>
+ * Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
  */
 
 #ifdef HAVE_CONFIG_H
@@ -128,7 +128,7 @@ int main(int argc, char *argv[])
 	CHECK(rc == 0 && strstr(out, "Usage: bbsd") != NULL, "--help prints the option list");
 
 	rc = run_bbsd(bbsd_path, "-v", out, sizeof(out));
-	CHECK(rc == 0 && strstr(out, "lbbs ") != NULL && strstr(out, "Copyright (C) 2004-2026  Leaflet") != NULL,
+	CHECK(rc == 0 && strstr(out, "lbbs ") != NULL && strstr(out, "Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>") != NULL,
 		  "-v prints the version and copyright");
 
 	rc = run_bbsd(bbsd_path, "--version", out, sizeof(out));

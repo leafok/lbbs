@@ -3,7 +3,7 @@
  * test_section_list_loader_db
  *   - DB-tier tester for the section_list_loader database passes
  *
- * Copyright (C) 2004-2026  Leaflet <leaflet@leafok.com>
+ * Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
  */
 
 #ifdef HAVE_CONFIG_H

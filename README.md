@@ -61,7 +61,7 @@ A container can be built and started from the same tree with `docker compose up 
 
 ## Copyright
 
-Copyright (C) 2004-2026 Leaflet <leaflet@leafok.com>
+Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
 
 ## License
 

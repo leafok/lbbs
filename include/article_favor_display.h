@@ -3,7 +3,7 @@
  * article_favor_display
  *   - user interactive feature to display favorite articles
  *
- * Copyright (C) 2004-2026  Leaflet <leaflet@leafok.com>
+ * Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
  */
 
 #ifndef _ARTICLE_FAVOR_DISPLAY_H_

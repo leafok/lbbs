@@ -3,7 +3,7 @@
  * common
  *   - common definitions
  *
- * Copyright (C) 2004-2026  Leaflet <leaflet@leafok.com>
+ * Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
  */
 
 #ifdef HAVE_CONFIG_H
@@ -28,7 +28,7 @@ const char APP_INFO[] = PACKAGE_STRING " build (i386) on " __DATE__ " " __TIME__
 #endif
 #endif
 
-const char COPYRIGHT_INFO[] = "Copyright (C) 2004-2026  Leaflet <leaflet@leafok.com>\n"
+const char COPYRIGHT_INFO[] = "Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>\n"
 							  "This program comes with ABSOLUTELY NO WARRANTY.\n"
 							  "This is free software, and you are welcome to redistribute it \n"
 							  "under certain conditions; see the GNU General Public License \n"

@@ -3,7 +3,7 @@
  * innbbsd_nntp
  *   - NNTP wire primitives (buffers only: no fd, no epoll, no database)
  *
- * Copyright (C) 2003-2008, 2026  Leaflet <leaflet@leafok.com>
+ * Copyright (C) 2003-2008, 2026  Ling YE <leaflet@leafok.com>
  */
 
 #ifdef HAVE_CONFIG_H

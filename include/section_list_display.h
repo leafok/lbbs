@@ -3,7 +3,7 @@
  * section_list_display
  *   - user interactive feature of section articles list
  *
- * Copyright (C) 2004-2026  Leaflet <leaflet@leafok.com>
+ * Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
  */
 
 #ifndef _SECTION_LIST_DISPLAY_H_

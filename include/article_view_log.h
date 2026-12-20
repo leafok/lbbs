@@ -3,7 +3,7 @@
  * article_view_log
  *   - data persistence and query of article view log
  *
- * Copyright (C) 2004-2026  Leaflet <leaflet@leafok.com>
+ * Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
  */
 
 #ifndef _ARTICLE_VIEW_LOG_H_

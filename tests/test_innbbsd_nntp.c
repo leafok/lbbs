@@ -3,7 +3,7 @@
  * test_innbbsd_nntp
  *   - tester for the NNTP wire primitives (buffers only, no socket, no DB)
  *
- * Copyright (C) 2003-2008, 2026  Leaflet <leaflet@leafok.com>
+ * Copyright (C) 2003-2008, 2026  Ling YE <leaflet@leafok.com>
  */
 
 #ifdef HAVE_CONFIG_H

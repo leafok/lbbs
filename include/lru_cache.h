@@ -8,7 +8,7 @@
  *   - process-local by design: entries are never shared across processes, so a value that a
  *     process wrote itself stays visible to it even while the shared-memory copy is rebuilt
  *
- * Copyright (C) 2004-2026  Leaflet <leaflet@leafok.com>
+ * Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
  */
 
 #ifndef _LRU_CACHE_H_

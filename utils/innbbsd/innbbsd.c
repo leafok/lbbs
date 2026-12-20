@@ -4,7 +4,7 @@
  *   - active round: register op-log events, send the pending outbound queue
  *     to the upstream server, keep the watermark and retry budget
  *
- * Copyright (C) 2003-2008, 2026  Leaflet <leaflet@leafok.com>
+ * Copyright (C) 2003-2008, 2026  Ling YE <leaflet@leafok.com>
  */
 
 #ifdef HAVE_CONFIG_H

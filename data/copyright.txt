@@ -1,11 +1,11 @@
-LeafOK Bulletin Board System  (Web version)
-Copyright (C) 2001-2026       Leaflet <leaflet@leafok.com>
-Source code repository        https://github.com/leafok/leafok_bbs
+LeafOK Bulletin Board System        (Web version)
+Copyright (C) 2001-2026             Ling YE <leaflet@leafok.com>
+Source code repository              https://github.com/leafok/leafok_bbs
 
 
-LeafOK Bulletin Board System  (Telnet version)
-Copyright (C) 2004-2026       Leaflet <leaflet@leafok.com>
-Source code repository        https://github.com/leafok/lbbs
+LeafOK Bulletin Board System        (Telnet version)
+Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
+Source code repository              https://github.com/leafok/lbbs
 
 
 

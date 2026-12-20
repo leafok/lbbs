@@ -3,7 +3,7 @@
  * compose
  *   - shared reply quoting and editor prompt helpers
  *
- * Copyright (C) 2004-2026  Leaflet <leaflet@leafok.com>
+ * Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
  */
 
 #ifndef _COMPOSE_H_

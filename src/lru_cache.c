@@ -5,7 +5,7 @@
  *   - the queue is a doubly linked list of nodes drawn from a memory pool, and hash_dict points
  *     at those nodes, so an update moves a node without touching the index of any other key
  *
- * Copyright (C) 2004-2026  Leaflet <leaflet@leafok.com>
+ * Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
  */
 
 #ifdef HAVE_CONFIG_H

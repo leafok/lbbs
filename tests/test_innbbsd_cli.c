@@ -5,7 +5,7 @@
  *     resolution and daemon shutdown; uses TEMPORARY-free fixture tables only
  *     in an empty test database and drops them afterwards
  *
- * Copyright (C) 2003-2008, 2026  Leaflet <leaflet@leafok.com>
+ * Copyright (C) 2003-2008, 2026  Ling YE <leaflet@leafok.com>
  */
 
 #ifdef HAVE_CONFIG_H

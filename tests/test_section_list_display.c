@@ -3,7 +3,7 @@
  * test_section_list_display
  *   - tester for the page grid and the reader keys of the article list
  *
- * Copyright (C) 2004-2026  Leaflet <leaflet@leafok.com>
+ * Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
  */
 
 #ifdef HAVE_CONFIG_H

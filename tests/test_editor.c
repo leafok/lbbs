@@ -3,7 +3,7 @@
  * test_editor
  *   - tester for the editor data model and the full-screen editor loop
  *
- * Copyright (C) 2004-2026  Leaflet <leaflet@leafok.com>
+ * Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
  */
 
 #ifdef HAVE_CONFIG_H

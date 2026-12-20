@@ -4,7 +4,7 @@
  *   - entry point of the NNTP bridge daemon: arguments, daemonising,
  *     configuration and the startup preflight
  *
- * Copyright (C) 2003-2008, 2026  Leaflet <leaflet@leafok.com>
+ * Copyright (C) 2003-2008, 2026  Ling YE <leaflet@leafok.com>
  */
 
 #ifdef HAVE_CONFIG_H

@@ -5,7 +5,7 @@
  *     header interpretation, charset conversion, article_store writes and
  *     the innd_log / innd_conf bookkeeping
  *
- * Copyright (C) 2003-2008, 2026  Leaflet <leaflet@leafok.com>
+ * Copyright (C) 2003-2008, 2026  Ling YE <leaflet@leafok.com>
  */
 
 #ifdef HAVE_CONFIG_H

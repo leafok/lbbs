@@ -3,7 +3,7 @@
  * menu
  *   - configurable user interactive menu feature
  *
- * Copyright (C) 2004-2026  Leaflet <leaflet@leafok.com>
+ * Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
  */
 
 #ifndef _MENU_H_

@@ -4,7 +4,7 @@
  *   - NNTP passive listener (7777): per-connection state machine, access
  *     gating and IHAVE ingestion, driven by a level-triggered event loop
  *
- * Copyright (C) 2003-2008, 2026  Leaflet <leaflet@leafok.com>
+ * Copyright (C) 2003-2008, 2026  Ling YE <leaflet@leafok.com>
  */
 
 #ifdef HAVE_CONFIG_H

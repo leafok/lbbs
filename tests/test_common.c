@@ -3,7 +3,7 @@
  * test_common
  *   - tester for common signal handlers and application constants
  *
- * Copyright (C) 2004-2026  Leaflet <leaflet@leafok.com>
+ * Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
  */
 
 #ifdef HAVE_CONFIG_H
@@ -117,7 +117,7 @@ static void test_strings(void)
 	check_true(strstr(APP_INFO, PACKAGE_STRING) != NULL, "APP_INFO starts with PACKAGE_STRING");
 	check_true(strstr(APP_INFO, "build (") != NULL, "APP_INFO records the build architecture");
 
-	check_true(strstr(COPYRIGHT_INFO, "Copyright (C) 2004-2026") != NULL, "COPYRIGHT_INFO names the copyright range");
+	check_true(strstr(COPYRIGHT_INFO, "Copyright (C) 2004-2005, 2025-2026") != NULL, "COPYRIGHT_INFO names the copyright range");
 	check_true(strstr(COPYRIGHT_INFO, "ABSOLUTELY NO WARRANTY") != NULL, "COPYRIGHT_INFO includes the warranty notice");
 	check_true(strstr(COPYRIGHT_INFO, "GNU General Public License") != NULL, "COPYRIGHT_INFO cites the GNU GPL");
 

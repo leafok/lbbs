@@ -4,7 +4,7 @@
  *   - NNTP wire primitives shared by the passive listener and the active
  *     round; everything here works on plain buffers (no socket, no database)
  *
- * Copyright (C) 2003-2008, 2026  Leaflet <leaflet@leafok.com>
+ * Copyright (C) 2003-2008, 2026  Ling YE <leaflet@leafok.com>
  */
 
 #ifndef INNBBSD_H

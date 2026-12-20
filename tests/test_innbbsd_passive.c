@@ -4,7 +4,7 @@
  *   - drives the passive NNTP state machine over a socketpair against
  *     session-scoped TEMPORARY tables (no real schema is touched)
  *
- * Copyright (C) 2003-2008, 2026  Leaflet <leaflet@leafok.com>
+ * Copyright (C) 2003-2008, 2026  Ling YE <leaflet@leafok.com>
  */
 
 #ifdef HAVE_CONFIG_H

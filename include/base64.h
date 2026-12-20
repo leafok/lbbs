@@ -4,7 +4,7 @@
  *   - standard base64 with the usual padding, shared by the WebSocket
  *     handshake and RFC 2047 decoding (C has no library implementation)
  *
- * Copyright (C) 2004-2026  Leaflet <leaflet@leafok.com>
+ * Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
  */
 
 #ifndef BASE64_H

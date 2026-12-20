@@ -3,7 +3,7 @@
  * mail_unread
  *   - loader-built shared map of maximum unread mail IDs by user and type
  *
- * Copyright (C) 2004-2026  Leaflet <leaflet@leafok.com>
+ * Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
  */
 
 #ifdef HAVE_CONFIG_H
