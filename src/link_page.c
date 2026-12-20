@@ -175,7 +175,7 @@ int link_page_show(const TEXT_META *meta)
 			const TEXT_META_ATTACHMENT *att = &meta->attachments[i];
 
 			if (link_page_append(&buf, &buf_len, &buf_cap,
-								 "  * %s (%ld 字节)\n    https://%s/bbs/dl_file.php?aid=%d\n",
+								 "  * %s (%ld 字节)\n    \033[4mhttps://%s/bbs/dl_file.php?aid=%d\033[m\n",
 								 att->filename, att->size, BBS_server, att->file_aid) < 0)
 			{
 				goto cleanup;
