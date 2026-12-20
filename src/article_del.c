@@ -11,6 +11,7 @@
 #endif
 
 #include "article_del.h"
+#include "bbs.h"
 #include "database.h"
 #include "io.h"
 #include "log.h"
@@ -18,6 +19,7 @@
 #include "user_priv.h"
 #include <ctype.h>
 #include <stdlib.h>
+#include <string.h>
 
 int article_del(const SECTION_LIST *p_section, const ARTICLE *p_article)
 {
@@ -25,6 +27,9 @@ int article_del(const SECTION_LIST *p_section, const ARTICLE *p_article)
 	MYSQL_RES *rs = NULL;
 	MYSQL_ROW row;
 	char sql[SQL_BUFFER_LEN];
+	char msg_content[BBS_msg_max_len + 1];
+	char esc_content[BBS_msg_max_len * 2 + 1];
+	char esc_ip[IP_ADDR_LEN * 2 + 1];
 	int ret = 0;
 	int ch;
 	int article_visible = 0;
@@ -181,6 +186,40 @@ int article_del(const SECTION_LIST *p_section, const ARTICLE *p_article)
 		log_error("Update exp error: %s", mysql_error(db));
 		ret = -1;
 		goto cleanup;
+	}
+
+	if (p_article->uid != BBS_priv.uid) // Delete by admin
+	{
+		int len_content;
+
+		len_content = snprintf(msg_content, sizeof(msg_content),
+							   "您所发表的[article %d]%d[/url]号文章，违反了本论坛的相关规定，现已被移至“回收站”。"
+							   "[align right]执行人：[user %d]%s[/user][/align]",
+							   p_article->aid, p_article->aid, BBS_priv.uid, BBS_username);
+		if (len_content < 0)
+		{
+			log_error("Format message error");
+			ret = -1;
+			goto cleanup;
+		}
+		if ((size_t)len_content >= sizeof(msg_content))
+		{
+			len_content = (int)sizeof(msg_content) - 1;
+		}
+		esc_content[db_escape_string(db, esc_content, sizeof(esc_content), msg_content, (size_t)len_content)] = '\0';
+		esc_ip[db_escape_string(db, esc_ip, sizeof(esc_ip), hostaddr_client, strlen(hostaddr_client))] = '\0';
+
+		snprintf(sql, sizeof(sql),
+				 "INSERT INTO bbs_msg(fromUID, toUID, subject, content, type, send_dt, send_ip) "
+				 "VALUES(%d, %d, '', '%s', 'sysop', NOW(), '%s')",
+				 BBS_sys_id, p_article->uid, esc_content, esc_ip);
+
+		if (mysql_query(db, sql) != 0)
+		{
+			log_error("Add message error: %s", mysql_error(db));
+			ret = -1;
+			goto cleanup;
+		}
 	}
 
 	// Add log

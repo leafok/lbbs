@@ -215,6 +215,15 @@ int main(int argc, char *argv[])
 					  "op_dt datetime DEFAULT NULL, op_ip varchar(45) DEFAULT NULL"
 					  ") ENGINE=InnoDB") == 0,
 		  "create temp bbs_article_op");
+	CHECK(run_sql(db, "CREATE TEMPORARY TABLE bbs_msg ("
+					  "MID int NOT NULL AUTO_INCREMENT PRIMARY KEY, "
+					  "type enum('private','reply','sysop','mention','like') NOT NULL, "
+					  "fromUID mediumint NOT NULL DEFAULT 0, toUID mediumint NOT NULL DEFAULT 0, "
+					  "subject varchar(80) NOT NULL DEFAULT '', content longtext, "
+					  "send_dt datetime NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+					  "send_ip varchar(20) NOT NULL DEFAULT ''"
+					  ") ENGINE=InnoDB") == 0,
+		  "create temp bbs_msg");
 	CHECK(run_sql(db, "CREATE TEMPORARY TABLE user_pubinfo ("
 					  "UID mediumint NOT NULL PRIMARY KEY, exp mediumint NOT NULL DEFAULT 0"
 					  ") ENGINE=InnoDB") == 0,
@@ -222,6 +231,7 @@ int main(int argc, char *argv[])
 
 	memset(&BBS_priv, 0, sizeof(BBS_priv));
 	BBS_priv.uid = 7;
+	strncpy(BBS_username, "mod", sizeof(BBS_username) - 1);
 	strncpy(hostaddr_client, "10.0.0.5", sizeof(hostaddr_client) - 1);
 	memset(&section, 0, sizeof(section));
 	section.sid = 1;
@@ -343,6 +353,8 @@ int main(int argc, char *argv[])
 	CHECK(query_long(db, "SELECT reply_count FROM bbs WHERE AID = 300") == 1, "head reply count decremented");
 	CHECK(query_long(db, "SELECT exp FROM user_pubinfo WHERE UID = 7") == 75, "reply self delete costs 5 exp");
 	CHECK(query_long(db, "SELECT COUNT(*) FROM bbs_article_op WHERE AID = 301 AND type = 'D'") == 1, "reply self delete logs D");
+	CHECK(query_long(db, "SELECT COUNT(*) FROM bbs_msg WHERE type = 'sysop'") == 0,
+		  "self delete sends no sysop notification");
 
 	printf("Testing #5: moderator delete of another user's articles ...\n");
 	reset_case_state();
@@ -359,6 +371,17 @@ int main(int argc, char *argv[])
 	CHECK(query_long(db, "SELECT exp FROM user_pubinfo WHERE UID = 10") == 50, "author exp is untouched");
 	CHECK(query_long(db, "SELECT COUNT(*) FROM bbs_article_op WHERE AID = 400 AND UID = 7 AND type = 'X'") == 1,
 		  "moderator delete logs X");
+	{
+		char sql_buf[1024];
+
+		snprintf(sql_buf, sizeof(sql_buf),
+				 "SELECT COUNT(*) FROM bbs_msg WHERE type = 'sysop' AND fromUID = %d AND toUID = 10 "
+				 "AND subject = '' AND send_ip = '10.0.0.5' "
+				 "AND content = '您所发表的[article 400]400[/url]号文章，违反了本论坛的相关规定，"
+				 "现已被移至“回收站”。[align right]执行人：[user 7]mod[/user][/align]'",
+				 BBS_sys_id);
+		CHECK(query_long(db, sql_buf) == 1, "moderator root delete notifies author");
+	}
 
 	reset_case_state();
 	set_keys(key_y, 1);
@@ -373,6 +396,17 @@ int main(int argc, char *argv[])
 	CHECK(query_long(db, "SELECT exp FROM user_pubinfo WHERE UID = 7") == 10, "moderator reply delete costs 15 exp");
 	CHECK(query_long(db, "SELECT COUNT(*) FROM bbs_article_op WHERE AID = 501 AND type = 'X'") == 1,
 		  "moderator reply delete logs X");
+	{
+		char sql_buf[1024];
+
+		snprintf(sql_buf, sizeof(sql_buf),
+				 "SELECT COUNT(*) FROM bbs_msg WHERE type = 'sysop' AND fromUID = %d AND toUID = 10 "
+				 "AND subject = '' AND send_ip = '10.0.0.5' "
+				 "AND content = '您所发表的[article 501]501[/url]号文章，违反了本论坛的相关规定，"
+				 "现已被移至“回收站”。[align right]执行人：[user 7]mod[/user][/align]'",
+				 BBS_sys_id);
+		CHECK(query_long(db, sql_buf) == 1, "moderator reply delete notifies author");
+	}
 
 	printf("Testing #6: database failures ...\n");
 	reset_case_state();
