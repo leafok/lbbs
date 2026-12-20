@@ -653,6 +653,30 @@ static void test_tz_colon(void)
 	check_true(strcmp(same, "CST") == 0, "str_tz_colon: in-place non-offset is copied unchanged");
 }
 
+static void test_rewrite_reply_title(void)
+{
+	char out[160];
+	char same[64];
+
+	check_int(str_rewrite_reply_title("Re: Re: test TZ", out, sizeof(out)), 0, "two Re prefixes accepted");
+	check_true(strcmp(out, "Re: ... test TZ") == 0, "two Re prefixes collapse to Re: ...");
+	check_int(str_rewrite_reply_title("Re: Re: Re: Deep", out, sizeof(out)), 0, "three Re prefixes accepted");
+	check_true(strcmp(out, "Re: ... Deep") == 0, "three Re prefixes collapse to one ellipsis");
+	check_int(str_rewrite_reply_title("Re: Single", out, sizeof(out)), 0, "single Re prefix accepted");
+	check_true(strcmp(out, "Re: Single") == 0, "single Re prefix is unchanged");
+	check_int(str_rewrite_reply_title("Plain title", out, sizeof(out)), 0, "plain title accepted");
+	check_true(strcmp(out, "Plain title") == 0, "plain title is unchanged");
+	check_int(str_rewrite_reply_title("Re:Re: x", out, sizeof(out)), 0, "no-space prefix accepted");
+	check_true(strcmp(out, "Re:Re: x") == 0, "no-space prefixes are not rewritten");
+	check_int(str_rewrite_reply_title("Re: Re: x", out, 8), -1, "short output buffer refused");
+	check_int(str_rewrite_reply_title(NULL, out, sizeof(out)), -1, "NULL title refused");
+	check_int(str_rewrite_reply_title("Plain", NULL, sizeof(out)), -1, "NULL output refused");
+	check_int(str_rewrite_reply_title("Plain", out, 0), -1, "zero output size refused");
+	snprintf(same, sizeof(same), "%s", "Re: Re: in place");
+	check_int(str_rewrite_reply_title(same, same, sizeof(same)), 0, "in-place rewrite accepted");
+	check_true(strcmp(same, "Re: ... in place") == 0, "in-place rewrite collapses prefixes");
+}
+
 int main(int argc, char *argv[])
 {
 	(void)argc;
@@ -702,6 +726,10 @@ int main(int argc, char *argv[])
 	printf("Testing #9: timezone offset text ...\n");
 	test_tz_colon();
 	printf("Completed testing #9: %d of %d checks passed\n", check_count - failed_count, check_count);
+
+	printf("Testing #10: reply title prefix collapse ...\n");
+	test_rewrite_reply_title();
+	printf("Completed testing #10: %d of %d checks passed\n", check_count - failed_count, check_count);
 
 	log_end();
 

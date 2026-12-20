@@ -577,6 +577,7 @@ static void mail_draw_items(const MAIL_LIST *list, int box, int page_id, int pag
 	const MAIL_ITEM *p_item;
 	char str_time[32];
 	char title_f[LINE_BUFFER_LEN];
+	char display_subject[MAIL_SUBJECT_BUF_LEN];
 	char name[64];
 	struct tm tm_send;
 	int start;
@@ -629,7 +630,12 @@ static void mail_draw_items(const MAIL_LIST *list, int box, int page_id, int pag
 			mail_copy_str(name, sizeof(name), "已升天用户");
 		}
 
-		mail_format_title(title_f, sizeof(title_f), p_item->subject, p_item->preview, title_width);
+		if (box != MAIL_BOX_REPLY ||
+			str_rewrite_reply_title(p_item->subject, display_subject, sizeof(display_subject)) < 0)
+		{
+			mail_copy_str(display_subject, sizeof(display_subject), p_item->subject);
+		}
+		mail_format_title(title_f, sizeof(title_f), display_subject, p_item->preview, title_width);
 
 		moveto(4 + i, 1);
 		prints("  %s%7d\033[m%c%c %s%*s %s %s%s\033[m",

@@ -71,6 +71,48 @@ int str_tz_colon(const char *tz, char *out, size_t out_len)
 	return 0;
 }
 
+int str_rewrite_reply_title(const char *title, char *out, size_t out_len)
+{
+	static const char reply_prefix[] = "Re: ";
+	static const char collapsed_prefix[] = "Re: ... ";
+	const size_t reply_prefix_len = sizeof(reply_prefix) - 1;
+	const size_t collapsed_prefix_len = sizeof(collapsed_prefix) - 1;
+	size_t j = 0;
+	size_t copy_len;
+
+	if (title == NULL || out == NULL || out_len == 0)
+	{
+		return -1;
+	}
+
+	while (strncmp(title + j, reply_prefix, reply_prefix_len) == 0)
+	{
+		j += reply_prefix_len;
+	}
+
+	if (j >= 2 * reply_prefix_len)
+	{
+		copy_len = strlen(title + j);
+		if (collapsed_prefix_len + copy_len + 1 > out_len)
+		{
+			return -1;
+		}
+		memmove(out, collapsed_prefix, collapsed_prefix_len);
+		memmove(out + collapsed_prefix_len, title + j, copy_len + 1);
+	}
+	else
+	{
+		copy_len = strlen(title);
+		if (copy_len + 1 > out_len)
+		{
+			return -1;
+		}
+		memmove(out, title, copy_len + 1);
+	}
+
+	return 0;
+}
+
 int str_char_width(int utf8_fixed_width, wchar_t wc)
 {
 	return (utf8_fixed_width ? 2 : wcwidth(wc));

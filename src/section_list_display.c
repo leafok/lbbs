@@ -151,11 +151,11 @@ static int section_list_draw_items(const ARTICLE *p_articles[], int article_coun
 	char str_time[LINE_BUFFER_LEN];
 	struct tm tm_sub;
 	char title_f[BBS_article_title_max_len + 1];
+	char title_rewrite[BBS_article_title_max_len + 1];
 	int title_f_len;
 	int eol;
 	int len;
 	int i;
-	size_t j;
 	char article_flag;
 	int is_viewed;
 	int is_favor;
@@ -222,24 +222,15 @@ static int section_list_draw_items(const ARTICLE *p_articles[], int article_coun
 		title_f[sizeof(title_f) - 1] = '\0';
 		strncat(title_f, (p_articles[i]->transship ? "[转载]" : ""), sizeof(title_f) - 1 - strnlen(title_f, sizeof(title_f)));
 
-		// Rewrite title with "Re: Re: " prefix into "Re: ... "
-		j = 0;
-		if (p_articles[i]->tid != 0)
+		if (p_articles[i]->tid != 0 &&
+			str_rewrite_reply_title(p_articles[i]->title, title_rewrite, sizeof(title_rewrite)) == 0)
 		{
-			while (strncmp(p_articles[i]->title + j, "Re: ", strlen("Re: ")) == 0)
-			{
-				j += strlen("Re: ");
-			}
-			if (j >= strlen("Re: Re: "))
-			{
-				strncat(title_f, "Re: ... ", sizeof(title_f) - 1 - strnlen(title_f, sizeof(title_f)));
-			}
-			else
-			{
-				j = 0;
-			}
+			strncat(title_f, title_rewrite, sizeof(title_f) - 1 - strnlen(title_f, sizeof(title_f)));
 		}
-		strncat(title_f, p_articles[i]->title + j, sizeof(title_f) - 1 - strnlen(title_f, sizeof(title_f)));
+		else
+		{
+			strncat(title_f, p_articles[i]->title, sizeof(title_f) - 1 - strnlen(title_f, sizeof(title_f)));
+		}
 
 		len = split_line(title_f, 59 - (display_nickname ? BBS_nickname_max_len / 2 : BBS_username_max_len), &eol, &title_f_len, 1);
 		if (title_f[len] != '\0')

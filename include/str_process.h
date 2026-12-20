@@ -76,4 +76,8 @@ extern int str_filter(char *buffer, int skip_ctrl_seq);
 // Returns 0 on success, or -1 when out is NULL, out_len is 0, or the result does not fit
 extern int str_tz_colon(const char *tz, char *out, size_t out_len);
 
+// Collapse two or more leading "Re: " prefixes into a single "Re: ... " prefix
+// Returns 0 on success, or -1 when an argument is NULL or the result does not fit
+extern int str_rewrite_reply_title(const char *title, char *out, size_t out_len);
+
 #endif //_STR_PROCESS_H_
