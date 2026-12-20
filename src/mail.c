@@ -338,14 +338,14 @@ static int mail_list_load(MAIL_LIST *list, int box)
 	if (box == MAIL_BOX_REPLY)
 	{
 		snprintf(sql, sizeof(sql),
-				 "SELECT m.MID, m.fromUID, IFNULL(b.title, ''), LEFT(m.content, %d), UNIX_TIMESTAMP(m.send_dt), m.send_ip, m.new, "
+				 "SELECT m.MID, IFNULL(b.UID, 0), IFNULL(b.title, ''), LEFT(m.content, %d), UNIX_TIMESTAMP(m.send_dt), m.send_ip, m.new, "
 				 "IFNULL(u.username, ''), IFNULL(p.nickname, ''), IFNULL(b.AID, 0), IFNULL(sc.sname, '') "
 				 "FROM bbs_msg m "
 				 "LEFT JOIN bbs b ON b.AID = CASE WHEN LOCATE('[article ', m.content) > 0 "
 				 "THEN CAST(SUBSTRING_INDEX(SUBSTRING_INDEX(m.content, '[article ', -1), ']', 1) AS UNSIGNED) ELSE 0 END "
 				 "LEFT JOIN section_config sc ON sc.SID = b.SID "
-				 "LEFT JOIN user_list u ON m.fromUID = u.UID "
-				 "LEFT JOIN user_pubinfo p ON m.fromUID = p.UID "
+				 "LEFT JOIN user_list u ON b.UID = u.UID "
+				 "LEFT JOIN user_pubinfo p ON b.UID = p.UID "
 				 "WHERE m.type = 'reply' AND m.toUID = %d AND m.deleted = 0 "
 				 "ORDER BY m.MID DESC",
 				 MAIL_PREVIEW_CHARS, BBS_priv.uid);
@@ -545,6 +545,17 @@ static void mail_draw_screen(int box, int display_nickname)
 		else
 		{
 			prints("\033[44;37m  \033[1;37m 编  号   收 信 者     日  期  信件标题                                       \033[m");
+		}
+	}
+	else if (box == MAIL_BOX_REPLY)
+	{
+		if (display_nickname)
+		{
+			prints("\033[44;37m  \033[1;37m 编  号   发布者昵称           日  期  信件标题                               \033[m");
+		}
+		else
+		{
+			prints("\033[44;37m  \033[1;37m 编  号   发 布 者     日  期  信件标题                                       \033[m");
 		}
 	}
 	else
