@@ -45,6 +45,7 @@ enum mail_box_t
 enum mail_ui_constant_t
 {
 	MAIL_TITLE_INPUT_MAX_LEN = 72,
+	MAIL_QUOTE_DEFAULT_LINES = 20,
 };
 
 enum mail_list_cmd_t
@@ -1389,10 +1390,13 @@ static int mail_lookup_recipient_by_uid(int32_t uid, int32_t *p_uid,
 	return ret;
 }
 
-static int mail_compose_to(int32_t to_uid, const MAIL_ITEM *p_reply)
+static int mail_compose_to(int32_t to_uid, const MAIL_ITEM *p_reply, int box)
 {
 	MYSQL *db = NULL;
 	EDITOR_DATA *p_editor_data = NULL;
+	MAIL_MESSAGE reply_msg;
+	long quote_line_offsets[MAX_EDITOR_DATA_LINES + 1];
+	char quote_label[512];
 	char to_username[BBS_username_max_len + 1];
 	char to_nickname[BBS_nickname_max_len + 1];
 	char recipient_label[512];
@@ -1402,19 +1406,27 @@ static int mail_compose_to(int32_t to_uid, const MAIL_ITEM *p_reply)
 	int title_eol;
 	int title_display_len;
 	char *content = NULL;
+	char *quote_buf = NULL;
 	char *sql = NULL;
 	char *esc_subject = NULL;
 	char *esc_content = NULL;
 	char esc_ip[IP_ADDR_LEN * 2 + 1];
 	long len_content;
 	long len;
+	long quote_content_lines;
+	long i;
 	int32_t resolved_uid = 0;
 	int ch;
 	char *p;
 	char *q;
 	int lookup_ret;
 	int bw_ret;
+	int reply_load_ret;
+	int full_quote = 0;
+	int quote_available = 0;
 	int ret = 0;
+
+	memset(&reply_msg, 0, sizeof(reply_msg));
 
 	if (BBS_priv.uid == 0)
 	{
@@ -1493,13 +1505,6 @@ static int mail_compose_to(int32_t to_uid, const MAIL_ITEM *p_reply)
 		return 0;
 	}
 
-	p_editor_data = editor_data_load("");
-	if (p_editor_data == NULL)
-	{
-		log_error("editor_data_load() error");
-		return -1;
-	}
-
 	subject[0] = '\0';
 	title_input[0] = '\0';
 	if (p_reply != NULL)
@@ -1528,18 +1533,74 @@ static int mail_compose_to(int32_t to_uid, const MAIL_ITEM *p_reply)
 	}
 	mail_user_label(recipient_label, sizeof(recipient_label), to_username, to_nickname);
 
+	if (p_reply != NULL)
+	{
+		reply_load_ret = mail_message_load(box, p_reply->mid, &reply_msg);
+		if (reply_load_ret > 0)
+		{
+			quote_buf = malloc(ARTICLE_CONTENT_MAX_LEN);
+			if (quote_buf == NULL)
+			{
+				log_error("malloc(quote_buf) error: OOM");
+				ret = -1;
+				goto cleanup;
+			}
+			len = lml_render((reply_msg.content != NULL ? reply_msg.content : ""), quote_buf,
+							 ARTICLE_CONTENT_MAX_LEN, MAX_EDITOR_DATA_LINE_LENGTH - 3, 1);
+			if (len < 0)
+			{
+				log_error("lml_render(mid=%d) error", reply_msg.mid);
+				ret = -1;
+				goto cleanup;
+			}
+			quote_buf[len] = '\0';
+			str_filter(quote_buf, 0);
+			quote_available = 1;
+		}
+		else if (reply_load_ret < 0)
+		{
+			log_error("mail_message_load(box=%d, mid=%d) error", box, p_reply->mid);
+		}
+	}
+
+	content = malloc(ARTICLE_CONTENT_MAX_LEN);
+	if (content == NULL)
+	{
+		log_error("malloc(content) error: OOM");
+		ret = -1;
+		goto cleanup;
+	}
+
 	for (ch = 'T'; !SYS_server_exit;)
 	{
 		clearscr();
-		moveto(screen_rows - 2, 1);
-		prints("写信给 %s", recipient_label);
+		if (quote_available)
+		{
+			moveto(screen_rows - 3, 1);
+			prints("写信给 %s", recipient_label);
+			moveto(screen_rows - 2, 1);
+			prints("引用模式: %s", (full_quote ? "完整" : "精简"));
+		}
+		else
+		{
+			moveto(screen_rows - 2, 1);
+			prints("写信给 %s", recipient_label);
+		}
 		moveto(screen_rows - 1, 1);
 		prints("标题: %s", (subject[0] == '\0' ? "[无]" : subject));
 
 		if (toupper(ch) != 'T')
 		{
 			moveto(screen_rows, 1);
-			prints("\033[1;32mT\033[m改标题, \033[1;32mC\033[m取消, \033[1;32mEnter\033[m继续: ");
+			if (quote_available && p_editor_data == NULL)
+			{
+				prints("\033[1;32mT\033[m改标题, \033[1;32mC\033[m取消, \033[1;32mQ\033[m%s, \033[1;32mEnter\033[m继续: ",
+					   (full_quote ? "精简引用" : "完整引用"));
+			}
+			else
+			{
+				prints("\033[1;32mT\033[m改标题, \033[1;32mC\033[m取消, \033[1;32mEnter\033[m继续: ");
+			}
 			iflush();
 			ch = 0;
 		}
@@ -1591,6 +1652,14 @@ static int mail_compose_to(int32_t to_uid, const MAIL_ITEM *p_reply)
 				prints("取消...");
 				press_any_key();
 				goto cleanup;
+			case 'Q':
+				if (p_editor_data != NULL || !quote_available)
+				{
+					ch = igetch_t(BBS_max_user_idle_time);
+					continue;
+				}
+				full_quote = (full_quote ? 0 : 1);
+				break;
 			default:
 				ch = igetch_t(BBS_max_user_idle_time);
 				continue;
@@ -1602,6 +1671,61 @@ static int mail_compose_to(int32_t to_uid, const MAIL_ITEM *p_reply)
 		if (ch != CR)
 		{
 			continue;
+		}
+
+		if (p_editor_data == NULL)
+		{
+			if (quote_available)
+			{
+				mail_user_label(quote_label, sizeof(quote_label), reply_msg.from_username, reply_msg.from_nickname);
+				len = snprintf(content, ARTICLE_CONTENT_MAX_LEN,
+							   "\n\n【 在 %s 的大作中提到: 】\n", quote_label);
+				if (len < 0 || (size_t)len >= ARTICLE_CONTENT_MAX_LEN)
+				{
+					log_error("Format quoted mail error");
+					ret = -1;
+					goto cleanup;
+				}
+
+				quote_content_lines = split_data_lines(quote_buf,
+													   MAX_EDITOR_DATA_LINE_LENGTH - 2, quote_line_offsets,
+													   (full_quote ? (int)MAX_EDITOR_DATA_LINES : (int)MAIL_QUOTE_DEFAULT_LINES) + 1,
+													   0, NULL);
+				for (i = 0; i < quote_content_lines; i++)
+				{
+					long line_len = quote_line_offsets[i + 1] - quote_line_offsets[i];
+
+					if ((size_t)len + 2 + (size_t)line_len + 2 >= ARTICLE_CONTENT_MAX_LEN)
+					{
+						break;
+					}
+					memcpy(content + len, ": ", 2);
+					len += 2;
+					memcpy(content + len, quote_buf + quote_line_offsets[i], (size_t)line_len);
+					len += line_len;
+					if (line_len <= 0 || content[len - 1] != '\n')
+					{
+						content[len++] = '\n';
+					}
+				}
+				if (len == 0 || content[len - 1] != '\n')
+				{
+					content[len++] = '\n';
+				}
+				content[len] = '\0';
+			}
+			else
+			{
+				content[0] = '\0';
+			}
+
+			p_editor_data = editor_data_load(content);
+			if (p_editor_data == NULL)
+			{
+				log_error("editor_data_load() error");
+				ret = -1;
+				goto cleanup;
+			}
 		}
 
 		for (ch = 'E'; !SYS_server_exit && toupper(ch) == 'E';)
@@ -1649,14 +1773,6 @@ static int mail_compose_to(int32_t to_uid, const MAIL_ITEM *p_reply)
 
 	if (SYS_server_exit)
 	{
-		goto cleanup;
-	}
-
-	content = malloc(ARTICLE_CONTENT_MAX_LEN);
-	if (content == NULL)
-	{
-		log_error("malloc(content) error: OOM");
-		ret = -1;
 		goto cleanup;
 	}
 
@@ -1721,10 +1837,12 @@ static int mail_compose_to(int32_t to_uid, const MAIL_ITEM *p_reply)
 cleanup:
 	mysql_close(db);
 	editor_data_cleanup(p_editor_data);
+	free(quote_buf);
 	free(sql);
 	free(esc_subject);
 	free(esc_content);
 	free(content);
+	mail_message_free(&reply_msg);
 
 	return ret;
 }
@@ -1926,7 +2044,7 @@ static int mail_list_display(int box)
 						mail_draw_screen(box, display_nickname);
 						if (read_ret > 0)
 						{
-							if (mail_compose_to(list.items[idx].other_uid, &list.items[idx]) < 0)
+							if (mail_compose_to(list.items[idx].other_uid, &list.items[idx], box) < 0)
 							{
 								log_error("mail_compose_to(uid=%d) error", list.items[idx].other_uid);
 							}
@@ -1946,7 +2064,7 @@ static int mail_list_display(int box)
 			{
 				idx = page_id * page_size + selected_index;
 				item = list.items[idx];
-				if (mail_compose_to(item.other_uid, &item) < 0)
+				if (mail_compose_to(item.other_uid, &item, box) < 0)
 				{
 					log_error("mail_compose_to(uid=%d) error", item.other_uid);
 				}
@@ -2000,7 +2118,7 @@ static int mail_list_display(int box)
 			mail_draw_screen(box, display_nickname);
 			break;
 		case MAIL_CMD_COMPOSE:
-			if (mail_compose_to(0, NULL) < 0)
+			if (mail_compose_to(0, NULL, box) < 0)
 			{
 				log_error("mail_compose_to() error");
 			}
@@ -2153,10 +2271,10 @@ int mail_reply_articles_view(void)
 
 int mail_compose_view(void)
 {
-	return mail_compose_to(0, NULL);
+	return mail_compose_to(0, NULL, MAIL_BOX_INBOX);
 }
 
 int mail_compose_to_user(int32_t uid)
 {
-	return mail_compose_to(uid, NULL);
+	return mail_compose_to(uid, NULL, MAIL_BOX_INBOX);
 }
