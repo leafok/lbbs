@@ -318,9 +318,9 @@ int article_cache_generate_width(const char *cache_dir, const ARTICLE *p_article
 	// Generate article header / footer
 	localtime_r(&(p_article->sub_dt), &tm_sub_dt);
 	{
-		char date_str[32] = "";
+		char date_str[20] = "";
 		char tz_str[16] = "";
-		char tz_fmt[16] = "";
+		char tz_fmt[7] = "";
 
 		strftime(date_str, sizeof(date_str), "%Y-%m-%d %H:%M:%S", &tm_sub_dt);
 		if (strftime(tz_str, sizeof(tz_str), "%z", &tm_sub_dt) == 0)

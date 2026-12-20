@@ -728,6 +728,11 @@ int article_cache_load_meta(const char *cache_dir, const ARTICLE *p_article, TEX
 	return 0;
 }
 
+void text_meta_init(TEXT_META *meta)
+{
+	memset(meta, 0, sizeof(*meta));
+}
+
 int link_page_show(const TEXT_META *meta)
 {
 	(void)meta;
