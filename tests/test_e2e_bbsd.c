@@ -1695,30 +1695,9 @@ int main(int argc, char *argv[])
 		return -1;
 	}
 
-	bbsd_port = pick_free_port();
-	ssh_port = pick_free_port();
-	ws_port = pick_free_port();
-	if (bbsd_port <= 0 || ssh_port <= 0 || ws_port <= 0 || ssh_port == bbsd_port || ws_port == bbsd_port ||
-		ws_port == ssh_port)
-	{
-		printf("FAIL: cannot pick distinct ports\n");
-		drop_tables(db);
-		mysql_close(db);
-		return -1;
-	}
-	fake_listen = open_loopback_listener(&fake_port);
-	if (fake_listen < 0)
-	{
-		printf("FAIL: cannot open the fake site listener\n");
-		drop_tables(db);
-		mysql_close(db);
-		return -1;
-	}
-
 	if (mkdtemp(sandbox) == NULL)
 	{
 		printf("FAIL: mkdtemp(): %d\n", errno);
-		close(fake_listen);
 		drop_tables(db);
 		mysql_close(db);
 		return -1;
@@ -1739,40 +1718,8 @@ int main(int argc, char *argv[])
 	}
 
 	// Configuration
-	snprintf(text, sizeof(text),
-			 "bbs_id LBBS-e2e\n"
-			 "bbs_name E2EBBS\n"
-			 "bbs_server 127.0.0.1\n"
-			 "bbs_address 127.0.0.1\n"
-			 "bbs_port %d\n"
-			 "bbs_ssh_port %d\n"
-			 "bbs_ws_port %d\n"
-			 "bbs_editor_scroll_region 1\n"
-			 "bbs_max_client 10\n"
-			 "bbs_max_client_per_ip 10\n"
-			 "bbs_start_dt 2003-12-31\n"
-			 "bbs_sys_id 1\n"
-			 "db_host %s\n"
-			 "db_username %s\n"
-			 "db_password %s\n"
-			 "db_database %s\n"
-			 "db_timezone +00:00\n",
-			 bbsd_port, ssh_port, ws_port, db_host, db_user, db_password, db_database);
-	path_join(path_tmp, sizeof(path_tmp), path_conf, "bbsd.conf");
-	if (write_text(path_tmp, text) != 0)
-	{
-		goto cleanup;
-	}
-
 	path_join(path_tmp, sizeof(path_tmp), path_conf, "badwords.conf");
 	if (write_text(path_tmp, "e2etestbad\n") != 0)
-	{
-		goto cleanup;
-	}
-
-	snprintf(text, sizeof(text), "E2E      TestSite    127.0.0.1       %d  N   UTF-8\n", fake_port);
-	path_join(path_tmp, sizeof(path_tmp), path_conf, "bbsnet.conf");
-	if (write_text(path_tmp, text) != 0)
 	{
 		goto cleanup;
 	}
@@ -1979,6 +1926,75 @@ int main(int argc, char *argv[])
 	if (!have_libbbs)
 	{
 		printf("NOTE: libbbs.so not found in the build tree; the bbs_net part is skipped\n");
+	}
+
+	// Pick ports as close to startup as possible, and keep the fake-site listener on its own port
+	{
+		int tries;
+		int ports_ok = 0;
+
+		for (tries = 0; tries < 16 && !ports_ok; tries++)
+		{
+			bbsd_port = pick_free_port();
+			ssh_port = pick_free_port();
+			ws_port = pick_free_port();
+			if (bbsd_port <= 0 || ssh_port <= 0 || ws_port <= 0 || ssh_port == bbsd_port || ws_port == bbsd_port ||
+				ws_port == ssh_port)
+			{
+				continue;
+			}
+			fake_listen = open_loopback_listener(&fake_port);
+			if (fake_listen < 0)
+			{
+				break;
+			}
+			if (fake_port != bbsd_port && fake_port != ssh_port && fake_port != ws_port)
+			{
+				ports_ok = 1;
+			}
+			else
+			{
+				close(fake_listen);
+				fake_listen = -1;
+			}
+		}
+		if (!ports_ok)
+		{
+			printf("FAIL: cannot pick distinct ports\n");
+			goto cleanup;
+		}
+	}
+
+	snprintf(text, sizeof(text),
+			 "bbs_id LBBS-e2e\n"
+			 "bbs_name E2EBBS\n"
+			 "bbs_server 127.0.0.1\n"
+			 "bbs_address 127.0.0.1\n"
+			 "bbs_port %d\n"
+			 "bbs_ssh_port %d\n"
+			 "bbs_ws_port %d\n"
+			 "bbs_editor_scroll_region 1\n"
+			 "bbs_max_client 10\n"
+			 "bbs_max_client_per_ip 10\n"
+			 "bbs_start_dt 2003-12-31\n"
+			 "bbs_sys_id 1\n"
+			 "db_host %s\n"
+			 "db_username %s\n"
+			 "db_password %s\n"
+			 "db_database %s\n"
+			 "db_timezone +00:00\n",
+			 bbsd_port, ssh_port, ws_port, db_host, db_user, db_password, db_database);
+	path_join(path_tmp, sizeof(path_tmp), path_conf, "bbsd.conf");
+	if (write_text(path_tmp, text) != 0)
+	{
+		goto cleanup;
+	}
+
+	snprintf(text, sizeof(text), "E2E      TestSite    127.0.0.1       %d  N   UTF-8\n", fake_port);
+	path_join(path_tmp, sizeof(path_tmp), path_conf, "bbsnet.conf");
+	if (write_text(path_tmp, text) != 0)
+	{
+		goto cleanup;
 	}
 
 	// Fake remote site

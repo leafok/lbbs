@@ -92,8 +92,8 @@ int main(int argc, char *argv[])
 	int32_t watermark = 0;
 	int32_t slot;
 	int32_t slot1;
-	int32_t slot_100;
-	int32_t slot_300;
+	int32_t slot_100 = -1;
+	int32_t slot_300 = -1;
 	uint32_t generation = 0;
 
 	(void)argc;
@@ -203,8 +203,8 @@ int main(int argc, char *argv[])
 		  "seed two users");
 	watermark = 0;
 	CHECK(mail_unread_load_all(db, &watermark) == 0 && watermark == 2, "load two users");
-	CHECK(mail_unread_find_slot(100, &slot_100) == 1 && mail_unread_find_slot(300, &slot_300) == 1,
-		  "both users get index entries");
+	CHECK(mail_unread_find_slot(100, &slot_100) == 1, "uid 100 gets an index entry");
+	CHECK(mail_unread_find_slot(300, &slot_300) == 1, "uid 300 gets an index entry");
 	CHECK(mail_unread_find_slot(200, &slot) == 0, "uid 200 is absent before insertion");
 	CHECK(run_sql(db, "INSERT INTO bbs_msg(MID, type, fromUID, toUID, new, deleted) VALUES "
 					  "(3, 'private', 2, 200, 1, 0), (4, 'reply', 1, 50, 1, 0)") == 0,
