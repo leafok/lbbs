@@ -116,7 +116,7 @@ test_menu_proc_SOURCES = ${SRC}/bbs.c ${SRC}/common.c ${SRC}/log.c ${SRC}/user_p
 test_bbsd_cli_CPPFLAGS = -DTOP_BUILDDIR=\"$(abs_top_builddir)\"
 test_bbsd_cli_SOURCES = test_bbsd_cli.c
 test_article_post_db_CPPFLAGS = -I${top_srcdir}/src
-test_article_post_db_SOURCES = ${SRC}/article_store.c ${SRC}/bbs.c ${SRC}/common.c ${SRC}/database.c ${SRC}/log.c \
+test_article_post_db_SOURCES = ${SRC}/article_store.c ${SRC}/bbs.c ${SRC}/common.c ${SRC}/compose.c ${SRC}/database.c ${SRC}/log.c \
 							   ${SRC}/str_process.c ${SRC}/user_priv.c test_article_post_db.c
 test_login_db_CPPFLAGS = -I${top_srcdir}/src
 test_login_db_SOURCES = ${SRC}/bbs.c ${SRC}/common.c ${SRC}/database.c ${SRC}/ip_mask.c ${SRC}/log.c \

@@ -15,6 +15,7 @@
 #include "article_store.h"
 #include "bbs.h"
 #include "bwf.h"
+#include "compose.h"
 #include "database.h"
 #include "editor.h"
 #include "io.h"
@@ -30,7 +31,6 @@
 enum _article_post_constant_t
 {
 	TITLE_INPUT_MAX_LEN = 72,
-	ARTICLE_QUOTE_DEFAULT_LINES = 20,
 	MODIFY_DT_MAX_LEN = 50,
 };
 
@@ -46,6 +46,7 @@ int article_post(const SECTION_LIST *p_section, ARTICLE *p_article_new)
 	long len_content;
 	int sign_id = 0;
 	int reply_note = 1;
+	int compose_ret;
 	long len;
 	int ch;
 	char *p, *q;
@@ -169,47 +170,17 @@ int article_post(const SECTION_LIST *p_section, ARTICLE *p_article_new)
 			continue;
 		}
 
-		for (ch = 'E'; !SYS_server_exit && toupper(ch) == 'E';)
+		compose_ret = compose_editor_loop(p_editor_data, "(S)发送, (C)取消, (T)更改标题 or (E)再编辑? [S]: ");
+		if (compose_ret == COMPOSE_EDITOR_TITLE)
 		{
-			editor_display(p_editor_data);
-
-			clearscr();
-			moveto(1, 1);
-			prints("(S)发送, (C)取消, (T)更改标题 or (E)再编辑? [S]: ");
-			iflush();
-
-			for (ch = 0; !SYS_server_exit; ch = igetch_t(BBS_max_user_idle_time))
-			{
-				switch (toupper(ch))
-				{
-				case KEY_NULL:
-				case KEY_TIMEOUT:
-					goto cleanup;
-				case CR:
-				case 'S':
-					break;
-				case 'C':
-					clearscr();
-					moveto(1, 1);
-					prints("取消...");
-					press_any_key();
-					goto cleanup;
-				case 'T':
-					break;
-				case 'E':
-					break;
-				default: // Invalid selection
-					continue;
-				}
-
-				break;
-			}
+			ch = 'T';
+			continue;
 		}
-
-		if (toupper(ch) != 'T')
+		if (compose_ret != COMPOSE_EDITOR_SEND)
 		{
-			break;
+			goto cleanup;
 		}
+		break;
 	}
 
 	if (SYS_server_exit) // Do not save data on shutdown
@@ -673,10 +644,10 @@ int article_reply(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTIC
 	MYSQL *db = NULL;
 	MYSQL_RES *rs = NULL;
 	MYSQL_ROW row;
-	long line_offsets[MAX_EDITOR_DATA_LINES + 1];
 	char sql[SQL_BUFFER_LEN];
 	EDITOR_DATA *p_editor_data = NULL;
 	char title_input[BBS_article_title_max_len + sizeof("Re: ")];
+	char quote_label[512];
 	char *content = NULL;
 	char *content_f = NULL;
 	long len_content;
@@ -684,13 +655,12 @@ int article_reply(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTIC
 	int reply_note = 0;
 	int full_quote = 0;
 	int cid = 0;
+	int compose_ret;
 	long len;
 	int ch;
 	char *p, *q;
 	int eol;
 	int display_len;
-	long quote_content_lines;
-	long i;
 	long ret = 0;
 	int topic_locked = 0;
 
@@ -795,17 +765,12 @@ int article_reply(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTIC
 		}
 
 		// Apply LML render to content body
-		len = lml_render(row[1], content_f, ARTICLE_CONTENT_MAX_LEN, MAX_EDITOR_DATA_LINE_LENGTH - 3, 1);
-		if (len < 0)
+		if (compose_quote_render(row[1], content_f, ARTICLE_CONTENT_MAX_LEN) < 0)
 		{
 			log_error("lml_render(aid=%d) error", p_article->aid);
 			ret = -1;
 			goto cleanup;
 		}
-		content_f[len] = '\0';
-
-		// Remove control sequence
-		len = str_filter(content_f, 0);
 	}
 	else
 	{
@@ -933,32 +898,14 @@ int article_reply(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTIC
 
 		if (p_editor_data == NULL)
 		{
-			len = snprintf(content, ARTICLE_CONTENT_MAX_LEN,
-						   "\n\n【 在 %s (%s) 的大作中提到: 】\n",
-						   p_article->username, p_article->nickname);
-
-			quote_content_lines = split_data_lines(content_f,
-												   MAX_EDITOR_DATA_LINE_LENGTH - 2, line_offsets,
-												   (full_quote ? (int)MAX_EDITOR_DATA_LINES : (int)ARTICLE_QUOTE_DEFAULT_LINES) + 1,
-												   0, NULL);
-			for (i = 0; i < quote_content_lines; i++)
+			snprintf(quote_label, sizeof(quote_label), "%s (%s)", p_article->username, p_article->nickname);
+			len = compose_quote_build(content, ARTICLE_CONTENT_MAX_LEN, content_f, quote_label, full_quote);
+			if (len < 0)
 			{
-				memcpy(content + len, ": ", 2); // quote line prefix
-				len += 2;
-				memcpy(content + len, content_f + line_offsets[i], (size_t)(line_offsets[i + 1] - line_offsets[i]));
-				len += (line_offsets[i + 1] - line_offsets[i]);
-				if (content[len - 1] != '\n') // Appennd \n if not exist
-				{
-					content[len] = '\n';
-					len++;
-				}
+				log_error("Format quoted reply error");
+				ret = -1;
+				goto cleanup;
 			}
-			if (content[len - 1] != '\n') // Appennd \n if not exist
-			{
-				content[len] = '\n';
-				len++;
-			}
-			content[len] = '\0';
 
 			p_editor_data = editor_data_load(content);
 			if (p_editor_data == NULL)
@@ -969,47 +916,17 @@ int article_reply(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTIC
 			}
 		}
 
-		for (ch = 'E'; !SYS_server_exit && toupper(ch) == 'E';)
+		compose_ret = compose_editor_loop(p_editor_data, "(S)发送, (C)取消, (T)更改标题 or (E)再编辑? [S]: ");
+		if (compose_ret == COMPOSE_EDITOR_TITLE)
 		{
-			editor_display(p_editor_data);
-
-			clearscr();
-			moveto(1, 1);
-			prints("(S)发送, (C)取消, (T)更改标题 or (E)再编辑? [S]: ");
-			iflush();
-
-			for (ch = 0; !SYS_server_exit; ch = igetch_t(BBS_max_user_idle_time))
-			{
-				switch (toupper(ch))
-				{
-				case KEY_NULL:
-				case KEY_TIMEOUT:
-					goto cleanup;
-				case CR:
-				case 'S':
-					break;
-				case 'C':
-					clearscr();
-					moveto(1, 1);
-					prints("取消...");
-					press_any_key();
-					goto cleanup;
-				case 'T':
-					break;
-				case 'E':
-					break;
-				default: // Invalid selection
-					continue;
-				}
-
-				break;
-			}
+			ch = 'T';
+			continue;
 		}
-
-		if (toupper(ch) != 'T')
+		if (compose_ret != COMPOSE_EDITOR_SEND)
 		{
-			break;
+			goto cleanup;
 		}
+		break;
 	}
 
 	if (SYS_server_exit) // Do not save data on shutdown

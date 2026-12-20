@@ -14,6 +14,7 @@
 #include "bbs.h"
 #include "bwf.h"
 #include "common.h"
+#include "compose.h"
 #include "database.h"
 #include "editor.h"
 #include "io.h"
@@ -45,7 +46,6 @@ enum mail_box_t
 enum mail_ui_constant_t
 {
 	MAIL_TITLE_INPUT_MAX_LEN = 72,
-	MAIL_QUOTE_DEFAULT_LINES = 20,
 };
 
 enum mail_list_cmd_t
@@ -588,7 +588,6 @@ static void mail_draw_items(const MAIL_LIST *list, int box, int page_id, int pag
 	int i;
 	time_t tm_now;
 
-	(void)box;
 	(void)selected_index;
 
 	clrline(4, screen_rows - 1);
@@ -1412,7 +1411,6 @@ static int mail_compose_to(int32_t to_uid, const MAIL_ITEM *p_reply, int box)
 	MYSQL *db = NULL;
 	EDITOR_DATA *p_editor_data = NULL;
 	MAIL_MESSAGE reply_msg;
-	long quote_line_offsets[MAX_EDITOR_DATA_LINES + 1];
 	char quote_label[512];
 	char to_username[BBS_username_max_len + 1];
 	char to_nickname[BBS_nickname_max_len + 1];
@@ -1430,9 +1428,8 @@ static int mail_compose_to(int32_t to_uid, const MAIL_ITEM *p_reply, int box)
 	char esc_ip[IP_ADDR_LEN * 2 + 1];
 	long len_content;
 	long len;
-	long quote_content_lines;
-	long i;
 	int32_t resolved_uid = 0;
+	int compose_ret;
 	int ch;
 	char *p;
 	char *q;
@@ -1562,16 +1559,13 @@ static int mail_compose_to(int32_t to_uid, const MAIL_ITEM *p_reply, int box)
 				ret = -1;
 				goto cleanup;
 			}
-			len = lml_render((reply_msg.content != NULL ? reply_msg.content : ""), quote_buf,
-							 ARTICLE_CONTENT_MAX_LEN, MAX_EDITOR_DATA_LINE_LENGTH - 3, 1);
-			if (len < 0)
+			if (compose_quote_render((reply_msg.content != NULL ? reply_msg.content : ""),
+									 quote_buf, ARTICLE_CONTENT_MAX_LEN) < 0)
 			{
 				log_error("lml_render(mid=%d) error", reply_msg.mid);
 				ret = -1;
 				goto cleanup;
 			}
-			quote_buf[len] = '\0';
-			str_filter(quote_buf, 0);
 			quote_available = 1;
 		}
 		else if (reply_load_ret < 0)
@@ -1695,41 +1689,13 @@ static int mail_compose_to(int32_t to_uid, const MAIL_ITEM *p_reply, int box)
 			if (quote_available)
 			{
 				mail_user_label(quote_label, sizeof(quote_label), reply_msg.from_username, reply_msg.from_nickname);
-				len = snprintf(content, ARTICLE_CONTENT_MAX_LEN,
-							   "\n\n【 在 %s 的大作中提到: 】\n", quote_label);
-				if (len < 0 || (size_t)len >= ARTICLE_CONTENT_MAX_LEN)
+				len = compose_quote_build(content, ARTICLE_CONTENT_MAX_LEN, quote_buf, quote_label, full_quote);
+				if (len < 0)
 				{
 					log_error("Format quoted mail error");
 					ret = -1;
 					goto cleanup;
 				}
-
-				quote_content_lines = split_data_lines(quote_buf,
-													   MAX_EDITOR_DATA_LINE_LENGTH - 2, quote_line_offsets,
-													   (full_quote ? (int)MAX_EDITOR_DATA_LINES : (int)MAIL_QUOTE_DEFAULT_LINES) + 1,
-													   0, NULL);
-				for (i = 0; i < quote_content_lines; i++)
-				{
-					long line_len = quote_line_offsets[i + 1] - quote_line_offsets[i];
-
-					if ((size_t)len + 2 + (size_t)line_len + 2 >= ARTICLE_CONTENT_MAX_LEN)
-					{
-						break;
-					}
-					memcpy(content + len, ": ", 2);
-					len += 2;
-					memcpy(content + len, quote_buf + quote_line_offsets[i], (size_t)line_len);
-					len += line_len;
-					if (line_len <= 0 || content[len - 1] != '\n')
-					{
-						content[len++] = '\n';
-					}
-				}
-				if (len == 0 || content[len - 1] != '\n')
-				{
-					content[len++] = '\n';
-				}
-				content[len] = '\0';
 			}
 			else
 			{
@@ -1745,47 +1711,17 @@ static int mail_compose_to(int32_t to_uid, const MAIL_ITEM *p_reply, int box)
 			}
 		}
 
-		for (ch = 'E'; !SYS_server_exit && toupper(ch) == 'E';)
+		compose_ret = compose_editor_loop(p_editor_data, "(S)发送, (C)取消, (T)更改标题 or (E)再编辑? [S]: ");
+		if (compose_ret == COMPOSE_EDITOR_TITLE)
 		{
-			editor_display(p_editor_data);
-
-			clearscr();
-			moveto(1, 1);
-			prints("(S)发送, (C)取消, (T)更改标题 or (E)再编辑? [S]: ");
-			iflush();
-
-			for (ch = 0; !SYS_server_exit; ch = igetch_t(BBS_max_user_idle_time))
-			{
-				switch (toupper(ch))
-				{
-				case KEY_NULL:
-				case KEY_TIMEOUT:
-					goto cleanup;
-				case CR:
-				case 'S':
-					break;
-				case 'C':
-					clearscr();
-					moveto(1, 1);
-					prints("取消...");
-					press_any_key();
-					goto cleanup;
-				case 'T':
-					break;
-				case 'E':
-					break;
-				default:
-					continue;
-				}
-
-				break;
-			}
+			ch = 'T';
+			continue;
 		}
-
-		if (toupper(ch) != 'T')
+		if (compose_ret != COMPOSE_EDITOR_SEND)
 		{
-			break;
+			goto cleanup;
 		}
+		break;
 	}
 
 	if (SYS_server_exit)
