@@ -135,6 +135,7 @@ static void test_strings(void)
 	check_true(strcmp(VAR_SECTION_LIST_SHM, "var/section_list_shm.~") == 0, "VAR_SECTION_LIST_SHM has the shm suffix");
 	check_true(strcmp(VAR_TRIE_DICT_SHM, "var/trie_dict_shm.~") == 0, "VAR_TRIE_DICT_SHM has the shm suffix");
 	check_true(strcmp(VAR_USER_LIST_SHM, "var/user_list_shm.~") == 0, "VAR_USER_LIST_SHM has the shm suffix");
+	check_true(strcmp(VAR_MAIL_UNREAD_SHM, "var/mail_unread_shm.~") == 0, "VAR_MAIL_UNREAD_SHM has the shm suffix");
 
 	section_report(3);
 }

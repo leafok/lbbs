@@ -16,6 +16,7 @@
 #include "database.h"
 #include "ip_mask.h"
 #include "log.h"
+#include "mail_unread.h"
 #include "menu.h"
 #include "section_list_loader.h"
 #include "user_list.h"
@@ -1015,6 +1016,36 @@ static void section_list_ex_menu_set_cleanup(void)
 	}
 }
 
+static int load_unread_mail_from_db(int load_all, int32_t *p_watermark)
+{
+	MYSQL *db;
+	int ret;
+
+	db = db_open();
+	if (db == NULL)
+	{
+		log_error("db_open() error");
+		return -1;
+	}
+
+	if (load_all)
+	{
+		ret = mail_unread_load_all(db, p_watermark);
+	}
+	else
+	{
+		ret = mail_unread_load_incremental(db, p_watermark);
+	}
+	if (ret < 0)
+	{
+		log_error("mail_unread_load_%s() error (%d)", load_all ? "all" : "incremental", ret);
+	}
+
+	mysql_close(db);
+
+	return ret;
+}
+
 int section_list_loader_launch(void)
 {
 	struct sigaction act = {0};
@@ -1026,6 +1057,8 @@ int section_list_loader_launch(void)
 	int load_count;
 	int last_mid;
 	int watermark;
+	int mail_unread_loaded = 0;
+	int32_t mail_unread_watermark = 0;
 	time_t tm_section_list_reload = 0;
 	time_t tm_user_list_reload = time(NULL);
 	time_t tm_user_online_list_reload = time(NULL);
@@ -1093,6 +1126,19 @@ int section_list_loader_launch(void)
 			{
 				log_common("Reload section config successfully");
 			}
+		}
+
+		if (!mail_unread_loaded)
+		{
+			if (load_unread_mail_from_db(1, &mail_unread_watermark) == 0)
+			{
+				mail_unread_loaded = 1;
+				log_common("Unread mail map loaded, last_mid = %d", mail_unread_watermark);
+			}
+		}
+		else
+		{
+			(void)load_unread_mail_from_db(0, &mail_unread_watermark);
 		}
 
 		// Load section articles
@@ -1197,6 +1243,7 @@ int section_list_loader_launch(void)
 	section_list_ex_menu_set_cleanup();
 
 	// Detach data pools shm
+	detach_mail_unread_pool_shm();
 	detach_section_list_shm();
 	detach_article_block_shm();
 	detach_trie_dict_shm();

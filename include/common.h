@@ -81,6 +81,7 @@ extern const char VAR_ARTICLE_BLOCK_SHM[];
 extern const char VAR_SECTION_LIST_SHM[];
 extern const char VAR_TRIE_DICT_SHM[];
 extern const char VAR_USER_LIST_SHM[];
+extern const char VAR_MAIL_UNREAD_SHM[];
 
 // The lock that keeps one install directory to a single bbsd, see bbsd_instance_lock()
 extern const char VAR_BBSD_LOCK[];

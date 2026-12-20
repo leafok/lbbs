@@ -22,6 +22,7 @@
 #include "io.h"
 #include "log.h"
 #include "login.h"
+#include "mail_unread.h"
 #include "menu.h"
 #include "screen.h"
 #include "section_list.h"
@@ -351,6 +352,10 @@ int bbs_main(void)
 	{
 		goto cleanup;
 	}
+	if (set_mail_unread_pool_shm_readonly() < 0)
+	{
+		goto cleanup;
+	}
 
 	// Load menu in shared memory
 	if (set_menu_shm_readonly(&bbs_menu) < 0)
@@ -500,6 +505,7 @@ cleanup:
 	detach_menu_shm(&top10_menu);
 
 	// Detach data pools shm
+	detach_mail_unread_pool_shm();
 	detach_user_list_pool_shm();
 	detach_section_list_shm();
 	detach_article_block_shm();

@@ -19,6 +19,7 @@
 #include "io.h"
 #include "lml.h"
 #include "log.h"
+#include "mail_unread.h"
 #include "menu.h"
 #include "net_server.h"
 #include "section_list_loader.h"
@@ -384,6 +385,12 @@ int main(int argc, char *argv[])
 		goto cleanup;
 	}
 	fclose(fp);
+	if ((fp = fopen(VAR_MAIL_UNREAD_SHM, "w")) == NULL)
+	{
+		log_error("fopen(%s) error", VAR_MAIL_UNREAD_SHM);
+		goto cleanup;
+	}
+	fclose(fp);
 
 	if (trie_dict_init(VAR_TRIE_DICT_SHM, TRIE_NODE_PER_POOL) < 0)
 	{
@@ -451,6 +458,11 @@ int main(int argc, char *argv[])
 	if (user_list_pool_reload(1) < 0)
 	{
 		log_error("user_list_pool_reload(online_user) error");
+		goto cleanup;
+	}
+	if (mail_unread_pool_init(VAR_MAIL_UNREAD_SHM) < 0)
+	{
+		log_error("mail_unread_pool_init(%s) error", VAR_MAIL_UNREAD_SHM);
 		goto cleanup;
 	}
 
@@ -625,6 +637,7 @@ cleanup:
 	article_block_cleanup();
 	trie_dict_cleanup();
 	user_list_pool_cleanup();
+	mail_unread_pool_cleanup();
 
 	// An init failure before the ftok anchors are created reaches this tail, so a missing anchor is not an error
 	if (unlink(VAR_ARTICLE_BLOCK_SHM) < 0 && errno != ENOENT)
@@ -642,6 +655,10 @@ cleanup:
 	if (unlink(VAR_USER_LIST_SHM) < 0 && errno != ENOENT)
 	{
 		log_error("unlink(%s) error (%d)", VAR_USER_LIST_SHM, errno);
+	}
+	if (unlink(VAR_MAIL_UNREAD_SHM) < 0 && errno != ENOENT)
+	{
+		log_error("unlink(%s) error (%d)", VAR_MAIL_UNREAD_SHM, errno);
 	}
 
 	// The children still hold the inherited descriptor, so this only drops the main process' reference

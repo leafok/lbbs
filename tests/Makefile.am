@@ -6,7 +6,7 @@ unit_TESTS = test_trie_dict test_file_loader test_section_list test_lml test_art
 			 test_section_list_loader test_user_list test_bbs_net test_section_list_display test_database test_lru_cache \
 			 test_article_op test_data_file_mgr test_ws test_e2e_bbsd test_base64 test_article_op_db \
 			 test_article_del_db test_user_info_update_db test_user_info_display test_article_favor_display \
-			 test_menu_proc test_bbsd_cli test_article_post_db test_login_db test_screen test_user_list_display test_section_list_loader_db test_user_list_db test_chicken test_text_meta
+			 test_menu_proc test_bbsd_cli test_article_post_db test_login_db test_screen test_user_list_display test_section_list_loader_db test_user_list_db test_chicken test_text_meta test_mail_unread_db
 
 TESTS = $(unit_TESTS)
 EXTRA_DIST = e2e_schema.sql
@@ -70,7 +70,7 @@ test_log_SOURCES = ${SRC}/log.c test_log.c
 # more; the module is not compiled a second time here.
 test_section_list_loader_CPPFLAGS = -I${top_srcdir}/src
 test_section_list_loader_SOURCES = ${SRC}/article_cache.c ${SRC}/bbs.c ${SRC}/common.c ${SRC}/database.c ${SRC}/ip_mask.c ${SRC}/log.c \
-								   ${SRC}/lml.c ${SRC}/section_list_loader.c ${SRC}/str_process.c ${SRC}/text_meta.c \
+								   ${SRC}/lml.c ${SRC}/mail_unread.c ${SRC}/section_list_loader.c ${SRC}/str_process.c ${SRC}/text_meta.c \
 								   test_section_list_loader.c ${SRC}/trie_dict.c ${SRC}/user_list.c ${SRC}/user_priv.c ${SRC}/user_stat.c
 test_user_list_SOURCES = ${SRC}/bbs.c ${SRC}/common.c ${SRC}/database.c ${SRC}/log.c ${SRC}/section_list.c test_user_list.c \
 						 ${SRC}/trie_dict.c ${SRC}/user_list.c ${SRC}/user_priv.c ${SRC}/user_stat.c
@@ -120,14 +120,14 @@ test_article_post_db_SOURCES = ${SRC}/article_store.c ${SRC}/bbs.c ${SRC}/common
 							   ${SRC}/str_process.c ${SRC}/user_priv.c test_article_post_db.c
 test_login_db_CPPFLAGS = -I${top_srcdir}/src
 test_login_db_SOURCES = ${SRC}/bbs.c ${SRC}/common.c ${SRC}/database.c ${SRC}/ip_mask.c ${SRC}/log.c \
-						${SRC}/user_priv.c test_login_db.c
+						${SRC}/mail_unread.c ${SRC}/user_priv.c test_login_db.c
 test_screen_CPPFLAGS = -I${top_srcdir}/src
 test_screen_SOURCES = ${SRC}/screen.c ${SRC}/str_process.c ${SRC}/lml.c ${SRC}/text_meta.c test_screen.c ${SRC}/trie_dict.c
 test_user_list_display_CPPFLAGS = -I${top_srcdir}/src
 test_user_list_display_SOURCES = ${SRC}/str_process.c test_user_list_display.c
 test_section_list_loader_db_CPPFLAGS = -I${top_srcdir}/src
 test_section_list_loader_db_SOURCES = ${SRC}/bbs.c ${SRC}/common.c ${SRC}/database.c ${SRC}/ip_mask.c ${SRC}/log.c \
-									  ${SRC}/trie_dict.c ${SRC}/user_list.c ${SRC}/user_priv.c ${SRC}/user_stat.c \
+									  ${SRC}/mail_unread.c ${SRC}/trie_dict.c ${SRC}/user_list.c ${SRC}/user_priv.c ${SRC}/user_stat.c \
 									  test_section_list_loader_db.c
 test_user_list_db_CPPFLAGS = -I${top_srcdir}/src
 test_user_list_db_SOURCES = ${SRC}/bbs.c ${SRC}/common.c ${SRC}/database.c ${SRC}/log.c ${SRC}/section_list.c \
@@ -136,6 +136,7 @@ test_user_list_db_SOURCES = ${SRC}/bbs.c ${SRC}/common.c ${SRC}/database.c ${SRC
 # helpers can be driven; every screen, money, login and filter dependency is stubbed in the test.
 test_chicken_CPPFLAGS = -I${top_srcdir}/utils/game
 test_chicken_SOURCES = test_chicken.c
+test_mail_unread_db_SOURCES = ${SRC}/log.c ${SRC}/mail_unread.c test_mail_unread_db.c
 
 AM_CFLAGS = -I${top_srcdir}/include -I${top_srcdir}/utils/game -I${INNBBSD} \
 			-std=c17 -Wall -Werror -Wformat -Wpedantic -Wformat-security -Wconversion \

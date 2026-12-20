@@ -69,6 +69,7 @@ const char VAR_ARTICLE_BLOCK_SHM[] = "var/article_block_shm.~";
 const char VAR_SECTION_LIST_SHM[] = "var/section_list_shm.~";
 const char VAR_TRIE_DICT_SHM[] = "var/trie_dict_shm.~";
 const char VAR_USER_LIST_SHM[] = "var/user_list_shm.~";
+const char VAR_MAIL_UNREAD_SHM[] = "var/mail_unread_shm.~";
 
 // Created next to the pool anchors, inside the install directory, so a second install on the same
 // host gets its own lock. Never unlinked: a lock file that gets replaced lets two holders lock two
