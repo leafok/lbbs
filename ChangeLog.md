@@ -7,6 +7,7 @@ The Chinese version of this changelog is available at [ChangeLog.zh_CN.md](Chang
 ### Major Features Added
 
 1. Private mail supports inbox/sent lists, reading, replying, composing and soft deletion.
+2. Articles gain attachment/article link pages listing approved attachment URLs and resident article jumps.
 
 ## 2026-12-14 v1.13
 
