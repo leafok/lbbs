@@ -15,10 +15,12 @@
 #include "editor.h"
 #include "file_loader.h"
 #include "io.h"
+#include "link_page.h"
 #include "log.h"
 #include "login.h"
 #include "screen.h"
 #include "str_process.h"
+#include "text_meta.h"
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -978,6 +980,8 @@ cleanup:
 	return ch;
 }
 
+static long display_file_top_line = 0;
+
 int display_file_key_handler(int *p_key, DISPLAY_CTX *p_ctx)
 {
 	switch (*p_key)
@@ -988,6 +992,9 @@ int display_file_key_handler(int *p_key, DISPLAY_CTX *p_ctx)
 				 "移动[\033[32m↑\033[33m/\033[32m↓\033[33m/\033[32mPgUp\033[33m/\033[32mPgDn\033[33m] | "
 				 "帮助[\033[32mh\033[33m] |");
 		break;
+	case Ctrl('A'):
+		display_file_top_line = (p_ctx->line_top > 0 ? p_ctx->line_top - 1 : 0);
+		return 1;
 	}
 
 	return 0;
@@ -1018,6 +1025,7 @@ int display_file(const char *filename, int eof_exit)
 	long line_start = 0;
 	char filename_variant[FILE_NAME_LEN];
 	const char *p_filename;
+	TEXT_META meta;
 
 	p_filename = display_file_name(filename, filename_variant, sizeof(filename_variant));
 
@@ -1032,12 +1040,21 @@ int display_file(const char *filename, int eof_exit)
 		log_error("user_online_update(VIEW_FILE) error");
 	}
 
+	text_meta_init(&meta);
+	text_meta_extract_articles(&meta, (const char *)p_data);
+
 	// The shared file data is split at the classic width; a resize only needs the pager
 	// redrawn, so the same lines are displayed again from the line that was on top
 	do
 	{
 		ret = display_data_ex(p_data, line_total, p_line_offsets, eof_exit,
-							  display_file_key_handler, DATA_READ_HELP, &line_start);
+							  display_file_key_handler, DATA_READER_HELP, &line_start);
+		if (ret == Ctrl('A'))
+		{
+			link_page_show(&meta);
+			line_start = display_file_top_line;
+			ret = KEY_RESIZE;
+		}
 	} while (ret == KEY_RESIZE && !SYS_server_exit);
 
 	if (detach_file_shm(p_shm) < 0)

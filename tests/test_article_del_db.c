@@ -205,6 +205,7 @@ int main(int argc, char *argv[])
 					  "AID int NOT NULL PRIMARY KEY, TID mediumint NOT NULL DEFAULT 0, "
 					  "UID mediumint NOT NULL DEFAULT 0, visible tinyint unsigned NOT NULL DEFAULT 1, "
 					  "excerption tinyint unsigned NOT NULL DEFAULT 0, reply_count smallint NOT NULL DEFAULT 0, "
+					  "attachment_count smallint NOT NULL DEFAULT 0, "
 					  "m_del tinyint unsigned NOT NULL DEFAULT 0"
 					  ") ENGINE=InnoDB") == 0,
 		  "create temp bbs");

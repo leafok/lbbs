@@ -15,6 +15,7 @@
 #include "editor.h"
 #include "io.h"
 #include "lml.h"
+#include "text_meta.h"
 #include "log.h"
 #include "screen.h"
 #include "str_process.h"
@@ -82,7 +83,8 @@ char BBS_username[BBS_username_max_len + 1] = "";
 
 const char DATA_EDITOR_HELP[] = "data/editor_help.txt";
 const char VAR_EDIT_TEMP_DIR[] = "var/edit_temp";
-const char DATA_READ_HELP[] = "data/read_help.txt";
+const char DATA_ARTICLE_HELP[] = "data/article_help.txt";
+const char DATA_READER_HELP[] = "data/reader_help.txt";
 
 // Backing file of the LML tag dictionary, removed when the suite ends
 static const char TRIE_SHM_FILE[] = "~test_editor_trie.dat";
@@ -542,6 +544,13 @@ int display_file_key_handler(int *p_key, DISPLAY_CTX *p_ctx)
 {
 	(void)p_key;
 	(void)p_ctx;
+
+	return 0;
+}
+
+int link_page_show(const TEXT_META *meta)
+{
+	(void)meta;
 
 	return 0;
 }
@@ -5668,7 +5677,7 @@ static void test_ansi_preview(void)
 	ret = editor_display(p_ed);
 	check_int(ret, Ctrl('W'), "#34 editor_display() exits after the preview");
 	check_int(pager_count, 1, "#34 ESC P enters the pager once");
-	check_str(pager_help, DATA_READ_HELP, "#34 the preview uses the article reader's help page");
+	check_str(pager_help, DATA_READER_HELP, "#34 the preview uses the page reader help page");
 	check_int(pager_total, 31, "#34 the rendered text keeps 30 lines and the empty tail");
 	check_int(pager_start, 0, "#34 the pager starts at the top of the editor's window");
 	check_str(pager_head, "line 01\n", "#34 the first page begins with the first line");

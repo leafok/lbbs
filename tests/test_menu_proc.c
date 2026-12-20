@@ -356,6 +356,20 @@ int article_cache_load_width(ARTICLE_CACHE *p_cache, const char *cache_dir, cons
 	return 0;
 }
 
+int article_cache_load_meta(const char *cache_dir, const ARTICLE *p_article, TEXT_META *meta)
+{
+	(void)cache_dir;
+	(void)p_article;
+	memset(meta, 0, sizeof(*meta));
+	return 0;
+}
+
+int link_page_show(const TEXT_META *meta)
+{
+	(void)meta;
+	return 0;
+}
+
 int article_cache_unload(ARTICLE_CACHE *p_cache)
 {
 	(void)p_cache;
@@ -597,7 +611,7 @@ int main(int argc, char *argv[])
 	CHECK(cache_load_count == 2 && cache_unload_count == 2 && cache_width_select_count == 2,
 		  "resize reloads and unloads the cache");
 	CHECK(display_data_count == 2 && display_data_eof_exit == 0 &&
-			  strcmp(display_data_help, DATA_READ_HELP) == 0,
+			  strcmp(display_data_help, DATA_READER_HELP) == 0,
 		  "display runs in article mode with read help");
 	CHECK(display_data_line_start == 1, "resized line top is carried into the second display");
 	CHECK(view_log_count == 1 && view_log_aid == 42, "view marks the article as read");

@@ -90,6 +90,133 @@ static int article_cache_path(char *file_path, size_t buf_len, const char *cache
 	return 0;
 }
 
+static int article_cache_meta_path(char *file_path, size_t buf_len, const char *cache_dir, const ARTICLE *p_article)
+{
+	if (file_path == NULL || cache_dir == NULL || p_article == NULL)
+	{
+		log_error("NULL pointer error");
+		return -1;
+	}
+
+	snprintf(file_path, buf_len, "%s/%d.meta", cache_dir, p_article->cid);
+
+	return 0;
+}
+
+int article_cache_meta_exists(const char *cache_dir, const ARTICLE *p_article)
+{
+	char meta_file[FILE_PATH_LEN];
+
+	if (article_cache_meta_path(meta_file, sizeof(meta_file), cache_dir, p_article) < 0)
+	{
+		return -1;
+	}
+
+	return (access(meta_file, F_OK) == 0 ? 1 : 0);
+}
+
+int article_cache_generate_meta(const char *cache_dir, const ARTICLE *p_article, const char *content)
+{
+	char meta_file[FILE_PATH_LEN];
+	TEXT_META meta;
+	int ret = 0;
+
+	if (cache_dir == NULL || p_article == NULL || content == NULL)
+	{
+		log_error("NULL pointer error");
+		return -1;
+	}
+
+	if (article_cache_meta_path(meta_file, sizeof(meta_file), cache_dir, p_article) < 0)
+	{
+		return -1;
+	}
+
+	text_meta_init(&meta);
+	text_meta_extract_articles(&meta, content);
+
+	if (text_meta_save(meta_file, &meta) < 0)
+	{
+		log_error("text_meta_save(%s) error", meta_file);
+		ret = -1;
+	}
+
+	return ret;
+}
+
+int article_cache_update_meta_attachments(const char *cache_dir, const ARTICLE *p_article,
+										   const TEXT_META_ATTACHMENT *attachments, int attachment_count)
+{
+	char meta_file[FILE_PATH_LEN];
+	TEXT_META meta;
+	int ret;
+	int i;
+
+	if (cache_dir == NULL || p_article == NULL || attachment_count < 0 ||
+		attachment_count > TEXT_META_MAX_ATTACHMENTS ||
+		(attachment_count > 0 && attachments == NULL))
+	{
+		log_error("NULL pointer or attachment count error");
+		return -1;
+	}
+
+	if (article_cache_meta_path(meta_file, sizeof(meta_file), cache_dir, p_article) < 0)
+	{
+		return -1;
+	}
+
+	ret = text_meta_load(meta_file, &meta);
+	if (ret == -2)
+	{
+		if (attachment_count == 0)
+		{
+			return 0;
+		}
+		text_meta_init(&meta);
+	}
+	else if (ret < 0)
+	{
+		return -1;
+	}
+
+	meta.attachment_count = 0;
+	for (i = 0; i < attachment_count; i++)
+	{
+		if (text_meta_add_attachment(&meta, attachments[i].file_aid, attachments[i].size,
+									 attachments[i].filename) < 0)
+		{
+			log_error("text_meta_add_attachment(aid=%d) error", p_article->aid);
+			return -1;
+		}
+	}
+
+	if (text_meta_save(meta_file, &meta) < 0)
+	{
+		log_error("text_meta_save(%s) error", meta_file);
+		return -1;
+	}
+
+	return 0;
+}
+
+int article_cache_load_meta(const char *cache_dir, const ARTICLE *p_article, TEXT_META *meta)
+{
+	char meta_file[FILE_PATH_LEN];
+
+	if (cache_dir == NULL || p_article == NULL || meta == NULL)
+	{
+		log_error("NULL pointer error");
+		return -1;
+	}
+
+	if (article_cache_meta_path(meta_file, sizeof(meta_file), cache_dir, p_article) < 0)
+	{
+		return -1;
+	}
+
+	return text_meta_load(meta_file, meta);
+}
+
 static int article_cache_mkdir(const char *cache_dir, int cols)
 {
 	char dir_path[FILE_PATH_LEN];
@@ -171,6 +298,12 @@ int article_cache_generate_width(const char *cache_dir, const ARTICLE *p_article
 	if ((fd = open(data_file, O_RDONLY)) != -1) // check data file
 	{
 		close(fd);
+		if (article_cache_meta_exists(cache_dir, p_article) == 0 &&
+			article_cache_generate_meta(cache_dir, p_article, content) < 0)
+		{
+			log_error("article_cache_generate_meta(aid=%d, cid=%d) error", p_article->aid, p_article->cid);
+			return -6;
+		}
 		return 0;
 	}
 
@@ -298,6 +431,13 @@ int article_cache_generate_width(const char *cache_dir, const ARTICLE *p_article
 	{
 		log_error("close(%s) error (%d)", data_file, errno);
 		return -2;
+	}
+
+	if (article_cache_meta_exists(cache_dir, p_article) == 0 &&
+		article_cache_generate_meta(cache_dir, p_article, content) < 0)
+	{
+		log_error("article_cache_generate_meta(aid=%d, cid=%d) error", p_article->aid, p_article->cid);
+		return -6;
 	}
 
 	return 0;

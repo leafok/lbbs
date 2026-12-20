@@ -20,6 +20,7 @@
 #include "io.h"
 #include "log.h"
 #include "login.h"
+#include "link_page.h"
 #include "menu.h"
 #include "menu_proc.h"
 #include "section_list_display.h"
@@ -249,7 +250,7 @@ static int section_list_draw_items(const ARTICLE *p_articles[], int article_coun
 		moveto(4 + i, 1);
 		if (ontop_flags[i])
 		{
-			prints("   \033[1;33m[提示]\033[m%c%c %s%*s %s %s%s\033[m",
+			prints("   \033[1;33m[提示]\033[m%c%c %s%*s %s%c%s%s\033[m",
 				   (is_favor ? '@' : ' '),
 				   article_flag,
 				   (display_nickname ? p_articles[i]->nickname : p_articles[i]->username),
@@ -257,6 +258,7 @@ static int section_list_draw_items(const ARTICLE *p_articles[], int article_coun
 									 : BBS_username_max_len - str_length(p_articles[i]->username, 1)),
 				   "",
 				   str_time,
+				   (p_articles[i]->attachment_count > 0 ? '@' : ' '),
 				   (p_articles[i]->aid == section_topic_view_tid
 						? "\033[1;33m"
 						: (p_articles[i]->tid == section_topic_view_tid
@@ -266,7 +268,7 @@ static int section_list_draw_items(const ARTICLE *p_articles[], int article_coun
 		}
 		else
 		{
-			prints("  %s%7d\033[m%c%c %s%*s %s %s%s\033[m",
+			prints("  %s%7d\033[m%c%c %s%*s %s%c%s%s\033[m",
 				   (p_articles[i]->aid == section_topic_view_tid
 						? "\033[1;33m"
 						: (p_articles[i]->tid == section_topic_view_tid
@@ -280,6 +282,7 @@ static int section_list_draw_items(const ARTICLE *p_articles[], int article_coun
 									 : BBS_username_max_len - str_length(p_articles[i]->username, 1)),
 				   "",
 				   str_time,
+				   (p_articles[i]->attachment_count > 0 ? '@' : ' '),
 				   (p_articles[i]->aid == section_topic_view_tid
 						? "\033[1;33m"
 						: (p_articles[i]->tid == section_topic_view_tid
@@ -588,18 +591,22 @@ static int display_article_key_handler(int *p_key, DISPLAY_CTX *p_ctx)
 			snprintf(p_ctx->msg, sizeof(p_ctx->msg),
 					 "| 返回[\033[32m←\033[33m,\033[32mESC\033[33m] "
 					 "同主题阅读[\033[32m↑\033[33m/\033[32m↓\033[33m] "
-					 "切换[\033[32mp\033[33m] 回复[\033[32mr\033[33m] 帮助[\033[32mh\033[33m] |");
+					 "切换[\033[32mp\033[33m] 回复[\033[32mr\033[33m] "
+					 "帮助[\033[32mh\033[33m] |");
 		}
 		else
 		{
 			snprintf(p_ctx->msg, sizeof(p_ctx->msg),
 					 "| 返回[\033[32m←\033[33m,\033[32mESC\033[33m] "
 					 "移动[\033[32m↑\033[33m/\033[32m↓\033[33m/\033[32mPgUp\033[33m/\033[32mPgDn\033[33m] "
-					 "切换[\033[32mp\033[33m] 回复[\033[32mr\033[33m] 帮助[\033[32mh\033[33m] |");
+					 "切换[\033[32mp\033[33m] 回复[\033[32mr\033[33m] "
+					 "帮助[\033[32mh\033[33m] |");
 		}
 		*p_key = 0;
 		break;
 	case 'r': // Reply article
+		return 1;
+	case Ctrl('A'): // Attachment and article links
 		return 1;
 	case '=': // First topic article
 		return 1;
@@ -963,7 +970,7 @@ int section_list_display(const char *sname, int32_t aid)
 				}
 
 				ret = display_data_ex(cache.p_data, cache.line_total, cache.line_offsets, 0,
-									  display_article_key_handler, DATA_READ_HELP, &line_start);
+									  display_article_key_handler, DATA_READER_HELP, &line_start);
 
 				if (ret == KEY_RESIZE)
 				{
@@ -1047,6 +1054,18 @@ int section_list_display(const char *sname, int32_t aid)
 				case KEY_RESIZE:
 					loop = 1;
 					break;
+				case Ctrl('A'):
+				{
+					TEXT_META meta;
+
+					if (article_cache_load_meta(VAR_ARTICLE_CACHE_DIR, p_articles[selected_index], &meta) < 0)
+					{
+						text_meta_init(&meta);
+					}
+					link_page_show(&meta);
+					loop = 1;
+					break;
+				}
 				case KEY_PGUP:
 				case KEY_PGDN:
 					direction = (ret == KEY_PGUP ? -1 : 1);
@@ -1604,7 +1623,7 @@ int section_list_display(const char *sname, int32_t aid)
 			break;
 		case SHOW_HELP:
 			// Display help information
-			display_file(DATA_READ_HELP, 1);
+			display_file(DATA_ARTICLE_HELP, 1);
 			if (section_list_draw_screen(sname, stitle, master_list, display_nickname) < 0)
 			{
 				log_error("section_list_draw_screen() error");

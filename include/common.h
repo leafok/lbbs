@@ -69,7 +69,9 @@ extern const char DATA_COPYRIGHT[];
 extern const char DATA_VERSION[];
 extern const char DATA_LOGIN_ERROR[];
 extern const char DATA_ACTIVE_BOARD[];
-extern const char DATA_READ_HELP[];
+extern const char DATA_ARTICLE_HELP[];
+extern const char DATA_READER_HELP[];
+extern const char DATA_USER_HELP[];
 extern const char DATA_MAIL_HELP[];
 extern const char DATA_EDITOR_HELP[];
 

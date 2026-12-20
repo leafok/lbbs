@@ -185,7 +185,7 @@ int user_info_display(USER_INFO *p_user_info)
 		lines = split_data_lines(user_info_f, screen_cols + 1, line_offsets, MIN(screen_rows - 1, USER_INFO_MAX_LINE), 1, NULL);
 
 		clearscr();
-		ret = display_data(user_info_f, lines, line_offsets, 1, display_user_info_key_handler, DATA_READ_HELP);
+		ret = display_data(user_info_f, lines, line_offsets, 1, display_user_info_key_handler, DATA_ARTICLE_HELP);
 	} while (ret == KEY_RESIZE && !SYS_server_exit);
 
 	return 0;

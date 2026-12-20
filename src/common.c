@@ -57,7 +57,9 @@ const char DATA_COPYRIGHT[] = "data/copyright.txt";
 const char DATA_VERSION[] = "data/version.txt";
 const char DATA_LOGIN_ERROR[] = "data/login_error.txt";
 const char DATA_ACTIVE_BOARD[] = "data/active_board.txt";
-const char DATA_READ_HELP[] = "data/read_help.txt";
+const char DATA_ARTICLE_HELP[] = "data/article_help.txt";
+const char DATA_READER_HELP[] = "data/reader_help.txt";
+const char DATA_USER_HELP[] = "data/user_help.txt";
 const char DATA_MAIL_HELP[] = "data/mail_help.txt";
 const char DATA_EDITOR_HELP[] = "data/editor_help.txt";
 
@@ -89,7 +91,9 @@ const char *data_files_load_startup[] = {
 	DATA_VERSION,
 	DATA_LOGIN_ERROR,
 	DATA_ACTIVE_BOARD,
-	DATA_READ_HELP,
+	DATA_ARTICLE_HELP,
+	DATA_READER_HELP,
+	DATA_USER_HELP,
 	DATA_MAIL_HELP,
 	DATA_EDITOR_HELP,
 	VAR_BBS_TOP};

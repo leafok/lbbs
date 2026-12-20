@@ -1880,7 +1880,7 @@ int main(int argc, char *argv[])
 		static const char *data_files[] = {
 			"welcome.txt", "register.txt", "goodbye.txt", "eula.txt", "license.txt",
 			"copyright.txt", "version.txt", "login_error.txt", "active_board.txt",
-			"read_help.txt", "mail_help.txt", "editor_help.txt"};
+			"article_help.txt", "reader_help.txt", "user_help.txt", "mail_help.txt", "editor_help.txt"};
 		char src[PATH_LEN_MAX];
 
 		for (i = 0; i < (int)(sizeof(data_files) / sizeof(data_files[0])); i++)

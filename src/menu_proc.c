@@ -19,6 +19,7 @@
 #include "chicken.h"
 #include "common.h"
 #include "io.h"
+#include "link_page.h"
 #include "log.h"
 #include "login.h"
 #include "mail.h"
@@ -212,6 +213,8 @@ static int display_ex_article_key_handler(int *p_key, DISPLAY_CTX *p_ctx)
 				 "移动[\033[32m↑\033[33m/\033[32m↓\033[33m/\033[32mPgUp\033[33m/\033[32mPgDn\033[33m] | "
 				 "帮助[\033[32mh\033[33m] |");
 		break;
+	case Ctrl('A'):
+		return 1;
 	}
 
 	return 0;
@@ -259,12 +262,26 @@ int view_ex_article(void *param)
 		}
 
 		ret = display_data_ex(cache.p_data, cache.line_total, cache.line_offsets, 0,
-							  display_ex_article_key_handler, DATA_READ_HELP, &line_start);
+							  display_ex_article_key_handler, DATA_READER_HELP, &line_start);
 
 		if (ret == KEY_RESIZE)
 		{
 			line_top = line_start;
 			line_top_total = MAX(1, cache.line_total);
+		}
+
+		if (ret == Ctrl('A'))
+		{
+			TEXT_META meta;
+
+			if (article_cache_load_meta(VAR_ARTICLE_CACHE_DIR, p_article, &meta) < 0)
+			{
+				text_meta_init(&meta);
+			}
+			link_page_show(&meta);
+			line_top = 0;
+			line_top_total = 1;
+			ret = KEY_RESIZE;
 		}
 
 		if (article_cache_unload(&cache) < 0)

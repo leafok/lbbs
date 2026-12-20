@@ -18,6 +18,7 @@
 #include "lml.h"
 #include "log.h"
 #include "screen.h"
+#include "text_meta.h"
 #include <errno.h>
 #include <locale.h>
 #include <stdio.h>
@@ -142,6 +143,26 @@ int display_file_key_handler(int *p_key, DISPLAY_CTX *p_ctx)
 	return 0;
 }
 
+void text_meta_init(TEXT_META *meta)
+{
+	memset(meta, 0, sizeof(*meta));
+}
+
+int text_meta_extract_articles(TEXT_META *meta, const char *text)
+{
+	(void)meta;
+	(void)text;
+
+	return 0;
+}
+
+int link_page_show(const TEXT_META *meta)
+{
+	(void)meta;
+
+	return 0;
+}
+
 int display_data_ex(const void *p_data, long display_line_total, const long *p_line_offsets, int eof_exit,
 					display_data_key_handler key_handler, const char *help_filename, long *p_line_start)
 {
@@ -209,7 +230,7 @@ void igetch_reset(void)
 }
 
 // The file number the manager asks for
-static const char *file_index = "5"; // 浏览帮助 (DATA_READ_HELP)
+static const char *file_index = "5"; // 浏览帮助 (DATA_ARTICLE_HELP)
 
 int get_data(int row, int col, char *prompt, char *buffer, int buffer_length, int max_display_len)
 {
@@ -223,8 +244,8 @@ int get_data(int row, int col, char *prompt, char *buffer, int buffer_length, in
 	return 0;
 }
 
-static const char USER_FILE[] = "data/read_help.txt.user";
-static const char BASE_FILE[] = "data/read_help.txt";
+static const char USER_FILE[] = "data/article_help.txt.user";
+static const char BASE_FILE[] = "data/article_help.txt";
 
 static int write_file(const char *path, const char *content)
 {
@@ -272,7 +293,7 @@ static void remove_files(void)
 int main(void)
 {
 	// The module opens the file names of its table relative to the working directory, and one of
-	// them (data/read_help.txt) is a tracked file of this repository: a run from the top of the
+	// them (data/article_help.txt) is a tracked file of this repository: a run from the top of the
 	// tree would overwrite and delete it. Everything happens in a private temporary directory.
 	char workdir[] = "/tmp/test_data_file_mgr.XXXXXX";
 	char orig_cwd[FILE_PATH_LEN];
@@ -353,7 +374,7 @@ int main(void)
 	printf("Testing #3 ...\n");
 	remove_files();
 	write_file(USER_FILE, "hello\n");
-	file_index = "10";
+	file_index = "12";
 	reset_keys();
 	ret = data_file_mgr(NULL);
 	check_int(ret, REDRAW, "data_file_mgr() returns REDRAW for an invalid file number");

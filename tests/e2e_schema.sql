@@ -60,7 +60,8 @@ CREATE TABLE `bbs` (
   `static` tinyint UNSIGNED NOT NULL DEFAULT '0',
   `gen_ex` tinyint UNSIGNED NOT NULL DEFAULT '0',
   `m_del` tinyint UNSIGNED NOT NULL DEFAULT '0',
-  `old_SID` smallint NOT NULL DEFAULT '0'
+  `old_SID` smallint NOT NULL DEFAULT '0',
+  `attachment_count` smallint NOT NULL DEFAULT '0'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE `bbs_article_op` (

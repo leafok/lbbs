@@ -47,7 +47,7 @@ int screen_cols = 80;
 volatile int SYS_server_exit = 0;
 time_t BBS_last_access_tm = 0;
 char BBS_name[BBS_name_max_len + 1] = "TestBBS";
-const char DATA_READ_HELP[] = "data/read_help.txt";
+const char DATA_USER_HELP[] = "data/user_help.txt";
 
 int mail_compose_to_user(int32_t uid)
 {
@@ -731,7 +731,7 @@ int main(int argc, char *argv[])
 		CHECK(user_list_display(0) == 0, "user list handles view/search/help/resize/refresh and exits");
 	}
 	CHECK(display_user_calls == 1 && display_user_uid == 1, "Enter opens the selected user detail");
-	CHECK(query_list_calls >= 2 && strcmp(file_last, DATA_READ_HELP) == 0, "refresh re-queries and help opens");
+	CHECK(query_list_calls >= 2 && strcmp(file_last, DATA_USER_HELP) == 0, "refresh re-queries and help opens");
 	CHECK(wait_min_count == 1, "resize waits for the minimum screen size");
 	CHECK(action_seen("USER_LIST"), "repeat drawing keeps the user list action");
 

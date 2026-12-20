@@ -720,6 +720,20 @@ int article_cache_load_width(ARTICLE_CACHE *p_cache, const char *cache_dir, cons
 	return 0;
 }
 
+int article_cache_load_meta(const char *cache_dir, const ARTICLE *p_article, TEXT_META *meta)
+{
+	(void)cache_dir;
+	(void)p_article;
+	memset(meta, 0, sizeof(*meta));
+	return 0;
+}
+
+int link_page_show(const TEXT_META *meta)
+{
+	(void)meta;
+	return 0;
+}
+
 int article_cache_unload(ARTICLE_CACHE *p_cache)
 {
 	(void)p_cache;
@@ -921,7 +935,8 @@ static void test_key_handler(void)
 	check_str(ctx.msg,
 			  "| 返回[\033[32m←\033[33m,\033[32mESC\033[33m] "
 			  "移动[\033[32m↑\033[33m/\033[32m↓\033[33m/\033[32mPgUp\033[33m/\033[32mPgDn\033[33m] "
-			  "切换[\033[32mp\033[33m] 回复[\033[32mr\033[33m] 帮助[\033[32mh\033[33m] |",
+			  "切换[\033[32mp\033[33m] 回复[\033[32mr\033[33m] "
+			  "帮助[\033[32mh\033[33m] |",
 			  "the plain bar");
 
 	// 'p' flips into topic reading and the bar it repaints in the same call names the keys the
@@ -933,7 +948,8 @@ static void test_key_handler(void)
 	check_str(ctx.msg,
 			  "| 返回[\033[32m←\033[33m,\033[32mESC\033[33m] "
 			  "同主题阅读[\033[32m↑\033[33m/\033[32m↓\033[33m] "
-			  "切换[\033[32mp\033[33m] 回复[\033[32mr\033[33m] 帮助[\033[32mh\033[33m] |",
+			  "切换[\033[32mp\033[33m] 回复[\033[32mr\033[33m] "
+			  "帮助[\033[32mh\033[33m] |",
 			  "the topic bar");
 
 	// The same-topic reading keys mean page-by-page while the mode is on ...
@@ -1009,6 +1025,10 @@ static void test_key_handler(void)
 	check_int(key, KEY_PGUP, "up at the head pages in topic mode");
 
 	// Reply and the two topic jumps are commands the list acts on, and the bar keeps its text
+	memset(&ctx, 0, sizeof(ctx));
+	key = Ctrl('A');
+	check_int(display_article_key_handler(&key, &ctx), 1, "Ctrl-A opens the link page");
+
 	memset(&ctx, 0, sizeof(ctx));
 	key = 'r';
 	check_int(display_article_key_handler(&key, &ctx), 1, "'r' is a command");
@@ -1218,6 +1238,7 @@ static void test_draw_helpers(void)
 	snprintf(a[2].username, sizeof(a[2].username), "other");
 	snprintf(a[2].nickname, sizeof(a[2].nickname), "OtherNick");
 	snprintf(a[2].title, sizeof(a[2].title), "Re: Re: Re: Deep");
+	a[1].attachment_count = 1;
 	a[2].sub_dt = now - 2 * 366 * 24 * 3600;
 	pa[0] = &a[0];
 	pa[1] = &a[1];
@@ -1230,6 +1251,7 @@ static void test_draw_helpers(void)
 	check_contains(out_buf, "@", "favorite marker on root topic");
 	check_contains(out_buf, "● Root Title", "root title gets the bullet");
 	check_contains(out_buf, "Re: ... Deep", "repeated Re: prefix collapses");
+	check_contains(out_buf, "@Re: Root Title", "attachment marker sits before the title");
 	check_contains(out_buf, "[转载]", "transship marker");
 	check_contains(out_buf, "M", "excerpted unviewed flag");
 	check_contains(out_buf, "N", "unviewed flag");

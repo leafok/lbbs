@@ -17,6 +17,7 @@
 #include "trie_dict.h"
 #include <ctype.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/param.h>
 
@@ -124,6 +125,41 @@ static int lml_tag_no_lml_filter(const char *tag_name, const char *tag_param_buf
 	return snprintf(tag_output_buf, tag_output_buf_len, "%s", (quote_mode ? "[nolml]" : ""));
 }
 
+typedef struct
+{
+	int32_t *p_aids;
+	int capacity;
+	int count;
+} LML_ARTICLE_COLLECT;
+
+static LML_ARTICLE_COLLECT *p_lml_article_collect = NULL;
+
+static int lml_tag_article_filter(const char *tag_name, const char *tag_param_buf, char *tag_output_buf,
+								  size_t tag_output_buf_len, int quote_mode)
+{
+	char *endptr;
+	long value;
+
+	(void)quote_mode;
+
+	if (p_lml_article_collect != NULL &&
+		p_lml_article_collect->count < p_lml_article_collect->capacity &&
+		strcasecmp(tag_name, "article") == 0)
+	{
+		value = strtol(tag_param_buf, &endptr, 10);
+		if (endptr != tag_param_buf && value > 0 && value <= INT32_MAX)
+		{
+			p_lml_article_collect->p_aids[p_lml_article_collect->count++] = (int32_t)value;
+		}
+	}
+
+	if (tag_output_buf != NULL && tag_output_buf_len > 0)
+	{
+		tag_output_buf[0] = '\0';
+	}
+	return 0;
+}
+
 typedef struct lml_tag_def_t
 {
 	const char *tag_name;			 // tag name
@@ -168,7 +204,7 @@ const LML_TAG_DEF lml_tag_def[] = {
 	{"/email", "（Email: %s）", NULL, "", NULL},
 	{"user", "", "", "", NULL},
 	{"/user", "（用户: %s）", NULL, "", NULL},
-	{"article", "", "", "", NULL},
+	{"article", NULL, NULL, NULL, lml_tag_article_filter},
 	{"/article", "（文章: %s）", NULL, "", NULL},
 	{"image", "（图片: %s）", "", "%s", NULL},
 	{"flash", "（Flash: %s）", "", "", NULL},
@@ -232,7 +268,7 @@ void lml_cleanup(void)
 }
 
 #define CHECK_AND_APPEND_OUTPUT(out_buf, out_buf_len, out_buf_offset, tag_out, tag_out_len, line_width)                           \
-	if ((tag_out_len) > 0)                                                                                                        \
+	if ((tag_out_len) > 0 && (out_buf) != NULL)                                                                                   \
 	{                                                                                                                             \
 		if ((out_buf_offset) + (tag_out_len) >= (out_buf_len))                                                                    \
 		{                                                                                                                         \
@@ -246,7 +282,8 @@ void lml_cleanup(void)
 		(out_buf_offset) += (tag_out_len);                                                                                        \
 	}
 
-int lml_render(const char *str_in, char *str_out, int buf_len, int width, int quote_mode)
+static int lml_render_internal(const char *str_in, char *str_out, int buf_len, int width, int quote_mode,
+							   LML_ARTICLE_COLLECT *p_collect)
 {
 	clock_t clock_begin;
 	clock_t clock_end;
@@ -286,6 +323,7 @@ int lml_render(const char *str_in, char *str_out, int buf_len, int width, int qu
 	lml_tag_disabled = 0;
 	ansi_color_disabled = 0;
 	lml_tag_quote_level = 0;
+	p_lml_article_collect = p_collect;
 	// A closing tag renders the parameter its opening tag carried; until a tag carries one
 	// there is no parameter, and the buffer must not be read at all
 	tag_param_buf[0] = '\0';
@@ -656,10 +694,64 @@ int lml_render(const char *str_in, char *str_out, int buf_len, int width, int qu
 		CHECK_AND_APPEND_OUTPUT(str_out, buf_len, j, tag_output_buf, tag_output_len, line_width);
 	}
 
-	str_out[j] = '\0';
+	if (str_out != NULL)
+	{
+		str_out[j] = '\0';
+	}
 
 	clock_end = clock();
 	lml_total_exec_duration += (clock_end - clock_begin);
 
 	return j;
+}
+
+int lml_render(const char *str_in, char *str_out, int buf_len, int width, int quote_mode)
+{
+	return lml_render_internal(str_in, str_out, buf_len, width, quote_mode, NULL);
+}
+
+static int lml_compare_article_aid(const void *a, const void *b)
+{
+	int32_t aid_a = *(const int32_t *)a;
+	int32_t aid_b = *(const int32_t *)b;
+
+	return (aid_a > aid_b) - (aid_a < aid_b);
+}
+
+int lml_extract_article_links(const char *str_in, int32_t *p_article_aids,
+							  int article_aid_capacity, int *p_article_aid_count)
+{
+	LML_ARTICLE_COLLECT collect;
+	int ret;
+	int i;
+	int unique_count;
+
+	if (str_in == NULL || p_article_aids == NULL || p_article_aid_count == NULL || article_aid_capacity < 0)
+	{
+		return -1;
+	}
+
+	collect.p_aids = p_article_aids;
+	collect.capacity = article_aid_capacity;
+	collect.count = 0;
+
+	ret = lml_render_internal(str_in, NULL, 0, INT_MAX, 0, &collect);
+	p_lml_article_collect = NULL;
+
+	if (collect.count > 1)
+	{
+		qsort(p_article_aids, (size_t)collect.count, sizeof(int32_t), lml_compare_article_aid);
+	}
+
+	unique_count = (collect.count > 0 ? 1 : 0);
+	for (i = 1; i < collect.count; i++)
+	{
+		if (p_article_aids[i] != p_article_aids[unique_count - 1])
+		{
+			p_article_aids[unique_count++] = p_article_aids[i];
+		}
+	}
+	*p_article_aid_count = unique_count;
+
+	return (ret < 0 ? ret : 0);
 }

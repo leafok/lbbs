@@ -35,6 +35,153 @@ int section_list_loader_pid;
 static int op_log_blocked_mid;
 static int op_log_blocked_ticks;
 
+static int load_article_attachments_from_db(MYSQL *db, int32_t article_aid, TEXT_META *meta)
+{
+	MYSQL_RES *rs = NULL;
+	MYSQL_ROW row;
+	char sql[SQL_BUFFER_LEN];
+
+	text_meta_init(meta);
+
+	snprintf(sql, sizeof(sql),
+			 "SELECT AID, size, filename FROM upload_file "
+			 "WHERE ref_AID = %d AND `check` = 1 AND deny = 0 AND deleted = 0 "
+			 "ORDER BY AID LIMIT %d",
+			 article_aid, TEXT_META_MAX_ATTACHMENTS);
+
+	if (mysql_query(db, sql) != 0)
+	{
+		log_error("Query article attachments error: %s", mysql_error(db));
+		return -1;
+	}
+	if ((rs = mysql_store_result(db)) == NULL)
+	{
+		log_error("Get article attachments data failed");
+		return -1;
+	}
+
+	while ((row = mysql_fetch_row(rs)) != NULL)
+	{
+		if (row[0] != NULL && row[2] != NULL)
+		{
+			if (text_meta_add_attachment(meta, (int32_t)atoi(row[0]),
+										 (row[1] != NULL ? strtol(row[1], NULL, 10) : 0),
+										 row[2]) < 0)
+			{
+				log_error("text_meta_add_attachment(aid=%d, file_aid=%s) error", article_aid, row[0]);
+				mysql_free_result(rs);
+				return -1;
+			}
+		}
+	}
+
+	mysql_free_result(rs);
+
+	return 0;
+}
+
+static int sync_article_meta_attachments_batch(MYSQL *db, const int32_t *article_aids, int article_aid_count)
+{
+	MYSQL_RES *rs = NULL;
+	MYSQL_ROW row;
+	char *sql = NULL;
+	size_t sql_cap;
+	size_t sql_len;
+	int i;
+	int ret = -1;
+
+	if (db == NULL || article_aid_count < 0 || (article_aid_count > 0 && article_aids == NULL))
+	{
+		log_error("NULL pointer or invalid article aid count error");
+		return -1;
+	}
+	if (article_aid_count == 0)
+	{
+		return 0;
+	}
+
+	sql_cap = 256 + (size_t)article_aid_count * 12;
+	if ((sql = malloc(sql_cap)) == NULL)
+	{
+		log_error("malloc(attachment query) error: OOM");
+		return -1;
+	}
+
+	sql_len = (size_t)snprintf(sql, sql_cap,
+							   "SELECT ref_AID, AID, size, filename FROM upload_file "
+							   "WHERE `check` = 1 AND deny = 0 AND deleted = 0 AND ref_AID IN (");
+	for (i = 0; i < article_aid_count; i++)
+	{
+		sql_len += (size_t)snprintf(sql + sql_len, sql_cap - sql_len, "%s%d",
+									(i == 0 ? "" : ","), article_aids[i]);
+	}
+	snprintf(sql + sql_len, sql_cap - sql_len, ") ORDER BY ref_AID, AID");
+
+	if (mysql_query(db, sql) != 0)
+	{
+		log_error("Query article attachments error: %s", mysql_error(db));
+		goto cleanup;
+	}
+	if ((rs = mysql_store_result(db)) == NULL)
+	{
+		log_error("Get article attachments data failed");
+		goto cleanup;
+	}
+	row = mysql_fetch_row(rs);
+
+	for (i = 0; i < article_aid_count; i++)
+	{
+		int32_t article_aid = article_aids[i];
+		TEXT_META attachments_meta;
+		ARTICLE *p_article;
+
+		text_meta_init(&attachments_meta);
+
+		while (row != NULL)
+		{
+			int32_t ref_aid = (row[0] != NULL ? atoi(row[0]) : 0);
+
+			if (ref_aid < article_aid)
+			{
+				row = mysql_fetch_row(rs);
+				continue;
+			}
+			if (ref_aid > article_aid)
+			{
+				break;
+			}
+			if (row[1] != NULL && row[3] != NULL &&
+				attachments_meta.attachment_count < TEXT_META_MAX_ATTACHMENTS)
+			{
+				text_meta_add_attachment(&attachments_meta, (int32_t)atoi(row[1]),
+										 (row[2] != NULL ? strtol(row[2], NULL, 10) : 0), row[3]);
+			}
+			row = mysql_fetch_row(rs);
+		}
+
+		p_article = article_block_find_by_aid(article_aid);
+		if (p_article == NULL)
+		{
+			log_error("article_block_find_by_aid(%d) error after load", article_aid);
+			continue;
+		}
+		if (article_cache_update_meta_attachments(VAR_ARTICLE_CACHE_DIR, p_article,
+												  attachments_meta.attachments,
+												  attachments_meta.attachment_count) < 0)
+		{
+			log_error("article_cache_update_meta_attachments(aid=%d) error", article_aid);
+			goto cleanup;
+		}
+	}
+
+	ret = 0;
+
+cleanup:
+	mysql_free_result(rs);
+	free(sql);
+	return ret;
+}
+
 static void loader_proc_sig_usr1_handler(int i)
 {
 	// Restart log
@@ -207,7 +354,7 @@ cleanup:
 	return ret;
 }
 
-int append_articles_from_db(int32_t start_aid, int global_lock, int article_count_limit)
+int append_articles_from_db(int32_t start_aid, int global_lock, int article_count_limit, int *p_article_count)
 {
 	MYSQL *db = NULL;
 	MYSQL_RES *rs = NULL;
@@ -218,10 +365,14 @@ int append_articles_from_db(int32_t start_aid, int global_lock, int article_coun
 	SECTION_LIST *p_section = NULL;
 	int32_t last_sid = 0;
 	char sub_ip[IP_ADDR_LEN];
+	int32_t attachment_aids[LOAD_ARTICLE_COUNT_LIMIT];
+	int attachment_aid_count = 0;
 	int article_count = 0;
 	int ret = 0;
 	int ret_unlock = 0;
 	int i;
+
+	*p_article_count = 0;
 
 	db = db_open();
 	if (db == NULL)
@@ -233,7 +384,7 @@ int append_articles_from_db(int32_t start_aid, int global_lock, int article_coun
 
 	snprintf(sql, sizeof(sql),
 			 "SELECT bbs.AID, TID, SID, bbs.CID, UID, visible, excerption, ontop, `lock`, "
-			 "transship, username, nickname, title, UNIX_TIMESTAMP(sub_dt) AS sub_dt, "
+			 "transship, attachment_count, username, nickname, title, UNIX_TIMESTAMP(sub_dt) AS sub_dt, "
 			 "sub_ip, bbs_content.content "
 			 "FROM bbs INNER JOIN bbs_content ON bbs.CID = bbs_content.CID "
 			 "WHERE bbs.AID >= %d ORDER BY bbs.AID LIMIT %d",
@@ -284,6 +435,7 @@ int append_articles_from_db(int32_t start_aid, int global_lock, int article_coun
 		article.ontop = (int8_t)atoi(row[i++]);
 		article.lock = (int8_t)atoi(row[i++]);
 		article.transship = (int8_t)atoi(row[i++]);
+		article.attachment_count = atoi(row[i++]);
 
 		strncpy(article.username, row[i++], sizeof(article.username) - 1);
 		article.username[sizeof(article.username) - 1] = '\0';
@@ -297,6 +449,13 @@ int append_articles_from_db(int32_t start_aid, int global_lock, int article_coun
 		strncpy(sub_ip, row[i++], sizeof(sub_ip) - 1);
 		sub_ip[sizeof(sub_ip) - 1] = '\0';
 		ip_mask(sub_ip, 1, '*');
+
+		if (article.attachment_count > 0 &&
+			article.attachment_count + attachment_aid_count >= LOAD_ARTICLE_COUNT_LIMIT)
+		{
+			ret = APPEND_ARTICLES_RETRY;
+			break;
+		}
 
 		// release lock of last section if different from current one
 		if (!global_lock && article.sid != last_sid && last_sid != 0)
@@ -313,7 +472,8 @@ int append_articles_from_db(int32_t start_aid, int global_lock, int article_coun
 		if ((p_section = section_list_find_by_sid(article.sid)) == NULL)
 		{
 			log_error("section_list_find_by_sid(%d) error: unknown section "
-					  "(no section_config row, or its CID has no section_class row)", article.sid);
+					  "(no section_config row, or its CID has no section_class row)",
+					  article.sid);
 			ret = ERR_UNKNOWN_SECTION; // Unknown section found
 			break;
 		}
@@ -359,6 +519,11 @@ int append_articles_from_db(int32_t start_aid, int global_lock, int article_coun
 			ret = -4;
 			break;
 		}
+
+		if (article.attachment_count > 0)
+		{
+			attachment_aids[attachment_aid_count++] = article.aid;
+		}
 	}
 
 	// release lock of last section
@@ -387,13 +552,34 @@ int append_articles_from_db(int32_t start_aid, int global_lock, int article_coun
 		}
 	}
 
+	if (rs != NULL)
+	{
+		mysql_free_result(rs);
+		rs = NULL;
+	}
+
+	if (sync_article_meta_attachments_batch(db, attachment_aids, attachment_aid_count) < 0)
+	{
+		log_error("sync_article_meta_attachments_batch() error");
+		if (ret >= 0)
+		{
+			ret = -5;
+		}
+	}
+
+	if (ret == 0 && !SYS_server_exit && article_count_limit > 0 && article_count == article_count_limit)
+	{
+		ret = APPEND_ARTICLES_RETRY;
+	}
+
 cleanup:
 	mysql_free_result(rs);
 	mysql_close(db);
 
 	article_cache_cleanup();
 
-	return (ret < 0 ? ret : article_count);
+	*p_article_count = article_count;
+	return ret;
 }
 
 int set_last_article_op_log_from_db(void)
@@ -452,6 +638,7 @@ int apply_article_op_log_from_db(int op_count_limit)
 	char sub_ip[IP_ADDR_LEN];
 	int32_t last_sid = 0;
 	int32_t sid_dest;
+	int32_t old_cid = 0;
 	int op_count = 0;
 	int watermark;
 	int ret = 0;
@@ -542,7 +729,8 @@ int apply_article_op_log_from_db(int op_count_limit)
 		if ((p_section = section_list_find_by_sid(p_article->sid)) == NULL)
 		{
 			log_error("section_list_find_by_sid(%d) error: unknown section "
-					  "(no section_config row, or its CID has no section_class row)", p_article->sid);
+					  "(no section_config row, or its CID has no section_class row)",
+					  p_article->sid);
 			ret = ERR_UNKNOWN_SECTION; // Unknown section found
 			break;
 		}
@@ -612,6 +800,7 @@ int apply_article_op_log_from_db(int op_count_limit)
 			}
 			if ((row2 = mysql_fetch_row(rs2)))
 			{
+				old_cid = p_article->cid;
 				p_article->cid = atoi(row2[0]);
 
 				strncpy(sub_ip, row2[1], sizeof(sub_ip) - 1);
@@ -639,6 +828,31 @@ int apply_article_op_log_from_db(int op_count_limit)
 			}
 			mysql_free_result(rs2);
 			rs2 = NULL;
+
+			if (ret == 0 && p_article->cid > 0 && p_article->attachment_count > 0)
+			{
+				ARTICLE old_article = *p_article;
+				TEXT_META attachments_meta;
+
+				old_article.cid = old_cid;
+				if (article_cache_load_meta(VAR_ARTICLE_CACHE_DIR, &old_article, &attachments_meta) < 0 ||
+					attachments_meta.attachment_count != p_article->attachment_count)
+				{
+					if (load_article_attachments_from_db(db, p_article->aid, &attachments_meta) < 0)
+					{
+						log_error("load_article_attachments_from_db(aid=%d) error", p_article->aid);
+						ret = -5;
+					}
+				}
+				if (ret == 0 &&
+					article_cache_update_meta_attachments(VAR_ARTICLE_CACHE_DIR, p_article,
+														  attachments_meta.attachments,
+														  attachments_meta.attachment_count) < 0)
+				{
+					log_error("article_cache_update_meta_attachments(aid=%d) error", p_article->aid);
+					ret = -5;
+				}
+			}
 
 			p_article->excerption = 0; // Set excerption = 0 implicitly in case of rare condition
 			break;
@@ -709,6 +923,28 @@ int apply_article_op_log_from_db(int op_count_limit)
 				}
 			}
 			break;
+		case 'C': // Change attachment count
+		{
+			TEXT_META attachments_meta;
+
+			if (load_article_attachments_from_db(db, p_article->aid, &attachments_meta) < 0)
+			{
+				log_error("load_article_attachments_from_db(aid=%d) error", p_article->aid);
+				ret = -5;
+				break;
+			}
+
+			p_article->attachment_count = attachments_meta.attachment_count;
+
+			if (article_cache_update_meta_attachments(VAR_ARTICLE_CACHE_DIR, p_article,
+													  attachments_meta.attachments,
+													  attachments_meta.attachment_count) < 0)
+			{
+				log_error("article_cache_update_meta_attachments(aid=%d) error", p_article->aid);
+				ret = -5;
+			}
+			break;
+		}
 		case 'E': // Set article as excerption
 			p_article->excerption = 1;
 			break;
@@ -786,6 +1022,7 @@ int section_list_loader_launch(void)
 	int ret;
 	int32_t last_aid;
 	int article_count;
+	int appended_count;
 	int load_count;
 	int last_mid;
 	int watermark;
@@ -865,7 +1102,7 @@ int section_list_loader_launch(void)
 		{
 			last_aid = article_block_last_aid();
 
-			if ((ret = append_articles_from_db(last_aid + 1, 0, LOAD_ARTICLE_COUNT_LIMIT)) < 0)
+			if ((ret = append_articles_from_db(last_aid + 1, 0, LOAD_ARTICLE_COUNT_LIMIT, &appended_count)) < 0)
 			{
 				log_error("append_articles_from_db(start_aid = %d, global_lock = 0, limit = %d) error (%d)",
 						  last_aid + 1, LOAD_ARTICLE_COUNT_LIMIT, ret);
@@ -875,7 +1112,7 @@ int section_list_loader_launch(void)
 					SYS_conf_reload = 1; // Force reload section_list
 				}
 			}
-		} while (ret == LOAD_ARTICLE_COUNT_LIMIT && !SYS_server_exit);
+		} while (ret == APPEND_ARTICLES_RETRY && !SYS_server_exit);
 
 		load_count = article_block_article_count() - article_count;
 		if (load_count > 0)

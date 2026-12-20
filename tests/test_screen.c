@@ -17,6 +17,7 @@
 #include "log.h"
 #include "screen.h"
 #include "str_process.h"
+#include "text_meta.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -31,7 +32,14 @@ time_t BBS_login_tm = 0;
 time_t BBS_last_access_tm = 0;
 
 const char DATA_ACTIVE_BOARD[] = "data/active_board.txt";
-const char DATA_READ_HELP[] = "data/read_help.txt";
+const char DATA_ARTICLE_HELP[] = "data/article_help.txt";
+const char DATA_READER_HELP[] = "data/reader_help.txt";
+
+int link_page_show(const TEXT_META *meta)
+{
+	(void)meta;
+	return 0;
+}
 
 static int check_count = 0;
 static int failed_count = 0;
@@ -605,7 +613,7 @@ int main(int argc, char *argv[])
 	keys[9] = 'x';
 	keys[10] = KEY_LEFT;
 	set_keys(keys, 11);
-	n = (int)display_data_ex(page_data, n, page_offsets, 0, handler_msg, DATA_READ_HELP, NULL);
+	n = (int)display_data_ex(page_data, n, page_offsets, 0, handler_msg, DATA_ARTICLE_HELP, NULL);
 	CHECK(n == KEY_LEFT, "pager exits on Left");
 	CHECK(strstr(out_buf, "L00") != NULL && strstr(out_buf, "help hint") != NULL, "pager draws data and handler hint");
 	CHECK(BBS_last_access_tm > 0 && online_update_count > 0, "pager refreshes access and online action");
@@ -613,26 +621,26 @@ int main(int argc, char *argv[])
 	reset_case();
 	n = (int)build_lines(3);
 	push_key('K');
-	CHECK(display_data_ex(page_data, n, page_offsets, 1, handler_msg, DATA_READ_HELP, NULL) == 'K',
+	CHECK(display_data_ex(page_data, n, page_offsets, 1, handler_msg, DATA_ARTICLE_HELP, NULL) == 'K',
 		  "eof_exit=1 waits for a key and returns it");
 	CHECK(strstr(out_buf, "按任意键继续") != NULL, "eof_exit=1 shows the wait prompt");
 	CHECK(strstr(out_buf, "L02") != NULL, "short data is drawn before EOF");
 
 	reset_case();
 	n = (int)build_lines(3);
-	CHECK(display_data_ex(page_data, n, page_offsets, 2, handler_msg, DATA_READ_HELP, NULL) == 0,
+	CHECK(display_data_ex(page_data, n, page_offsets, 2, handler_msg, DATA_ARTICLE_HELP, NULL) == 0,
 		  "eof_exit=2 exits without a key");
 
 	reset_case();
 	n = (int)build_lines(3);
 	push_key(KEY_ESC);
-	CHECK(display_data_ex(page_data, n, page_offsets, 0, handler_msg, DATA_READ_HELP, NULL) == KEY_ESC,
+	CHECK(display_data_ex(page_data, n, page_offsets, 0, handler_msg, DATA_ARTICLE_HELP, NULL) == KEY_ESC,
 		  "eof_exit=0 waits for navigation and exits on ESC");
 
 	reset_case();
 	n = (int)build_lines(10);
 	push_key(99);
-	CHECK(display_data_ex(page_data, n, page_offsets, 0, handler_msg, DATA_READ_HELP, NULL) == 99,
+	CHECK(display_data_ex(page_data, n, page_offsets, 0, handler_msg, DATA_ARTICLE_HELP, NULL) == 99,
 		  "extended handler can stop the pager");
 
 	reset_case();
@@ -641,7 +649,7 @@ int main(int argc, char *argv[])
 		long line_start = 5;
 
 		push_key(KEY_RESIZE);
-		CHECK(display_data_ex(page_data, n, page_offsets, 0, handler_msg, DATA_READ_HELP, &line_start) == KEY_RESIZE,
+		CHECK(display_data_ex(page_data, n, page_offsets, 0, handler_msg, DATA_ARTICLE_HELP, &line_start) == KEY_RESIZE,
 			  "resize returns KEY_RESIZE");
 		CHECK(line_start == 5, "resize reports the top line");
 	}
@@ -653,7 +661,7 @@ int main(int argc, char *argv[])
 
 		too_small_default = 1;
 		push_key(KEY_NULL);
-		CHECK(display_data_ex(page_data, n, page_offsets, 0, handler_msg, DATA_READ_HELP, &line_start) == KEY_NULL,
+		CHECK(display_data_ex(page_data, n, page_offsets, 0, handler_msg, DATA_ARTICLE_HELP, &line_start) == KEY_NULL,
 			  "initial too-small screen returns KEY_NULL");
 	}
 

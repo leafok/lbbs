@@ -488,6 +488,7 @@ int main(int argc, char *argv[])
 	strncpy(a[5].title, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-toolong", sizeof(a[5].title) - 1);
 	strncpy(a[5].username, "author", sizeof(a[5].username) - 1);
 	a[5].sub_dt = now;
+	a[0].attachment_count = 1;
 
 	g_viewed_len = 7;
 	g_excerption_len = 7;
@@ -511,6 +512,7 @@ int main(int argc, char *argv[])
 	CHECK(print_lines[0][10] == ' ', "own article is viewed (plain flag)");
 	CHECK(strstr(print_lines[0], "owner") != NULL, "row shows the author");
 	CHECK(strstr(print_lines[0], "● Own topic") != NULL, "root article gets a bullet");
+	CHECK(strstr(print_lines[0], "@● Own topic") != NULL, "attachment marker sits before the title");
 	CHECK(strstr(print_lines[1], "● ") == NULL, "reply has no bullet");
 	CHECK(print_lines[1][10] == 'N', "unread article gets N");
 	CHECK(print_lines[2][10] == 'm', "viewed excerpted article gets m");
@@ -682,7 +684,7 @@ int main(int argc, char *argv[])
 	CHECK(show_top_count >= 3, "screen drawn for each command");
 	CHECK(any_line_contains(" 编  号   版块名称") && any_line_contains(" 编  号   发 布 者"),
 		  "name mode toggled and restored");
-	CHECK(display_file_count == 1 && strcmp(display_file_name, DATA_READ_HELP) == 0, "help shows read help");
+	CHECK(display_file_count == 1 && strcmp(display_file_name, DATA_ARTICLE_HELP) == 0, "help shows read help");
 	CHECK(section_display_count == 1 && strcmp(section_display_sname, "S2") == 0 && section_display_aid == 2,
 		  "Enter locates the selected article");
 	CHECK(favor_set_count == 1 && favor_set_aid == 2 && favor_set_state == 0, "- removes the selected favorite");

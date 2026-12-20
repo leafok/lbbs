@@ -48,7 +48,7 @@ jobs:
         	echo "${tarball} carries generated configuration or host keys" >&2
         	exit 1
         fi
-        for required in conf/bbsd.conf.default conf/menu.conf data/active_board.txt.eaw data/read_help.txt.eaw data/welcome.txt data/welcome.txt.eaw utils/bin/gen_top.php utils/conf/db_conn.conf.php.default docker-compose.yml .dockerignore Dockerfile/dockerfile.bbsd Dockerfile/php.ini; do
+        for required in conf/bbsd.conf.default conf/menu.conf data/active_board.txt.eaw data/article_help.txt.eaw data/user_help.txt.eaw data/welcome.txt data/welcome.txt.eaw utils/bin/gen_top.php utils/conf/db_conn.conf.php.default docker-compose.yml .dockerignore Dockerfile/dockerfile.bbsd Dockerfile/php.ini; do
         	if ! tar -tzf "${tarball}" | grep -q "/${required}$"; then
         		echo "${required} is missing from ${tarball}" >&2
         		exit 1

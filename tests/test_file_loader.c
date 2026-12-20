@@ -25,7 +25,7 @@ static const char *file_names[] = {
 	"data/register.txt",
 	"data/license.txt",
 	"data/login_error.txt",
-	"data/read_help.txt"};
+	"data/article_help.txt"};
 
 #define FILES_CAP 6
 #define PATH_CAP 512

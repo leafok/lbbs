@@ -137,7 +137,7 @@ static int article_favor_draw_items(const ARTICLE *p_articles[], char p_snames[]
 
 		moveto(4 + i, 1);
 
-		prints("  %7d %c %s%*s %s %s",
+		prints("  %7d %c %s%*s %s%c%s",
 			   p_articles[i]->aid,
 			   article_flag,
 			   (display_sname ? p_snames[i] : p_articles[i]->username),
@@ -146,6 +146,7 @@ static int article_favor_draw_items(const ARTICLE *p_articles[], char p_snames[]
 					: BBS_username_max_len - str_length(p_articles[i]->username, 1)),
 			   "",
 			   str_time,
+			   (p_articles[i]->attachment_count > 0 ? '@' : ' '),
 			   title_f);
 	}
 
@@ -458,7 +459,7 @@ int article_favor_display(ARTICLE_FAVOR *p_favor)
 			break;
 		case SHOW_HELP:
 			// Display help information
-			display_file(DATA_READ_HELP, 1);
+			display_file(DATA_ARTICLE_HELP, 1);
 			article_favor_draw_screen(display_sname);
 			break;
 		default:

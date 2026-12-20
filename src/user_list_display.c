@@ -529,7 +529,7 @@ int user_list_display(int online_user)
 		}
 		case SHOW_HELP:
 			// Display help information
-			display_file(DATA_READ_HELP, 1);
+			display_file(DATA_USER_HELP, 1);
 			user_list_draw_screen(online_user);
 			break;
 		default:

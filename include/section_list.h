@@ -38,6 +38,7 @@ struct article_t
 	int32_t sid;
 	int32_t cid;
 	int32_t uid;
+	int32_t attachment_count;
 	struct article_t *p_prior;		 // prior article
 	struct article_t *p_next;		 // next article
 	struct article_t *p_topic_prior; // same topic

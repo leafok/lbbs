@@ -12,6 +12,7 @@
 #include "common.h"
 #include "section_list.h"
 #include "str_process.h"
+#include "text_meta.h"
 
 // The article is cached once per display width so a viewer can pick the file that matches
 // its terminal, in a directory of its own. A screen wider than the last bucket reuses it.
@@ -49,5 +50,12 @@ extern void article_cache_cleanup(void);
 extern int article_cache_load(ARTICLE_CACHE *p_cache, const char *cache_dir, const ARTICLE *p_article);
 extern int article_cache_load_width(ARTICLE_CACHE *p_cache, const char *cache_dir, const ARTICLE *p_article, int cols);
 extern int article_cache_unload(ARTICLE_CACHE *p_cache);
+
+// Attachment/article-link metadata generated alongside the cache
+extern int article_cache_meta_exists(const char *cache_dir, const ARTICLE *p_article);
+extern int article_cache_generate_meta(const char *cache_dir, const ARTICLE *p_article, const char *content);
+extern int article_cache_update_meta_attachments(const char *cache_dir, const ARTICLE *p_article,
+                                                 const TEXT_META_ATTACHMENT *attachments, int attachment_count);
+extern int article_cache_load_meta(const char *cache_dir, const ARTICLE *p_article, TEXT_META *meta);
 
 #endif //_ARTICLE_CACHE_H_

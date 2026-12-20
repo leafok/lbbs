@@ -117,7 +117,8 @@ static void reset_schema(MYSQL *db)
 					  "AID int NOT NULL PRIMARY KEY, SID smallint NOT NULL DEFAULT 0, UID mediumint NOT NULL DEFAULT 0, "
 					  "TID mediumint NOT NULL DEFAULT 0, transship tinyint unsigned NOT NULL DEFAULT 0, "
 					  "excerption tinyint unsigned NOT NULL DEFAULT 0, gen_ex tinyint unsigned NOT NULL DEFAULT 0, "
-					  "`static` tinyint unsigned NOT NULL DEFAULT 0, visible tinyint unsigned NOT NULL DEFAULT 1"
+					  "`static` tinyint unsigned NOT NULL DEFAULT 0, visible tinyint unsigned NOT NULL DEFAULT 1, "
+					  "attachment_count smallint NOT NULL DEFAULT 0"
 					  ") ENGINE=InnoDB") == 0,
 		  "create temp bbs");
 	CHECK(run_sql(db, "DROP TEMPORARY TABLE IF EXISTS bbs_article_op") == 0, "drop temp bbs_article_op");

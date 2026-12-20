@@ -164,6 +164,62 @@ void article_cache_cleanup(void)
 {
 }
 
+static int meta_update_calls = 0;
+static int meta_update_fail_aid = 0;
+static int32_t meta_update_last_aid = 0;
+static int meta_update_last_count = 0;
+static char meta_update_first_filename[TEXT_META_FILENAME_MAX_LEN + 1];
+
+void text_meta_init(TEXT_META *meta)
+{
+	memset(meta, 0, sizeof(*meta));
+}
+
+int text_meta_add_attachment(TEXT_META *meta, int32_t file_aid, long size, const char *filename)
+{
+	TEXT_META_ATTACHMENT *att;
+
+	if (meta == NULL || filename == NULL || meta->attachment_count >= TEXT_META_MAX_ATTACHMENTS)
+	{
+		return -1;
+	}
+	att = &meta->attachments[meta->attachment_count++];
+	att->file_aid = file_aid;
+	att->size = size;
+	snprintf(att->filename, sizeof(att->filename), "%s", filename);
+	return 0;
+}
+
+int article_cache_load_meta(const char *cache_dir, const ARTICLE *p_article, TEXT_META *meta)
+{
+	(void)cache_dir;
+	(void)p_article;
+	text_meta_init(meta);
+	return -2;
+}
+
+int article_cache_update_meta_attachments(const char *cache_dir, const ARTICLE *p_article,
+										  const TEXT_META_ATTACHMENT *attachments, int attachment_count)
+{
+	(void)cache_dir;
+	meta_update_calls++;
+	meta_update_last_aid = (p_article != NULL ? p_article->aid : 0);
+	meta_update_last_count = attachment_count;
+	if (attachment_count > 0 && attachments != NULL)
+	{
+		snprintf(meta_update_first_filename, sizeof(meta_update_first_filename), "%s", attachments[0].filename);
+	}
+	else
+	{
+		meta_update_first_filename[0] = '\0';
+	}
+	if (p_article != NULL && p_article->aid == meta_update_fail_aid)
+	{
+		return -1;
+	}
+	return 0;
+}
+
 static int run_sql(MYSQL *db, const char *sql)
 {
 	if (mysql_query(db, sql) != 0)
@@ -177,7 +233,7 @@ static int run_sql(MYSQL *db, const char *sql)
 static int create_tables(MYSQL *db)
 {
 	static const char *ddl[] = {
-		"DROP TEMPORARY TABLE IF EXISTS section_class, section_config, section_master, user_list, bbs, bbs_content, bbs_article_op",
+		"DROP TEMPORARY TABLE IF EXISTS section_class, section_config, section_master, user_list, bbs, bbs_content, bbs_article_op, upload_file",
 		"CREATE TEMPORARY TABLE section_class (CID smallint NOT NULL PRIMARY KEY, enable tinyint NOT NULL DEFAULT 1) ENGINE=InnoDB",
 		"CREATE TEMPORARY TABLE section_config (SID smallint NOT NULL PRIMARY KEY, sname varchar(20) NOT NULL, "
 		" title varchar(40) NOT NULL, CID smallint NOT NULL, enable tinyint NOT NULL DEFAULT 1, "
@@ -190,12 +246,17 @@ static int create_tables(MYSQL *db)
 		"CREATE TEMPORARY TABLE bbs (AID int NOT NULL PRIMARY KEY, TID mediumint NOT NULL DEFAULT 0, "
 		" SID smallint NOT NULL DEFAULT 0, CID int NOT NULL DEFAULT 0, UID mediumint NOT NULL DEFAULT 0, "
 		" visible tinyint NOT NULL DEFAULT 1, excerption tinyint NOT NULL DEFAULT 0, ontop tinyint NOT NULL DEFAULT 0, "
-		" `lock` tinyint NOT NULL DEFAULT 0, transship tinyint NOT NULL DEFAULT 0, username varchar(20) DEFAULT '', "
+		" `lock` tinyint NOT NULL DEFAULT 0, transship tinyint NOT NULL DEFAULT 0, "
+		" attachment_count smallint NOT NULL DEFAULT 0, username varchar(20) DEFAULT '', "
 		" nickname varchar(20) DEFAULT '', title varchar(80) DEFAULT '', sub_dt datetime DEFAULT NULL, sub_ip varchar(45) DEFAULT ''"
 		") ENGINE=InnoDB",
 		"CREATE TEMPORARY TABLE bbs_content (CID int NOT NULL PRIMARY KEY, content longtext) ENGINE=InnoDB",
 		"CREATE TEMPORARY TABLE bbs_article_op (MID int NOT NULL AUTO_INCREMENT PRIMARY KEY, AID int NOT NULL DEFAULT 0, "
 		" type char(1) NOT NULL DEFAULT '') ENGINE=InnoDB",
+		"CREATE TEMPORARY TABLE upload_file (AID int NOT NULL PRIMARY KEY, ref_AID int NOT NULL DEFAULT 0, "
+		" size bigint NOT NULL DEFAULT 0, filename varchar(255) NOT NULL DEFAULT '', "
+		" `check` tinyint NOT NULL DEFAULT 0, deny tinyint NOT NULL DEFAULT 0, deleted tinyint NOT NULL DEFAULT 0"
+		") ENGINE=InnoDB",
 		NULL};
 
 	for (int i = 0; ddl[i] != NULL; i++)
@@ -290,6 +351,7 @@ int main(int argc, char *argv[])
 	SECTION_LIST *p_section;
 	SECTION_LIST *p_section2;
 	ARTICLE *p_article;
+	int append_count;
 
 	(void)argc;
 	(void)argv;
@@ -405,13 +467,28 @@ int main(int argc, char *argv[])
 	append_bbs(15, 14, 2, 15, 2, 1, 0, "reply15");
 	append_bbs(16, 0, 2, 16, 1, 0, 0, "hidden root16");
 	append_bbs(17, 16, 2, 17, 2, 1, 0, "reply to hidden root");
+	CHECK(run_sql(db, "UPDATE bbs SET attachment_count = 2 WHERE AID = 10") == 0 &&
+			  run_sql(db, "INSERT INTO upload_file (AID, ref_AID, size, filename, `check`, deny, deleted) VALUES "
+						  "(101, 10, 12, 'approved.txt', 1, 0, 0), (102, 10, 34, 'pending.txt', 0, 0, 0), "
+						  "(103, 10, 56, 'denied.txt', 1, 1, 0), (104, 10, 78, 'deleted.txt', 1, 0, 1), "
+						  "(105, 10, 90, 'a b.bin', 1, 0, 0)") == 0,
+		  "seed attachment count and upload rows on root10");
 
+	meta_update_calls = 0;
+	meta_update_last_aid = 0;
+	meta_update_last_count = 0;
+	meta_update_first_filename[0] = '\0';
 	cache_calls = 0;
-	CHECK(append_articles_from_db(10, 0, 100) == 8, "eight articles are appended");
+	CHECK(append_articles_from_db(10, 0, 100, &append_count) == 0 && append_count == 8,
+		  "eight articles are appended");
 	CHECK(cache_calls == 8, "each appended article generates cache");
 	p_article = article_block_find_by_aid(10);
-	CHECK(p_article != NULL && p_article->sid == 1 && p_article->tid == 0 && p_article->visible == 1,
+	CHECK(p_article != NULL && p_article->sid == 1 && p_article->tid == 0 && p_article->visible == 1 &&
+			  p_article->attachment_count == 2,
 		  "root article fields are loaded");
+	CHECK(meta_update_calls == 1 && meta_update_last_aid == 10 && meta_update_last_count == 2 &&
+			  strcmp(meta_update_first_filename, "approved.txt") == 0,
+		  "loader writes only approved attachments into meta");
 	p_article = article_block_find_by_aid(11);
 	CHECK(p_article != NULL && p_article->tid == 10 && p_article->visible == 1, "visible reply keeps its topic");
 	p_article = article_block_find_by_aid(12);
@@ -430,7 +507,8 @@ int main(int argc, char *argv[])
 	cleanup_pools();
 	setup_pools();
 	CHECK(load_section_config_from_db(0) == 0, "sections reload");
-	CHECK(append_articles_from_db(11, 0, 2) == 2, "start_aid and limit bound the batch");
+	CHECK(append_articles_from_db(11, 0, 2, &append_count) == APPEND_ARTICLES_RETRY && append_count == 2,
+		  "start_aid and limit bound the batch");
 	CHECK(article_block_find_by_aid(10) == NULL && article_block_find_by_aid(11) != NULL &&
 			  article_block_find_by_aid(12) != NULL,
 		  "only the selected range is appended");
@@ -439,14 +517,16 @@ int main(int argc, char *argv[])
 	cleanup_pools();
 	setup_pools();
 	CHECK(load_section_config_from_db(0) == 0, "sections reload for global lock");
-	CHECK(append_articles_from_db(10, 1, 100) == 8, "global lock append succeeds");
+	CHECK(append_articles_from_db(10, 1, 100, &append_count) == 0 && append_count == 8,
+		  "global lock append succeeds");
 
 	// shutdown and cache failure paths
 	cleanup_pools();
 	setup_pools();
 	CHECK(load_section_config_from_db(0) == 0, "sections reload for shutdown");
 	SYS_server_exit = 1;
-	CHECK(append_articles_from_db(10, 0, 100) == 0 && article_block_find_by_aid(10) == NULL,
+	CHECK(append_articles_from_db(10, 0, 100, &append_count) == 0 && append_count == 0 &&
+			  article_block_find_by_aid(10) == NULL,
 		  "shutdown stops before appending");
 	SYS_server_exit = 0;
 
@@ -454,22 +534,26 @@ int main(int argc, char *argv[])
 	setup_pools();
 	CHECK(load_section_config_from_db(0) == 0, "sections reload for cache failure");
 	cache_fail_aid = 11;
-	CHECK(append_articles_from_db(10, 0, 100) == -4, "cache generation failure returns -4");
+	CHECK(append_articles_from_db(10, 0, 100, &append_count) == -4,
+		  "cache generation failure returns -4");
 	CHECK(article_block_find_by_aid(10) != NULL && article_block_find_by_aid(11) != NULL &&
 			  article_block_find_by_aid(12) == NULL,
 		  "failure stops right after the failing article");
 	cache_fail_aid = 0;
 
 	CHECK(run_sql(db, "DROP TEMPORARY TABLE bbs_content") == 0, "drop bbs_content");
-	CHECK(append_articles_from_db(10, 0, 100) == -2, "article query failure returns -2");
+	CHECK(append_articles_from_db(10, 0, 100, &append_count) == -2,
+		  "article query failure returns -2");
 	reset_db(db);
 	CHECK(load_section_config_from_db(0) == 0, "sections reload for unknown section");
 	CHECK(run_sql(db, "INSERT INTO bbs (AID, TID, SID, CID, UID) VALUES (99, 0, 99, 99, 1)") == 0 &&
 			  run_sql(db, "INSERT INTO bbs_content (CID, content) VALUES (99, 'unknown')") == 0,
 		  "seed unknown-section article");
-	CHECK(append_articles_from_db(99, 0, 10) == ERR_UNKNOWN_SECTION, "unknown section returns ERR_UNKNOWN_SECTION");
+	CHECK(append_articles_from_db(99, 0, 10, &append_count) == ERR_UNKNOWN_SECTION,
+		  "unknown section returns ERR_UNKNOWN_SECTION");
 	test_db = NULL;
-	CHECK(append_articles_from_db(99, 0, 10) == -1, "append without connection returns -1");
+	CHECK(append_articles_from_db(99, 0, 10, &append_count) == -1,
+		  "append without connection returns -1");
 	test_db = db;
 
 	printf("Testing #3: set_last_article_op_log_from_db ...\n");
@@ -495,7 +579,8 @@ int main(int argc, char *argv[])
 	append_bbs(22, 20, 1, 22, 2, 1, 0, "reply22");
 	append_bbs(23, 0, 1, 23, 1, 1, 0, "root23");
 	append_bbs(24, 0, 1, 24, 1, 1, 0, "move24");
-	CHECK(append_articles_from_db(20, 0, 100) == 5, "articles load for op log");
+	CHECK(append_articles_from_db(20, 0, 100, &append_count) == 0 && append_count == 5,
+		  "articles load for op log");
 	section_list_set_last_article_op_log_mid(0);
 	CHECK(run_sql(db, "INSERT INTO bbs_article_op (MID, AID, type) VALUES "
 					  "(1, 20, 'A'), (2, 20, 'D'), (3, 22, 'X'), (4, 20, 'S'), "
@@ -564,6 +649,40 @@ int main(int argc, char *argv[])
 	CHECK(run_sql(db, "INSERT INTO bbs_article_op (MID, AID, type) VALUES (22, 21, 'T')") == 0,
 		  "seed T without bbs row");
 	CHECK(apply_article_op_log_from_db(100) == -4, "T without a bbs row returns -4");
+
+	CHECK(run_sql(db, "DELETE FROM bbs_article_op WHERE MID = 22") == 0, "remove T op for C test");
+	section_list_set_last_article_op_log_mid(14);
+	CHECK(run_sql(db, "UPDATE bbs SET attachment_count = 2 WHERE AID = 23") == 0 &&
+			  run_sql(db, "INSERT INTO upload_file (AID, ref_AID, size, filename, `check`, deny, deleted) VALUES "
+						  "(201, 23, 5, 'c.txt', 1, 0, 0), (202, 23, 6, 'p.txt', 0, 0, 0)") == 0 &&
+			  run_sql(db, "INSERT INTO bbs_article_op (MID, AID, type) VALUES (22, 23, 'C')") == 0,
+		  "seed C operation");
+	CHECK(apply_article_op_log_from_db(100) == 1 && section_list_last_article_op_log_mid() == 22,
+		  "C operation advances the watermark");
+	p_article = article_block_find_by_aid(23);
+	CHECK(p_article != NULL && p_article->attachment_count == 1, "C sets attachment count from approved upload rows");
+	CHECK(meta_update_last_aid == 23 && meta_update_last_count == 1 &&
+			  strcmp(meta_update_first_filename, "c.txt") == 0,
+		  "C writes only approved attachments into meta");
+
+	CHECK(run_sql(db, "DELETE FROM bbs_article_op WHERE MID = 22") == 0 &&
+			  run_sql(db, "UPDATE bbs SET attachment_count = 0 WHERE AID = 23") == 0 &&
+			  run_sql(db, "UPDATE upload_file SET deleted = 1 WHERE ref_AID = 23") == 0 &&
+			  run_sql(db, "INSERT INTO bbs_article_op (MID, AID, type) VALUES (22, 23, 'C')") == 0,
+		  "seed C operation clearing attachments");
+	section_list_set_last_article_op_log_mid(14);
+	CHECK(apply_article_op_log_from_db(100) == 1 && section_list_last_article_op_log_mid() == 22,
+		  "C clear operation advances the watermark");
+	p_article = article_block_find_by_aid(23);
+	CHECK(p_article != NULL && p_article->attachment_count == 0 && meta_update_last_count == 0 &&
+			  meta_update_first_filename[0] == '\0',
+		  "C clears attachments from meta");
+
+	CHECK(run_sql(db, "DELETE FROM bbs_article_op WHERE MID = 22") == 0, "remove C op");
+	section_list_set_last_article_op_log_mid(14);
+	CHECK(run_sql(db, "INSERT INTO bbs_article_op (MID, AID, type) VALUES (22, 21, 'T')") == 0,
+		  "seed T without bbs row again");
+	CHECK(apply_article_op_log_from_db(100) == -4, "T without a bbs row still returns -4");
 
 	section_list_set_last_article_op_log_mid(14);
 	test_db = NULL;

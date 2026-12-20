@@ -15,6 +15,7 @@
 #include "editor.h"
 #include "io.h"
 #include "lml.h"
+#include "link_page.h"
 #include "log.h"
 #include "login.h"
 #include "memory_pool.h"
@@ -1977,7 +1978,17 @@ static void editor_preview(const EDITOR_DATA *p_editor_data, const EDITOR_VIEW *
 
 		top_total = line_total;
 		ret = display_data_ex(p_render, line_total, p_offsets, 0,
-							  display_file_key_handler, DATA_READ_HELP, &line_start);
+							  display_file_key_handler, DATA_READER_HELP, &line_start);
+
+		if (ret == Ctrl('A'))
+		{
+			TEXT_META meta;
+
+			text_meta_init(&meta);
+			text_meta_extract_articles(&meta, p_src);
+			link_page_show(&meta);
+			ret = KEY_RESIZE;
+		}
 
 		if (ret != KEY_RESIZE || SYS_server_exit)
 		{

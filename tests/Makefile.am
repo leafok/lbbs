@@ -6,7 +6,7 @@ unit_TESTS = test_trie_dict test_file_loader test_section_list test_lml test_art
 			 test_section_list_loader test_user_list test_bbs_net test_section_list_display test_database test_lru_cache \
 			 test_article_op test_data_file_mgr test_ws test_e2e_bbsd test_base64 test_article_op_db \
 			 test_article_del_db test_user_info_update_db test_user_info_display test_article_favor_display \
-			 test_menu_proc test_bbsd_cli test_article_post_db test_login_db test_screen test_user_list_display test_section_list_loader_db test_user_list_db test_chicken
+			 test_menu_proc test_bbsd_cli test_article_post_db test_login_db test_screen test_user_list_display test_section_list_loader_db test_user_list_db test_chicken test_text_meta
 
 TESTS = $(unit_TESTS)
 EXTRA_DIST = e2e_schema.sql
@@ -20,6 +20,7 @@ test_file_loader_SOURCES = ${SRC}/file_loader.c ${SRC}/log.c ${SRC}/str_process.
 test_section_list_SOURCES = ${SRC}/bbs.c ${SRC}/common.c ${SRC}/database.c ${SRC}/log.c ${SRC}/section_list.c test_section_list.c \
 							${SRC}/trie_dict.c ${SRC}/user_list.c ${SRC}/user_priv.c ${SRC}/user_stat.c
 test_lml_SOURCES = ${SRC}/lml.c ${SRC}/log.c ${SRC}/str_process.c test_lml.c ${SRC}/trie_dict.c
+test_text_meta_SOURCES = ${SRC}/lml.c ${SRC}/log.c ${SRC}/str_process.c ${SRC}/text_meta.c test_text_meta.c ${SRC}/trie_dict.c
 test_ws_SOURCES = ${SRC}/base64.c ${SRC}/ws.c ${SRC}/log.c test_ws.c
 # test_e2e_bbsd runs the built daemon against the LBBS_TEST_DB_* database; it prints SKIP without
 # those variables. The source/build paths are passed because the test copies data files and execs
@@ -53,12 +54,12 @@ test_user_stat_SOURCES = ${SRC}/bbs.c ${SRC}/common.c ${SRC}/database.c ${SRC}/l
 						 ${SRC}/trie_dict.c ${SRC}/user_list.c ${SRC}/user_priv.c ${SRC}/user_stat.c
 test_menu_SOURCES = ${SRC}/log.c ${SRC}/menu.c test_menu.c ${SRC}/trie_dict.c ${SRC}/user_priv.c
 test_editor_SOURCES = ${SRC}/editor.c ${SRC}/lml.c ${SRC}/log.c ${SRC}/memory_pool.c ${SRC}/str_process.c test_editor.c \
-					  ${SRC}/trie_dict.c
+					  ${SRC}/text_meta.c ${SRC}/trie_dict.c
 # test_data_file_mgr.c takes data_file_mgr.c in as source for its file table, so the module is
 # not compiled a second time here; the editor, its pools and the screen stubs carry the rest
 test_data_file_mgr_CPPFLAGS = -I${top_srcdir}/src
 test_data_file_mgr_SOURCES = ${SRC}/common.c ${SRC}/editor.c ${SRC}/log.c ${SRC}/memory_pool.c ${SRC}/str_process.c test_data_file_mgr.c
-test_article_cache_SOURCES = ${SRC}/article_cache.c ${SRC}/lml.c ${SRC}/log.c ${SRC}/str_process.c test_article_cache.c ${SRC}/trie_dict.c
+test_article_cache_SOURCES = ${SRC}/article_cache.c ${SRC}/lml.c ${SRC}/log.c ${SRC}/str_process.c test_article_cache.c ${SRC}/text_meta.c ${SRC}/trie_dict.c
 test_common_SOURCES = ${SRC}/common.c test_common.c
 test_bbs_cmd_SOURCES = ${SRC}/bbs_cmd.c ${SRC}/common.c ${SRC}/log.c test_bbs_cmd.c ${SRC}/trie_dict.c
 test_init_SOURCES = ${SRC}/init.c ${SRC}/log.c test_init.c
@@ -69,7 +70,7 @@ test_log_SOURCES = ${SRC}/log.c test_log.c
 # more; the module is not compiled a second time here.
 test_section_list_loader_CPPFLAGS = -I${top_srcdir}/src
 test_section_list_loader_SOURCES = ${SRC}/article_cache.c ${SRC}/bbs.c ${SRC}/common.c ${SRC}/database.c ${SRC}/ip_mask.c ${SRC}/log.c \
-								   ${SRC}/lml.c ${SRC}/section_list_loader.c ${SRC}/str_process.c \
+								   ${SRC}/lml.c ${SRC}/section_list_loader.c ${SRC}/str_process.c ${SRC}/text_meta.c \
 								   test_section_list_loader.c ${SRC}/trie_dict.c ${SRC}/user_list.c ${SRC}/user_priv.c ${SRC}/user_stat.c
 test_user_list_SOURCES = ${SRC}/bbs.c ${SRC}/common.c ${SRC}/database.c ${SRC}/log.c ${SRC}/section_list.c test_user_list.c \
 						 ${SRC}/trie_dict.c ${SRC}/user_list.c ${SRC}/user_priv.c ${SRC}/user_stat.c
@@ -121,7 +122,7 @@ test_login_db_CPPFLAGS = -I${top_srcdir}/src
 test_login_db_SOURCES = ${SRC}/bbs.c ${SRC}/common.c ${SRC}/database.c ${SRC}/ip_mask.c ${SRC}/log.c \
 						${SRC}/user_priv.c test_login_db.c
 test_screen_CPPFLAGS = -I${top_srcdir}/src
-test_screen_SOURCES = ${SRC}/screen.c ${SRC}/str_process.c test_screen.c
+test_screen_SOURCES = ${SRC}/screen.c ${SRC}/str_process.c ${SRC}/lml.c ${SRC}/text_meta.c test_screen.c ${SRC}/trie_dict.c
 test_user_list_display_CPPFLAGS = -I${top_srcdir}/src
 test_user_list_display_SOURCES = ${SRC}/str_process.c test_user_list_display.c
 test_section_list_loader_db_CPPFLAGS = -I${top_srcdir}/src

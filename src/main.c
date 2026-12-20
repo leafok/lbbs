@@ -187,6 +187,7 @@ int main(int argc, char *argv[])
 	int ret;
 	int last_aid;
 	int start_aid;
+	int appended_count;
 	struct sigaction act = {0};
 	int i;
 	int j;
@@ -479,7 +480,7 @@ int main(int argc, char *argv[])
 	{
 		start_aid = last_aid + 1;
 
-		if ((ret = append_articles_from_db(start_aid, 1, LOAD_ARTICLE_COUNT_LIMIT)) < 0)
+		if ((ret = append_articles_from_db(start_aid, 1, LOAD_ARTICLE_COUNT_LIMIT, &appended_count)) < 0)
 		{
 			log_error("append_articles_from_db(start_aid = %d, global_lock = 1, limit = %d) error (%d), refusing to start",
 					  start_aid, LOAD_ARTICLE_COUNT_LIMIT, ret);
@@ -487,7 +488,7 @@ int main(int argc, char *argv[])
 		}
 
 		last_aid = article_block_last_aid();
-	} while (ret == LOAD_ARTICLE_COUNT_LIMIT);
+	} while (ret == APPEND_ARTICLES_RETRY);
 
 	// An article pool with no block yet reports -1, which here means nothing was loaded
 	ret = article_block_article_count();

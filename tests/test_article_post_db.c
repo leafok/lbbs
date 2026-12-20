@@ -388,6 +388,7 @@ static int create_tables(MYSQL *db)
 		"  TID mediumint NOT NULL DEFAULT 0, UID mediumint NOT NULL DEFAULT 0,"
 		"  username varchar(20) DEFAULT NULL, nickname varchar(20) DEFAULT NULL,"
 		"  title varchar(80) DEFAULT NULL, CID int NOT NULL DEFAULT 0,"
+		"  attachment_count smallint NOT NULL DEFAULT 0,"
 		"  transship tinyint unsigned NOT NULL DEFAULT 0, sub_dt datetime DEFAULT NULL,"
 		"  sub_ip varchar(45) DEFAULT NULL, reply_note tinyint unsigned NOT NULL DEFAULT 1,"
 		"  exp mediumint NOT NULL DEFAULT 0, last_reply_dt datetime DEFAULT NULL,"

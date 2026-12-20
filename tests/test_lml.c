@@ -360,6 +360,85 @@ static int test_branch_paths(void)
 	return 0;
 }
 
+static int test_extract_article_links(void)
+{
+	char out[STR_OUT_BUF_SIZE];
+	int32_t aids[8];
+	int count;
+	int len;
+
+	printf("Test #8: article link extraction\n");
+
+	// Multiple tags are collected in order, repeated ids are collapsed, and malformed or
+	// non-positive ids are ignored
+	count = -1;
+	len = lml_extract_article_links("a[article 34]b[ARTICLE 12 ]c[article 34]d[article 0]"
+									"[article x]e[article -5]f[article 56]g[/article]",
+									aids, 8, &count);
+	if (len != 0 || count != 3 || aids[0] != 12 || aids[1] != 34 || aids[2] != 56)
+	{
+		printf("article link extraction mismatch: len=%d count=%d [%d,%d,%d]\n",
+			   len, count, count > 0 ? aids[0] : -1, count > 1 ? aids[1] : -1, count > 2 ? aids[2] : -1);
+		return -1;
+	}
+
+	// An unclosed tag, a dangling close tag and an overflowing id contribute nothing
+	count = -1;
+	len = lml_extract_article_links("[article 21[article 999999999999[/article][article 22]",
+									aids, 8, &count);
+	if (len != 0 || count != 1 || aids[0] != 22)
+	{
+		printf("malformed article tag mismatch: len=%d count=%d\n", len, count);
+		return -1;
+	}
+
+	// Capacity bounds the collected array while ids before it still arrive
+	count = -1;
+	len = lml_extract_article_links("[article 1][article 2][article 3]", aids, 2, &count);
+	if (len != 0 || count != 2 || aids[0] != 1 || aids[1] != 2)
+	{
+		printf("article link capacity mismatch: len=%d count=%d\n", len, count);
+		return -1;
+	}
+
+	// [plain] and [nolml] disable tag parsing, so tags behind them are literal text
+	count = -1;
+	len = lml_extract_article_links("[article 7][plain][article 8][article 9]", aids, 8, &count);
+	if (len != 0 || count != 1 || aids[0] != 7)
+	{
+		printf("[plain] article extraction mismatch: len=%d count=%d\n", len, count);
+		return -1;
+	}
+
+	count = -1;
+	len = lml_extract_article_links("[article 10][nolml][article 11]", aids, 8, &count);
+	if (len != 0 || count != 1 || aids[0] != 10)
+	{
+		printf("[nolml] article extraction mismatch: len=%d count=%d\n", len, count);
+		return -1;
+	}
+
+	// Extracting does not replace the normal rendering output
+	len = lml_render("[article 12]click[/article]", out, sizeof(out), 80, 0);
+	if (len != (int)strlen(out) || strcmp(out, "click（文章: 12）") != 0)
+	{
+		printf("article render output mismatch: len=%d [%s]\n", len, out);
+		return -1;
+	}
+
+	if (lml_extract_article_links(NULL, aids, 8, &count) != -1 ||
+		lml_extract_article_links("[article 1]", NULL, 8, &count) != -1 ||
+		lml_extract_article_links("[article 1]", aids, 8, NULL) != -1)
+	{
+		printf("article link extraction accepted a NULL argument\n");
+		return -1;
+	}
+
+	printf("Test #8: Done\n\n");
+
+	return 0;
+}
+
 static int test_quote_level_underflow(void)
 {
 	static const char input[] = ": : [/quote]\n: : [/quote]\n[quote]";
@@ -488,6 +567,11 @@ int main(int argc, char *argv[])
 	}
 
 	if (test_quote_level_underflow() != 0)
+	{
+		return -1;
+	}
+
+	if (test_extract_article_links() != 0)
 	{
 		return -1;
 	}

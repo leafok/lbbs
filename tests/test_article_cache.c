@@ -1499,6 +1499,63 @@ static void test_generate_needs_widest_mode(void)
 	printf("Completed testing #13: %d of %d checks passed\n", check_count - failed_count, check_count);
 }
 
+static void test_meta_attachments(void)
+{
+	ARTICLE article;
+	TEXT_META_ATTACHMENT attachments[2];
+	TEXT_META meta;
+	char meta_path[FILE_PATH_LEN];
+	int ret;
+
+	printf("Testing #14 ...");
+
+	make_section();
+	make_article(&article, 11214, 14, "tester", "Tester", "Meta attachments");
+
+	ret = article_cache_generate(CACHE_DIR_PATH, &article, &section,
+								 "see [article 77] and [article 88]\n", TEST_SUB_IP);
+	check_int(ret, 0, "article_cache_generate() for meta attachments");
+
+	ret = article_cache_load_meta(CACHE_DIR_PATH, &article, &meta);
+	check_int(ret, 0, "article_cache_load_meta() after generation");
+	check_int(meta.article_count, 2, "metadata keeps article links");
+	check_int(meta.attachment_count, 0, "metadata starts without attachments");
+
+	memset(attachments, 0, sizeof(attachments));
+	attachments[0].file_aid = 701;
+	attachments[0].size = 123;
+	snprintf(attachments[0].filename, sizeof(attachments[0].filename), "a b.bin");
+	attachments[1].file_aid = 702;
+	attachments[1].size = 456;
+	snprintf(attachments[1].filename, sizeof(attachments[1].filename), "second.txt");
+
+	ret = article_cache_update_meta_attachments(CACHE_DIR_PATH, &article, attachments, 2);
+	check_int(ret, 0, "article_cache_update_meta_attachments() writes approved attachments");
+
+	ret = article_cache_load_meta(CACHE_DIR_PATH, &article, &meta);
+	check_int(ret, 0, "article_cache_load_meta() after attachment update");
+	check_int(meta.article_count, 2, "attachment update keeps article links");
+	check_int(meta.attachment_count, 2, "metadata contains the approved attachments");
+	check_true(meta.attachments[0].file_aid == 701 && meta.attachments[0].size == 123 &&
+				   strcmp(meta.attachments[0].filename, "a b.bin") == 0,
+			   "first attachment fields round-trip");
+	check_true(meta.attachments[1].file_aid == 702 && meta.attachments[1].size == 456 &&
+				   strcmp(meta.attachments[1].filename, "second.txt") == 0,
+			   "second attachment fields round-trip");
+
+	ret = article_cache_update_meta_attachments(CACHE_DIR_PATH, &article, NULL, 0);
+	check_int(ret, 0, "article_cache_update_meta_attachments() clears attachments");
+	ret = article_cache_load_meta(CACHE_DIR_PATH, &article, &meta);
+	check_int(ret, 0, "article_cache_load_meta() after attachment clear");
+	check_int(meta.article_count, 2, "clearing attachments keeps article links");
+	check_int(meta.attachment_count, 0, "metadata has no attachments after clear");
+
+	snprintf(meta_path, sizeof(meta_path), "%s/%d.meta", CACHE_DIR_PATH, article.cid);
+	check_true(access(meta_path, F_OK) == 0, "metadata file remains after clearing attachments");
+
+	printf("Completed testing #14: %d of %d checks passed\n", check_count - failed_count, check_count);
+}
+
 static void remove_cache_dir(void)
 {
 	DIR *dp;
@@ -1611,6 +1668,7 @@ int main(void)
 	test_after_cleanup();
 	test_width_buckets();
 	test_generate_needs_widest_mode();
+	test_meta_attachments();
 
 	lml_cleanup();
 	trie_dict_cleanup();
