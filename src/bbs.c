@@ -71,6 +71,15 @@ time_t BBS_current_action_tm;
 
 const int BBS_current_action_refresh_interval = 60; // 1 minute
 
+int BBS_mail_notify_flags = BBS_mail_notify_none;
+time_t BBS_mail_check_tm = 0;
+const int BBS_mail_check_interval = 60; // 1 minute
+int32_t BBS_mail_seen_private_mid = 0;
+int32_t BBS_mail_seen_reply_mid = 0;
+int32_t BBS_mail_seen_sysop_mid = 0;
+int32_t BBS_mail_slot_index = -1;
+uint32_t BBS_mail_slot_generation = 0;
+
 static const int astro_dates[] = {
 	21, 20, 21, 21, 22, 22, 23, 24, 24, 24, 23, 22};
 

@@ -159,6 +159,11 @@ int bbs_center(void)
 
 	BBS_last_access_tm = t_last_action = time(NULL);
 
+	if (user_online_update("MENU") < 0)
+	{
+		log_error("user_online_update(MENU) error");
+	}
+
 	clearscr();
 
 	show_top("", BBS_name, "");
@@ -177,19 +182,20 @@ int bbs_center(void)
 			log_debug("Debug: BBS_last_access_tm is updated");
 		}
 
+		if (user_online_update("MENU") < 0)
+		{
+			log_error("user_online_update(MENU) error");
+		}
+
 		if (bbs_menu.choose_step == 0 && time(NULL) - t_last_action >= 10)
 		{
 			t_last_action = time(NULL);
 
+			show_top("", BBS_name, "");
 			show_active_board();
 			show_bottom("");
 			display_menu_cursor(&bbs_menu, 1);
 			iflush();
-		}
-
-		if (user_online_update("MENU") < 0)
-		{
-			log_error("user_online_update(MENU) error");
 		}
 
 		switch (ch)

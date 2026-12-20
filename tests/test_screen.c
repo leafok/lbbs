@@ -30,6 +30,7 @@ volatile int SYS_server_exit = 0;
 char BBS_username[BBS_username_max_len + 1] = "alice";
 time_t BBS_login_tm = 0;
 time_t BBS_last_access_tm = 0;
+int BBS_mail_notify_flags = BBS_mail_notify_none;
 
 const char DATA_ACTIVE_BOARD[] = "data/active_board.txt";
 const char DATA_ARTICLE_HELP[] = "data/article_help.txt";
@@ -291,6 +292,7 @@ static void reset_case(void)
 	snprintf(BBS_username, sizeof(BBS_username), "alice");
 	BBS_login_tm = time(NULL);
 	BBS_last_access_tm = 0;
+	BBS_mail_notify_flags = BBS_mail_notify_none;
 }
 
 static void push_utf8_zhong(void)
@@ -696,10 +698,29 @@ int main(int argc, char *argv[])
 	CHECK(show_top("Left", "Mid", "Right") == 0, "show_top succeeds");
 	CHECK(strstr(out_buf, "Left") != NULL && strstr(out_buf, "Mid") != NULL && strstr(out_buf, "Right") != NULL,
 		  "show_top prints all three fields");
+	CHECK(strstr(out_buf, "\033[5m") == NULL, "normal top text does not blink");
 
 	reset_case();
 	screen_cols = 100;
 	CHECK(show_top("L", "M", "R") == 0 && strstr(out_buf, "L") != NULL, "show_top scales to wide screens");
+
+	reset_case();
+	BBS_mail_notify_flags = BBS_mail_notify_mail;
+	CHECK(show_top("Left", "Mid", "Right") == 0 && strstr(out_buf, "[有新的信件]") != NULL &&
+			  strstr(out_buf, "\033[5m[有新的信件]\033[m\033[1;44m") != NULL && strstr(out_buf, "Mid") == NULL,
+		  "show_top blinks the new mail hint in the middle");
+
+	reset_case();
+	BBS_mail_notify_flags = BBS_mail_notify_reply;
+	CHECK(show_top("Left", "Mid", "Right") == 0 && strstr(out_buf, "[有新的文章回复]") != NULL &&
+			  strstr(out_buf, "\033[5m[有新的文章回复]\033[m\033[1;44m") != NULL && strstr(out_buf, "Mid") == NULL,
+		  "show_top blinks the reply hint in the middle");
+
+	reset_case();
+	BBS_mail_notify_flags = BBS_mail_notify_mail | BBS_mail_notify_reply;
+	CHECK(show_top("Left", "Mid", "Right") == 0 && strstr(out_buf, "[有新的信件/文章回复]") != NULL &&
+			  strstr(out_buf, "\033[5m[有新的信件/文章回复]\033[m\033[1;44m") != NULL && strstr(out_buf, "Mid") == NULL,
+		  "show_top blinks both unread categories in the middle");
 
 	reset_case();
 	snprintf(BBS_username, sizeof(BBS_username), "alice");

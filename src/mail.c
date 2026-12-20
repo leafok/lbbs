@@ -1890,6 +1890,11 @@ static int mail_list_display(int box)
 		return 0;
 	}
 
+	if (user_mail_notify_sync(box == MAIL_BOX_INBOX, box == MAIL_BOX_REPLY) < 0)
+	{
+		log_error("user_mail_notify_sync(box=%d) error", box);
+	}
+
 	memset(&list, 0, sizeof(list));
 	if (mail_list_load(&list, box) < 0)
 	{

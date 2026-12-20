@@ -11,6 +11,7 @@
 
 #include <time.h>
 #include <netinet/in.h>
+#include <stdint.h>
 
 enum bbs_const_t
 {
@@ -112,6 +113,23 @@ extern time_t BBS_last_access_tm;
 extern char BBS_current_action[BBS_current_action_max_len + 1];
 extern time_t BBS_current_action_tm;
 extern const int BBS_current_action_refresh_interval;
+
+// Unread mail flags shown by show_top() in the middle of the top row
+enum bbs_mail_notify_t
+{
+	BBS_mail_notify_none = 0,
+	BBS_mail_notify_mail = 1 << 0,
+	BBS_mail_notify_reply = 1 << 1,
+};
+
+extern int BBS_mail_notify_flags;
+extern time_t BBS_mail_check_tm;
+extern const int BBS_mail_check_interval;
+extern int32_t BBS_mail_seen_private_mid;
+extern int32_t BBS_mail_seen_reply_mid;
+extern int32_t BBS_mail_seen_sysop_mid;
+extern int32_t BBS_mail_slot_index;
+extern uint32_t BBS_mail_slot_generation;
 
 extern const char *get_astro_name(time_t birthday);
 extern int get_user_level(int point);

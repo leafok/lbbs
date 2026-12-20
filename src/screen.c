@@ -37,7 +37,7 @@ const char CTRL_SEQ_CLR_LINE[] = "\033[K";
 static const int ACTIVE_BOARD_HEIGHT = 8;
 
 static const int STR_TOP_LEFT_MAX_LEN = 80;
-static const int STR_TOP_MIDDLE_MAX_LEN = 40;
+static const int STR_TOP_MIDDLE_MAX_LEN = 44;
 static const int STR_TOP_RIGHT_MAX_LEN = 80;
 
 static size_t get_time_str(char *s, size_t len)
@@ -1070,6 +1070,9 @@ int show_top(const char *str_left, const char *str_middle, const char *str_right
 	char str_left_f[STR_TOP_LEFT_MAX_LEN + 1];
 	char str_middle_f[STR_TOP_MIDDLE_MAX_LEN + 1];
 	char str_right_f[STR_TOP_RIGHT_MAX_LEN + 1];
+	const char *middle_src = str_middle;
+	const char *middle_prefix = "";
+	const char *middle_suffix = "";
 	int str_left_len;
 	int str_middle_len;
 	int str_right_len;
@@ -1077,14 +1080,33 @@ int show_top(const char *str_left, const char *str_middle, const char *str_right
 	int eol;
 	int len;
 
+	if ((BBS_mail_notify_flags & (BBS_mail_notify_mail | BBS_mail_notify_reply)) != 0)
+	{
+		if ((BBS_mail_notify_flags & BBS_mail_notify_mail) != 0 &&
+			(BBS_mail_notify_flags & BBS_mail_notify_reply) != 0)
+		{
+			middle_src = "[有新的信件/文章回复]";
+		}
+		else if ((BBS_mail_notify_flags & BBS_mail_notify_reply) != 0)
+		{
+			middle_src = "[有新的文章回复]";
+		}
+		else
+		{
+			middle_src = "[有新的信件]";
+		}
+		middle_prefix = "\033[5m";
+		middle_suffix = "\033[m\033[1;44m";
+	}
+
 	strncpy(str_left_f, str_left, sizeof(str_left_f) - 1);
 	str_left_f[sizeof(str_left_f) - 1] = '\0';
 	len = split_line(str_left_f, STR_TOP_LEFT_MAX_LEN / 2, &eol, &str_left_len, 1);
 	str_left_f[len] = '\0';
 
-	strncpy(str_middle_f, str_middle, sizeof(str_middle_f) - 1);
+	strncpy(str_middle_f, middle_src, sizeof(str_middle_f) - 1);
 	str_middle_f[sizeof(str_middle_f) - 1] = '\0';
-	len = split_line(str_middle, STR_TOP_MIDDLE_MAX_LEN / 2, &eol, &str_middle_len, 1);
+	len = split_line(str_middle_f, STR_TOP_MIDDLE_MAX_LEN / 2, &eol, &str_middle_len, 1);
 	str_middle_f[len] = '\0';
 
 	strncpy(str_right_f, str_right, sizeof(str_right_f) - 1);
@@ -1098,9 +1120,10 @@ int show_top(const char *str_left, const char *str_middle, const char *str_right
 
 	moveto(1, 0);
 	clrtoeol();
-	prints("\033[1;44;33m%s\033[37m%*s%s\033[33m%*s%s\033[m",
+	prints("\033[1;44;33m%s\033[37m%*s%s%s%s\033[33m%*s%s\033[m",
 		   str_left_f, MAX(0, left_width - str_left_len - str_middle_len), "",
-		   str_middle_f, MAX(0, screen_cols - left_width - str_right_len), "", str_right_f);
+		   middle_prefix, str_middle_f, middle_suffix,
+		   MAX(0, screen_cols - left_width - str_right_len), "", str_right_f);
 
 	return 0;
 }

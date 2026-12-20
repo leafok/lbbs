@@ -17,6 +17,7 @@
 #include "ip_mask.h"
 #include "log.h"
 #include "login.h"
+#include "mail_unread.h"
 #include "screen.h"
 #include "user_priv.h"
 #include <mysql.h>
@@ -28,6 +29,7 @@
 #include <unistd.h>
 
 static MYSQL *test_db = NULL;
+static const char MAIL_UNREAD_SHM_FILE[] = "~test_login_db_mail_unread.dat";
 
 #define db_open() test_db
 #define mysql_close(conn) ((void)(conn))
@@ -180,6 +182,13 @@ static void reset_state(void)
 	BBS_user_exp = 0;
 	BBS_current_action[0] = '\0';
 	BBS_current_action_tm = 0;
+	BBS_mail_notify_flags = BBS_mail_notify_none;
+	BBS_mail_check_tm = 0;
+	BBS_mail_seen_private_mid = 0;
+	BBS_mail_seen_reply_mid = 0;
+	BBS_mail_seen_sysop_mid = 0;
+	BBS_mail_slot_index = -1;
+	BBS_mail_slot_generation = 0;
 	BBS_last_access_tm = 0;
 	BBS_login_tm = 0;
 	BBS_eula_tm = 0;
@@ -253,7 +262,7 @@ static int create_tables(MYSQL *db)
 	static const char *ddl[] = {
 		"DROP TEMPORARY TABLE IF EXISTS user_list, user_pubinfo, user_login_log, user_err_login_log, "
 		"visit_log, user_online, admin_config, section_master, section_config, section_class, "
-		"ban_user_list, section_favorite",
+		"ban_user_list, section_favorite, bbs_msg",
 		"CREATE TEMPORARY TABLE user_list ("
 		" UID mediumint NOT NULL PRIMARY KEY, username varchar(20) NOT NULL, password varchar(64) NOT NULL, "
 		" enable tinyint NOT NULL DEFAULT 1, verified tinyint NOT NULL DEFAULT 1, "
@@ -274,6 +283,14 @@ static int create_tables(MYSQL *db)
 		") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
 		"CREATE TEMPORARY TABLE visit_log ("
 		" ID int NOT NULL AUTO_INCREMENT PRIMARY KEY, dt datetime DEFAULT NULL, IP varchar(20) DEFAULT NULL"
+		") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+		"CREATE TEMPORARY TABLE bbs_msg ("
+		" MID int NOT NULL AUTO_INCREMENT PRIMARY KEY, type enum('private','reply','sysop','mention','like') NOT NULL, "
+		" fromUID mediumint NOT NULL DEFAULT 0, toUID mediumint NOT NULL DEFAULT 0, "
+		" subject varchar(80) NOT NULL DEFAULT '', content longtext, "
+		" send_dt datetime NOT NULL DEFAULT CURRENT_TIMESTAMP, send_ip varchar(20) NOT NULL DEFAULT '', "
+		" new tinyint UNSIGNED NOT NULL DEFAULT 1, deleted tinyint UNSIGNED NOT NULL DEFAULT 0, "
+		" s_deleted tinyint UNSIGNED NOT NULL DEFAULT 0"
 		") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
 		"CREATE TEMPORARY TABLE user_online ("
 		" SID varchar(40) NOT NULL PRIMARY KEY, UID mediumint NOT NULL DEFAULT 0, ip varchar(20) DEFAULT NULL, "
@@ -410,6 +427,14 @@ int main(int argc, char *argv[])
 	(void)mysql_set_character_set(db, "utf8mb4");
 	test_db = db;
 	snprintf(sid, sizeof(sid), "Telnet_Process_%d", (int)getpid());
+
+	if (mail_unread_pool_init(MAIL_UNREAD_SHM_FILE) < 0)
+	{
+		printf("mail_unread_pool_init() failed\n");
+		mysql_close(db);
+		log_end();
+		return -1;
+	}
 
 	printf("Testing #1: format validation and missing connection ...\n");
 	reset_tables(db);
@@ -826,6 +851,121 @@ int main(int argc, char *argv[])
 	CHECK(user_update_agreement() == 0 && key_ex_pos == 0, "shutdown stops agreement before the question");
 	SYS_server_exit = 0;
 
+	printf("Testing #9: shared unread mail flags ...\n");
+	reset_tables(db);
+	reset_state();
+	BBS_priv.uid = 1;
+	{
+		int32_t watermark = 0;
+
+		CHECK(run_sql(db, "INSERT INTO bbs_msg(type, fromUID, toUID, new, deleted) VALUES "
+						  "('private', 2, 1, 1, 0), ('sysop', 1, 1, 1, 0), ('reply', 1, 1, 1, 0), "
+						  "('reply', 1, 1, 0, 0), ('private', 2, 1, 1, 1), ('private', 2, 2, 1, 0), "
+						  "('mention', 1, 1, 1, 0)") == 0,
+			  "seed unread mail fixtures");
+		CHECK(mail_unread_load_all(db, &watermark) == 0 && watermark == 7,
+			  "unread mail snapshot seeds the shared map and watermark");
+		CHECK(user_online_update("MAIL") == 1, "first action update also refreshes mail flags");
+		CHECK(BBS_mail_check_tm > 0, "mail check timestamp is recorded");
+		CHECK(BBS_mail_notify_flags == (BBS_mail_notify_mail | BBS_mail_notify_reply),
+			  "unread ordinary mail and reply notices set their flags");
+		CHECK(BBS_mail_slot_index >= 0 && BBS_mail_slot_generation > 0,
+			  "first lookup caches the shared slot index and generation");
+		BBS_mail_check_tm = time(NULL) - BBS_mail_check_interval - 1;
+		BBS_mail_notify_flags = BBS_mail_notify_none;
+		test_db = NULL;
+		CHECK(user_online_update("MAIL") == 1, "mail refresh after the interval needs no DB connection");
+		CHECK(BBS_mail_notify_flags == (BBS_mail_notify_mail | BBS_mail_notify_reply),
+			  "periodic refresh restores the unread flags from shared memory");
+		test_db = db;
+		CHECK(user_online_update("MAIL") == 0 && BBS_mail_notify_flags == (BBS_mail_notify_mail | BBS_mail_notify_reply),
+			  "mail check stays inside the interval when the action is unchanged");
+		CHECK(user_mail_notify_sync(1, 0) == 0 && BBS_mail_notify_flags == BBS_mail_notify_reply,
+			  "entering the inbox acknowledges ordinary mail");
+		CHECK(BBS_mail_seen_private_mid == 1 && BBS_mail_seen_sysop_mid == 2 && BBS_mail_seen_reply_mid == 0,
+			  "ordinary mail acknowledgement records the shared max MIDs");
+		CHECK(user_mail_notify_sync(0, 1) == 0 && BBS_mail_notify_flags == BBS_mail_notify_none,
+			  "entering the reply list acknowledges the reply notice");
+		CHECK(BBS_mail_seen_reply_mid == 3, "reply acknowledgement records the shared max MID");
+		CHECK(run_sql(db, "INSERT INTO bbs_msg(type, fromUID, toUID, new, deleted) "
+						  "VALUES ('reply', 1, 1, 1, 0)") == 0,
+			  "seed a newer unread reply");
+		CHECK(mail_unread_load_incremental(db, &watermark) == 0 && watermark == 8,
+			  "incremental loader advances the watermark");
+		BBS_mail_check_tm = time(NULL) - BBS_mail_check_interval - 1;
+		CHECK(user_online_update("MAIL") == 1 && BBS_mail_notify_flags == BBS_mail_notify_reply,
+			  "new unread reply raises only the reply flag");
+		CHECK(run_sql(db, "UPDATE bbs_msg SET new = 0 WHERE toUID = 1") == 0 &&
+				  run_sql(db, "INSERT INTO bbs_msg(type, fromUID, toUID, new, deleted) "
+							  "VALUES ('private', 1, 2, 1, 0)") == 0,
+			  "move the unread mail to uid 2 at slot 0");
+		watermark = 8;
+		CHECK(mail_unread_load_all(db, &watermark) == 0 && watermark == 9,
+			  "reload map with uid 2 taking the old cached slot");
+		BBS_mail_check_tm = time(NULL) - BBS_mail_check_interval - 1;
+		BBS_mail_notify_flags = BBS_mail_notify_none;
+		CHECK(user_online_update("MAIL") == 1 && BBS_mail_notify_flags == BBS_mail_notify_none,
+			  "a reused slot from a new generation does not notify the old uid");
+		CHECK(BBS_mail_slot_index == -1, "reused slot invalidates the cached slot index");
+	}
+
+	reset_tables(db);
+	reset_state();
+	BBS_priv.uid = 1;
+	CHECK(run_sql(db, "INSERT INTO bbs_msg(type, fromUID, toUID, new, deleted) "
+					  "VALUES ('mention', 1, 1, 1, 0)") == 0,
+		  "seed mention only");
+	{
+		int32_t watermark = 0;
+
+		CHECK(mail_unread_load_all(db, &watermark) == 0, "reload map with unsupported type only");
+		CHECK(user_online_update("MAIL") == 1 && BBS_mail_notify_flags == BBS_mail_notify_none,
+			  "unsupported notification types do not raise mail flags");
+		CHECK(BBS_mail_slot_index == -1, "generation change drops the cached slot when uid is absent");
+	}
+
+	reset_tables(db);
+	reset_state();
+	BBS_priv.uid = 1;
+	CHECK(user_online_update("MAIL") == 1 && BBS_mail_notify_flags == BBS_mail_notify_none,
+		  "empty shared map keeps flags clear");
+
+	printf("Testing #10: login unread mail watermark ...\n");
+	reset_tables(db);
+	reset_state();
+	BBS_mail_seen_private_mid = 42;
+	BBS_mail_seen_reply_mid = 42;
+	BBS_mail_seen_sysop_mid = 42;
+	BBS_mail_slot_index = 7;
+	BBS_mail_notify_flags = BBS_mail_notify_mail;
+	CHECK(run_sql(db, "INSERT INTO bbs_msg(MID, type, fromUID, toUID, new, deleted) VALUES "
+					  "(1, 'private', 2, 1, 1, 0), (5, 'private', 2, 1, 0, 0), "
+					  "(2, 'reply', 1, 1, 1, 0), (6, 'reply', 1, 1, 1, 0), "
+					  "(3, 'sysop', 1, 1, 1, 0), (7, 'sysop', 1, 1, 0, 0), "
+					  "(10, 'private', 2, 2, 0, 0), (11, 'mention', 1, 1, 0, 0)") == 0,
+		  "seed login mail watermark rows");
+	CHECK(check_user("alice", "secret") == 0, "login succeeds with mail history");
+	CHECK(BBS_mail_seen_private_mid == 5, "read max private MID becomes the process watermark");
+	CHECK(BBS_mail_seen_sysop_mid == 7, "read max sysop MID becomes the process watermark");
+	CHECK(BBS_mail_seen_reply_mid == 0, "unread max reply MID does not become a watermark");
+	CHECK(BBS_mail_slot_index == -1 && BBS_mail_notify_flags == BBS_mail_notify_none,
+		  "login clears cached slot and notification flags");
+	{
+		int32_t watermark = 0;
+
+		CHECK(mail_unread_load_all(db, &watermark) == 0, "load shared map after login");
+		CHECK(user_online_update("MAIL") == 1 && BBS_mail_notify_flags == BBS_mail_notify_reply,
+			  "login watermark suppresses older read private mail but keeps unread reply");
+	}
+
+	reset_tables(db);
+	reset_state();
+	BBS_priv.uid = 0;
+	BBS_mail_notify_flags = BBS_mail_notify_mail;
+	CHECK(user_online_update("GUEST") == 1 && BBS_mail_notify_flags == BBS_mail_notify_none,
+		  "guest sessions clear any mail flags");
+
+	mail_unread_pool_cleanup();
 	clean_connection(db);
 	mysql_close(db);
 	setenv("TZ", "UTC", 1);

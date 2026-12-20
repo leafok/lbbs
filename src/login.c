@@ -17,6 +17,7 @@
 #include "ip_mask.h"
 #include "log.h"
 #include "login.h"
+#include "mail_unread.h"
 #include "screen.h"
 #include "user_priv.h"
 #include <ctype.h>
@@ -101,6 +102,69 @@ int bbs_login(void)
 
 	display_file(DATA_LOGIN_ERROR, 1);
 	return -1;
+}
+
+static int user_mail_watermark_load(MYSQL *db)
+{
+	MYSQL_RES *rs = NULL;
+	MYSQL_ROW row;
+	char sql[SQL_BUFFER_LEN];
+	int32_t mid;
+	int ret = 0;
+
+	BBS_mail_seen_private_mid = 0;
+	BBS_mail_seen_reply_mid = 0;
+	BBS_mail_seen_sysop_mid = 0;
+	BBS_mail_slot_index = -1;
+	BBS_mail_slot_generation = 0;
+	BBS_mail_notify_flags = BBS_mail_notify_none;
+	BBS_mail_check_tm = 0;
+
+	snprintf(sql, sizeof(sql),
+			 "SELECT t.type, t.MID, t.new, t.deleted FROM ("
+			 "SELECT type, MID, new, deleted, ROW_NUMBER() OVER (PARTITION BY type ORDER BY MID DESC) AS rn "
+			 "FROM bbs_msg WHERE toUID = %d AND type IN ('private', 'reply', 'sysop')"
+			 ") t WHERE t.rn = 1",
+			 BBS_priv.uid);
+	if (mysql_query(db, sql) != 0)
+	{
+		log_error("Query login mail watermark error: %s", mysql_error(db));
+		return -1;
+	}
+	if ((rs = mysql_store_result(db)) == NULL)
+	{
+		log_error("Get login mail watermark failed: %s", mysql_error(db));
+		return -1;
+	}
+
+	while ((row = mysql_fetch_row(rs)) != NULL)
+	{
+		if (row[0] == NULL || row[1] == NULL)
+		{
+			continue;
+		}
+
+		// Only a max MID that is already read or deleted becomes the process watermark.
+		if ((row[2] != NULL && atoi(row[2]) == 0) || (row[3] != NULL && atoi(row[3]) != 0))
+		{
+			mid = (int32_t)atoi(row[1]);
+			if (strcmp(row[0], "private") == 0)
+			{
+				BBS_mail_seen_private_mid = (mid > BBS_mail_seen_private_mid ? mid : BBS_mail_seen_private_mid);
+			}
+			else if (strcmp(row[0], "reply") == 0)
+			{
+				BBS_mail_seen_reply_mid = (mid > BBS_mail_seen_reply_mid ? mid : BBS_mail_seen_reply_mid);
+			}
+			else if (strcmp(row[0], "sysop") == 0)
+			{
+				BBS_mail_seen_sysop_mid = (mid > BBS_mail_seen_sysop_mid ? mid : BBS_mail_seen_sysop_mid);
+			}
+		}
+	}
+
+	mysql_free_result(rs);
+	return ret;
 }
 
 int check_user(const char *username, const char *password)
@@ -368,6 +432,11 @@ int check_user(const char *username, const char *password)
 		goto cleanup;
 	}
 
+	if (user_mail_watermark_load(db) < 0)
+	{
+		log_error("user_mail_watermark_load(uid=%d) error", BBS_priv.uid);
+	}
+
 	snprintf(sql, sizeof(sql),
 			 "UPDATE user_pubinfo SET visit_count = visit_count + 1, "
 			 "last_login_dt = NOW() WHERE UID = %d",
@@ -591,52 +660,188 @@ int user_online_exp(MYSQL *db)
 	return 0;
 }
 
+int user_mail_notify_sync(int ack_mail, int ack_reply)
+{
+	MAIL_UNREAD_MIDS mids;
+	int flags = BBS_mail_notify_none;
+	uint32_t generation = 0;
+	int32_t slot_index;
+	int loaded = 0;
+	int tries;
+	int ret;
+
+	memset(&mids, 0, sizeof(mids));
+	if (BBS_priv.uid > 0)
+	{
+		for (tries = 0; tries < 3 && !loaded; tries++)
+		{
+			memset(&mids, 0, sizeof(mids));
+			if (mail_unread_get_generation(&generation) < 0)
+			{
+				log_error("mail_unread_get_generation() error");
+				return -1;
+			}
+			if (BBS_mail_slot_index < 0 || BBS_mail_slot_generation != generation)
+			{
+				slot_index = -1;
+				ret = mail_unread_find_slot(BBS_priv.uid, &slot_index);
+				if (ret < 0)
+				{
+					log_error("mail_unread_find_slot(uid=%d) error", BBS_priv.uid);
+					return -1;
+				}
+				if (ret == 1)
+				{
+					BBS_mail_slot_index = slot_index;
+					BBS_mail_slot_generation = generation;
+				}
+				else
+				{
+					BBS_mail_slot_index = -1;
+				}
+			}
+
+			if (BBS_mail_slot_index < 0)
+			{
+				loaded = 1;
+				break;
+			}
+
+			ret = mail_unread_read_slot(BBS_mail_slot_index, &mids);
+			if (ret < 0)
+			{
+				log_error("mail_unread_read_slot(slot=%d) error", BBS_mail_slot_index);
+				return -1;
+			}
+			if (ret == 0)
+			{
+				BBS_mail_slot_index = -1;
+				continue;
+			}
+
+			if (mail_unread_get_generation(&generation) < 0)
+			{
+				log_error("mail_unread_get_generation() error");
+				return -1;
+			}
+			if (BBS_mail_slot_generation != generation)
+			{
+				BBS_mail_slot_index = -1;
+				continue;
+			}
+
+			loaded = 1;
+		}
+
+		if (!loaded)
+		{
+			BBS_mail_slot_index = -1;
+			memset(&mids, 0, sizeof(mids));
+		}
+	}
+
+	if (ack_mail)
+	{
+		if (mids.mid_private > BBS_mail_seen_private_mid)
+		{
+			BBS_mail_seen_private_mid = mids.mid_private;
+		}
+		if (mids.mid_sysop > BBS_mail_seen_sysop_mid)
+		{
+			BBS_mail_seen_sysop_mid = mids.mid_sysop;
+		}
+	}
+	if (ack_reply)
+	{
+		if (mids.mid_reply > BBS_mail_seen_reply_mid)
+		{
+			BBS_mail_seen_reply_mid = mids.mid_reply;
+		}
+	}
+
+	if (mids.mid_private > BBS_mail_seen_private_mid || mids.mid_sysop > BBS_mail_seen_sysop_mid)
+	{
+		flags |= BBS_mail_notify_mail;
+	}
+	if (mids.mid_reply > BBS_mail_seen_reply_mid)
+	{
+		flags |= BBS_mail_notify_reply;
+	}
+	BBS_mail_notify_flags = flags;
+
+	return 0;
+}
+
 int user_online_update(const char *action)
 {
 	MYSQL *db = NULL;
 	char sql[SQL_BUFFER_LEN];
 	char action_f[BBS_current_action_max_len * 2 + 1];
+	time_t now = time(NULL);
+	int action_due;
+	int mail_due;
+	int ret = 0;
 
-	if ((action == NULL || strcmp(BBS_current_action, action) == 0) &&
-		time(NULL) - BBS_current_action_tm < BBS_current_action_refresh_interval) // No change
+	action_due = !((action == NULL || strcmp(BBS_current_action, action) == 0) &&
+				   now - BBS_current_action_tm < BBS_current_action_refresh_interval);
+	mail_due = (now - BBS_mail_check_tm >= BBS_mail_check_interval);
+
+	if (!action_due && !mail_due) // No change
 	{
 		return 0;
 	}
 
-	if (action != NULL)
+	if (action_due)
 	{
-		strncpy(BBS_current_action, action, sizeof(BBS_current_action) - 1);
-		BBS_current_action[sizeof(BBS_current_action) - 1] = '\0';
+		if (action != NULL)
+		{
+			strncpy(BBS_current_action, action, sizeof(BBS_current_action) - 1);
+			BBS_current_action[sizeof(BBS_current_action) - 1] = '\0';
+		}
+
+		BBS_current_action_tm = now;
 	}
 
-	BBS_current_action_tm = time(NULL);
-
-	db = db_open();
-	if (db == NULL)
+	if (mail_due)
 	{
-		log_error("db_open() error");
-		return -1;
+		BBS_mail_check_tm = now;
+		if (user_mail_notify_sync(0, 0) < 0)
+		{
+			return -3;
+		}
+		ret = 1;
 	}
 
-	// The action is a section name for most of the callers, text a user picks when the section
-	// is created, so it cannot be placed between the string quotes as it stands
-	db_escape_string(db, action_f, sizeof(action_f), BBS_current_action,
-					 strnlen(BBS_current_action, sizeof(BBS_current_action)));
-
-	snprintf(sql, sizeof(sql),
-			 "UPDATE user_online SET current_action = '%s', last_tm = NOW() "
-			 "WHERE SID = 'Telnet_Process_%d'",
-			 action_f, getpid());
-	if (mysql_query(db, sql) != 0)
+	if (action_due)
 	{
-		log_error("Update user_online error: %s", mysql_error(db));
+		db = db_open();
+		if (db == NULL)
+		{
+			log_error("db_open() error");
+			return -1;
+		}
+
+		// The action is a section name for most of the callers, text a user picks when the section
+		// is created, so it cannot be placed between the string quotes as it stands
+		db_escape_string(db, action_f, sizeof(action_f), BBS_current_action,
+						 strnlen(BBS_current_action, sizeof(BBS_current_action)));
+
+		snprintf(sql, sizeof(sql),
+				 "UPDATE user_online SET current_action = '%s', last_tm = NOW() "
+				 "WHERE SID = 'Telnet_Process_%d'",
+				 action_f, getpid());
+		if (mysql_query(db, sql) != 0)
+		{
+			log_error("Update user_online error: %s", mysql_error(db));
+			mysql_close(db);
+			return -2;
+		}
+
 		mysql_close(db);
-		return -2;
+		ret = 1;
 	}
 
-	mysql_close(db);
-
-	return 1;
+	return ret;
 }
 
 int user_update_agreement(void)
