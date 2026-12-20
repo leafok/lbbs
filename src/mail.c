@@ -1112,8 +1112,18 @@ static int mail_render_message(const MAIL_MESSAGE *msg, int cols, char **p_buf, 
 	str_dt[0] = '\0';
 	if (msg->send_dt > 0)
 	{
+		char date_str[32] = "";
+		char tz_str[16] = "";
+		char tz_fmt[16] = "";
+
 		localtime_r(&msg->send_dt, &tm_send);
-		strftime(str_dt, sizeof(str_dt), "%c %Z", &tm_send);
+		strftime(date_str, sizeof(date_str), "%Y-%m-%d %H:%M:%S", &tm_send);
+		if (strftime(tz_str, sizeof(tz_str), "%z", &tm_send) == 0)
+		{
+			tz_str[0] = '\0';
+		}
+		str_tz_colon(tz_str, tz_fmt, sizeof(tz_fmt));
+		snprintf(str_dt, sizeof(str_dt), "%s (UTC %s)", date_str, tz_fmt);
 	}
 
 	snprintf(header, sizeof(header),

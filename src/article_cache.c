@@ -317,7 +317,19 @@ int article_cache_generate_width(const char *cache_dir, const ARTICLE *p_article
 
 	// Generate article header / footer
 	localtime_r(&(p_article->sub_dt), &tm_sub_dt);
-	strftime(str_sub_dt, sizeof(str_sub_dt), "%c %Z", &tm_sub_dt);
+	{
+		char date_str[32] = "";
+		char tz_str[16] = "";
+		char tz_fmt[16] = "";
+
+		strftime(date_str, sizeof(date_str), "%Y-%m-%d %H:%M:%S", &tm_sub_dt);
+		if (strftime(tz_str, sizeof(tz_str), "%z", &tm_sub_dt) == 0)
+		{
+			tz_str[0] = '\0';
+		}
+		str_tz_colon(tz_str, tz_fmt, sizeof(tz_fmt));
+		snprintf(str_sub_dt, sizeof(str_sub_dt), "%s UTC %s", date_str, tz_fmt);
+	}
 
 	snprintf(header, sizeof(header), "发布者: %s (%s), 版块: %s (%s)\n标  题: %s\n发布于: %s (%s)\n\n",
 			 p_article->username, p_article->nickname, p_section->sname, p_section->stitle, p_article->title, BBS_name, str_sub_dt);

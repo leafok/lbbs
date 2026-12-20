@@ -254,14 +254,23 @@ static int read_cache(const ARTICLE *p_a)
 static const char *sub_dt_str(time_t sub_dt)
 {
 	static char str[META_BUF_LEN];
+	char date_str[32] = "";
+	char tz_str[16] = "";
+	char tz_fmt[16] = "";
 	struct tm tm_sub_dt;
 
 	localtime_r(&sub_dt, &tm_sub_dt);
 
-	if (strftime(str, sizeof(str), "%c %Z", &tm_sub_dt) == 0)
+	if (strftime(date_str, sizeof(date_str), "%Y-%m-%d %H:%M:%S", &tm_sub_dt) == 0)
 	{
-		str[0] = '\0';
+		date_str[0] = '\0';
 	}
+	if (strftime(tz_str, sizeof(tz_str), "%z", &tm_sub_dt) == 0)
+	{
+		tz_str[0] = '\0';
+	}
+	str_tz_colon(tz_str, tz_fmt, sizeof(tz_fmt));
+	snprintf(str, sizeof(str), "%s UTC %s", date_str, tz_fmt);
 
 	return str;
 }
@@ -269,7 +278,7 @@ static const char *sub_dt_str(time_t sub_dt)
 static void build_header(const ARTICLE *p_a)
 {
 	// sub_dt_str() hands back a pointer into a static buffer, so its length is bounded here the way
-	// strftime("%c %Z") can actually fill it: without the precision the compiler cannot prove the
+	// the timestamp plus offset format can actually fill it: without the precision the compiler cannot prove the
 	// write fits, and the -O0/-fsanitize builds fail on it
 	snprintf(exp_header, sizeof(exp_header),
 			 "发布者: %s (%s), 版块: %s (%s)\n标  题: %s\n发布于: %s (%.127s)\n\n",
