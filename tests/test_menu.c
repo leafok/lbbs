@@ -1335,6 +1335,9 @@ static void test_syntax(void)
 	build_conf(conf, sizeof(conf), "screen 0, 0, S\n!.. 0, 0, 0, 0, \"N t\", \"t\"\n");
 	check_conf("an item name holding a space", conf, -1);
 
+	build_conf(conf, sizeof(conf), "screen 0, 0, S\n!.. 0, 0, 0, 0, \"2003.10.09\", \"Web Service\"\n");
+	check_conf("an item text holding a space", conf, 0);
+
 	build_conf(conf, sizeof(conf), "screen 0, 0, S\n!.. 0, 0, 0, 0, \"N, \"t\"\n");
 	check_conf("an item name with no closing quote", conf, -1);
 
