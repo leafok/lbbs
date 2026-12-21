@@ -302,7 +302,7 @@ static int load_schema(MYSQL *db, const char *path)
 
 static const char *e2e_tables[] = {
 	"admin_config", "article_favorite", "ban_user_list", "bbs", "bbs_article_op", "bbs_content",
-	"bbs_msg", "ex_file", "section_class", "section_config", "section_favorite", "section_master",
+	"bbs_msg", "ex_file", "friend_list", "section_class", "section_config", "section_favorite", "section_master",
 	"upload_file", "user_err_login_log", "user_list", "user_login_log", "user_online",
 	"user_pubinfo", "user_reginfo", "view_article_log", "visit_log"};
 

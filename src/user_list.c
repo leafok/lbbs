@@ -110,6 +110,7 @@ const USER_ACTION_MAP user_action_map[] =
 		{"REPLY_ARTICLE", "回复文章"},
 		{"SEND_MAIL", "寄语信鸽"},
 		{"TOP10_MENU", "十大热门"},
+		{"USER_FRIEND", "我的好友"},
 		{"USER_LIST", "查花名册"},
 		{"USER_ONLINE", "环顾四周"},
 		{"VIEW_ARTICLE", "阅读文章"},

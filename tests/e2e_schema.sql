@@ -99,6 +99,11 @@ CREATE TABLE `ex_file` (
   `FID` smallint NOT NULL DEFAULT '0'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE `friend_list` (
+  `UID` mediumint NOT NULL DEFAULT '0',
+  `fUID` mediumint NOT NULL DEFAULT '0'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE `section_class` (
   `CID` smallint NOT NULL,
   `cname` varchar(20) DEFAULT NULL,
@@ -285,6 +290,10 @@ ALTER TABLE `bbs_msg`
 ALTER TABLE `ex_file`
   ADD PRIMARY KEY (`AID`),
   ADD KEY `FID` (`FID`);
+
+ALTER TABLE `friend_list`
+  ADD PRIMARY KEY (`UID`, `fUID`),
+  ADD KEY `fUID` (`fUID`);
 
 ALTER TABLE `section_class`
   ADD PRIMARY KEY (`CID`),

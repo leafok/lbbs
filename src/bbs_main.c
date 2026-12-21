@@ -29,6 +29,7 @@
 #include "section_list_display.h"
 #include "str_process.h"
 #include "trie_dict.h"
+#include "user_friend.h"
 #include "user_list.h"
 #include "user_priv.h"
 #include <ctype.h>
@@ -454,6 +455,13 @@ int bbs_main(void)
 		goto cleanup;
 	}
 
+	// Load user friends
+	if (user_friend_load(BBS_priv.uid, &BBS_user_friend, 0) < 0)
+	{
+		log_error("user_friend_load() error");
+		goto cleanup;
+	}
+
 	// Init editor memory pool
 	if (editor_memory_pool_init() < 0)
 	{
@@ -490,6 +498,12 @@ int bbs_main(void)
 		log_error("article_favor_save_inc() error");
 	}
 
+	// Save incremental user friends
+	if (user_friend_save_inc(&BBS_user_friend) < 0)
+	{
+		log_error("user_friend_save_inc() error");
+	}
+
 cleanup:
 	// Cleanup session
 	bbs_session_cleanup();
@@ -505,6 +519,9 @@ cleanup:
 
 	// Unload article favor
 	article_favor_unload(&BBS_article_favor);
+
+	// Unload user friends
+	user_friend_unload(&BBS_user_friend);
 
 	// Detach menu in shared memory
 	detach_menu_shm(&bbs_menu);

@@ -26,6 +26,7 @@
 #include "menu.h"
 #include "section_list_display.h"
 #include "screen.h"
+#include "user_friend_display.h"
 #include "user_info_update.h"
 #include "user_list_display.h"
 #include "user_priv.h"
@@ -448,6 +449,18 @@ int list_online_user(void *param)
 	if (user_list_display(1) < 0)
 	{
 		log_error("user_list_display(online_user) error");
+	}
+
+	return REDRAW;
+}
+
+int list_friend(void *param)
+{
+	(void)param;
+
+	if (user_friend_display(&BBS_user_friend) < 0)
+	{
+		log_error("user_friend_display() error");
 	}
 
 	return REDRAW;

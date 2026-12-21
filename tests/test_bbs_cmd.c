@@ -75,6 +75,7 @@ int locate_article(void *param) { return stub_handler(param); }
 int favor_topic(void *param) { return stub_handler(param); }
 int list_user(void *param) { return stub_handler(param); }
 int list_online_user(void *param) { return stub_handler(param); }
+int list_friend(void *param) { return stub_handler(param); }
 int edit_intro(void *param) { return stub_handler(param); }
 int edit_sign(void *param) { return stub_handler(param); }
 int mail_inbox(void *param) { return stub_handler(param); }
@@ -143,6 +144,8 @@ static void test_lookup(void)
 	check_ptr(get_cmd_handler("LIST_USER"), (bbs_cmd_handler)list_user, "\"LIST_USER\" maps to list_user");
 	check_ptr(get_cmd_handler("LIST_ONLINE_USER"), (bbs_cmd_handler)list_online_user,
 			"\"LIST_ONLINE_USER\" maps to list_online_user");
+	check_ptr(get_cmd_handler("LIST_FRIEND"), (bbs_cmd_handler)list_friend,
+			"\"LIST_FRIEND\" maps to list_friend");
 	check_ptr(get_cmd_handler("EDIT_INTRO"), (bbs_cmd_handler)edit_intro, "\"EDIT_INTRO\" maps to edit_intro");
 	check_ptr(get_cmd_handler("EDIT_SIGN"), (bbs_cmd_handler)edit_sign, "\"EDIT_SIGN\" maps to edit_sign");
 

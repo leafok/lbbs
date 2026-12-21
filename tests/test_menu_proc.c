@@ -55,6 +55,7 @@ static int test_kill(pid_t pid, int sig)
 
 ARTICLE_FAVOR BBS_article_favor;
 ARTICLE_VIEW_LOG BBS_article_view_log;
+USER_FRIEND BBS_user_friend;
 MENU_SET top10_menu;
 int screen_cols = 80;
 
@@ -137,6 +138,8 @@ static int favor_display_count = 0;
 static int favor_display_ret = 0;
 static int user_list_display_count = 0;
 static int user_list_display_online = -1;
+static int friend_display_count = 0;
+static int friend_display_ret = 0;
 static int intro_edit_count = 0;
 static int sign_edit_count = 0;
 static int intro_edit_uid = -1;
@@ -404,6 +407,13 @@ int user_list_display(int online_user)
 	return 0;
 }
 
+int user_friend_display(USER_FRIEND *p_friend)
+{
+	(void)p_friend;
+	friend_display_count++;
+	return friend_display_ret;
+}
+
 int user_intro_edit(int uid)
 {
 	intro_edit_count++;
@@ -501,6 +511,8 @@ static void reset_state(void)
 	favor_display_ret = 0;
 	user_list_display_count = 0;
 	user_list_display_online = -1;
+	friend_display_count = 0;
+	friend_display_ret = 0;
 	intro_edit_count = 0;
 	sign_edit_count = 0;
 	intro_edit_uid = -1;
@@ -569,6 +581,9 @@ int main(int argc, char *argv[])
 		  "list_user opens the full user list");
 	CHECK(list_online_user(NULL) == REDRAW && user_list_display_count == 2 && user_list_display_online == 1,
 		  "list_online_user opens the online list");
+	CHECK(list_friend(NULL) == REDRAW && friend_display_count == 1, "list_friend opens the friend list");
+	friend_display_ret = -1;
+	CHECK(list_friend(NULL) == REDRAW, "list_friend failure still returns REDRAW");
 	BBS_priv.uid = 9;
 	CHECK(edit_intro(NULL) == REDRAW && intro_edit_count == 1 && intro_edit_uid == 9,
 		  "edit_intro edits the signed-in user");
