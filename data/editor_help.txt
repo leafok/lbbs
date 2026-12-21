@@ -16,8 +16,8 @@ Ctrl-E, Ctrl-Right  定位到当前行结束位置
 Ctrl-T, Ctrl-Up     定位到当前屏幕首行
 Ctrl-B, Ctrl-Down   定位到当前屏幕末行
 
-↑                   光标上移一行
-↓                   光标下移一行
+↑                  光标上移一行
+↓                  光标下移一行
 Home                定位到文本开头
 End                 定位到文本末尾
 PgUp                上翻一页

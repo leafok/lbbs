@@ -1,0 +1,35 @@
+                              文本编辑器功能键说明
+
+
+快捷键              功能说明
+=================================
+Ins                 插入/改写切换
+Del                 删除光标处字符
+Backspace           删除光标前字符
+
+Ctrl-W, Ctrl-X      保存编辑
+Ctrl-K              从光标起始，删除所在行到行末
+Ctrl-Y              删除光标所在行
+
+Ctrl-S, Ctrl-Left   定位到当前行起始位置
+Ctrl-E, Ctrl-Right  定位到当前行结束位置
+Ctrl-T, Ctrl-Up     定位到当前屏幕首行
+Ctrl-B, Ctrl-Down   定位到当前屏幕末行
+
+↑                   光标上移一行
+↓                   光标下移一行
+Home                定位到文本开头
+End                 定位到文本末尾
+PgUp                上翻一页
+PgDn                下翻一页
+
+ESC ESC             插入 ESC 控制字符
+ESC F, ESC B        插入前景/背景颜色 (0-7)
+ESC R               插入默认颜色
+ESC P               预览当前内容 (含颜色)，上下翻页
+ESC H, ESC T        标记块首/块尾 (反显显示)
+ESC K               清除块标记
+ESC C, ESC V        复制块/粘贴块
+
+F1, Ctrl-Q          显示帮助信息
+F5                  刷新屏幕
