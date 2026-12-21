@@ -466,6 +466,18 @@ int list_friend(void *param)
 	return REDRAW;
 }
 
+int search_user(void *param)
+{
+	(void)param;
+
+	if (user_list_search() < 0)
+	{
+		log_error("user_list_search() error");
+	}
+
+	return REDRAW;
+}
+
 int edit_intro(void *param)
 {
 	if (user_intro_edit(BBS_priv.uid) < 0)

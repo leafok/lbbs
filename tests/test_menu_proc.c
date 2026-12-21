@@ -140,6 +140,8 @@ static int user_list_display_count = 0;
 static int user_list_display_online = -1;
 static int friend_display_count = 0;
 static int friend_display_ret = 0;
+static int user_search_count = 0;
+static int user_search_ret = 0;
 static int intro_edit_count = 0;
 static int sign_edit_count = 0;
 static int intro_edit_uid = -1;
@@ -414,6 +416,12 @@ int user_friend_display(USER_FRIEND *p_friend)
 	return friend_display_ret;
 }
 
+int user_list_search(void)
+{
+	user_search_count++;
+	return user_search_ret;
+}
+
 int user_intro_edit(int uid)
 {
 	intro_edit_count++;
@@ -513,6 +521,8 @@ static void reset_state(void)
 	user_list_display_online = -1;
 	friend_display_count = 0;
 	friend_display_ret = 0;
+	user_search_count = 0;
+	user_search_ret = 0;
 	intro_edit_count = 0;
 	sign_edit_count = 0;
 	intro_edit_uid = -1;
@@ -584,6 +594,9 @@ int main(int argc, char *argv[])
 	CHECK(list_friend(NULL) == REDRAW && friend_display_count == 1, "list_friend opens the friend list");
 	friend_display_ret = -1;
 	CHECK(list_friend(NULL) == REDRAW, "list_friend failure still returns REDRAW");
+	CHECK(search_user(NULL) == REDRAW && user_search_count == 1, "search_user opens user search");
+	user_search_ret = -1;
+	CHECK(search_user(NULL) == REDRAW, "search_user failure still returns REDRAW");
 	BBS_priv.uid = 9;
 	CHECK(edit_intro(NULL) == REDRAW && intro_edit_count == 1 && intro_edit_uid == 9,
 		  "edit_intro edits the signed-in user");

@@ -36,6 +36,7 @@ static const BBS_CMD bbs_cmd_list[] = {
 	{"LIST_USER", list_user},
 	{"LIST_ONLINE_USER", list_online_user},
 	{"LIST_FRIEND", list_friend},
+	{"SEARCH_USER", search_user},
 	{"EDIT_INTRO", edit_intro},
 	{"EDIT_SIGN", edit_sign},
 	{"MAIL_INBOX", mail_inbox},
