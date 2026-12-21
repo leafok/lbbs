@@ -84,6 +84,7 @@ static int query_ret = 0;
 static int query_calls = 0;
 static int query_last_page_id = -1;
 static int query_last_page_size = -1;
+static int g_shrink_page1 = 0;
 static int g_page_count = 1;
 static int g_page_art_count[2] = {0, 0};
 static const ARTICLE *g_page_articles[2][4];
@@ -262,6 +263,13 @@ int query_favor_articles(ARTICLE_FAVOR *p_favor, int page_id, int page_size, con
 		return query_ret;
 	}
 
+	if (g_shrink_page1 && page_id == 1)
+	{
+		*p_article_count = 0;
+		*p_page_count = 1;
+		return 0;
+	}
+
 	if (page_id < 0)
 	{
 		page_id = 0;
@@ -369,6 +377,7 @@ static void reset_state(void)
 	query_calls = 0;
 	query_last_page_id = -1;
 	query_last_page_size = -1;
+	g_shrink_page1 = 0;
 	g_page_count = 1;
 	memset(key_script, 0, sizeof(key_script));
 	memset(g_viewed, 0, sizeof(g_viewed));
@@ -722,6 +731,27 @@ int main(int argc, char *argv[])
 		key_resize_rows = 16;
 		wait_min_ret = -1;
 		CHECK(article_favor_display(&BBS_article_favor) == 0, "too-small window ends the screen");
+	}
+
+	// Re-entry after a locate that changed the window height recomputes the page grid
+	// A query that removes the last items on page 1 shrinks page_count and falls back to page 0
+	reset_state();
+	g_page_count = 2;
+	g_page_art_count[0] = 2;
+	g_page_art_count[1] = 1;
+	g_page_articles[0][0] = &a[0];
+	g_page_articles[0][1] = &a[1];
+	g_page_articles[1][0] = &a[2];
+	g_page_snames[0][0] = "S1";
+	g_page_snames[0][1] = "S2";
+	g_page_snames[1][0] = "S3";
+	g_list_rows = 20;
+	g_shrink_page1 = 1;
+	{
+		const int k[] = {KEY_PGDN, KEY_LEFT};
+		set_keys(k, 2);
+		CHECK(article_favor_display(&BBS_article_favor) == 0, "shrinking page count returns to the valid page");
+		CHECK(query_last_page_id == 0 && query_calls >= 3, "display clamps page_id and re-queries page 0");
 	}
 
 	// Re-entry after a locate that changed the window height recomputes the page grid

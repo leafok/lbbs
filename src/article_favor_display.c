@@ -59,12 +59,25 @@ static int article_favor_draw_screen(int display_sname)
 }
 
 // Query one screen-sized page: page rows are recomputed from the current window height
-static int article_favor_query_page(ARTICLE_FAVOR *p_favor, int page_id,
+static int article_favor_query_page(ARTICLE_FAVOR *p_favor, int *p_page_id,
 									const ARTICLE *p_articles[], char p_snames[][BBS_section_name_max_len + 1],
 									int *p_article_count, int *p_page_count)
 {
-	return query_favor_articles(p_favor, page_id, screen_list_rows(), p_articles, p_snames,
-								p_article_count, p_page_count);
+	int ret;
+
+	for (;;)
+	{
+		ret = query_favor_articles(p_favor, *p_page_id, screen_list_rows(), p_articles, p_snames,
+								   p_article_count, p_page_count);
+		if (ret < 0 || *p_page_count <= 0 || *p_page_id < *p_page_count)
+		{
+			break;
+		}
+		// Invalid favorites removed by the query may have shrunk the page count
+		*p_page_id = *p_page_count - 1;
+	}
+
+	return ret;
 }
 
 static int article_favor_draw_items(const ARTICLE *p_articles[], char p_snames[][BBS_section_name_max_len + 1],
@@ -330,7 +343,7 @@ int article_favor_display(ARTICLE_FAVOR *p_favor)
 
 	article_favor_draw_screen(display_sname);
 
-	ret = article_favor_query_page(p_favor, page_id, p_articles, snames, &article_count, &page_count);
+	ret = article_favor_query_page(p_favor, &page_id, p_articles, snames, &article_count, &page_count);
 	if (ret < 0)
 	{
 		log_error("query_favor_articles(page_id=%d) error", page_id);
@@ -356,7 +369,7 @@ int article_favor_display(ARTICLE_FAVOR *p_favor)
 			page_id = pos / screen_list_rows();
 			selected_index = pos % screen_list_rows();
 			page_size = screen_list_rows();
-			ret = article_favor_query_page(p_favor, page_id, p_articles, snames, &article_count, &page_count);
+			ret = article_favor_query_page(p_favor, &page_id, p_articles, snames, &article_count, &page_count);
 			if (ret < 0)
 			{
 				log_error("query_favor_articles(page_id=%d) error", page_id);
@@ -404,7 +417,7 @@ int article_favor_display(ARTICLE_FAVOR *p_favor)
 			}
 			// continue to refresh list
 		case CHANGE_PAGE:
-			ret = article_favor_query_page(p_favor, page_id, p_articles, snames, &article_count, &page_count);
+			ret = article_favor_query_page(p_favor, &page_id, p_articles, snames, &article_count, &page_count);
 			if (ret < 0)
 			{
 				log_error("query_favor_articles(page_id=%d) error", page_id);
@@ -431,7 +444,7 @@ int article_favor_display(ARTICLE_FAVOR *p_favor)
 			page_id = pos / screen_list_rows();
 			selected_index = pos % screen_list_rows();
 			page_size = screen_list_rows();
-			ret = article_favor_query_page(p_favor, page_id, p_articles, snames, &article_count, &page_count);
+			ret = article_favor_query_page(p_favor, &page_id, p_articles, snames, &article_count, &page_count);
 			if (ret < 0)
 			{
 				log_error("query_favor_articles(page_id=%d) error", page_id);
