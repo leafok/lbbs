@@ -46,6 +46,7 @@ enum mail_box_t
 enum mail_ui_constant_t
 {
 	MAIL_TITLE_INPUT_MAX_LEN = 72,
+	MAIL_REFRESH_MIN_INTERVAL = 10, // second
 };
 
 enum mail_list_cmd_t
@@ -1878,6 +1879,7 @@ static int mail_list_display(int box)
 	int ret;
 	int pos;
 	int read_ret;
+	time_t last_refresh_tm = 0;
 	MAIL_ITEM item;
 	char confirm_buf[2] = "N";
 
@@ -2056,13 +2058,21 @@ static int mail_list_display(int box)
 			}
 			break;
 		case MAIL_CMD_REFRESH:
-			if (mail_list_reload(&list, box) < 0)
+		{
+			time_t now = time(NULL);
+
+			if (now - last_refresh_tm >= MAIL_REFRESH_MIN_INTERVAL)
 			{
-				log_error("mail_list_reload(box=%d) error", box);
+				last_refresh_tm = now;
+				if (mail_list_reload(&list, box) < 0)
+				{
+					log_error("mail_list_reload(box=%d) error", box);
+				}
+				mail_clamp_position(&list, &page_id, &selected_index, page_size);
+				mail_draw_screen(box, display_nickname);
 			}
-			mail_clamp_position(&list, &page_id, &selected_index, page_size);
-			mail_draw_screen(box, display_nickname);
 			break;
+		}
 		case MAIL_CMD_REDRAW:
 			if (screen_wait_min_size() < 0)
 			{
