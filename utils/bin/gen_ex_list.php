@@ -47,7 +47,7 @@ MENU;
 		}
 		mysqli_free_result($rs);
 	
-		$sql = "SELECT bbs.AID, title, sub_dt FROM bbs
+		$sql = "SELECT bbs.AID, title, attachment_count, sub_dt FROM bbs
 				LEFT JOIN ex_file ON bbs.AID = ex_file.AID
 				LEFT JOIN ex_dir ON ex_file.FID = ex_dir.FID
 				WHERE bbs.SID = $sid AND TID = 0 AND visible AND gen_ex
@@ -64,12 +64,13 @@ MENU;
 		while ($row = mysqli_fetch_array($rs))
 		{
 			$aid_f = str_repeat(" ", 7 - strlen("{$row['AID']}")) . "{$row['AID']}";
+			$attachment_marker = ($row["attachment_count"] > 0 ? "@" : " ");
 			$title_f = split_line($row["title"], "", 55, 1, "");
 			$title_f = addslashes($title_f) . str_repeat(" ", 55 - str_length($title_f));
 			$sub_dt = (new DateTimeImmutable($row["sub_dt"]))->format("Y.m.d");
 
 			$output_cur_dir .= <<<MENU
-			@VIEW_EX_ARTICLE   {$display_row}, 4, 1, 0, "{$row['AID']}", "{$aid_f}  {$title_f} {$sub_dt}"
+			@VIEW_EX_ARTICLE   {$display_row}, 4, 1, 0, "{$row['AID']}", "{$aid_f} {$attachment_marker}{$title_f} {$sub_dt}"
 
 			MENU;
 
