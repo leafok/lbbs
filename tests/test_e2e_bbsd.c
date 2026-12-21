@@ -1808,14 +1808,15 @@ int main(int argc, char *argv[])
 
 		path_join(gen_path, sizeof(gen_path), path_tmp, "1");
 		if (write_text(gen_path,
-					   "%S_EX\n"
-					   "Excerption\n"
+					   "#---------------------------------------------------------------------\n"
+					   "%S_EX_DIR\n"
 					   "%\n"
+					   "#---------------------------------------------------------------------\n"
 					   "%menu M_EX\n"
-					   "title       0, 0, \"Excerption\"\n"
-					   "screen      2, 0, S_EX\n"
-					   "@VIEW_EX_ARTICLE 4, 2, 0, 0, \"1\", \"(1) Hello E2E\"\n"
-					   "!..         5, 2, 0, 0, \"Back\", \"(B) Back\"\n"
+					   "title       0, 0, \"精华区 > E2E-Section\"\n"
+					   "screen      0, 0, S_EX_DIR\n"
+					   "page        0, 0, 0\n"
+					   "@VIEW_EX_ARTICLE   0, 0, 0, 0, \"1\", \"\"\n"
 					   "%\n") != 0)
 		{
 			goto cleanup;
@@ -2205,9 +2206,9 @@ int main(int argc, char *argv[])
 	send_pause(client_fd, "E", 1);
 	step(client_fd, "\r", 1, "E2E-Section", 5000, "section group re-entered for ex directory");
 	step(client_fd, "\r", 1, "\xe2\x97\x8f Hello E2E", 5000, "article list re-entered for ex directory");
-	step(client_fd, "x", 1, "(1) Hello E2E", 5000, "open gen_ex directory");
-	step(client_fd, "1\r", 2, "bold", 5000, "view excerption article from the directory");
-	step(client_fd, "\x1b[D", 3, "(1) Hello E2E", 5000, "left returns from reader to the ex menu");
+	step(client_fd, "x", 1, "Hello E2E", 5000, "open gen_ex directory");
+	step(client_fd, "\r", 1, "bold", 5000, "view excerption article from the directory");
+	step(client_fd, "\x1b[D", 3, "Hello E2E", 5000, "left returns from reader to the ex menu");
 	step(client_fd, "\x1b[D", 3, "\xe2\x97\x8f Hello E2E", 5000, "left closes the ex menu");
 	step(client_fd, "\x1b[D", 3, "E2E-Section", 5000, "left returns to the section group");
 	step(client_fd, "\x1b[D", 3, "(G) Quit", 5000, "left returns to the main menu before the hopper");

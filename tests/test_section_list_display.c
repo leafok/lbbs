@@ -33,6 +33,7 @@
 #include "user_list_display.h"
 #include "user_priv.h"
 #include <errno.h>
+#include <locale.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -121,6 +122,7 @@ static int excerption_set_count = 0;
 static int excerption_set_value = -1;
 static int view_set_ret = 0;
 static int view_set_count = 0;
+static int32_t view_set_last_aid = 0;
 static int last_article_ret = 0;
 static ARTICLE *last_article_ptr = NULL;
 static int last_article_count = 0;
@@ -208,6 +210,9 @@ static SECTION_LIST fake_section;
 static ARTICLE fake_article;
 
 static char out_buf[65536];
+static char drawn_rows[SCREEN_ROWS + 2][SCREEN_COLS_MAX + 1];
+static int draw_row;
+static int draw_col;
 static int moveto_count = 0;
 static int outc_count = 0;
 static int iflush_count = 0;
@@ -219,6 +224,7 @@ static char bottom_last[LINE_BUFFER_LEN];
 static char file_last[128];
 static int display_file_count = 0;
 static int display_menu_count = 0;
+static int displayed_menu_item_pos = -1;
 static int menu_control_ret = 0;
 static int menu_control_count = 0;
 static int online_update_count = 0;
@@ -251,29 +257,47 @@ int prints(const char *format, ...)
 	if (n > 0)
 	{
 		out_append(tmp);
+		if (draw_row >= 0 && draw_row <= SCREEN_ROWS &&
+			draw_col >= 0 && draw_col < SCREEN_COLS_MAX)
+		{
+			size_t room = (size_t)(SCREEN_COLS_MAX - draw_col);
+			size_t copy = (n < (int)room ? (size_t)n : room);
+			memcpy(drawn_rows[draw_row] + draw_col, tmp, copy);
+			drawn_rows[draw_row][SCREEN_COLS_MAX] = '\0';
+			draw_col += (int)copy;
+		}
 	}
 	return n;
 }
 
 void moveto(int row, int col)
 {
-	(void)row;
-	(void)col;
+	draw_row = row;
+	draw_col = (col > 1 ? col - 1 : 0);
 	moveto_count++;
 }
 
 void clearscr(void)
 {
+	memset(drawn_rows, 0, sizeof(drawn_rows));
 }
 
 void clrtoeol(void)
 {
+	if (draw_row >= 0 && draw_row <= SCREEN_ROWS && draw_col >= 0 && draw_col <= SCREEN_COLS_MAX)
+	{
+		drawn_rows[draw_row][draw_col] = '\0';
+	}
 }
 
 void clrline(int line_begin, int line_end)
 {
-	(void)line_begin;
-	(void)line_end;
+	int row;
+
+	for (row = MAX(line_begin, 0); row <= MIN(line_end, SCREEN_ROWS); row++)
+	{
+		memset(drawn_rows[row], 0, sizeof(drawn_rows[row]));
+	}
 }
 
 int iflush(void)
@@ -301,6 +325,12 @@ int outc(char c)
 	char s[2] = {c, '\0'};
 
 	out_append(s);
+	if (draw_row >= 0 && draw_row <= SCREEN_ROWS &&
+		draw_col >= 0 && draw_col < SCREEN_COLS_MAX)
+	{
+		drawn_rows[draw_row][draw_col++] = c;
+		drawn_rows[draw_row][SCREEN_COLS_MAX] = '\0';
+	}
 	outc_count++;
 	return 0;
 }
@@ -385,7 +415,11 @@ int show_bottom(const char *msg)
 
 int display_menu(MENU_SET *p_menu_set)
 {
-	(void)p_menu_set;
+	if (p_menu_set != NULL && p_menu_set->menu_count > 0 && p_menu_set->choose_step >= 0 &&
+		p_menu_set->choose_step < MAX_MENU_DEPTH)
+	{
+		displayed_menu_item_pos = p_menu_set->menu_item_pos[p_menu_set->choose_step];
+	}
 	display_menu_count++;
 	return 0;
 }
@@ -493,9 +527,9 @@ int article_view_log_is_viewed(int32_t aid, const ARTICLE_VIEW_LOG *p_view_log)
 
 int article_view_log_set_viewed(int32_t aid, ARTICLE_VIEW_LOG *p_view_log)
 {
-	(void)aid;
 	(void)p_view_log;
 	view_set_count++;
+	view_set_last_aid = aid;
 
 	return view_set_ret;
 }
@@ -505,12 +539,24 @@ ARTICLE_VIEW_LOG BBS_article_view_log;
 
 static SECTION_LIST *section_find_result = NULL;
 static ARTICLE *article_find_result = NULL;
+static ARTICLE *article_map[8];
+static int article_map_count = 0;
 static int section_info_ret = 0;
 static const char *section_info_stitle = "Section Title";
 static const char *section_info_master = "";
 
 ARTICLE *article_block_find_by_aid(int32_t aid)
 {
+	int i;
+
+	for (i = 0; i < article_map_count; i++)
+	{
+		if (article_map[i] != NULL && article_map[i]->aid == aid)
+		{
+			return article_map[i];
+		}
+	}
+
 	return article_find_result;
 }
 
@@ -664,6 +710,7 @@ int user_list_search(void)
 static int ex_menu_prepare_ret = 0;
 static int menu_shm_ret = 0;
 static int ex_detach_count = 0;
+static MENU_SET *ex_menu_source = NULL;
 
 int get_menu_shm_readonly(MENU_SET *p_menu_set)
 {
@@ -682,7 +729,18 @@ int detach_menu_shm(MENU_SET *p_menu_set)
 int get_section_ex_menu_set(SECTION_LIST *p_section, MENU_SET *p_ex_menu_set)
 {
 	(void)p_section;
-	(void)p_ex_menu_set;
+
+	if (p_ex_menu_set != NULL)
+	{
+		if (ex_menu_source != NULL)
+		{
+			*p_ex_menu_set = *ex_menu_source;
+		}
+		else
+		{
+			memset(p_ex_menu_set, 0, sizeof(*p_ex_menu_set));
+		}
+	}
 
 	return ex_menu_prepare_ret;
 }
@@ -1057,6 +1115,53 @@ static void test_key_handler(void)
 	// same way
 	key = 'p';
 	display_article_key_handler(&key, &ctx);
+
+	// Excerption directory reader has its own bar and always navigates one article at a time
+	memset(&ctx, 0, sizeof(ctx));
+	key = 0;
+	check_int(display_ex_dir_article_key_handler(&key, &ctx), 0, "ex key 0 is handled here");
+	check_int(key, 0, "ex key 0 stays 0");
+	check_str(ctx.msg,
+			  "| 返回[\033[32m←\033[33m,\033[32mESC\033[33m] "
+			  "切换[\033[32m↑\033[33m/\033[32m↓\033[33m] "
+			  "移动[\033[32mPgUp\033[33m/\033[32mPgDn\033[33m] "
+			  "帮助[\033[32mh\033[33m] |",
+			  "the ex reader bar");
+
+	memset(&ctx, 0, sizeof(ctx));
+	ctx.reach_end = 1;
+	key = KEY_DOWN;
+	check_int(display_ex_dir_article_key_handler(&key, &ctx), 1, "ex down at the end is handled");
+	check_int(key, KEY_DOWN, "ex down at the end steps down");
+
+	memset(&ctx, 0, sizeof(ctx));
+	ctx.reach_begin = 1;
+	key = KEY_PGUP;
+	check_int(display_ex_dir_article_key_handler(&key, &ctx), 1, "ex page up at the head is handled");
+	check_int(key, KEY_UP, "ex page up at the head steps to the previous article");
+
+	memset(&ctx, 0, sizeof(ctx));
+	key = KEY_UP;
+	check_int(display_ex_dir_article_key_handler(&key, &ctx), 0, "ex up in the middle is left alone");
+	check_int(key, KEY_UP, "ex up in the middle is unchanged");
+
+	memset(&ctx, 0, sizeof(ctx));
+	key = 'j';
+	check_int(display_ex_dir_article_key_handler(&key, &ctx), 1, "ex 'j' steps down");
+	check_int(key, KEY_DOWN, "ex 'j' maps to down");
+
+	memset(&ctx, 0, sizeof(ctx));
+	key = 'k';
+	check_int(display_ex_dir_article_key_handler(&key, &ctx), 1, "ex 'k' steps up");
+	check_int(key, KEY_UP, "ex 'k' maps to up");
+
+	memset(&ctx, 0, sizeof(ctx));
+	key = Ctrl('A');
+	check_int(display_ex_dir_article_key_handler(&key, &ctx), 1, "ex Ctrl-A opens the link page");
+
+	memset(&ctx, 0, sizeof(ctx));
+	key = 'r';
+	check_int(display_ex_dir_article_key_handler(&key, &ctx), 0, "ex leaves unrelated keys alone");
 }
 
 static void check_contains(const char *haystack, const char *needle, const char *what)
@@ -1072,6 +1177,9 @@ static void check_contains(const char *haystack, const char *needle, const char 
 static void display_reset(void)
 {
 	out_buf[0] = '\0';
+	memset(drawn_rows, 0, sizeof(drawn_rows));
+	draw_row = 0;
+	draw_col = 0;
 	moveto_count = 0;
 	outc_count = 0;
 	iflush_count = 0;
@@ -1083,6 +1191,7 @@ static void display_reset(void)
 	file_last[0] = '\0';
 	display_file_count = 0;
 	display_menu_count = 0;
+	displayed_menu_item_pos = -1;
 	menu_control_ret = 0;
 	menu_control_count = 0;
 	online_update_count = 0;
@@ -1095,12 +1204,15 @@ static void display_reset(void)
 	view_check_ret = 0;
 	section_find_result = NULL;
 	article_find_result = NULL;
+	memset(article_map, 0, sizeof(article_map));
+	article_map_count = 0;
 	section_info_ret = 0;
 	section_info_stitle = "Section Title";
 	section_info_master = "";
 	ex_menu_prepare_ret = 0;
 	menu_shm_ret = 0;
 	ex_detach_count = 0;
+	ex_menu_source = NULL;
 	memset(&fake_section, 0, sizeof(fake_section));
 	memset(&fake_article, 0, sizeof(fake_article));
 	SYS_server_exit = 0;
@@ -1127,6 +1239,7 @@ static void display_reset(void)
 	excerption_set_value = -1;
 	view_set_ret = 0;
 	view_set_count = 0;
+	view_set_last_aid = 0;
 	last_article_ret = 0;
 	last_article_ptr = NULL;
 	last_article_count = 0;
@@ -1192,6 +1305,294 @@ static void flow_reset(int article_count, int page_count)
 		snprintf(fake_articles[i].title, sizeof(fake_articles[i].title), "Topic %d", i);
 		fake_articles[i].sub_dt = time(NULL);
 	}
+}
+
+static void ex_menu_fixture(MENU_SET *p_menu_set, MENU menus[3], MENU_ITEM items[6],
+							ARTICLE articles[3], int current_pos)
+{
+	int i;
+
+	memset(p_menu_set, 0, sizeof(*p_menu_set));
+	memset(menus, 0, sizeof(MENU) * 3);
+	memset(items, 0, sizeof(MENU_ITEM) * 6);
+	memset(articles, 0, sizeof(ARTICLE) * 3);
+
+	snprintf(menus[0].name, sizeof(menus[0].name), "M_EX_1_0");
+	snprintf(menus[0].title.text, sizeof(menus[0].title.text), "精华区 > Root");
+	menus[0].item_count = 4;
+	for (i = 0; i < 4; i++)
+	{
+		menus[0].items[i] = (MENU_ITEM_ID)i;
+	}
+	snprintf(menus[1].name, sizeof(menus[1].name), "M_EX_1_1");
+	snprintf(menus[1].title.text, sizeof(menus[1].title.text), "精华区 > Directory One");
+	menus[1].item_count = 1;
+	menus[1].items[0] = 4;
+	snprintf(menus[2].name, sizeof(menus[2].name), "M_EX_1_2");
+	snprintf(menus[2].title.text, sizeof(menus[2].title.text), "精华区 > Directory Two");
+	menus[2].item_count = 1;
+	menus[2].items[0] = 5;
+
+	snprintf(items[0].action, sizeof(items[0].action), "M_EX_1_1");
+	items[0].action_menu_id = 1;
+	snprintf(items[0].name, sizeof(items[0].name), "2003.10.09");
+	snprintf(items[0].text, sizeof(items[0].text), "Directory One");
+	items[0].submenu = 1;
+	snprintf(items[1].action, sizeof(items[1].action), "VIEW_EX_ARTICLE");
+	snprintf(items[1].name, sizeof(items[1].name), "101");
+	snprintf(items[2].action, sizeof(items[2].action), "M_EX_1_2");
+	items[2].action_menu_id = 2;
+	snprintf(items[2].name, sizeof(items[2].name), "2003.10.16");
+	snprintf(items[2].text, sizeof(items[2].text), "Directory Two");
+	items[2].submenu = 1;
+	snprintf(items[3].action, sizeof(items[3].action), "VIEW_EX_ARTICLE");
+	snprintf(items[3].name, sizeof(items[3].name), "102");
+	snprintf(items[4].action, sizeof(items[4].action), "VIEW_EX_ARTICLE");
+	snprintf(items[4].name, sizeof(items[4].name), "103");
+	snprintf(items[5].action, sizeof(items[5].action), "VIEW_EX_ARTICLE");
+	snprintf(items[5].name, sizeof(items[5].name), "101");
+
+	for (i = 0; i < 3; i++)
+	{
+		articles[i].aid = 101 + i;
+		articles[i].cid = 1;
+		articles[i].sid = 1;
+		articles[i].visible = 1;
+		snprintf(articles[i].title, sizeof(articles[i].title), "Ex %d", 101 + i);
+		articles[i].sub_dt = 1065657600;
+	}
+	articles[1].attachment_count = 1;
+
+	p_menu_set->menu_count = 3;
+	p_menu_set->menu_item_count = 6;
+	p_menu_set->p_menu_pool = menus;
+	p_menu_set->p_menu_item_pool = items;
+	p_menu_set->choose_step = 0;
+	p_menu_set->menu_id_path[0] = 0;
+	p_menu_set->menu_item_pos[0] = (int16_t)current_pos;
+}
+
+static void ex_article_case_reset(MENU_SET *p_menu_set, MENU menus[3], MENU_ITEM items[6],
+								  ARTICLE articles[3], int current_pos)
+{
+	display_reset();
+	list_rows = BBS_article_limit_per_page;
+	screen_rows = SCREEN_ROWS;
+	screen_cols = SCREEN_COLS;
+	wait_min_size_result = 0;
+	wait_min_size_count = 0;
+	UTF8_fixed_width = 1;
+	ex_menu_fixture(p_menu_set, menus, items, articles, current_pos);
+	ex_menu_source = p_menu_set;
+	fake_section.sid = 1;
+	fake_section.ex_menu_tm = time(NULL);
+	article_map[0] = &articles[0];
+	article_map[1] = &articles[1];
+	article_map[2] = &articles[2];
+	article_map_count = 3;
+}
+
+static int width_before_last_field(const char *row, int utf8_fixed_width)
+{
+	const char *p = strrchr(row, ' ');
+	char prefix[SCREEN_COLS_MAX * 4 + 1];
+	size_t n;
+
+	if (p == NULL)
+	{
+		return -1;
+	}
+
+	n = (size_t)(p - row) + 1;
+	if (n > sizeof(prefix) - 1)
+	{
+		n = sizeof(prefix) - 1;
+	}
+	memcpy(prefix, row, n);
+	prefix[n] = '\0';
+	return str_length_mode(prefix, 1, utf8_fixed_width);
+}
+
+static void test_ex_article_navigation(void)
+{
+	MENU_SET menu_set;
+	MENU menus[3];
+	MENU_ITEM items[6];
+	ARTICLE articles[3];
+	const int k_cr_left[] = {CR, KEY_LEFT};
+	const int k_right_left[] = {KEY_RIGHT, KEY_LEFT};
+	const int k_down_left[] = {KEY_DOWN, KEY_LEFT};
+	const int k_up_left[] = {KEY_UP, KEY_LEFT};
+	const int k_resize_down_left[] = {KEY_RESIZE, KEY_DOWN, KEY_LEFT};
+	const int k_ctrl_a_left[] = {Ctrl('A'), KEY_LEFT};
+	const int k_up[] = {KEY_UP};
+	const int k_left[] = {KEY_LEFT};
+	const int k_cr[] = {CR};
+	const int k_cr_left_down_left[] = {CR, KEY_LEFT, KEY_DOWN, KEY_LEFT};
+	const int k_null[] = {KEY_NULL};
+
+	printf("Testing #9: excerption directory display and article navigation ...\n");
+
+	ex_article_case_reset(&menu_set, menus, items, articles, 1);
+	set_select_keys(k_cr_left, 2);
+	set_display_data_keys(k_down_left, 2);
+	check_int(section_list_ex_dir_display(&fake_section), 0,
+			  "ex article down moves to the next article and returns");
+	check_int(display_data_calls, 2, "ex down loads two articles");
+	check_int(view_set_count, 2, "both ex articles are marked viewed");
+	check_int(view_set_last_aid, 102, "the next ex article is the one left on");
+	check_int(drawn_rows[7][0], '>', "the cursor follows the last viewed article");
+	check_contains(drawn_rows[7], "Ex 102", "the selected article title is redrawn");
+	check_contains(bottom_last, "[第\033[36m1\033[33m/\033[36m1\033[33m页]",
+				   "the ex directory status bar shows the page info");
+	check_int(ex_detach_count, 1, "the ex menu shm is detached");
+
+	ex_article_case_reset(&menu_set, menus, items, articles, 3);
+	set_select_keys(k_cr_left, 2);
+	set_display_data_keys(k_up_left, 2);
+	check_int(section_list_ex_dir_display(&fake_section), 0,
+			  "ex article up moves to the previous article and returns");
+	check_int(display_data_calls, 2, "ex up loads two articles");
+	check_int(view_set_last_aid, 101, "the previous ex article is the one left on");
+	check_int(drawn_rows[5][0], '>', "the cursor moves back to the previous article");
+
+	ex_article_case_reset(&menu_set, menus, items, articles, 1);
+	set_select_keys(k_right_left, 2);
+	set_display_data_keys(k_left, 1);
+	check_int(section_list_ex_dir_display(&fake_section), 0, "KEY_RIGHT opens the ex article");
+	check_int(display_data_calls, 1, "one ex article is opened by KEY_RIGHT");
+	check_int(view_set_last_aid, 101, "KEY_RIGHT opens the highlighted article");
+	check_int(drawn_rows[5][0], '>', "the cursor stays on the opened article");
+
+	ex_article_case_reset(&menu_set, menus, items, articles, 1);
+	set_select_keys(k_cr_left, 2);
+	set_display_data_keys(k_up, 1);
+	check_int(section_list_ex_dir_display(&fake_section), 0, "up on the first ex article exits");
+	check_int(display_data_calls, 1, "the first ex article does not wrap around");
+	check_int(view_set_last_aid, 101, "the first ex article stays current");
+	check_int(drawn_rows[5][0], '>', "the cursor stays on the first ex article");
+
+	ex_article_case_reset(&menu_set, menus, items, articles, 0);
+	set_select_keys(k_cr, 1);
+	check_int(section_list_ex_dir_display(&fake_section), 0, "a directory submenu opens natively");
+	check_int(display_data_calls, 0, "a directory item does not open an article");
+	check_contains(top_left, "Directory One", "the submenu title is shown in the top bar");
+	check_int(drawn_rows[4][0], '>', "the submenu starts at its first item");
+	check_contains(drawn_rows[4], "Ex 103", "the submenu article is listed");
+
+	ex_article_case_reset(&menu_set, menus, items, articles, 0);
+	set_select_keys(k_cr_left_down_left, 4);
+	check_int(section_list_ex_dir_display(&fake_section), 0, "Left returns to the parent directory");
+	check_int(display_data_calls, 0, "returning from the submenu does not open an article");
+	check_contains(top_left, "Root", "the parent title is restored");
+	check_int(drawn_rows[5][0], '>', "the parent cursor is kept while browsing");
+	check_contains(drawn_rows[5], "Ex 101", "the parent article row is listed");
+
+	ex_article_case_reset(&menu_set, menus, items, articles, 1);
+	set_select_keys(k_cr_left, 2);
+	set_display_data_keys(k_resize_down_left, 3);
+	check_int(section_list_ex_dir_display(&fake_section), 0, "resize keeps reading the same ex article");
+	check_int(display_data_calls, 3, "resize reloads before the next ex article");
+	check_int(view_set_last_aid, 102, "the next ex article follows the resize reload");
+	check_int(drawn_rows[7][0], '>', "the cursor follows the article after resize");
+
+	ex_article_case_reset(&menu_set, menus, items, articles, 1);
+	set_select_keys(k_cr_left, 2);
+	set_display_data_keys(k_ctrl_a_left, 2);
+	check_int(section_list_ex_dir_display(&fake_section), 0, "Ctrl-A returns to the same ex article");
+	check_int(display_data_calls, 2, "the link page returns to the article");
+	check_int(view_set_last_aid, 101, "the same ex article is shown after the link page");
+	check_int(drawn_rows[5][0], '>', "the cursor stays on the same ex article");
+
+	{
+		int mode;
+
+		for (mode = 0; mode <= 1; mode++)
+		{
+			ex_article_case_reset(&menu_set, menus, items, articles, 0);
+			snprintf(items[0].name, sizeof(items[0].name), "2003.10.09");
+			snprintf(items[0].text, sizeof(items[0].text), "“华山之家”");
+			snprintf(items[2].name, sizeof(items[2].name), "2003.10.16");
+			snprintf(items[2].text, sizeof(items[2].text), "普通目录");
+			UTF8_fixed_width = mode;
+			set_select_keys(k_null, 1);
+			check_int(section_list_ex_dir_display(&fake_section), 0,
+					  mode == 0 ? "variable width directory draws and exits" : "fixed width directory draws and exits");
+			check_contains(drawn_rows[4], "“华山之家”", "the directory name comes from the item name field");
+			check_contains(drawn_rows[4], "2003.10.09", "the directory date comes from the item text field");
+			check_contains(drawn_rows[4], "[目录]", "directory rows carry the directory marker");
+			check_int(drawn_rows[4][0], '>', "the selected directory row has the cursor");
+			check_int(drawn_rows[5][0], ' ', "other rows have no cursor");
+			check_contains(drawn_rows[5], "Ex 101", "the article title comes from the article block");
+			check_contains(drawn_rows[7], "102 @", "the attachment marker is shown");
+			check_contains(drawn_rows[7], "Ex 102", "the attached article title is shown");
+			check_int(width_before_last_field(drawn_rows[4], mode), SCREEN_COLS - 10,
+					  "the ambiguous-width directory date aligns");
+			check_int(width_before_last_field(drawn_rows[6], mode), SCREEN_COLS - 10,
+					  "the second directory date aligns");
+			check_int(width_before_last_field(drawn_rows[5], mode), SCREEN_COLS - 10,
+					  "the article date aligns with directory dates");
+			check_int(str_length_mode(drawn_rows[3], 1, mode), SCREEN_COLS,
+					  "the heading spans the screen width");
+			check_int(str_length_mode(drawn_rows[4], 1, mode), SCREEN_COLS,
+					  "the directory row is fixed at 80 columns");
+			check_int(str_length_mode(drawn_rows[5], 1, mode), SCREEN_COLS,
+					  "the article row is fixed at 80 columns");
+			check_int(str_length_mode(drawn_rows[7], 1, mode), SCREEN_COLS,
+					  "the attached article row is fixed at 80 columns");
+		}
+		UTF8_fixed_width = 1;
+
+		ex_article_case_reset(&menu_set, menus, items, articles, 0);
+		screen_cols = 120;
+		UTF8_fixed_width = 0;
+		set_select_keys(k_null, 1);
+		check_int(section_list_ex_dir_display(&fake_section), 0, "a wide screen draws the ex directory");
+		check_int(str_length_mode(drawn_rows[3], 1, 0), SCREEN_COLS,
+				  "the heading stays limited to 80 columns on a wide screen");
+		check_int(str_length_mode(drawn_rows[4], 1, 0), SCREEN_COLS,
+				  "directory rows stay limited to 80 columns on a wide screen");
+		check_int(str_length_mode(drawn_rows[5], 1, 0), SCREEN_COLS,
+				  "article rows stay limited to 80 columns on a wide screen");
+	}
+
+	{
+		const int k_down_down_left[] = {KEY_DOWN, KEY_DOWN, KEY_LEFT};
+
+		ex_article_case_reset(&menu_set, menus, items, articles, 0);
+		list_rows = 2;
+		set_select_keys(k_down_down_left, 3);
+		check_int(section_list_ex_dir_display(&fake_section), 0, "Down pages to the next ex directory page");
+		check_contains(bottom_last, "[第\033[36m2\033[33m/\033[36m2\033[33m页]",
+					   "the status bar follows the ex directory page");
+	}
+
+	{
+		const int k_resize_left[] = {KEY_RESIZE, KEY_LEFT};
+
+		ex_article_case_reset(&menu_set, menus, items, articles, 1);
+		wait_min_size_result = -1;
+		set_select_keys(k_resize_left, 2);
+		check_int(section_list_ex_dir_display(&fake_section), 0,
+				  "a too-small resize leaves the ex directory");
+		check_int(wait_min_size_count, 1, "a too-small ex directory resize waits for the minimum size");
+		check_int(ex_detach_count, 1, "leaving on a too-small resize detaches the ex menu shm");
+
+		ex_article_case_reset(&menu_set, menus, items, articles, 1);
+		set_select_keys(k_resize_left, 2);
+		check_int(section_list_ex_dir_display(&fake_section), 0,
+				  "a valid resize redraws and returns to the ex directory");
+		check_int(wait_min_size_count, 1, "a valid resize still checks the minimum size");
+		check_int(drawn_rows[5][0], '>', "redraw keeps the directory cursor");
+	}
+
+	ex_article_case_reset(&menu_set, menus, items, articles, 0);
+	menus[0].item_count = 0;
+	set_select_keys(k_left, 1);
+	check_int(section_list_ex_dir_display(&fake_section), 0, "an empty ex menu exits cleanly");
+	check_contains(out_buf, "没有可选项", "an empty ex menu shows a notice");
+	check_int(press_count, 1, "the empty notice waits for a key");
+	check_int(ex_detach_count, 1, "an empty ex menu still detaches its shm");
 }
 
 static void test_draw_helpers(void)
@@ -1452,8 +1853,6 @@ static void test_display_flow(void)
 {
 	const int keys_left[] = {KEY_LEFT};
 	const int keys_n[] = {'n', KEY_LEFT};
-	const int keys_x[] = {'x'};
-	const int keys_timeout[] = {KEY_TIMEOUT};
 	int ret;
 
 	printf("Testing #7: section_list_display flow and excerption directory ...\n");
@@ -1609,32 +2008,26 @@ static void test_display_flow(void)
 	menu_shm_ret = -1;
 	check_int(section_list_ex_dir_display(&fake_section), -3, "ex menu shm failure returns -3");
 
-	display_reset();
-	fake_section.ex_menu_tm = time(NULL);
-	menu_control_ret = EXITMENU;
-	set_select_keys(keys_x, 1);
-	check_int(section_list_ex_dir_display(&fake_section), 0, "ex menu exits on EXITMENU");
-	check_int(display_menu_count, 1, "ex menu displayed once");
-	check_int(menu_control_count, 1, "ex menu key handled once");
-	check_int(ex_detach_count, 1, "ex menu shm detached");
-
-	display_reset();
-	fake_section.ex_menu_tm = time(NULL);
-	menu_control_ret = REDRAW;
 	{
-		const int ks[] = {'a', KEY_NULL};
+		MENU_SET ex_set;
+		MENU ex_menus[3];
+		MENU_ITEM ex_items[6];
+		ARTICLE ex_articles[3];
+		const int ks_null[] = {KEY_NULL};
+		const int ks_timeout[] = {KEY_TIMEOUT};
 
-		set_select_keys(ks, 2);
+		ex_article_case_reset(&ex_set, ex_menus, ex_items, ex_articles, 1);
+		set_select_keys(ks_null, 1);
+		check_int(section_list_ex_dir_display(&fake_section), 0, "ex menu exits on KEY_NULL");
+		check_int(ex_detach_count, 1, "ex menu shm detached");
+		check_contains(out_buf, "Ex 101", "ex menu rows are drawn natively");
+
+		ex_article_case_reset(&ex_set, ex_menus, ex_items, ex_articles, 1);
+		BBS_last_access_tm = time(NULL) - BBS_max_user_idle_time - 1;
+		set_select_keys(ks_timeout, 1);
+		check_int(section_list_ex_dir_display(&fake_section), 0, "idle timeout exits the ex menu");
+		check_int(ex_detach_count, 1, "idle timeout detaches the ex menu shm");
 	}
-	check_int(section_list_ex_dir_display(&fake_section), 0, "REDRAW redraws then KEY_NULL exits");
-	check_int(display_menu_count, 2, "ex menu redrawn");
-	check_int(menu_control_count, 1, "one control key before KEY_NULL");
-
-	display_reset();
-	fake_section.ex_menu_tm = time(NULL);
-	BBS_last_access_tm = time(NULL) - BBS_max_user_idle_time - 1;
-	set_select_keys(keys_timeout, 1);
-	check_int(section_list_ex_dir_display(&fake_section), 0, "idle timeout exits the ex menu");
 }
 
 static void test_display_commands(void)
@@ -2150,7 +2543,7 @@ static void test_aid_locations_io(void)
 	// The pool is 4.5 MB; on Cygwin the main thread stack is smaller than that
 	static SECTION_LIST_POOL pool;
 
-	printf("Testing #9: section aid location save and load ...\n");
+	printf("Testing #10: section aid location save and load ...\n");
 
 	display_reset();
 	memset(&pool, 0, sizeof(pool));
@@ -2251,6 +2644,11 @@ int main(int argc, char *argv[])
 	(void)argc;
 	(void)argv;
 
+	if (setlocale(LC_ALL, "en_US.UTF-8") == NULL)
+	{
+		printf("WARNING: setlocale(LC_ALL, en_US.UTF-8) failed, wide character tests may differ\n");
+	}
+
 	if (log_begin("~test_section_list_display.log", "~test_section_list_display_error.log") < 0)
 	{
 		printf("Open log error\n");
@@ -2268,6 +2666,7 @@ int main(int argc, char *argv[])
 	test_select_commands();
 	test_display_flow();
 	test_display_commands();
+	test_ex_article_navigation();
 	test_aid_locations_io();
 
 	if (failed_count > 0)
