@@ -1662,6 +1662,8 @@ static void test_draw_helpers(void)
 	check_contains(out_buf, "M", "excerpted unviewed flag");
 	check_contains(out_buf, "N", "unviewed flag");
 	check_contains(out_buf, "other", "username used when nickname display is off");
+	check_int(str_length_mode(drawn_rows[4], 1, UTF8_fixed_width), SCREEN_COLS,
+			  "an item row is padded to 80 columns without clearing the list first");
 
 	display_reset();
 	favor_check_ret = -1;

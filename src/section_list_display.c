@@ -161,11 +161,12 @@ static int section_list_draw_items(const ARTICLE *p_articles[], int article_coun
 	char article_flag;
 	int is_viewed;
 	int is_favor;
+	int name_width;
+	int pad;
 	time_t tm_now;
 
 	time(&tm_now);
-
-	clrline(4, screen_rows - 1);
+	name_width = (display_nickname ? BBS_nickname_max_len / 2 : BBS_username_max_len);
 
 	for (i = 0; i < article_count; i++)
 	{
@@ -283,6 +284,17 @@ static int section_list_draw_items(const ARTICLE *p_articles[], int article_coun
 							   : "")),
 				   title_f);
 		}
+		pad = SCREEN_COLS - (14 + name_width + str_length(str_time, 1) + title_f_len);
+		if (pad > 0)
+		{
+			prints("%*s", pad, "");
+		}
+	}
+
+	for (i = article_count; i < screen_list_rows(); i++)
+	{
+		moveto(4 + i, 0);
+		clrtoeol();
 	}
 
 	return 0;
