@@ -10,12 +10,13 @@
 #define _ARTICLE_FAVOR_H_
 
 #include "section_list.h"
+#include "xor_id_list.h"
 #include <stdint.h>
 
 enum article_favor_constant_t
 {
-	MAX_FAVOR_AID_BASE_CNT = 10000,
-	MAX_FAVOR_AID_INC_CNT = 1000,
+	MAX_FAVOR_AID_BASE_CNT = XOR_ID_LIST_MAX_BASE_CNT,
+	MAX_FAVOR_AID_INC_CNT = XOR_ID_LIST_MAX_INC_CNT,
 };
 
 struct article_favor_t

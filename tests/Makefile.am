@@ -30,7 +30,7 @@ test_ws_SOURCES = ${SRC}/base64.c ${SRC}/ws.c ${SRC}/log.c test_ws.c
 test_e2e_bbsd_CPPFLAGS = -DTOP_SRCDIR=\"$(abs_top_srcdir)\" -DTOP_BUILDDIR=\"$(abs_top_builddir)\"
 test_e2e_bbsd_SOURCES = test_e2e_bbsd.c
 test_article_favor_SOURCES = ${SRC}/article_favor.c ${SRC}/bbs.c ${SRC}/common.c ${SRC}/database.c ${SRC}/log.c ${SRC}/section_list.c \
-							 test_article_favor.c ${SRC}/trie_dict.c ${SRC}/user_list.c ${SRC}/user_priv.c ${SRC}/user_stat.c
+							 test_article_favor.c ${SRC}/trie_dict.c ${SRC}/user_list.c ${SRC}/user_priv.c ${SRC}/user_stat.c ${SRC}/xor_id_list.c
 # test_article_favor_db.c takes article_favor.c in as source so the module's db_open()/mysql_close()
 # calls use the test's TEMPORARY-table connection; the unused UI query helpers are stubbed.
 test_article_favor_db_CPPFLAGS = -I${top_srcdir}/src

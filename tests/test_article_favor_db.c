@@ -24,6 +24,7 @@ static MYSQL *test_db = NULL;
 
 #define db_open() test_db
 #define mysql_close(conn) ((void)(conn))
+#include <xor_id_list.c>
 #include <article_favor.c>
 #undef db_open
 #undef mysql_close
@@ -288,13 +289,15 @@ int main(int argc, char *argv[])
 		CHECK(count == 0 && page_count == 0, "empty favorite list has no pages");
 
 		memset(stub_articles, 0, sizeof(stub_articles));
-		stub_article_cnt = 3;
+		stub_article_cnt = 4;
 		stub_articles[0].aid = 10;
 		stub_articles[0].sid = 1;
 		stub_articles[1].aid = 11;
 		stub_articles[1].sid = 1;
 		stub_articles[2].aid = 12;
 		stub_articles[2].sid = 2;
+		stub_articles[3].aid = 13;
+		stub_articles[3].sid = 1;
 		memset(stub_sections, 0, sizeof(stub_sections));
 		stub_sections[0].sid = 1;
 		stub_sections[1].sid = 2;
@@ -355,6 +358,24 @@ int main(int argc, char *argv[])
 		CHECK(qf.aid_inc_cnt == 0, "removal is merged after saving");
 		CHECK(query_long(db, "SELECT COUNT(*) FROM article_favorite WHERE UID = 3 AND AID = 99") == 0,
 			  "removed article is gone from the database");
+
+		// A removed article inside the current page shrinks the page count and refills from the next page
+		qf.aid_base_cnt = 4;
+		qf.aid_base[0] = 10;
+		qf.aid_base[1] = 99;
+		qf.aid_base[2] = 12;
+		qf.aid_base[3] = 13;
+		count = 0;
+		page_count = 0;
+		CHECK(query_favor_articles(&qf, 0, 3, pages, snames, &count, &page_count) == 0,
+			  "shrinking page query returns 0");
+		CHECK(page_count == 1 && count == 3 &&
+				  pages[0] == &stub_articles[0] && pages[1] == &stub_articles[2] &&
+				  pages[2] == &stub_articles[3],
+			  "removed article refills the page and shrinks the page count");
+		CHECK(qf.aid_base_cnt == 3 && qf.aid_base[0] == 10 &&
+				  qf.aid_base[1] == 12 && qf.aid_base[2] == 13,
+			  "refilled page leaves the remaining baseline intact");
 		for (i = 0; i < 4; i++)
 		{
 			snames[i][0] = '\0';
