@@ -20,6 +20,7 @@
 #include "user_friend_display.h"
 #include "user_info_display.h"
 #include "user_list.h"
+#include "user_priv.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -53,6 +54,82 @@ volatile int SYS_server_exit = 0;
 time_t BBS_last_access_tm = 0;
 char BBS_name[BBS_name_max_len + 1] = "FriendBBS";
 const char DATA_USER_HELP[] = "data/user_help.txt";
+USER_FRIEND BBS_user_friend;
+BBS_user_priv BBS_priv;
+static char out_buf[65536];
+static int friend_check_ret = 1;
+static int friend_set_count = 0;
+static int32_t friend_set_uid = -1;
+static int friend_set_state = -1;
+static int get_data_calls = 0;
+static char data_value[64] = "";
+static char last_prompt[256] = "";
+static int rows_visible_at_get_data = 0;
+static int search_select_calls = 0;
+static int search_select_ret = 0;
+static int32_t search_select_uid = 0;
+static char search_select_name[BBS_username_max_len + 1] = "";
+
+int user_friend_check(int32_t uid, const USER_FRIEND *p_friend)
+{
+	(void)uid;
+	(void)p_friend;
+	return friend_check_ret;
+}
+
+int user_friend_set(int32_t uid, USER_FRIEND *p_friend, int state)
+{
+	(void)p_friend;
+	friend_set_count++;
+	friend_set_uid = uid;
+	friend_set_state = state;
+	return 1;
+}
+
+int query_user_online_info_by_uid(int32_t uid, USER_ONLINE_INFO *p_users, int *p_user_cnt, int start_id)
+{
+	(void)uid;
+	(void)p_users;
+	(void)start_id;
+	if (p_user_cnt != NULL)
+	{
+		*p_user_cnt = 0;
+	}
+	return 0;
+}
+
+int user_list_search_select(int32_t *p_uid, char *p_username, size_t username_size)
+{
+	search_select_calls++;
+	out_buf[0] = '\0'; // the full-screen search prompt hides the old list
+	if (search_select_ret > 0)
+	{
+		if (p_uid != NULL)
+		{
+			*p_uid = search_select_uid;
+		}
+		if (p_username != NULL && username_size > 0)
+		{
+			snprintf(p_username, username_size, "%s", search_select_name);
+		}
+	}
+	return search_select_ret;
+}
+
+int get_data(int row, int col, char *prompt, char *buffer, int buffer_length, int max_display_len)
+{
+	(void)row;
+	(void)col;
+	(void)max_display_len;
+	snprintf(last_prompt, sizeof(last_prompt), "%s", prompt != NULL ? prompt : "");
+	get_data_calls++;
+	if (strstr(out_buf, "alice") != NULL)
+	{
+		rows_visible_at_get_data = 1;
+	}
+	snprintf(buffer, (size_t)buffer_length, "%s", data_value);
+	return (int)strlen(buffer);
+}
 
 static int file_count = 0;
 static char last_file[128];
@@ -67,7 +144,6 @@ static char online_action[32];
 static int clearscr_count = 0;
 static int clrline_count = 0;
 static int iflush_count = 0;
-static char out_buf[65536];
 static char top_left[128];
 static char top_center[128];
 static char top_right[128];
@@ -320,6 +396,18 @@ static void reset_state(void)
 	mail_compose_uid = 0;
 	online_update_count = 0;
 	online_action[0] = '\0';
+	friend_check_ret = 1;
+	friend_set_count = 0;
+	friend_set_uid = -1;
+	friend_set_state = -1;
+	get_data_calls = 0;
+	data_value[0] = '\0';
+	last_prompt[0] = '\0';
+	rows_visible_at_get_data = 0;
+	search_select_calls = 0;
+	search_select_ret = 0;
+	search_select_uid = 0;
+	search_select_name[0] = '\0';
 	query_ret = 0;
 	query_calls = 0;
 	last_query_page = -1;
@@ -331,6 +419,8 @@ static void reset_state(void)
 	key_pos = 0;
 	SYS_server_exit = 0;
 	BBS_last_access_tm = time(NULL);
+	memset(&BBS_priv, 0, sizeof(BBS_priv));
+	BBS_priv.uid = 7;
 	memset(stub_users, 0, sizeof(stub_users));
 	stub_user_counts[0] = stub_user_counts[1] = 0;
 	g_shrink_page1 = 0;
@@ -372,6 +462,8 @@ int main(int argc, char *argv[])
 	CHECK(strstr(out_buf, "alice") != NULL && strstr(out_buf, "Alice") != NULL &&
 			  strstr(out_buf, "bob") != NULL && strstr(out_buf, "Bob") != NULL,
 		  "rows show usernames and nicknames");
+	CHECK(strstr(out_buf, "@alice") == NULL && strstr(out_buf, "@bob") == NULL,
+		  "the friend list does not show the friend marker column value");
 	CHECK(strstr(out_buf, " 21 ") != NULL && strstr(out_buf, " 22 ") != NULL,
 		  "row numbers continue from the page offset");
 	CHECK(strstr(out_buf, "alice") < strstr(out_buf, "bob"), "rows keep their order");
@@ -478,6 +570,77 @@ int main(int argc, char *argv[])
 	CHECK(user_friend_display(&friend) == 0, "shrinking friend page count returns to the valid page");
 	CHECK(last_query_page == 0 && query_calls >= 3,
 		  "the shared list view clamps page_id and re-queries page 0");
+
+	reset_state();
+	add_stub_user(0, 0, 10, "alice", "Alice");
+	{
+		const int keys[] = {'d', KEY_LEFT};
+
+		snprintf(data_value, sizeof(data_value), "y");
+		set_keys(keys, 2);
+	}
+	CHECK(user_friend_display(&friend) == 0, "confirmed friend removal returns to the list");
+	CHECK(friend_set_count == 1 && friend_set_uid == 10 && friend_set_state == 0 && get_data_calls == 1,
+		  "d asks for confirmation and removes the friend");
+	CHECK(strstr(last_prompt, "alice") != NULL, "friend deletion confirmation names the target user");
+
+	reset_state();
+	add_stub_user(0, 0, 10, "alice", "Alice");
+	{
+		const int keys[] = {'d', KEY_LEFT};
+
+		snprintf(data_value, sizeof(data_value), "n");
+		set_keys(keys, 2);
+	}
+	CHECK(user_friend_display(&friend) == 0, "cancelled friend removal returns to the list");
+	CHECK(friend_set_count == 0 && get_data_calls == 1, "cancelled d leaves the friendship unchanged");
+
+	reset_state();
+	add_stub_user(0, 0, 10, "alice", "Alice");
+	friend_check_ret = 0;
+	search_select_ret = 1;
+	search_select_uid = 20;
+	snprintf(search_select_name, sizeof(search_select_name), "newbie");
+	snprintf(data_value, sizeof(data_value), "y");
+	{
+		const int keys[] = {'a', KEY_LEFT};
+
+		set_keys(keys, 2);
+	}
+	CHECK(user_friend_display(&friend) == 0, "friend-list add via search returns to the list");
+	CHECK(search_select_calls == 1 && friend_set_count == 1 && friend_set_uid == 20 &&
+			  friend_set_state == 1 && get_data_calls == 1,
+		  "friend-list a searches a user, confirms, and adds the selected user");
+	CHECK(rows_visible_at_get_data == 1, "the friend list rows are redrawn before the confirmation prompt");
+	CHECK(strstr(last_prompt, "newbie") != NULL, "search-add confirmation names the found user");
+
+	reset_state();
+	add_stub_user(0, 0, 10, "alice", "Alice");
+	search_select_ret = 0;
+	{
+		const int keys[] = {'a', KEY_LEFT};
+
+		set_keys(keys, 2);
+	}
+	CHECK(user_friend_display(&friend) == 0, "cancelled friend search returns to the list");
+	CHECK(search_select_calls == 1 && friend_set_count == 0 && get_data_calls == 0,
+		  "cancelled search does not ask confirmation or change friends");
+
+	reset_state();
+	add_stub_user(0, 0, 10, "alice", "Alice");
+	friend_check_ret = 1;
+	search_select_ret = 1;
+	search_select_uid = 20;
+	snprintf(search_select_name, sizeof(search_select_name), "newbie");
+	{
+		const int keys[] = {'a', KEY_LEFT};
+
+		set_keys(keys, 2);
+	}
+	CHECK(user_friend_display(&friend) == 0, "searching an existing friend returns to the list");
+	CHECK(search_select_calls == 1 && friend_set_count == 0 && get_data_calls == 0,
+		  "already-friend search result is refused before confirmation");
+	CHECK(strstr(out_buf, "已经是您的好友") != NULL, "existing friend search shows a refusal notice");
 
 	reset_state();
 	query_ret = -1;

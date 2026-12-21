@@ -18,6 +18,7 @@
 #include "screen.h"
 #include "str_process.h"
 #include "user_list.h"
+#include "user_friend.h"
 #include "user_info_display.h"
 #include "user_list_display.h"
 #include "user_list_view.h"
@@ -29,7 +30,7 @@
 
 static int user_list_draw_items(USER_INFO *p_users, int user_count)
 {
-	return user_list_view_draw_registered_items(p_users, user_count, 0, 1);
+	return user_list_view_draw_registered_items(p_users, user_count, 0, 1, 1);
 }
 
 static int user_online_list_draw_items(USER_ONLINE_INFO *p_users, int user_count)
@@ -40,6 +41,7 @@ static int user_online_list_draw_items(USER_ONLINE_INFO *p_users, int user_count
 	time_t tm_now;
 	time_t tm_duration;
 	struct tm *p_tm;
+	int is_friend;
 	int i;
 
 	clrline(4, screen_rows - 1);
@@ -93,10 +95,18 @@ static int user_online_list_draw_items(USER_ONLINE_INFO *p_users, int user_count
 							  ? p_users[i].current_action_title
 							  : p_users[i].current_action);
 
+		is_friend = user_friend_check(p_users[i].user_info.uid, &BBS_user_friend);
+		if (is_friend < 0)
+		{
+			log_error("user_friend_check(uid=%d) error", p_users[i].user_info.uid);
+			is_friend = 0;
+		}
+
 		moveto(4 + i, 1);
 
-		prints("  %6d  %s%*s %s%*s %s%*s %s%*s %s",
+		prints("  %6d %c%s%*s %s%*s %s%*s %s%*s %s",
 			   p_users[i].id + 1,
+			   (is_friend ? '@' : ' '),
 			   p_users[i].user_info.username,
 			   BBS_username_max_len - str_length(p_users[i].user_info.username, 1),
 			   "",
@@ -162,6 +172,16 @@ static int32_t user_list_view_uid_online(const void *p_items, int selected_index
 	return ((USER_ONLINE_INFO *)p_items)[selected_index].user_info.uid;
 }
 
+static const char *user_list_view_username_all(const void *p_items, int selected_index)
+{
+	return ((const USER_INFO *)p_items)[selected_index].username;
+}
+
+static const char *user_list_view_username_online(const void *p_items, int selected_index)
+{
+	return ((const USER_ONLINE_INFO *)p_items)[selected_index].user_info.username;
+}
+
 static int user_list_view_search(void *p_ctx)
 {
 	(void)p_ctx;
@@ -177,7 +197,9 @@ static const USER_LIST_VIEW user_list_view_all = {
 	user_list_view_draw_all,
 	user_list_view_view_all,
 	user_list_view_uid_all,
+	user_list_view_username_all,
 	user_list_view_search,
+	NULL,
 };
 
 static const USER_LIST_VIEW user_list_view_online = {
@@ -189,7 +211,9 @@ static const USER_LIST_VIEW user_list_view_online = {
 	user_list_view_draw_online,
 	user_list_view_view_online,
 	user_list_view_uid_online,
+	user_list_view_username_online,
 	user_list_view_search,
+	NULL,
 };
 
 int user_list_display(int online_user)

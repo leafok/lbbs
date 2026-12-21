@@ -18,11 +18,12 @@
 #include "user_friend_display.h"
 #include "user_info_display.h"
 #include "user_list.h"
+#include "user_list_display.h"
 #include "user_list_view.h"
 
 static int user_friend_draw_items(USER_INFO *p_users, int user_count, int start_index)
 {
-	return user_list_view_draw_registered_items(p_users, user_count, start_index, 0);
+	return user_list_view_draw_registered_items(p_users, user_count, start_index, 0, 0);
 }
 
 static int user_friend_view_query(void *p_ctx, int page_id, int page_size, void *p_items,
@@ -47,16 +48,29 @@ static int32_t user_friend_view_get_uid(const void *p_items, int selected_index)
 	return ((USER_INFO *)p_items)[selected_index].uid;
 }
 
+static const char *user_friend_view_get_username(const void *p_items, int selected_index)
+{
+	return ((const USER_INFO *)p_items)[selected_index].username;
+}
+
+static int user_friend_view_search_select(void *p_ctx, int32_t *p_uid, char *p_username, size_t username_size)
+{
+	(void)p_ctx;
+	return user_list_search_select(p_uid, p_username, username_size);
+}
+
 static const USER_LIST_VIEW user_friend_view = {
 	"[我的好友]",
 	USER_LIST_LAYOUT_REGISTERED,
-	0,
+	USER_LIST_VIEW_FLAG_ADD_BY_SEARCH,
 	"USER_FRIEND",
 	user_friend_view_query,
 	user_friend_view_draw_items,
 	user_friend_view_view_user,
 	user_friend_view_get_uid,
+	user_friend_view_get_username,
 	NULL,
+	user_friend_view_search_select,
 };
 
 int user_friend_display(USER_FRIEND *p_friend)

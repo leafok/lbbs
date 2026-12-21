@@ -113,6 +113,11 @@ int user_friend_set(int32_t fuid, USER_FRIEND *p_friend, int state)
 		return -1;
 	}
 
+	if (state && fuid == p_friend->uid)
+	{
+		return 0;
+	}
+
 	user_friend_init_view(&view, p_friend);
 	return xor_id_list_set(fuid, state, &view);
 }

@@ -187,6 +187,17 @@ int main(int argc, char *argv[])
 	CHECK(user_friend_check(11, &friend) == 0 && friend.fuid_inc_cnt == 3,
 		  "removed friend is dropped from the incremental view");
 
+	// A user cannot add themselves as a friend
+	{
+		USER_FRIEND self_list;
+
+		memset(&self_list, 0, sizeof(self_list));
+		self_list.uid = 7;
+		CHECK(user_friend_set(7, &self_list, 1) == 0, "adding self is refused");
+		CHECK(user_friend_check(7, &self_list) == 0 && self_list.fuid_inc_cnt == 0,
+			  "self is not stored as a friend");
+	}
+
 	CHECK(user_friend_unload(&friend) == 0, "unload succeeds");
 	CHECK(friend.fuid_base_cnt == 0 && friend.fuid_inc_cnt == 0, "unload clears both lists");
 	CHECK(user_friend_unload(NULL) == -1, "NULL unload is rejected");

@@ -16,6 +16,7 @@
 #include "log.h"
 #include "screen.h"
 #include "str_process.h"
+#include "user_friend.h"
 #include "user_info_display.h"
 #include "user_list.h"
 #include "user_list_display.h"
@@ -185,6 +186,7 @@ static char data_queue[4][64];
 static int data_len = 0;
 static int data_pos = 0;
 static int get_data_calls = 0;
+static char last_prompt[256];
 
 int get_data(int row, int col, char *prompt, char *buffer, int buffer_length, int max_display_len)
 {
@@ -192,8 +194,8 @@ int get_data(int row, int col, char *prompt, char *buffer, int buffer_length, in
 
 	(void)row;
 	(void)col;
-	(void)prompt;
 	(void)max_display_len;
+	snprintf(last_prompt, sizeof(last_prompt), "%s", prompt != NULL ? prompt : "");
 	get_data_calls++;
 	if (data_pos < data_len)
 	{
@@ -264,6 +266,53 @@ int log_printf(enum log_level_t log_level, const char *app_file, int app_line, c
 	(void)app_line;
 	(void)format;
 	return 0;
+}
+
+USER_FRIEND BBS_user_friend;
+BBS_user_priv BBS_priv;
+static int friend_check_ret = 0;
+static int32_t friend_check_uid = -1;
+static int friend_set_count = 0;
+static int32_t friend_set_uid = -1;
+static int friend_set_state = -1;
+static int friend_set_ret = 1;
+static int online_lookup_ret = 0;
+static USER_ONLINE_INFO online_lookup_info;
+
+int user_friend_check(int32_t uid, const USER_FRIEND *p_friend)
+{
+	(void)p_friend;
+	if (uid == friend_check_uid)
+	{
+		return friend_check_ret;
+	}
+	return 0;
+}
+
+int user_friend_set(int32_t uid, USER_FRIEND *p_friend, int state)
+{
+	(void)p_friend;
+	friend_set_count++;
+	friend_set_uid = uid;
+	friend_set_state = state;
+	return friend_set_ret;
+}
+
+int query_user_online_info_by_uid(int32_t uid, USER_ONLINE_INFO *p_users, int *p_user_cnt, int start_id)
+{
+	(void)uid;
+	(void)start_id;
+	if (online_lookup_ret > 0 && p_users != NULL && p_user_cnt != NULL && *p_user_cnt > 0)
+	{
+		p_users[0] = online_lookup_info;
+		*p_user_cnt = 1;
+		return 1;
+	}
+	if (p_user_cnt != NULL)
+	{
+		*p_user_cnt = 0;
+	}
+	return online_lookup_ret;
 }
 
 // Data lookup stubs
@@ -442,6 +491,7 @@ static void reset_case(void)
 	data_len = 0;
 	data_pos = 0;
 	get_data_calls = 0;
+	last_prompt[0] = '\0';
 	list_rows = 20;
 	wait_min_result = 0;
 	wait_min_count = 0;
@@ -457,6 +507,16 @@ static void reset_case(void)
 	last_query_page = -1;
 	last_query_page_size = -1;
 	query_list_result = 0;
+	memset(&BBS_priv, 0, sizeof(BBS_priv));
+	BBS_priv.uid = 7;
+	friend_check_ret = 0;
+	friend_check_uid = -1;
+	friend_set_count = 0;
+	friend_set_uid = -1;
+	friend_set_state = -1;
+	friend_set_ret = 1;
+	online_lookup_ret = 0;
+	memset(&online_lookup_info, 0, sizeof(online_lookup_info));
 	display_user_calls = 0;
 	display_user_uid = -1;
 	display_user_ret = 0;
@@ -505,7 +565,9 @@ int main(int argc, char *argv[])
 	screen_rows = 24;
 	CHECK(user_list_draw_screen(0) == 0, "draw screen for users succeeds");
 	CHECK(strcmp(top_left, "[已注册用户]") == 0 && strcmp(top_center, "TestBBS") == 0, "user list header");
-	CHECK(strstr(out_buf, "编  号") != NULL && strstr(out_buf, "上次登陆距今") != NULL, "user list column header");
+	CHECK(strstr(out_buf, "编  号") != NULL && strstr(out_buf, "上次登陆距今") != NULL,
+		  "user list column header");
+	CHECK(strstr(out_buf, "最后活动") != NULL, "user list heading includes the last activity column");
 	reset_case();
 	CHECK(user_list_draw_screen(1) == 0 && strcmp(top_left, "[线上使用者]") == 0 &&
 			  strstr(out_buf, "在线时长") != NULL,
@@ -521,6 +583,25 @@ int main(int argc, char *argv[])
 		  "username and nickname are printed");
 	CHECK(strstr(out_buf, "年") != NULL, "old login uses the year/day form");
 	CHECK(clrline_count == 1, "item area is cleared once");
+
+	reset_case();
+	now = time(NULL);
+	fill_user(&users[0], 0, "alice", "Alice", now - 5);
+	friend_check_uid = 0;
+	friend_check_ret = 1;
+	online_lookup_ret = 1;
+	snprintf(online_lookup_info.current_action, sizeof(online_lookup_info.current_action), "raw_action");
+	memset(&online_lookup_info.current_action_title, 0, sizeof(online_lookup_info.current_action_title));
+	CHECK(user_list_view_draw_registered_items(users, 1, 0, 1, 1) == 0, "registered row with friend marker draws");
+	CHECK(strstr(out_buf, "@alice") != NULL, "friend marker occupies the pre-username space");
+	CHECK(strstr(out_buf, "raw_action") != NULL, "online friend shows the last activity");
+
+	reset_case();
+	fill_user(&users[0], 0, "alice", "Alice", now - 5);
+	friend_check_uid = 0;
+	friend_check_ret = 1;
+	CHECK(user_list_view_draw_registered_items(users, 1, 0, 1, 0) == 0, "rows without friend marker draw");
+	CHECK(strstr(out_buf, "@alice") == NULL, "show_friend_mark=0 hides the friend marker");
 
 	{
 		USER_ONLINE_INFO on[3];
@@ -542,7 +623,10 @@ int main(int argc, char *argv[])
 		on[2].current_action_title = "Idle";
 
 		reset_case();
+		friend_check_uid = 0;
+		friend_check_ret = 1;
 		CHECK(user_online_list_draw_items(on, 3) == 0, "online row drawing succeeds");
+		CHECK(strstr(out_buf, "@alice") != NULL, "online row marks a friend with @");
 		CHECK(strstr(out_buf, "Board") != NULL && strstr(out_buf, "raw_action") != NULL,
 			  "action title falls back to the raw action");
 		CHECK(strstr(out_buf, "0'") != NULL && strstr(out_buf, "1:01") != NULL &&
@@ -618,6 +702,17 @@ int main(int argc, char *argv[])
 		reset_case();
 		set_keys(k_s, 1);
 		CHECK(user_list_select(1, 5, &page, &sel) == SEARCH_USER, "s starts a search");
+		reset_case();
+		{
+			const int k_a[] = {'a'};
+			const int k_d[] = {'d'};
+
+			set_keys(k_a, 1);
+			CHECK(user_list_select(1, 5, &page, &sel) == ADD_FRIEND, "a starts adding a friend");
+			reset_case();
+			set_keys(k_d, 1);
+			CHECK(user_list_select(1, 5, &page, &sel) == DEL_FRIEND, "d starts deleting a friend");
+		}
 		reset_case();
 		set_keys(k_f5, 1);
 		CHECK(user_list_select(1, 5, &page, &sel) == REFRESH_LIST, "F5 refreshes");
@@ -747,6 +842,99 @@ int main(int argc, char *argv[])
 	CHECK(query_list_calls >= 2 && strcmp(file_last, DATA_USER_HELP) == 0, "refresh re-queries and help opens");
 	CHECK(wait_min_count == 1, "resize waits for the minimum screen size");
 	CHECK(action_seen("USER_LIST"), "repeat drawing keeps the user list action");
+
+	reset_case();
+	fill_user(&stub_users[0], 0, "alice", "Alice", now);
+	stub_user_count = 1;
+	stub_page_count = 1;
+	queue_data("y");
+	{
+		int ks[] = {'a', KEY_LEFT};
+
+		set_keys(ks, 2);
+		CHECK(user_list_display(0) == 0, "confirmed add friend returns to the list");
+	}
+	CHECK(friend_set_count == 1 && friend_set_uid == 0 && friend_set_state == 1,
+		  "confirmed a adds the selected user as friend");
+	CHECK(get_data_calls == 1, "add friend asks for confirmation");
+	CHECK(strstr(last_prompt, "alice") != NULL, "add confirmation names the target user");
+
+	reset_case();
+	fill_user(&stub_users[0], 0, "alice", "Alice", now);
+	stub_user_count = 1;
+	stub_page_count = 1;
+	friend_check_uid = 0;
+	friend_check_ret = 1;
+	queue_data("Y");
+	{
+		int ks[] = {'d', KEY_LEFT};
+
+		set_keys(ks, 2);
+		CHECK(user_list_display(0) == 0, "confirmed delete friend returns to the list");
+	}
+	CHECK(friend_set_count == 1 && friend_set_uid == 0 && friend_set_state == 0,
+		  "confirmed d removes the selected friend");
+	CHECK(strstr(last_prompt, "alice") != NULL, "delete confirmation names the target user");
+
+	reset_case();
+	fill_user(&stub_users[0], 0, "alice", "Alice", now);
+	stub_user_count = 1;
+	stub_page_count = 1;
+	friend_check_uid = 0;
+	friend_check_ret = 1;
+	queue_data("n");
+	{
+		int ks[] = {'d', KEY_LEFT};
+
+		set_keys(ks, 2);
+		CHECK(user_list_display(0) == 0, "cancelled delete friend returns to the list");
+	}
+	CHECK(friend_set_count == 0 && get_data_calls == 1, "cancelled confirmation leaves friendship unchanged");
+
+	reset_case();
+	fill_user(&stub_users[0], 0, "alice", "Alice", now);
+	stub_user_count = 1;
+	stub_page_count = 1;
+	friend_check_uid = 0;
+	friend_check_ret = 1;
+	{
+		int ks[] = {'a', KEY_LEFT};
+
+		set_keys(ks, 2);
+		CHECK(user_list_display(0) == 0, "already-friend add returns to the list");
+	}
+	CHECK(friend_set_count == 0 && get_data_calls == 0 && press_count == 1,
+		  "adding an existing friend is refused before confirmation");
+	CHECK(strstr(out_buf, "已经是您的好友") != NULL, "already-friend add shows a refusal notice");
+
+	reset_case();
+	fill_user(&stub_users[0], 0, "alice", "Alice", now);
+	stub_user_count = 1;
+	stub_page_count = 1;
+	{
+		int ks[] = {'d', KEY_LEFT};
+
+		set_keys(ks, 2);
+		CHECK(user_list_display(0) == 0, "non-friend delete returns to the list");
+	}
+	CHECK(friend_set_count == 0 && get_data_calls == 0 && press_count == 1,
+		  "deleting a non-friend is refused before confirmation");
+	CHECK(strstr(out_buf, "不是您的好友") != NULL, "non-friend delete shows a refusal notice");
+
+	reset_case();
+	fill_user(&stub_users[0], 7, "myself", "Myself", now);
+	stub_user_count = 1;
+	stub_page_count = 1;
+	queue_data("y");
+	{
+		int ks[] = {'a', KEY_LEFT};
+
+		set_keys(ks, 2);
+		CHECK(user_list_display(0) == 0, "self add exits cleanly");
+	}
+	CHECK(friend_set_count == 0 && get_data_calls == 0 && press_count == 1,
+		  "self add skips confirmation and changes nothing");
+	CHECK(strstr(out_buf, "不能添加自己为好友") != NULL, "self add shows a notice");
 
 	reset_case();
 	fill_user(&u1, 0, "alice", "Alice", now);
