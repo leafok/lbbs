@@ -615,6 +615,22 @@ int main(int argc, char *argv[])
 	CHECK(strstr(last_prompt, "newbie") != NULL, "search-add confirmation names the found user");
 
 	reset_state();
+	friend_check_ret = 0;
+	search_select_ret = 1;
+	search_select_uid = 20;
+	snprintf(search_select_name, sizeof(search_select_name), "newbie");
+	snprintf(data_value, sizeof(data_value), "y");
+	{
+		const int keys[] = {'a', KEY_LEFT};
+
+		set_keys(keys, 2);
+	}
+	CHECK(user_friend_display(&friend) == 0, "empty friend-list add via search returns to the list");
+	CHECK(search_select_calls == 1 && friend_set_count == 1 && friend_set_uid == 20 &&
+			  friend_set_state == 1 && get_data_calls == 1,
+		  "empty friend-list a still searches, confirms, and adds the user");
+
+	reset_state();
 	add_stub_user(0, 0, 10, "alice", "Alice");
 	search_select_ret = 0;
 	{

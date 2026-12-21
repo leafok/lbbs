@@ -270,7 +270,7 @@ enum select_cmd_t user_list_view_select(unsigned int flags, int total_page, int 
 			}
 			break;
 		case 'a':
-			if (item_count > 0)
+			if (item_count > 0 || (flags & USER_LIST_VIEW_FLAG_ADD_BY_SEARCH))
 			{
 				return ADD_FRIEND;
 			}
