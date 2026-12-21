@@ -124,7 +124,7 @@ test_login_db_SOURCES = ${SRC}/bbs.c ${SRC}/common.c ${SRC}/database.c ${SRC}/ip
 test_screen_CPPFLAGS = -I${top_srcdir}/src
 test_screen_SOURCES = ${SRC}/screen.c ${SRC}/str_process.c ${SRC}/lml.c ${SRC}/text_meta.c test_screen.c ${SRC}/trie_dict.c
 test_user_list_display_CPPFLAGS = -I${top_srcdir}/src
-test_user_list_display_SOURCES = ${SRC}/str_process.c test_user_list_display.c
+test_user_list_display_SOURCES = ${SRC}/str_process.c ${SRC}/user_list_view.c test_user_list_display.c
 test_section_list_loader_db_CPPFLAGS = -I${top_srcdir}/src
 test_section_list_loader_db_SOURCES = ${SRC}/bbs.c ${SRC}/common.c ${SRC}/database.c ${SRC}/ip_mask.c ${SRC}/log.c \
 									  ${SRC}/mail_unread.c ${SRC}/trie_dict.c ${SRC}/user_list.c ${SRC}/user_priv.c ${SRC}/user_stat.c \

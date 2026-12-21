@@ -386,6 +386,19 @@ int query_user_info_by_uid(int32_t uid, USER_INFO *p_user, char *p_intro_buf, si
 // user_list_display.c is taken in as source so its static helpers can be driven directly
 #include <user_list_display.c>
 
+static int user_list_draw_screen(int online_user)
+{
+	return user_list_view_draw_screen(online_user ? "[线上使用者]" : "[已注册用户]",
+									  online_user ? USER_LIST_LAYOUT_ONLINE : USER_LIST_LAYOUT_REGISTERED,
+									  USER_LIST_VIEW_FLAG_SEARCH | USER_LIST_VIEW_FLAG_REFRESH);
+}
+
+static enum select_cmd_t user_list_select(int total_page, int item_count, int *p_page_id, int *p_selected_index)
+{
+	return user_list_view_select(USER_LIST_VIEW_FLAG_SEARCH | USER_LIST_VIEW_FLAG_REFRESH,
+								 total_page, item_count, p_page_id, p_selected_index);
+}
+
 static void set_keys(const int *keys, int count)
 {
 	memcpy(key_queue, keys, (size_t)count * sizeof(int));
