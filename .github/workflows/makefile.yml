@@ -273,7 +273,7 @@ jobs:
       run: autoreconf --install --force
 
     - name: configure
-      run: env PKG_CONFIG_PATH=/ucrt64/lib/pkgconfig/:/usr/lib/pkgconfig/ ICONV_CFLAGS="-I/usr/include" ICONV_LIBS="-liconv" LDFLAGS="-L/usr/lib" ./configure --prefix="$PWD/_install" --disable-shared
+      run: env PKG_CONFIG_PATH=/usr/lib/pkgconfig/:/ucrt64/lib/pkgconfig/ ICONV_CFLAGS="-I/usr/include" ICONV_LIBS="-liconv" LDFLAGS="-L/usr/lib" ./configure --prefix="$PWD/_install" --disable-shared
 
     - name: Check the configured backends
       run: |
@@ -291,7 +291,7 @@ jobs:
         fi
 
     - name: Run make check
-      run: PATH="/ucrt64/bin:$PATH" make check
+      run: PATH="$PATH:/ucrt64/bin" make check
 
     - name: Show failed test logs
       if: failure()

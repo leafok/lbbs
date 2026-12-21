@@ -25,7 +25,7 @@
 sudo apt-get install -y gcc make autoconf automake libtool pkg-config libpcre2-dev libssh-dev libsystemd-dev libmysqlclient-dev systemd-dev
 ```
 
-**MSYS2 with MinGW-w64 工具链：**
+**MSYS2（MSYS 环境 + UCRT64 MariaDB 客户端库）：**
 ```bash
 pacman -S --needed base-devel gcc autotools msys2-runtime-devel libssh libssh-devel pcre2-devel libiconv libiconv-devel mingw-w64-ucrt-x86_64-libmariadbclient
 ```
@@ -50,10 +50,11 @@ export LBBS_HOME_DIR=/usr/local/lbbs
 ./configure --prefix=$LBBS_HOME_DIR
 ```
 
-**对于 MSYS2 with MinGW-w64 工具链：**
+**对于 MSYS2（MSYS 环境 + UCRT64 MariaDB 客户端库）：**
+请在 MSYS2 的 MSYS shell 中执行；UCRT64 shell 使用的 MinGW gcc 没有 `poll.h`。
 ```bash
-export PATH="/ucrt64/bin:$PATH"
-./configure --prefix=$LBBS_HOME_DIR --disable-shared PKG_CONFIG_PATH=/ucrt64/lib/pkgconfig/:/usr/lib/pkgconfig/ ICONV_CFLAGS="-I/usr/include" ICONV_LIBS="-liconv" LDFLAGS="-L/usr/lib"
+export PATH="$PATH:/ucrt64/bin"
+./configure --prefix=$LBBS_HOME_DIR --disable-shared PKG_CONFIG_PATH=/usr/lib/pkgconfig/:/ucrt64/lib/pkgconfig/ ICONV_CFLAGS="-I/usr/include" ICONV_LIBS="-liconv" LDFLAGS="-L/usr/lib"
 ```
 
 ```bash

@@ -25,7 +25,7 @@ It is highly recommended to complete the web version configuration steps first a
 sudo apt-get install -y gcc make autoconf automake libtool pkg-config libpcre2-dev libssh-dev libsystemd-dev libmysqlclient-dev systemd-dev
 ```
 
-**MSYS2 with MinGW-w64 toolchain:**
+**MSYS2 (MSYS environment with the UCRT64 MariaDB client library):**
 ```bash
 pacman -S --needed base-devel gcc autotools msys2-runtime-devel libssh libssh-devel pcre2-devel libiconv libiconv-devel mingw-w64-ucrt-x86_64-libmariadbclient
 ```
@@ -50,10 +50,11 @@ export LBBS_HOME_DIR=/usr/local/lbbs
 ./configure --prefix=$LBBS_HOME_DIR
 ```
 
-**For MSYS2 with MinGW-w64 toolchain:**
+**For MSYS2 (MSYS environment with the UCRT64 MariaDB client library):**
+Run in the MSYS2 MSYS shell; the UCRT64 shell's MinGW gcc has no `poll.h`.
 ```bash
-export PATH="/ucrt64/bin:$PATH"
-./configure --prefix=$LBBS_HOME_DIR --disable-shared PKG_CONFIG_PATH=/ucrt64/lib/pkgconfig/:/usr/lib/pkgconfig/ ICONV_CFLAGS="-I/usr/include" ICONV_LIBS="-liconv" LDFLAGS="-L/usr/lib"
+export PATH="$PATH:/ucrt64/bin"
+./configure --prefix=$LBBS_HOME_DIR --disable-shared PKG_CONFIG_PATH=/usr/lib/pkgconfig/:/ucrt64/lib/pkgconfig/ ICONV_CFLAGS="-I/usr/include" ICONV_LIBS="-liconv" LDFLAGS="-L/usr/lib"
 ```
 
 ```bash
