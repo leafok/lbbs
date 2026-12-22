@@ -14,7 +14,7 @@ SUBDIRS = utils src tests
 # directories can no longer sweep locally generated configuration, SSH host keys, or the MySQL CA
 # certificate into a release archive, and uninstall removes exactly what install placed.
 lbbsconfdir = $(prefix)/conf
-dist_lbbsconf_DATA = conf/bbsd.conf.default conf/bbsnet.conf.default conf/badwords.conf.default conf/menu.conf
+dist_lbbsconf_DATA = conf/bbsd.conf.default conf/bbsnet.conf.default conf/badwords.conf.default conf/deny_reg.conf.default conf/menu.conf
 
 # data/ is installed by the loop below instead of a dist_ data list because the copies must keep their
 # source timestamps: BBS_eula_tm is read from data/eula.txt's mtime (src/main.c:287, src/net_server.c:977)

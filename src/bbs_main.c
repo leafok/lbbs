@@ -18,6 +18,7 @@
 #include "bwf.h"
 #include "common.h"
 #include "database.h"
+#include "deny_reg.h"
 #include "editor.h"
 #include "io.h"
 #include "log.h"
@@ -536,6 +537,7 @@ cleanup:
 
 	// Cleanup BWF
 	bwf_cleanup();
+	deny_reg_cleanup();
 
 	return 0;
 }

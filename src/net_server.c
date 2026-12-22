@@ -15,6 +15,7 @@
 #include "bwf.h"
 #include "common.h"
 #include "database.h"
+#include "deny_reg.h"
 #include "file_loader.h"
 #include "hash_dict.h"
 #include "io.h"
@@ -562,6 +563,13 @@ static int fork_server(void)
 		goto cleanup;
 	}
 
+	// Deny regular expression compile
+	if (deny_reg_compile() < 0)
+	{
+		log_error("deny_reg_compile() error");
+		goto cleanup;
+	}
+
 	// Start BBS main
 	bbs_main();
 
@@ -601,6 +609,7 @@ cleanup:
 
 	// BWF cleanup
 	bwf_cleanup();
+	deny_reg_cleanup();
 
 	// Close Input and Output for client
 	io_cleanup();
@@ -1037,6 +1046,12 @@ int net_server(const char *hostaddr, in_port_t port[])
 			if (bwf_load(CONF_BWF) < 0)
 			{
 				log_error("Reload BWF conf failed");
+			}
+
+			// Reload deny regular expressions
+			if (deny_reg_load(CONF_DENY_REG) < 0)
+			{
+				log_error("Reload deny_reg conf failed");
 			}
 
 			// Get EULA modification tm

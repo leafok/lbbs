@@ -1,7 +1,7 @@
 EXTRA_DIST = test_innbbsd_inn.sh
 unit_TESTS = test_trie_dict test_file_loader test_section_list test_lml test_article_favor test_article_view_log test_article_favor_db \
 			 test_article_view_log_db test_article_store test_innbbsd_nntp test_innbbsd_passive test_innbbsd_out test_innbbsd_cli \
-			 test_memory_pool test_bbs test_bwf test_hash_dict test_ip_mask test_user_priv test_user_priv_db test_str_process \
+			 test_memory_pool test_bbs test_bwf test_deny_reg test_hash_dict test_ip_mask test_user_priv test_user_priv_db test_str_process \
 			 test_user_stat test_menu test_editor test_article_cache test_common test_bbs_cmd test_init test_io test_log \
 			 test_section_list_loader test_user_list test_bbs_net test_section_list_display test_database test_lru_cache \
 			 test_article_op test_data_file_mgr test_ws test_e2e_bbsd test_base64 test_article_op_db \
@@ -47,6 +47,7 @@ test_innbbsd_cli_SOURCES = ${SRC}/database.c ${SRC}/log.c test_innbbsd_cli.c
 test_memory_pool_SOURCES = ${SRC}/log.c ${SRC}/memory_pool.c test_memory_pool.c
 test_bbs_SOURCES = ${SRC}/bbs.c ${SRC}/log.c test_bbs.c ${SRC}/user_priv.c
 test_bwf_SOURCES = ${SRC}/bwf.c ${SRC}/log.c test_bwf.c
+test_deny_reg_SOURCES = ${SRC}/deny_reg.c ${SRC}/log.c test_deny_reg.c
 test_hash_dict_SOURCES = ${SRC}/hash_dict.c ${SRC}/log.c ${SRC}/memory_pool.c test_hash_dict.c
 test_ip_mask_SOURCES = ${SRC}/ip_mask.c test_ip_mask.c
 test_user_priv_SOURCES = ${SRC}/log.c test_user_priv.c ${SRC}/user_priv.c

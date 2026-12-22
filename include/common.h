@@ -51,6 +51,7 @@ extern const char CONF_BBSD[];
 extern const char CONF_MENU[];
 extern const char CONF_BBSNET[];
 extern const char CONF_BWF[];
+extern const char CONF_DENY_REG[];
 extern const char CONF_TOP10_MENU[];
 extern const char SSH_HOST_RSA_KEY_FILE[];
 extern const char SSH_HOST_ED25519_KEY_FILE[];

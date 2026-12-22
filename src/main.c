@@ -14,6 +14,7 @@
 #include "bbs.h"
 #include "bwf.h"
 #include "common.h"
+#include "deny_reg.h"
 #include "file_loader.h"
 #include "init.h"
 #include "io.h"
@@ -277,6 +278,12 @@ int main(int argc, char *argv[])
 
 	// Load BWF config
 	if (bwf_load(CONF_BWF) < 0)
+	{
+		return -2;
+	}
+
+	// Load reserved word regular expressions
+	if (deny_reg_load(CONF_DENY_REG) < 0)
 	{
 		return -2;
 	}

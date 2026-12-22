@@ -1724,6 +1724,12 @@ int main(int argc, char *argv[])
 		goto cleanup;
 	}
 
+	path_join(path_tmp, sizeof(path_tmp), path_conf, "deny_reg.conf");
+	if (write_text(path_tmp, "^admin\n") != 0)
+	{
+		goto cleanup;
+	}
+
 	path_join(path_tmp, sizeof(path_tmp), path_var, "menu_merged.conf");
 	if (write_text(path_tmp,
 				   "%S_MAIN\n"

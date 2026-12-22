@@ -83,6 +83,7 @@ data/*.user
 conf/bbsd.conf
 conf/bbsnet.conf
 conf/badwords.conf
+conf/deny_reg.conf
 conf/ca_cert.pem
 conf/ssh_host_rsa_key*
 conf/ssh_host_ed25519_key*
