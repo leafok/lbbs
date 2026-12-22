@@ -8,7 +8,7 @@ To install LBBS on Linux (e.g., Debian 13), please perform the following steps:
 
 Follow the instructions in [leafok_bbs](https://github.com/leafok/leafok_bbs) README.md to initialize the database structure shared by both the web and telnet versions.
 
-It is highly recommended to complete the web version configuration steps first and ensure those features work properly.
+It is highly recommended to complete the web version configuration steps first and ensure those features work properly. Terminal registration also depends on the leafok_bbs mail queue worker described in Section 6.1.
 
 ## 1. Common Requirements
 
@@ -83,6 +83,7 @@ cd $LBBS_HOME_DIR
 cp conf/bbsd.conf.default conf/bbsd.conf
 cp conf/bbsnet.conf.default conf/bbsnet.conf
 cp conf/badwords.conf.default conf/badwords.conf
+cp conf/deny_reg.conf.default conf/deny_reg.conf
 cp utils/conf/db_conn.conf.php.default utils/conf/db_conn.conf.php
 ```
 
@@ -109,6 +110,14 @@ column selects how the station is reached:
 - `N`: Telnet
 - `Y`: SSH tunnel, usable from a Telnet or an SSH login
 - `S`: SSH tunnel, usable only when the local login itself is SSH (uppercase only)
+
+## 6.1 leafok_bbs Mail Queue Sender (Required for Terminal Registration)
+
+Run leafok_bbs `manage/send_mail_queue.php` periodically as the web server user, for example:
+
+```cron
+* * * * * www-data /usr/bin/php /path/to/leafok_bbs/manage/send_mail_queue.php >/dev/null 2>&1
+```
 
 ## 7. Copy MySQL CA Certificate
 

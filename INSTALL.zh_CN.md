@@ -8,7 +8,7 @@
 
 按照 [leafok_bbs](https://github.com/leafok/leafok_bbs) 中的 README.md 说明，初始化 Web 和 Telnet 版本共享的数据库结构。
 
-强烈建议先完成 Web 版本的配置步骤，并确保这些功能正常工作。
+强烈建议先完成 Web 版本的配置步骤，并确保这些功能正常工作。终端注册还依赖第 6.1 节所述的 leafok_bbs 邮件队列发送进程。
 
 ## 1. 通用要求
 
@@ -83,6 +83,7 @@ cd $LBBS_HOME_DIR
 cp conf/bbsd.conf.default conf/bbsd.conf
 cp conf/bbsnet.conf.default conf/bbsnet.conf
 cp conf/badwords.conf.default conf/badwords.conf
+cp conf/deny_reg.conf.default conf/deny_reg.conf
 cp utils/conf/db_conn.conf.php.default utils/conf/db_conn.conf.php
 ```
 
@@ -108,6 +109,14 @@ cp utils/conf/db_conn.conf.php.default utils/conf/db_conn.conf.php
 - `N`：以 Telnet 连接
 - `Y`：以 SSH 连接，以 Telnet 或 SSH 方式登陆本站均可使用
 - `S`：以 SSH 连接，且仅当以 SSH 方式登陆本站时可用（仅识别大写 S）
+
+## 6.1 leafok_bbs 邮件队列发送进程（终端注册所需）
+
+以 Web 服务用户定时运行 leafok_bbs 的 `manage/send_mail_queue.php`，例如添加 cron：
+
+```cron
+* * * * * www-data /usr/bin/php /path/to/leafok_bbs/manage/send_mail_queue.php >/dev/null 2>&1
+```
 
 ## 7. 复制 MySQL CA 证书
 
