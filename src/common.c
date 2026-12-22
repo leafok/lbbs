@@ -50,7 +50,6 @@ const char LOG_FILE_INFO[] = "log/bbsd.log";
 const char LOG_FILE_ERROR[] = "log/error.log";
 
 const char DATA_WELCOME[] = "data/welcome.txt";
-const char DATA_REGISTER[] = "data/register.txt";
 const char DATA_GOODBYE[] = "data/goodbye.txt";
 const char DATA_EULA[] = "data/eula.txt";
 const char DATA_LICENSE[] = "data/license.txt";
@@ -85,7 +84,6 @@ const char VAR_SECTION_AID_LOC_DIR[] = "var/section_aid_loc";
 // File loader
 const char *data_files_load_startup[] = {
 	DATA_WELCOME,
-	DATA_REGISTER,
 	DATA_GOODBYE,
 	DATA_EULA,
 	DATA_LICENSE,

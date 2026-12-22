@@ -37,6 +37,15 @@ static const char MAIL_UNREAD_SHM_FILE[] = "~test_login_db_mail_unread.dat";
 #undef db_open
 #undef mysql_close
 
+static int user_register_calls = 0;
+static int user_register_ret = 0;
+
+int user_register(void)
+{
+	user_register_calls++;
+	return user_register_ret;
+}
+
 static int check_count = 0;
 static int failed_count = 0;
 
@@ -196,6 +205,8 @@ static void reset_state(void)
 	SSH_v2 = 0;
 	WS_v2 = 0;
 	SYS_server_exit = 0;
+	user_register_calls = 0;
+	user_register_ret = 0;
 	strncpy(hostaddr_client, "127.0.0.1", sizeof(hostaddr_client) - 1);
 	hostaddr_client[sizeof(hostaddr_client) - 1] = '\0';
 	memset(&BBS_priv, 0, sizeof(BBS_priv));
@@ -265,6 +276,7 @@ static int create_tables(MYSQL *db)
 		"ban_user_list, section_favorite, bbs_msg",
 		"CREATE TEMPORARY TABLE user_list ("
 		" UID mediumint NOT NULL PRIMARY KEY, username varchar(20) NOT NULL, password varchar(64) NOT NULL, "
+		" temp_password varchar(64) NOT NULL DEFAULT '', "
 		" enable tinyint NOT NULL DEFAULT 1, verified tinyint NOT NULL DEFAULT 1, "
 		" p_login tinyint NOT NULL DEFAULT 1, p_post tinyint NOT NULL DEFAULT 1, p_msg tinyint NOT NULL DEFAULT 1"
 		") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
@@ -676,10 +688,17 @@ int main(int argc, char *argv[])
 	reset_tables(db);
 	reset_state();
 	queue_input("new");
-	CHECK(bbs_login() == -1 && display_file_count == 1 && strcmp(display_file_name, DATA_REGISTER) == 0 &&
-			   display_file_eof == 1,
-		  "new username shows the registration notice");
+	CHECK(bbs_login() == -1 && user_register_calls == 1 && user_register_ret == 0,
+		  "successful registration ends the session");
+	CHECK(display_file_count == 0, "successful registration does not show the login error notice");
 	CHECK(query_long(db, "SELECT COUNT(*) FROM user_login_log") == 0, "new username writes no login");
+
+	reset_tables(db);
+	reset_state();
+	user_register_ret = -1;
+	queue_input("new");
+	CHECK(bbs_login() == -1 && user_register_calls == 1 && display_file_count == 0,
+		  "cancelled registration also ends the session without a login error");
 
 	reset_tables(db);
 	reset_state();
@@ -731,6 +750,57 @@ int main(int argc, char *argv[])
 	SYS_server_exit = 1;
 	CHECK(bbs_login() == -1 && input_pos == 0 && display_file_count == 1, "shutdown skips login and shows error");
 	SYS_server_exit = 0;
+
+	printf("Testing #6b: temporary password change ...\n");
+	reset_tables(db);
+	reset_state();
+	CHECK(run_sql(db, "UPDATE user_list SET password = '', temp_password = SHA2('tempPass1', 256), verified = 0 "
+					  "WHERE UID = 1") == 0 &&
+			  run_sql(db, "UPDATE user_pubinfo SET life = 10, last_login_dt = NOW() WHERE UID = 1") == 0,
+		  "seed temporary password user");
+	CHECK(check_user("alice", "tempPass1") == 3, "temporary password requests a password change");
+	CHECK(user_password_change_required() == 1, "temporary password change is marked pending");
+	CHECK(query_long(db, "SELECT COUNT(*) FROM user_online WHERE UID = 1") == 0,
+		  "temporary password does not add an online session");
+	queue_input("weak");
+	queue_input("NewPass1");
+	queue_input("WrongPass1");
+	queue_input("NewPass1");
+	queue_input("NewPass1");
+	CHECK(user_change_temp_password() == 0, "temporary password change succeeds");
+	CHECK(user_password_change_required() == 0, "pending change is cleared");
+	CHECK(strstr(print_buf, "密码修改成功") != NULL, "successful password change is reported");
+	CHECK(strstr(print_buf, "新密码不符合格式或复杂性要求") != NULL, "weak password error is shown");
+	CHECK(strstr(print_buf, "再次输入新密码") != NULL, "confirmation prompt is shown");
+	CHECK(strstr(print_buf, "两次输入的密码不一致") != NULL, "confirmation mismatch error is shown");
+	CHECK(input_pos == 5, "invalid new password is re-prompted in place and mismatch restarts both fields");
+	CHECK(query_long(db, "SELECT COUNT(*) FROM user_list WHERE UID = 1 AND "
+					  "password = SHA2('NewPass1', 256) AND temp_password = '' AND verified = 1") == 1,
+		  "password, temporary password and verified flag are updated");
+	CHECK(query_long(db, "SELECT life FROM user_pubinfo WHERE UID = 1") == 150,
+		  "verified temporary-password user gets life 150");
+	CHECK(query_long(db, "SELECT COUNT(*) FROM user_login_log WHERE UID = 1") == 1,
+		  "temporary password change writes the login log");
+	clean_connection(db);
+
+	reset_tables(db);
+	reset_state();
+	CHECK(user_change_temp_password() == -1, "password change without pending state is refused");
+
+	reset_tables(db);
+	reset_state();
+	CHECK(run_sql(db, "UPDATE user_list SET password = '', temp_password = SHA2('tempPass1', 256) "
+					  "WHERE UID = 1") == 0,
+		  "seed temporary password for login wrapper");
+	queue_input("alice");
+	queue_input("tempPass1");
+	queue_input("NewPass1");
+	queue_input("NewPass1");
+	CHECK(bbs_login() == -1, "temporary-password login ends after password change");
+	CHECK(query_long(db, "SELECT COUNT(*) FROM user_list WHERE UID = 1 AND "
+					  "password = SHA2('NewPass1', 256) AND temp_password = ''") == 1,
+		  "login wrapper changes the temporary password");
+	clean_connection(db);
 
 	printf("Testing #7: online helpers edge paths ...\n");
 	reset_tables(db);

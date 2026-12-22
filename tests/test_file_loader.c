@@ -22,12 +22,11 @@
 static const char *file_names[] = {
 	"data/welcome.txt",
 	"data/copyright.txt",
-	"data/register.txt",
 	"data/license.txt",
 	"data/login_error.txt",
 	"data/article_help.txt"};
 
-#define FILES_CAP 6
+#define FILES_CAP 5
 #define PATH_CAP 512
 static const char *files[FILES_CAP];
 
@@ -298,7 +297,7 @@ int main(int argc, char *argv[])
 	printf("Testing #4\n");
 
 	// Testing #3 only reads back the odd indices, so the half of its setup that matters here -- the
-	// even indices were unloaded -- is never observed, and nothing removes the three odd survivors:
+	// even indices were unloaded -- is never observed, and nothing removes the odd survivors:
 	// every run left them behind in /dev/shm. get_file_shm_readonly() opens the name fresh on each
 	// call, so NULL is the observable proof that an object is gone.
 	for (i = 0; i < files_cnt; i++)

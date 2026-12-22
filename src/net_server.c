@@ -22,6 +22,7 @@
 #include "init.h"
 #include "log.h"
 #include "login.h"
+#include "user_register.h"
 #include "menu.h"
 #include "net_server.h"
 #include "ws.h"
@@ -131,14 +132,23 @@ static int auth_password(ssh_session session, const char *user,
 	struct session_data_struct *sdata = (struct session_data_struct *)userdata;
 	int ret;
 
-	if (strcmp(user, "guest") == 0)
+	if (strcmp(user, "new") == 0)
+	{
+		BBS_register_pending = 1;
+		ret = 0;
+	}
+	else if (strcmp(user, "guest") == 0)
 	{
 		ret = load_guest_info();
 	}
 	else
 	{
 		ret = check_user(user, password);
-		if (ret == 2) // Enforce update user agreement
+		if (ret == 3) // Temporary password must be changed before login
+		{
+			ret = 0;
+		}
+		else if (ret == 2) // Enforce update user agreement
 		{
 			BBS_update_eula = 1;
 			ret = 0;

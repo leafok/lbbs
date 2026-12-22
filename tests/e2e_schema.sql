@@ -94,6 +94,21 @@ CREATE TABLE `bbs_msg` (
   `s_deleted` tinyint UNSIGNED NOT NULL DEFAULT '0'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE `email` (
+  `ID` int NOT NULL,
+  `fromemail` varchar(30) DEFAULT NULL,
+  `fromname` varchar(30) DEFAULT NULL,
+  `toemail` varchar(30) DEFAULT NULL,
+  `toname` varchar(30) DEFAULT NULL,
+  `subject` varchar(80) DEFAULT NULL,
+  `body` longtext,
+  `set_dt` datetime DEFAULT NULL,
+  `send_dt` datetime DEFAULT NULL,
+  `complete` tinyint UNSIGNED NOT NULL DEFAULT '0',
+  `error` tinyint UNSIGNED NOT NULL DEFAULT '0',
+  `error_msg` varchar(255) DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE `ex_file` (
   `AID` int NOT NULL DEFAULT '0',
   `FID` smallint NOT NULL DEFAULT '0'
@@ -188,6 +203,16 @@ CREATE TABLE `user_login_log` (
   `UID` mediumint NOT NULL DEFAULT '0',
   `login_dt` datetime DEFAULT NULL,
   `login_ip` varchar(20) DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE `user_nickname` (
+  `NID` mediumint NOT NULL,
+  `UID` mediumint NOT NULL DEFAULT '0',
+  `nickname` varchar(20) NOT NULL DEFAULT '',
+  `begin_dt` datetime DEFAULT NULL,
+  `begin_reason` char(1) DEFAULT NULL,
+  `end_dt` datetime DEFAULT NULL,
+  `end_reason` char(1) DEFAULT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE `user_online` (
@@ -287,6 +312,10 @@ ALTER TABLE `bbs_msg`
   ADD KEY `fromUID` (`fromUID`),
   ADD KEY `toUID` (`toUID`);
 
+ALTER TABLE `email`
+  ADD PRIMARY KEY (`ID`),
+  ADD KEY `complete` (`complete`);
+
 ALTER TABLE `ex_file`
   ADD PRIMARY KEY (`AID`),
   ADD KEY `FID` (`FID`);
@@ -337,6 +366,13 @@ ALTER TABLE `user_login_log`
   ADD KEY `UID` (`UID`),
   ADD KEY `login_dt` (`login_dt`);
 
+ALTER TABLE `user_nickname`
+  ADD PRIMARY KEY (`NID`),
+  ADD KEY `UID` (`UID`),
+  ADD KEY `nickname` (`nickname`),
+  ADD KEY `begin_dt` (`begin_dt`),
+  ADD KEY `end_dt` (`end_dt`);
+
 ALTER TABLE `user_online`
   ADD PRIMARY KEY (`SID`) USING BTREE,
   ADD KEY `login_tm` (`login_tm`),
@@ -379,6 +415,12 @@ ALTER TABLE `bbs_content`
 
 ALTER TABLE `bbs_msg`
   MODIFY `MID` int NOT NULL AUTO_INCREMENT;
+
+ALTER TABLE `email`
+  MODIFY `ID` int NOT NULL AUTO_INCREMENT;
+
+ALTER TABLE `user_nickname`
+  MODIFY `NID` mediumint NOT NULL AUTO_INCREMENT;
 
 ALTER TABLE `section_class`
   MODIFY `CID` smallint NOT NULL AUTO_INCREMENT;

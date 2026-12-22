@@ -302,8 +302,8 @@ static int load_schema(MYSQL *db, const char *path)
 
 static const char *e2e_tables[] = {
 	"admin_config", "article_favorite", "ban_user_list", "bbs", "bbs_article_op", "bbs_content",
-	"bbs_msg", "ex_file", "friend_list", "section_class", "section_config", "section_favorite", "section_master",
-	"upload_file", "user_err_login_log", "user_list", "user_login_log", "user_online",
+	"bbs_msg", "email", "ex_file", "friend_list", "section_class", "section_config", "section_favorite", "section_master",
+	"upload_file", "user_err_login_log", "user_list", "user_login_log", "user_nickname", "user_online",
 	"user_pubinfo", "user_reginfo", "view_article_log", "visit_log"};
 
 static void drop_tables(MYSQL *db)
@@ -468,6 +468,54 @@ static long long query_long(MYSQL *db, const char *sql)
 	mysql_free_result(rs);
 
 	return value;
+}
+
+static int query_string(MYSQL *db, const char *sql, char *out, size_t out_size)
+{
+	MYSQL_RES *rs;
+	MYSQL_ROW row;
+
+	if (mysql_query(db, sql) != 0 || (rs = mysql_store_result(db)) == NULL)
+	{
+		printf("SQL query error: %s\n  [%s]\n", mysql_error(db), sql);
+		return -1;
+	}
+	if ((row = mysql_fetch_row(rs)) == NULL || row[0] == NULL)
+	{
+		mysql_free_result(rs);
+		return -1;
+	}
+	snprintf(out, out_size, "%s", row[0]);
+	mysql_free_result(rs);
+	return 0;
+}
+
+static int extract_temp_password(const char *body, char *password, size_t password_size)
+{
+	static const char prefix[] = "您的临时密码是：  ";
+	const char *p = strstr(body, prefix);
+	size_t i;
+
+	if (p == NULL || password_size < 11)
+	{
+		return -1;
+	}
+	p += strlen(prefix);
+	if (strlen(p) < 10)
+	{
+		return -1;
+	}
+	for (i = 0; i < 10; i++)
+	{
+		if (!((p[i] >= '0' && p[i] <= '9') || (p[i] >= 'A' && p[i] <= 'Z') ||
+			  (p[i] >= 'a' && p[i] <= 'z')))
+		{
+			return -1;
+		}
+		password[i] = p[i];
+	}
+	password[10] = '\0';
+	return 0;
 }
 
 static int pick_free_port(void)
@@ -1832,7 +1880,7 @@ int main(int argc, char *argv[])
 	// Data files the daemon loads at startup
 	{
 		static const char *data_files[] = {
-			"welcome.txt", "register.txt", "goodbye.txt", "eula.txt", "license.txt",
+			"welcome.txt", "goodbye.txt", "eula.txt", "license.txt",
 			"copyright.txt", "version.txt", "login_error.txt", "active_board.txt",
 			"article_help.txt", "reader_help.txt", "user_help.txt", "mail_help.txt", "editor_help.txt"};
 		char src[PATH_LEN_MAX];
@@ -2384,12 +2432,88 @@ int main(int argc, char *argv[])
 		}
 		if (open_telnet_login(bbsd_port, &client_fd) == 0)
 		{
-			step(client_fd, "new\r", 4, "该功能尚未完成", 5000, "new user points at web registration");
-			send_pause(client_fd, " ", 1);
-			check_true(wait_eof(client_fd, 5000), "registration notice closes the session");
+			step(client_fd, "new\r", 4, "注册前请仔细阅读", 5000, "new user opens the registration EULA");
+			step(client_fd, " ", 1, "(2025", 5000, "registration EULA text opens");
+			step(client_fd, "\x1b[F", 3, "按任意键继续", 5000, "registration EULA text reaches its end");
+			step(client_fd, " ", 1, "是否接受", 5000, "registration EULA accept prompt");
+			step(client_fd, "A", 1, "新用户注册", 5000, "EULA acceptance opens the registration form");
 			close(client_fd);
 			client_fd = -1;
 			sleep_ms(200);
+		}
+
+		// Telnet registration success -> email temporary password -> login -> change password
+		if (open_telnet_login(bbsd_port, &client_fd) == 0)
+		{
+			char email_body[4096];
+			char temp_password[16] = "";
+			char send_buf[32];
+			char sql[512];
+
+			step(client_fd, "new\r", 4, "注册前请仔细阅读", 5000, "telnet registration EULA intro");
+			step(client_fd, " ", 1, "(2025", 5000, "telnet registration EULA text opens");
+			step(client_fd, "\x1b[F", 3, "按任意键继续", 5000, "telnet registration EULA text ends");
+			step(client_fd, " ", 1, "是否接受", 5000, "telnet registration EULA accept prompt");
+			step(client_fd, "A", 1, "新用户注册", 5000, "telnet registration form opens");
+			step(client_fd, "e2ereg1\r", 8, "昵称: ", 5000, "telnet registration username");
+			step(client_fd, "RegOne\r", 7, "姓名: ", 5000, "telnet registration nickname");
+			step(client_fd, "RegOne\r", 7, "性别(M-男/F-女): ", 5000, "telnet registration realname");
+			step(client_fd, "M\r", 2, "公开性别?(Y/n) ", 5000, "telnet registration gender");
+			step(client_fd, "Y\r", 2, "邮件地址: ", 5000, "telnet registration public gender");
+			step(client_fd, "e2ereg1@example.com\r", 20, "出生日期(YYYY-MM-DD): ", 5000,
+				 "telnet registration email");
+			step(client_fd, "2000-01-01\r", 11, "QQ号码(可留空): ", 5000, "telnet registration birthday");
+			step(client_fd, "123456\r", 7, "注册成功", 5000, "telnet registration succeeds");
+			sleep_ms(250);
+			send_pause(client_fd, " ", 1);
+			check_true(wait_eof(client_fd, 5000), "telnet registration session closes after success prompt");
+			close(client_fd);
+			client_fd = -1;
+			sleep_ms(200);
+
+			check_true(query_string(db, "SELECT body FROM email WHERE toemail = 'e2ereg1@example.com' "
+										 "ORDER BY ID DESC LIMIT 1", email_body, sizeof(email_body)) == 0,
+					   "telnet registration queues an email");
+			check_true(extract_temp_password(email_body, temp_password, sizeof(temp_password)) == 0,
+					   "telnet registration email contains a 10-character temporary password");
+			snprintf(sql, sizeof(sql),
+					 "SELECT COUNT(*) FROM user_list WHERE username = 'e2ereg1' "
+					 "AND temp_password = SHA2('%s', 256) AND password = '' AND verified = 0",
+					 temp_password);
+			check_true(query_long(db, sql) == 1,
+					   "telnet registration stores the emailed temporary password hashed");
+
+			check_true(open_telnet_login(bbsd_port, &client_fd) == 0, "telnet temp password login connects");
+			step(client_fd, "e2ereg1\r", 8, "请输入密码", 5000, "telnet temp password username prompt");
+			snprintf(send_buf, sizeof(send_buf), "%s\r", temp_password);
+			step(client_fd, send_buf, strlen(send_buf), "请输入新密码", 5000,
+				 "telnet temporary password login opens password change");
+			step(client_fd, "weak\r", 5, "新密码不符合格式或复杂性要求", 5000,
+				 "telnet rejects a weak new password");
+			step(client_fd, "Abcd1234\r", 9, "再次输入新密码", 5000,
+				 "telnet new password is accepted for confirmation");
+			step(client_fd, "Wrong1234\r", 10, "两次输入的密码不一致", 5000,
+				 "telnet mismatched confirmation is rejected");
+			step(client_fd, "Abcd1234\r", 9, "再次输入新密码", 5000,
+				 "telnet mismatch restarts the new password field");
+			step(client_fd, "Abcd1234\r", 9, "密码修改成功", 5000, "telnet password change succeeds");
+			sleep_ms(250);
+			send_pause(client_fd, " ", 1);
+			check_true(wait_eof(client_fd, 5000), "telnet temp password session closes after password change");
+			close(client_fd);
+			client_fd = -1;
+			sleep_ms(200);
+
+			check_true(query_long(db, "SELECT COUNT(*) FROM user_list WHERE username = 'e2ereg1' "
+									  "AND password = SHA2('Abcd1234', 256) AND temp_password = '' "
+									  "AND verified = 1") == 1,
+					   "telnet password change updates the permanent password");
+			check_true(query_long(db, "SELECT COUNT(*) FROM user_pubinfo p JOIN user_list u ON u.UID = p.UID "
+									  "WHERE u.username = 'e2ereg1' AND p.life >= 150") == 1,
+					   "telnet password change raises life to at least 150");
+			check_true(query_long(db, "SELECT COUNT(*) FROM user_login_log l JOIN user_list u ON u.UID = l.UID "
+									  "WHERE u.username = 'e2ereg1'") == 1,
+					   "telnet password change records a login log");
 		}
 	}
 
@@ -2520,6 +2644,101 @@ int main(int argc, char *argv[])
 			ssh_close(&sc);
 			sleep_ms(200);
 		}
+	}
+
+	// SSH user "new" with any password enters the registration flow
+	{
+		struct ssh_client sc;
+
+		check_true(ssh_open(ssh_port, "new", "anything", &sc) == 0, "SSH new user authenticates with any password");
+		if (sc.session != NULL)
+		{
+			check_true(ssh_wait_marker(&sc, "[U]: ", 8000, NULL, 0), "SSH new user charset prompt");
+			ssh_step(&sc, "U\r", 2, "[V]: ", 5000, "SSH new user UTF-8 selection");
+			ssh_step(&sc, "F\r", 2, "注册前请仔细阅读", 5000, "SSH new user opens the registration EULA");
+			ssh_step(&sc, " ", 1, "(2025", 5000, "SSH registration EULA text opens");
+			ssh_step(&sc, "\x1b[F", 3, "按任意键继续", 5000, "SSH registration EULA text reaches its end");
+			ssh_step(&sc, " ", 1, "是否接受", 5000, "SSH registration EULA accept prompt");
+			ssh_step(&sc, "A", 1, "新用户注册", 5000, "SSH EULA acceptance opens the registration form");
+			ssh_close(&sc);
+			sleep_ms(200);
+		}
+	}
+
+	// SSH registration success -> email temporary password -> new SSH login -> change password
+	{
+		struct ssh_client sc;
+		char email_body[4096];
+		char temp_password[16] = "";
+		char sql[512];
+
+		check_true(ssh_open(ssh_port, "new", "anything", &sc) == 0,
+				   "SSH registration user authenticates as new");
+		if (sc.session != NULL)
+		{
+			check_true(ssh_wait_marker(&sc, "[U]: ", 8000, NULL, 0), "SSH registration charset prompt");
+			ssh_step(&sc, "U\r", 2, "[V]: ", 5000, "SSH registration UTF-8 selection");
+			ssh_step(&sc, "F\r", 2, "注册前请仔细阅读", 5000, "SSH registration EULA intro");
+			ssh_step(&sc, " ", 1, "(2025", 5000, "SSH registration EULA text opens");
+			ssh_step(&sc, "\x1b[F", 3, "按任意键继续", 5000, "SSH registration EULA text ends");
+			ssh_step(&sc, " ", 1, "是否接受", 5000, "SSH registration EULA accept prompt");
+			ssh_step(&sc, "A", 1, "新用户注册", 5000, "SSH registration form opens");
+			ssh_step(&sc, "e2ereg2\r", 8, "昵称: ", 5000, "SSH registration username");
+			ssh_step(&sc, "RegTwo\r", 7, "姓名: ", 5000, "SSH registration nickname");
+			ssh_step(&sc, "RegTwo\r", 7, "性别(M-男/F-女): ", 5000, "SSH registration realname");
+			ssh_step(&sc, "M\r", 2, "公开性别?(Y/n) ", 5000, "SSH registration gender");
+			ssh_step(&sc, "Y\r", 2, "邮件地址: ", 5000, "SSH registration public gender");
+			ssh_step(&sc, "e2ereg2@example.com\r", 20, "出生日期(YYYY-MM-DD): ", 5000,
+					 "SSH registration email");
+			ssh_step(&sc, "2000-01-01\r", 11, "QQ号码(可留空): ", 5000, "SSH registration birthday");
+			ssh_step(&sc, "123456\r", 7, "注册成功", 5000, "SSH registration succeeds");
+			sleep_ms(250);
+			ssh_send_pause(&sc, " ", 1);
+			check_true(ssh_wait_eof(&sc, 5000),
+					   "SSH registration session closes after success prompt");
+			ssh_close(&sc);
+			sleep_ms(300);
+		}
+
+		check_true(query_string(db, "SELECT body FROM email WHERE toemail = 'e2ereg2@example.com' "
+									 "ORDER BY ID DESC LIMIT 1", email_body, sizeof(email_body)) == 0,
+				   "SSH registration queues an email");
+		check_true(extract_temp_password(email_body, temp_password, sizeof(temp_password)) == 0,
+				   "SSH registration email contains a 10-character temporary password");
+		snprintf(sql, sizeof(sql),
+				 "SELECT COUNT(*) FROM user_list WHERE username = 'e2ereg2' "
+				 "AND temp_password = SHA2('%s', 256) AND password = '' AND verified = 0",
+				 temp_password);
+		check_true(query_long(db, sql) == 1,
+				   "SSH registration stores the emailed temporary password hashed");
+
+		check_true(ssh_open(ssh_port, "e2ereg2", temp_password, &sc) == 0,
+				   "SSH login with the emailed temporary password authenticates");
+		if (sc.session != NULL)
+		{
+			check_true(ssh_wait_marker(&sc, "[U]: ", 8000, NULL, 0), "SSH temp login charset prompt");
+			ssh_step(&sc, "U\r", 2, "[V]: ", 5000, "SSH temp login UTF-8 selection");
+			ssh_step(&sc, "F\r", 2, "请输入新密码", 5000,
+					 "SSH temporary password login opens password change");
+			ssh_step(&sc, "Xyzw9876\r", 9, "再次输入新密码", 5000,
+					 "SSH new password is accepted for confirmation");
+			ssh_step(&sc, "Xyzw9876\r", 9, "密码修改成功", 5000, "SSH password change succeeds");
+			sleep_ms(250);
+			ssh_send_pause(&sc, " ", 1);
+			check_true(ssh_wait_eof(&sc, 5000), "SSH password change session closes afterwards");
+			ssh_close(&sc);
+		}
+
+		check_true(query_long(db, "SELECT COUNT(*) FROM user_list WHERE username = 'e2ereg2' "
+								  "AND password = SHA2('Xyzw9876', 256) AND temp_password = '' "
+								  "AND verified = 1") == 1,
+				   "SSH password change updates the permanent password");
+		check_true(query_long(db, "SELECT COUNT(*) FROM user_pubinfo p JOIN user_list u ON u.UID = p.UID "
+								  "WHERE u.username = 'e2ereg2' AND p.life >= 150") == 1,
+				   "SSH password change raises life to at least 150");
+		check_true(query_long(db, "SELECT COUNT(*) FROM user_login_log l JOIN user_list u ON u.UID = l.UID "
+								  "WHERE u.username = 'e2ereg2'") == 1,
+				   "SSH password change records a login log");
 	}
 
 	// WebSocket handshake rejects malformed requests

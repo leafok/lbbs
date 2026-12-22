@@ -19,6 +19,9 @@ extern int bbs_login(void);
 
 extern int check_user(const char *username, const char *password);
 
+extern int user_password_change_required(void);
+extern int user_change_temp_password(void);
+
 extern int load_user_info(MYSQL *db, int BBS_uid);
 
 extern int load_guest_info(void);

@@ -8,7 +8,7 @@ bbsd_SOURCES = ${srcdir}/../include/*.h article_cache.c base64.c article_del.c a
 			   compose.c editor.c file_loader.c hash_dict.c init.c io.c ip_mask.c lml.c log.c link_page.c login.c lru_cache.c mail.c mail_unread.c memory_pool.c menu.c main.c \
 			   menu_proc.c net_server.c screen.c section_list.c section_list_display.c section_list_loader.c str_process.c \
 			   text_meta.c trie_dict.c user_friend.c user_friend_display.c user_list.c user_info_display.c user_info_update.c user_list_display.c user_list_view.c user_priv.c user_stat.c ws.c \
-			   xor_id_list.c
+			   user_register.c xor_id_list.c
 
 if STATIC_LINK
 bbsd_LDADD = libbbs.la ../utils/game/libgame.la

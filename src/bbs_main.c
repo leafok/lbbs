@@ -31,6 +31,7 @@
 #include "str_process.h"
 #include "trie_dict.h"
 #include "user_friend.h"
+#include "user_register.h"
 #include "user_list.h"
 #include "user_priv.h"
 #include <ctype.h>
@@ -418,6 +419,17 @@ int bbs_main(void)
 	// User login
 	if (SSH_v2)
 	{
+		if (user_password_change_required())
+		{
+			user_change_temp_password();
+			goto cleanup;
+		}
+		if (BBS_register_pending)
+		{
+			BBS_register_pending = 0;
+			user_register();
+			goto cleanup;
+		}
 		snprintf(msg, sizeof(msg), "\033[1m%s 欢迎使用ssh方式访问 \033[1;33m按任意键继续...\033[m", BBS_username);
 		press_any_key_ex(msg, 60);
 	}

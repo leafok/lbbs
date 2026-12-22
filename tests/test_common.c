@@ -145,10 +145,10 @@ static void test_startup_data_files(void)
 	printf("Testing #4 ...\n");
 
 	// The array drives file_loader's startup preload; count and order are visible in the UI
-	check_int(data_files_load_startup_count, 15, "data_files_load_startup has 15 entries");
+	check_int(data_files_load_startup_count, 14, "data_files_load_startup has 14 entries");
 	check_true(data_files_load_startup[0] == DATA_WELCOME, "the first startup file is DATA_WELCOME");
-	check_true(data_files_load_startup[1] == DATA_REGISTER, "the second startup file is DATA_REGISTER");
-	check_true(data_files_load_startup[2] == DATA_GOODBYE, "the third startup file is DATA_GOODBYE");
+	check_true(data_files_load_startup[1] == DATA_GOODBYE, "the second startup file is DATA_GOODBYE");
+	check_true(data_files_load_startup[2] == DATA_EULA, "the third startup file is DATA_EULA");
 	check_true(data_files_load_startup[data_files_load_startup_count - 1] == VAR_BBS_TOP,
 			"the last startup file is VAR_BBS_TOP");
 

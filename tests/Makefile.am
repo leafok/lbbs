@@ -7,7 +7,7 @@ unit_TESTS = test_trie_dict test_file_loader test_section_list test_lml test_art
 			 test_article_op test_data_file_mgr test_ws test_e2e_bbsd test_base64 test_article_op_db \
 			 test_article_del_db test_user_info_update_db test_user_info_display test_article_favor_display \
 			 test_menu_proc test_bbsd_cli test_article_post_db test_login_db test_screen test_user_list_display \
-			 test_user_friend test_user_friend_db test_user_friend_display test_section_list_loader_db test_user_list_db test_chicken \
+			 test_user_friend test_user_friend_db test_user_friend_display test_user_register_db test_section_list_loader_db test_user_list_db test_chicken \
 			 test_text_meta test_mail_unread_db
 
 TESTS = $(unit_TESTS)
@@ -145,6 +145,8 @@ test_user_friend_db_CPPFLAGS = -I${top_srcdir}/src
 test_user_friend_db_SOURCES = ${SRC}/database.c ${SRC}/log.c test_user_friend_db.c
 test_user_friend_display_CPPFLAGS = -I${top_srcdir}/src
 test_user_friend_display_SOURCES = ${SRC}/str_process.c ${SRC}/user_list_view.c test_user_friend_display.c
+test_user_register_db_CPPFLAGS = -I${top_srcdir}/src
+test_user_register_db_SOURCES = ${SRC}/database.c ${SRC}/deny_reg.c ${SRC}/log.c ${SRC}/str_process.c test_user_register_db.c
 
 AM_CFLAGS = -I${top_srcdir}/include -I${top_srcdir}/utils/game -I${INNBBSD} \
 			-std=c17 -Wall -Werror -Wformat -Wpedantic -Wformat-security -Wconversion \

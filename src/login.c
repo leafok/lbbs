@@ -20,6 +20,7 @@
 #include "mail_unread.h"
 #include "screen.h"
 #include "user_priv.h"
+#include "user_register.h"
 #include <ctype.h>
 #include <errno.h>
 #include <stdlib.h>
@@ -37,6 +38,257 @@ static const int BBS_login_failures_count_interval = 10; // minutes
 static const int BBS_allowed_login_failures_per_account = 3;
 
 const int BBS_login_retry_times = 3;
+
+static int temp_passwd_pending = 0;
+static char temp_passwd_username[BBS_username_max_len + 1];
+static char temp_passwd_old[BBS_password_max_len + 1];
+
+int user_password_change_required(void)
+{
+	return temp_passwd_pending;
+}
+
+static int user_new_password_valid(const char *password, const char *username)
+{
+	size_t len = strlen(password);
+	size_t i;
+	int upper = 0;
+	int lower = 0;
+	int digit = 0;
+
+	if (len < 6 || len > BBS_password_max_len)
+	{
+		return 0;
+	}
+	for (i = 0; i < len; i++)
+	{
+		if (!isalnum((unsigned char)password[i]))
+		{
+			return 0;
+		}
+		if (isupper((unsigned char)password[i]))
+		{
+			upper = 1;
+		}
+		else if (islower((unsigned char)password[i]))
+		{
+			lower = 1;
+		}
+		else if (isdigit((unsigned char)password[i]))
+		{
+			digit = 1;
+		}
+	}
+	if (!upper || !lower || !digit)
+	{
+		return 0;
+	}
+	if (username != NULL && username[0] != '\0' && strcasestr(password, username) != NULL)
+	{
+		return 0;
+	}
+	return 1;
+}
+
+int user_change_temp_password(void)
+{
+	MYSQL *db = NULL;
+	MYSQL_RES *rs = NULL;
+	MYSQL_ROW row;
+	char sql[SQL_BUFFER_LEN];
+	char username[BBS_username_max_len + 1];
+	char old_password[BBS_password_max_len + 1];
+	char new_password[BBS_password_max_len + 1];
+	char confirm_password[BBS_password_max_len + 1];
+	char username_f[BBS_username_max_len * 2 + 1];
+	char old_password_f[BBS_password_max_len * 2 + 1];
+	char new_password_f[BBS_password_max_len * 2 + 1];
+	int ret = -1;
+	int uid = 0;
+	int in_tx = 0;
+
+	if (!temp_passwd_pending)
+	{
+		log_error("No pending temporary password change");
+		return -1;
+	}
+
+	strncpy(username, temp_passwd_username, sizeof(username) - 1);
+	username[sizeof(username) - 1] = '\0';
+	strncpy(old_password, temp_passwd_old, sizeof(old_password) - 1);
+	old_password[sizeof(old_password) - 1] = '\0';
+	temp_passwd_pending = 0;
+	memset(temp_passwd_username, 0, sizeof(temp_passwd_username));
+	memset(temp_passwd_old, 0, sizeof(temp_passwd_old));
+
+	clearscr();
+	moveto(2, 1);
+	prints("您正在使用临时密码，请设置新密码。");
+	moveto(3, 1);
+	prints("新密码需为6-12位字母数字，包含大小写字母和数字，且不能包含用户名。");
+	iflush();
+
+	while (!SYS_server_exit)
+	{
+		moveto(5, 1);
+		clrtoeol();
+		prints("请输入新密码: ");
+		iflush();
+		if (str_input(new_password, sizeof(new_password), NOECHO) < 0)
+		{
+			goto cleanup;
+		}
+		if (!user_new_password_valid(new_password, username))
+		{
+			moveto(6, 1);
+			clrtoeol();
+			prints("\033[1;31m新密码不符合格式或复杂性要求\033[m");
+			iflush();
+			continue;
+		}
+		moveto(6, 1);
+		clrtoeol();
+		moveto(7, 1);
+		clrtoeol();
+		moveto(8, 1);
+		clrtoeol();
+		moveto(7, 1);
+		prints("再次输入新密码: ");
+		iflush();
+		if (str_input(confirm_password, sizeof(confirm_password), NOECHO) < 0)
+		{
+			goto cleanup;
+		}
+		if (strcmp(new_password, confirm_password) == 0)
+		{
+			break;
+		}
+		moveto(8, 1);
+		clrtoeol();
+		prints("\033[1;31m两次输入的密码不一致\033[m");
+		iflush();
+	}
+	if (SYS_server_exit)
+	{
+		goto cleanup;
+	}
+
+	if ((db = db_open()) == NULL)
+	{
+		log_error("db_open() error");
+		goto cleanup;
+	}
+
+	{
+		size_t escaped_len;
+
+		escaped_len = db_escape_string(db, username_f, sizeof(username_f), username, strlen(username));
+		username_f[escaped_len] = '\0';
+		escaped_len = db_escape_string(db, old_password_f, sizeof(old_password_f), old_password, strlen(old_password));
+		old_password_f[escaped_len] = '\0';
+		escaped_len = db_escape_string(db, new_password_f, sizeof(new_password_f), new_password, strlen(new_password));
+		new_password_f[escaped_len] = '\0';
+	}
+
+	if (mysql_query(db, "SET autocommit=0") != 0 || mysql_query(db, "BEGIN") != 0)
+	{
+		log_error("Begin password change transaction error: %s", mysql_error(db));
+		goto cleanup;
+	}
+	in_tx = 1;
+
+	snprintf(sql, sizeof(sql),
+			 "SELECT UID FROM user_list WHERE username = '%s' "
+			 "AND temp_password = SHA2('%s', 256) AND enable FOR UPDATE",
+			 username_f, old_password_f);
+	if (mysql_query(db, sql) != 0 || (rs = mysql_store_result(db)) == NULL)
+	{
+		log_error("Query temporary password error: %s", mysql_error(db));
+		goto cleanup;
+	}
+	if ((row = mysql_fetch_row(rs)) == NULL)
+	{
+		mysql_free_result(rs);
+		rs = NULL;
+		if (mysql_query(db, "ROLLBACK") != 0)
+		{
+			log_error("Rollback password change error: %s", mysql_error(db));
+		}
+		in_tx = 0;
+		clearscr();
+		moveto(2, 1);
+		prints("临时密码已失效，请重新登陆。");
+		press_any_key();
+		ret = -1;
+		goto cleanup;
+	}
+	uid = atoi(row[0]);
+	mysql_free_result(rs);
+	rs = NULL;
+
+	snprintf(sql, sizeof(sql),
+			 "UPDATE user_pubinfo SET life = GREATEST(150, life) WHERE UID = %d",
+			 uid);
+	if (mysql_query(db, sql) != 0)
+	{
+		log_error("Update user life error: %s", mysql_error(db));
+		goto cleanup;
+	}
+
+	snprintf(sql, sizeof(sql),
+			 "UPDATE user_list SET password = SHA2('%s', 256), temp_password = '', verified = 1 "
+			 "WHERE UID = %d",
+			 new_password_f, uid);
+	if (mysql_query(db, sql) != 0)
+	{
+		log_error("Update password error: %s", mysql_error(db));
+		goto cleanup;
+	}
+
+	snprintf(sql, sizeof(sql),
+			 "INSERT INTO user_login_log(UID, login_dt, login_ip) VALUES (%d, NOW(), '%s')",
+			 uid, hostaddr_client);
+	if (mysql_query(db, sql) != 0)
+	{
+		log_error("Insert user_login_log error: %s", mysql_error(db));
+		goto cleanup;
+	}
+
+	if (mysql_query(db, "COMMIT") != 0)
+	{
+		log_error("Commit password change transaction error: %s", mysql_error(db));
+		goto cleanup;
+	}
+	in_tx = 0;
+
+	clearscr();
+	moveto(2, 1);
+	prints("密码修改成功，请重新登陆。");
+	press_any_key();
+	ret = 0;
+
+cleanup:
+	if (rs != NULL)
+	{
+		mysql_free_result(rs);
+	}
+	if (in_tx)
+	{
+		(void)mysql_query(db, "ROLLBACK");
+	}
+	if (db != NULL)
+	{
+		(void)mysql_query(db, "SET autocommit=1");
+		mysql_close(db);
+	}
+	memset(old_password, 0, sizeof(old_password));
+	memset(new_password, 0, sizeof(new_password));
+	memset(confirm_password, 0, sizeof(confirm_password));
+	temp_passwd_pending = 0;
+	memset(temp_passwd_username, 0, sizeof(temp_passwd_username));
+	memset(temp_passwd_old, 0, sizeof(temp_passwd_old));
+	return ret;
+}
 
 int bbs_login(void)
 {
@@ -66,7 +318,7 @@ int bbs_login(void)
 
 		if (strcmp(username, "new") == 0)
 		{
-			display_file(DATA_REGISTER, 1);
+			user_register();
 			return -1;
 		}
 
@@ -82,6 +334,11 @@ int bbs_login(void)
 			}
 
 			ret = check_user(username, password);
+			if (ret == 3) // Temporary password must be changed before login
+			{
+				user_change_temp_password();
+				return -1;
+			}
 			if (ret == 2) // Enforce update user agreement
 			{
 				BBS_update_eula = 1;
@@ -221,10 +478,16 @@ int check_user(const char *username, const char *password)
 	}
 
 	// Secure SQL parameters
-	db_escape_string(db, username_f, sizeof(username_f), username,
-					 strnlen(username, BBS_username_max_len + 1));
-	db_escape_string(db, password_f, sizeof(password_f), password,
-					 strnlen(password, BBS_password_max_len + 1));
+	{
+		size_t escaped_len;
+
+		escaped_len = db_escape_string(db, username_f, sizeof(username_f), username,
+									   strnlen(username, BBS_username_max_len + 1));
+		username_f[escaped_len] = '\0';
+		escaped_len = db_escape_string(db, password_f, sizeof(password_f), password,
+									   strnlen(password, BBS_password_max_len + 1));
+		password_f[escaped_len] = '\0';
+	}
 
 	// Begin transaction
 	if (mysql_query(db, "SET autocommit=0") != 0)
@@ -309,9 +572,13 @@ int check_user(const char *username, const char *password)
 	rs = NULL;
 
 	snprintf(sql, sizeof(sql),
-			 "SELECT UID, username, p_login FROM user_list "
-			 "WHERE username = '%s' AND password = SHA2('%s', 256) AND enable",
-			 username_f, password_f);
+			 "SELECT UID, username, p_login, "
+			 "(password = SHA2('%s', 256)) AS normal_pass, "
+			 "(temp_password = SHA2('%s', 256)) AS temp_pass "
+			 "FROM user_list WHERE username = '%s' AND "
+			 "(password = SHA2('%s', 256) OR temp_password = SHA2('%s', 256)) AND enable "
+			 "FOR UPDATE",
+			 password_f, password_f, username_f, password_f, password_f);
 	if (mysql_query(db, sql) != 0)
 	{
 		log_error("Query user_list error: %s", mysql_error(db));
@@ -330,6 +597,27 @@ int check_user(const char *username, const char *password)
 		strncpy(BBS_username, row[1], sizeof(BBS_username) - 1);
 		BBS_username[sizeof(BBS_username) - 1] = '\0';
 		int p_login = atoi(row[2]);
+
+		if (row[4] != NULL && atoi(row[4]) != 0) // Login with temporary password
+		{
+			strncpy(temp_passwd_username, row[1], sizeof(temp_passwd_username) - 1);
+			temp_passwd_username[sizeof(temp_passwd_username) - 1] = '\0';
+			strncpy(temp_passwd_old, password, sizeof(temp_passwd_old) - 1);
+			temp_passwd_old[sizeof(temp_passwd_old) - 1] = '\0';
+			temp_passwd_pending = 1;
+
+			mysql_free_result(rs);
+			rs = NULL;
+
+			if (mysql_query(db, "COMMIT") != 0)
+			{
+				log_error("Commit transaction error: %s", mysql_error(db));
+				ret = -1;
+				goto cleanup;
+			}
+			ret = 3;
+			goto cleanup;
+		}
 
 		mysql_free_result(rs);
 		rs = NULL;
@@ -526,7 +814,7 @@ int load_user_info(MYSQL *db, int BBS_uid)
 	mysql_free_result(rs);
 	rs = NULL;
 
-	if (last_login_dt != 0 && // An account that never signed in cannot have expired
+	if (last_login_dt != 0 &&										// An account that never signed in cannot have expired
 		life != 333 && life != 365 && life != 666 && life != 999 && // Not immortal
 		time(NULL) - last_login_dt > 60 * 60 * 24 * life)
 	{
