@@ -5835,6 +5835,61 @@ static void test_block_edit(void)
 	check_true(strstr(printed_all, "\033[27m") != NULL, "#35 reverse video is switched off again");
 	editor_data_cleanup(p_ed);
 
+	// ESC d deletes a marked block with the cursor inside it; the range may span lines
+	p_ed = editor_data_load("aaa\nbbb\nccc\n");
+	reset_keys();
+	reset_screen_log();
+	push_esc('h');
+	push_key(KEY_DOWN);
+	push_key(KEY_DOWN);
+	push_esc('t');
+	push_key(KEY_UP); // Put the cursor strictly inside [0, 8)
+	push_esc('d');
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#35 editor_display() exits after deleting a block");
+	check_str(save_joined(p_ed, "#35 block delete"), "ccc\n",
+			  "#35 ESC d deletes the marked byte range across lines");
+	check_true(strstr(status_row_text(), "块已删除") != NULL,
+			   "#35 the block deletion is reported on the status bar");
+	editor_data_cleanup(p_ed);
+
+	// The cursor at the block end is inside the selection: delete a partial line range
+	p_ed = editor_data_load("abcdef\n");
+	reset_keys();
+	reset_screen_log();
+	push_key(KEY_RIGHT); // Caret before 'b'
+	push_esc('h');
+	push_key(KEY_RIGHT);
+	push_key(KEY_RIGHT);
+	push_key(KEY_RIGHT); // Caret before 'e', block [1, 4) = "bcd"
+	push_esc('t');
+	push_esc('d');
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#35 editor_display() exits after a partial-line block delete");
+	check_str(save_joined(p_ed, "#35 partial block delete"), "aef\n",
+			  "#35 ESC d deletes characters, not whole lines");
+	editor_data_cleanup(p_ed);
+
+	// Refuse when the caret is outside the marked range
+	p_ed = editor_data_load("aaa\nbbb\nccc\n");
+	reset_keys();
+	reset_screen_log();
+	push_esc('h');
+	push_key(KEY_DOWN);
+	push_esc('t');
+	push_key(KEY_DOWN); // Outside [0, 4)
+	push_esc('d');
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#35 editor_display() exits after a refused block delete");
+	check_str(save_joined(p_ed, "#35 refused block delete"), "aaa\nbbb\nccc\n",
+			  "#35 ESC d refuses when the cursor is outside the block");
+	check_true(strstr(status_row_text(), "光标不在块内") != NULL,
+			   "#35 the outside-block refusal is reported on the status bar");
+	editor_data_cleanup(p_ed);
+
 	// Copy that range and paste it at the end of the document
 	p_ed = editor_data_load("aaa\nbbb\nccc\n");
 	reset_keys();

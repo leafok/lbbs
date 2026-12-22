@@ -56,6 +56,7 @@ enum _editor_esc_t
 	EDITOR_ESC_BLOCK_CLEAR = 'K',
 	EDITOR_ESC_BLOCK_COPY = 'C',
 	EDITOR_ESC_BLOCK_PASTE = 'V',
+	EDITOR_ESC_BLOCK_DELETE = 'D',
 	EDITOR_ESC_ERR = 'E',
 };
 
@@ -1225,6 +1226,9 @@ static int editor_esc_command(int key)
 	case 'V':
 	case 'v':
 		return EDITOR_ESC_BLOCK_PASTE;
+	case 'D':
+	case 'd':
+		return EDITOR_ESC_BLOCK_DELETE;
 	default:
 		// The remaining Firebird BBS editor ESC keys (signature, search, ...) have no
 		// counterpart in this editor
@@ -1272,6 +1276,7 @@ static int editor_esc_start(char *p_msg, int key, int *p_esc_cmd)
 	case EDITOR_ESC_BLOCK_CLEAR:
 	case EDITOR_ESC_BLOCK_COPY:
 	case EDITOR_ESC_BLOCK_PASTE:
+	case EDITOR_ESC_BLOCK_DELETE:
 		return EDITOR_ESC_RUN_BLOCK;
 	}
 
@@ -2156,6 +2161,78 @@ static void editor_block_command(int cmd, EDITOR_DATA *p_editor_data, EDITOR_VIE
 		*p_begin = -1;
 		*p_end = -1;
 		break;
+
+	case EDITOR_ESC_BLOCK_DELETE:
+	{
+		long delete_line;
+		long delete_offset;
+		long delete_prefix;
+		long remaining;
+		long deleted;
+		long last_updated_line;
+
+		if (*p_begin < 0 || *p_end <= *p_begin)
+		{
+			log_debug("Delete refused: no block marked");
+			break;
+		}
+		if (abs_offset < *p_begin || abs_offset > *p_end)
+		{
+			log_debug("Delete refused: cursor outside the block");
+			snprintf(p_msg, MSG_EXT_MAX_LEN, "| \033[31m光标不在块内\033[33m");
+			break;
+		}
+
+		delete_line = 0;
+		delete_prefix = 0;
+		while (delete_line + 1 < p_editor_data->display_line_total &&
+			   *p_begin >= delete_prefix + p_editor_data->display_line_lengths[delete_line])
+		{
+			delete_prefix += p_editor_data->display_line_lengths[delete_line];
+			delete_line++;
+		}
+		delete_offset = *p_begin - delete_prefix;
+		remaining = *p_end - *p_begin;
+
+		while (!SYS_server_exit && remaining > 0)
+		{
+			int delete_whole_line;
+
+			delete_whole_line = (delete_offset == 0 &&
+								 p_editor_data->display_line_lengths[delete_line] > 0 &&
+								 remaining >= p_editor_data->display_line_lengths[delete_line]);
+			last_updated_line = delete_line;
+			deleted = editor_data_delete(p_editor_data, &delete_line, &delete_offset,
+										 &last_updated_line, delete_whole_line, 0);
+			if (deleted <= 0)
+			{
+				break;
+			}
+			remaining -= deleted;
+		}
+
+		*p_begin = -1;
+		*p_end = -1;
+
+		if (delete_line < 0)
+		{
+			delete_line = 0;
+		}
+		else if (delete_line >= p_editor_data->display_line_total)
+		{
+			delete_line = p_editor_data->display_line_total - 1;
+		}
+		p_view->col_pos = editor_col_at_byte(p_editor_data->p_display_lines[delete_line],
+											 delete_offset,
+											 p_editor_data->display_line_widths[delete_line],
+											 p_editor_data->utf8_fixed_width);
+		editor_view_place_line(p_view, p_editor_data, screen_rows - EDITOR_TEXT_ROW_FIRST, delete_line);
+		if (remaining <= 0)
+		{
+			snprintf(p_msg, MSG_EXT_MAX_LEN, "| \033[32m块已删除\033[33m");
+		}
+		break;
+	}
 
 	case EDITOR_ESC_BLOCK_COPY:
 		if (*p_begin < 0 || *p_end <= *p_begin)
