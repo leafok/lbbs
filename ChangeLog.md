@@ -11,6 +11,7 @@ The Chinese version of this changelog is available at [ChangeLog.zh_CN.md](Chang
 3. Excerption directories use native list rendering.
 4. Add a user friend list with add/delete support.
 5. Add Telnet/SSH terminal registration.
+6. The editor supports deleting a marked block with `ESC D`.
 
 ## 2026-12-14 v1.13
 
