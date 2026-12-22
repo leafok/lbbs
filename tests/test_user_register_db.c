@@ -235,6 +235,14 @@ static void reset_input(void)
 	key_ex_pos = 0;
 }
 
+static void restore_original_cwd(const char *path)
+{
+	if (chdir(path) != 0)
+	{
+		printf("chdir(%s) failed\n", path);
+	}
+}
+
 typedef int (*test_prompt_string_fn)(char *buf, size_t size);
 
 static void check_prompt_accept(test_prompt_string_fn fn, const char *value, const char *what)
@@ -463,7 +471,7 @@ int main(int argc, char *argv[])
 	if (deny_reg_load(CONF_DENY_REG) < 0 || deny_reg_compile() < 0)
 	{
 		printf("deny_reg load/compile failed\n");
-		(void)chdir(orig_cwd);
+		restore_original_cwd(orig_cwd);
 		unlink(deny_path);
 		snprintf(deny_path, sizeof(deny_path), "%s/conf", workdir);
 		rmdir(deny_path);
@@ -484,7 +492,7 @@ int main(int argc, char *argv[])
 	{
 		printf("SKIP: db_open() failed\n");
 		deny_reg_cleanup();
-		(void)chdir(orig_cwd);
+		restore_original_cwd(orig_cwd);
 		unlink(deny_path);
 		snprintf(deny_path, sizeof(deny_path), "%s/conf", workdir);
 		rmdir(deny_path);
@@ -711,9 +719,9 @@ int main(int argc, char *argv[])
 			  strstr(out_buf, "该邮箱的使用次数已超过限制") != NULL,
 		  "all field errors remain visible on screen");
 	CHECK(print_count == 3 &&
-			  print_rows[0] == USER_REG_ROW_USERNAME + USER_REG_FIELD_STEP * USER_REG_FIELD_USERNAME + 1 &&
-			  print_rows[1] == USER_REG_ROW_USERNAME + USER_REG_FIELD_STEP * USER_REG_FIELD_NICKNAME + 1 &&
-			  print_rows[2] == USER_REG_ROW_USERNAME + USER_REG_FIELD_STEP * USER_REG_FIELD_EMAIL + 1,
+			  print_rows[0] == USER_REG_ROW_USERNAME + USER_REG_FIELD_STEP * (int)USER_REG_FIELD_USERNAME + 1 &&
+			  print_rows[1] == USER_REG_ROW_USERNAME + USER_REG_FIELD_STEP * (int)USER_REG_FIELD_NICKNAME + 1 &&
+			  print_rows[2] == USER_REG_ROW_USERNAME + USER_REG_FIELD_STEP * (int)USER_REG_FIELD_EMAIL + 1,
 		  "each error is printed on the line immediately below its field");
 	CHECK(query_long(db, "SELECT COUNT(*) FROM user_list WHERE username = 'validuser'") == 1,
 		  "conflict rollback leaves the user count unchanged");
@@ -888,7 +896,7 @@ int main(int argc, char *argv[])
 	deny_reg_cleanup();
 	log_end();
 
-	(void)chdir(orig_cwd);
+	restore_original_cwd(orig_cwd);
 	snprintf(deny_path, sizeof(deny_path), "%s/conf/deny_reg.conf", workdir);
 	unlink(deny_path);
 	snprintf(deny_path, sizeof(deny_path), "%s/conf", workdir);
