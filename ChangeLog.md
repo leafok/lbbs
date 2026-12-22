@@ -2,7 +2,7 @@
 
 The Chinese version of this changelog is available at [ChangeLog.zh_CN.md](ChangeLog.zh_CN.md).
 
-## 2026-12-21 v1.14
+## 2026-12-22 v1.14
 
 ### Major Features Added
 
@@ -10,6 +10,7 @@ The Chinese version of this changelog is available at [ChangeLog.zh_CN.md](Chang
 2. Articles gain attachment/article link pages listing approved attachment URLs and resident article jumps.
 3. Excerption directories use native list rendering.
 4. Add a user friend list with add/delete support.
+5. Add Telnet/SSH terminal registration.
 
 ## 2026-12-14 v1.13
 
