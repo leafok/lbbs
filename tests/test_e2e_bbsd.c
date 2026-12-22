@@ -2432,7 +2432,7 @@ int main(int argc, char *argv[])
 		}
 		if (open_telnet_login(bbsd_port, &client_fd) == 0)
 		{
-			step(client_fd, "new\r", 4, "注册前请仔细阅读", 5000, "new user opens the registration EULA");
+			step(client_fd, "new\r", 4, "填写注册单前", 5000, "new user opens the registration EULA");
 			step(client_fd, " ", 1, "(2025", 5000, "registration EULA text opens");
 			step(client_fd, "\x1b[F", 3, "按任意键继续", 5000, "registration EULA text reaches its end");
 			step(client_fd, " ", 1, "是否接受", 5000, "registration EULA accept prompt");
@@ -2450,7 +2450,7 @@ int main(int argc, char *argv[])
 			char send_buf[32];
 			char sql[512];
 
-			step(client_fd, "new\r", 4, "注册前请仔细阅读", 5000, "telnet registration EULA intro");
+			step(client_fd, "new\r", 4, "填写注册单前", 5000, "telnet registration EULA intro");
 			step(client_fd, " ", 1, "(2025", 5000, "telnet registration EULA text opens");
 			step(client_fd, "\x1b[F", 3, "按任意键继续", 5000, "telnet registration EULA text ends");
 			step(client_fd, " ", 1, "是否接受", 5000, "telnet registration EULA accept prompt");
@@ -2655,7 +2655,7 @@ int main(int argc, char *argv[])
 		{
 			check_true(ssh_wait_marker(&sc, "[U]: ", 8000, NULL, 0), "SSH new user charset prompt");
 			ssh_step(&sc, "U\r", 2, "[V]: ", 5000, "SSH new user UTF-8 selection");
-			ssh_step(&sc, "F\r", 2, "注册前请仔细阅读", 5000, "SSH new user opens the registration EULA");
+			ssh_step(&sc, "F\r", 2, "填写注册单前", 5000, "SSH new user opens the registration EULA");
 			ssh_step(&sc, " ", 1, "(2025", 5000, "SSH registration EULA text opens");
 			ssh_step(&sc, "\x1b[F", 3, "按任意键继续", 5000, "SSH registration EULA text reaches its end");
 			ssh_step(&sc, " ", 1, "是否接受", 5000, "SSH registration EULA accept prompt");
@@ -2678,7 +2678,7 @@ int main(int argc, char *argv[])
 		{
 			check_true(ssh_wait_marker(&sc, "[U]: ", 8000, NULL, 0), "SSH registration charset prompt");
 			ssh_step(&sc, "U\r", 2, "[V]: ", 5000, "SSH registration UTF-8 selection");
-			ssh_step(&sc, "F\r", 2, "注册前请仔细阅读", 5000, "SSH registration EULA intro");
+			ssh_step(&sc, "F\r", 2, "填写注册单前", 5000, "SSH registration EULA intro");
 			ssh_step(&sc, " ", 1, "(2025", 5000, "SSH registration EULA text opens");
 			ssh_step(&sc, "\x1b[F", 3, "按任意键继续", 5000, "SSH registration EULA text ends");
 			ssh_step(&sc, " ", 1, "是否接受", 5000, "SSH registration EULA accept prompt");
