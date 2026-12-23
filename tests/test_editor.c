@@ -1089,10 +1089,12 @@ static void test_pool_lifecycle(void)
 	check_str(dl_text(p_ed, 0), "second", "the text of the second document");
 	editor_data_cleanup(p_ed);
 
-	// Closing the pools releases the blocks underneath a document, which is why bbs_main.c
-	// does it only once every editor session is closed
+	// Closing the pools releases the blocks underneath a document; editor_data_load() must bring
+	// them back lazily so a session that never opens the editor pays nothing at login
 	editor_memory_pool_cleanup();
-	check_true(editor_data_load("pools closed") == NULL, "editor_data_load() with the pools closed");
+	p_ed = editor_data_load("pools closed");
+	check_true(p_ed != NULL, "editor_data_load() re-initializes the pools on first use");
+	editor_data_cleanup(p_ed);
 	editor_memory_pool_cleanup();
 	check_int(editor_memory_pool_init(), 0, "editor_memory_pool_init() after a double cleanup");
 

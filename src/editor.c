@@ -232,6 +232,15 @@ EDITOR_DATA *editor_data_load(const char *p_data)
 		return NULL;
 	}
 
+	if (p_mp_data_line == NULL || p_mp_editor_data == NULL)
+	{
+		if (editor_memory_pool_init() < 0)
+		{
+			log_error("editor_memory_pool_init() error");
+			return NULL;
+		}
+	}
+
 	p_editor_data = memory_pool_alloc(p_mp_editor_data);
 	if (p_editor_data == NULL)
 	{

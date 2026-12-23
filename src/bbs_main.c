@@ -468,12 +468,7 @@ int bbs_main(void)
 		goto cleanup;
 	}
 
-	// Init editor memory pool
-	if (editor_memory_pool_init() < 0)
-	{
-		log_error("editor_memory_pool_init() error");
-		goto cleanup;
-	}
+	// Editor memory pools are initialized lazily by editor_data_load()
 
 	clearscr();
 
