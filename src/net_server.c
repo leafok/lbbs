@@ -566,20 +566,6 @@ static int fork_server(void)
 
 	SYS_child_process_count = 0;
 
-	// BWF compile
-	if (bwf_compile() < 0)
-	{
-		log_error("bwf_compile() error");
-		goto cleanup;
-	}
-
-	// Deny regular expression compile
-	if (deny_reg_compile() < 0)
-	{
-		log_error("deny_reg_compile() error");
-		goto cleanup;
-	}
-
 	// Start BBS main
 	bbs_main();
 
@@ -616,10 +602,6 @@ cleanup:
 
 	ssh_free(SSH_session);
 	ssh_finalize();
-
-	// BWF cleanup
-	bwf_cleanup();
-	deny_reg_cleanup();
 
 	// Close Input and Output for client
 	io_cleanup();
@@ -1057,11 +1039,27 @@ int net_server(const char *hostaddr, in_port_t port[])
 			{
 				log_error("Reload BWF conf failed");
 			}
+			else
+			{
+				bwf_cleanup();
+				if (bwf_compile() < 0)
+				{
+					log_error("Compile BWF conf failed");
+				}
+			}
 
 			// Reload deny regular expressions
 			if (deny_reg_load(CONF_DENY_REG) < 0)
 			{
 				log_error("Reload deny_reg conf failed");
+			}
+			else
+			{
+				deny_reg_cleanup();
+				if (deny_reg_compile() < 0)
+				{
+					log_error("Compile deny_reg conf failed");
+				}
 			}
 
 			// Get EULA modification tm

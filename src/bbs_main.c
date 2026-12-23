@@ -547,9 +547,5 @@ cleanup:
 	detach_article_block_shm();
 	detach_trie_dict_shm();
 
-	// Cleanup BWF
-	bwf_cleanup();
-	deny_reg_cleanup();
-
 	return 0;
 }

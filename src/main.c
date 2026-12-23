@@ -277,13 +277,13 @@ int main(int argc, char *argv[])
 	}
 
 	// Load BWF config
-	if (bwf_load(CONF_BWF) < 0)
+	if (bwf_load(CONF_BWF) < 0 || bwf_compile() < 0)
 	{
 		return -2;
 	}
 
 	// Load reserved word regular expressions
-	if (deny_reg_load(CONF_DENY_REG) < 0)
+	if (deny_reg_load(CONF_DENY_REG) < 0 || deny_reg_compile() < 0)
 	{
 		return -2;
 	}
@@ -638,6 +638,10 @@ cleanup:
 
 	// Cleanup LML module
 	lml_cleanup();
+
+	// Cleanup compiled filters
+	bwf_cleanup();
+	deny_reg_cleanup();
 
 	// Cleanup data pools
 	section_list_cleanup();
