@@ -1118,6 +1118,22 @@ int igetch(int timeout)
 	int in_eof = 0;			 // Set once the input stream reached EOF or failed to read
 	int i = 0;
 	int read_attempted = 0;
+	char *input_buf;
+	int *input_len;
+	int *input_offset;
+
+	if (stdin_cd == IO_ICONV_IDENTITY)
+	{
+		input_buf = stdin_buf;
+		input_len = &stdin_buf_len;
+		input_offset = &stdin_buf_offset;
+	}
+	else
+	{
+		input_buf = stdin_conv;
+		input_len = &stdin_conv_len;
+		input_offset = &stdin_conv_offset;
+	}
 
 	if (key_seq.pending)
 	{
@@ -1169,13 +1185,13 @@ int igetch(int timeout)
 		return KEY_RESIZE;
 	}
 
-	if (stdin_conv_offset >= stdin_conv_len)
+	if (*input_offset >= *input_len)
 	{
-		stdin_conv_len = 0;
-		stdin_conv_offset = 0;
+		*input_len = 0;
+		*input_offset = 0;
 		read_attempted = 1;
 
-		for (loop = 1; loop && stdin_buf_len < sizeof(stdin_buf) && stdin_conv_offset >= stdin_conv_len && !SYS_server_exit;)
+		for (loop = 1; loop && stdin_buf_len < sizeof(stdin_buf) && *input_offset >= *input_len && !SYS_server_exit;)
 		{
 			if (SSH_v2 && ssh_channel_is_closed(SSH_channel))
 			{
@@ -1363,7 +1379,7 @@ int igetch(int timeout)
 #endif
 		}
 
-		if (stdin_buf_offset < stdin_buf_len)
+		if (stdin_cd != IO_ICONV_IDENTITY && stdin_buf_offset < stdin_buf_len)
 		{
 			ret = io_buf_conv(stdin_cd, stdin_buf, &stdin_buf_len, &stdin_buf_offset, stdin_conv, sizeof(stdin_conv), &stdin_conv_len);
 			if (ret < 0)
@@ -1382,20 +1398,20 @@ int igetch(int timeout)
 		}
 	}
 
-	while (stdin_conv_offset < stdin_conv_len)
+	while (*input_offset < *input_len)
 	{
-		unsigned char c = (unsigned char)stdin_conv[stdin_conv_offset++];
+		unsigned char c = (unsigned char)input_buf[(*input_offset)++];
 
 		// Convert \r\n to \r. The pair can be cut between two converted buffers - the CR
 		// ending one and the LF opening the next - so a CR at the end of the buffer is
 		// remembered instead of being decided by a lookahead that cannot see the next one.
 		if (c == CR)
 		{
-			if (stdin_conv_offset < stdin_conv_len)
+			if (*input_offset < *input_len)
 			{
-				if (stdin_conv[stdin_conv_offset] == LF)
+				if (input_buf[*input_offset] == LF)
 				{
-					stdin_conv_offset++;
+					(*input_offset)++;
 				}
 				stdin_cr_pending = 0;
 			}
@@ -1491,7 +1507,7 @@ int igetch(int timeout)
 			if (i >= (int)sizeof(tmp) - 1) // Discard the sequence if it matches no known key
 			{
 				in_ascii = 0;
-				stdin_conv_offset = stdin_conv_len;
+				*input_offset = *input_len;
 				continue;
 			}
 			tmp[i++] = c;
