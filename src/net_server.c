@@ -166,10 +166,15 @@ static int fork_server(void)
 		log_error("Close server socket failed\n");
 	}
 
-	SSH_session = ssh_new();
-
 	if (SSH_v2)
 	{
+		SSH_session = ssh_new();
+		if (SSH_session == NULL)
+		{
+			log_error("ssh_new() error");
+			goto cleanup;
+		}
+
 		if (ssh_bind_accept_fd(sshbind, SSH_session, socket_client) != SSH_OK)
 		{
 			log_error("ssh_bind_accept_fd() error: %s\n", ssh_get_error(SSH_session));
@@ -256,16 +261,28 @@ cleanup:
 
 	if (SSH_v2)
 	{
-		ssh_channel_free(SSH_channel);
-		ssh_disconnect(SSH_session);
+		if (SSH_channel != NULL)
+		{
+			ssh_channel_free(SSH_channel);
+		}
+		if (SSH_session != NULL)
+		{
+			ssh_disconnect(SSH_session);
+		}
 	}
 	else if (close(socket_client) == -1)
 	{
 		log_error("Close client socket failed\n");
 	}
 
-	ssh_free(SSH_session);
-	ssh_finalize();
+	if (SSH_session != NULL)
+	{
+		ssh_free(SSH_session);
+	}
+	if (SSH_v2)
+	{
+		ssh_finalize();
+	}
 
 	// Close Input and Output for client
 	close(STDIN_FILENO);
