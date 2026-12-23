@@ -218,6 +218,12 @@ static const USER_LIST_VIEW user_list_view_online = {
 
 int user_list_display(int online_user)
 {
+	if (user_friend_load_if_needed(BBS_priv.uid, &BBS_user_friend) < 0)
+	{
+		log_error("user_friend_load_if_needed(uid=%d) error", BBS_priv.uid);
+		return -2;
+	}
+
 	if (online_user)
 	{
 		USER_ONLINE_INFO online_users[SCREEN_LIST_ROWS_MAX];

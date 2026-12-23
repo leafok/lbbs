@@ -20,6 +20,7 @@
 #include "user_list.h"
 #include "user_list_display.h"
 #include "user_list_view.h"
+#include "user_priv.h"
 
 static int user_friend_draw_items(USER_INFO *p_users, int user_count, int start_index)
 {
@@ -81,6 +82,12 @@ int user_friend_display(USER_FRIEND *p_friend)
 	{
 		log_error("NULL pointer error");
 		return -1;
+	}
+
+	if (user_friend_load_if_needed(BBS_priv.uid, p_friend) < 0)
+	{
+		log_error("user_friend_load_if_needed(uid=%d) error", BBS_priv.uid);
+		return -2;
 	}
 
 	return user_list_view_display(&user_friend_view, p_friend, users);

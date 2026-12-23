@@ -468,13 +468,6 @@ int bbs_main(void)
 		goto cleanup;
 	}
 
-	// Load user friends
-	if (user_friend_load(BBS_priv.uid, &BBS_user_friend, 0) < 0)
-	{
-		log_error("user_friend_load() error");
-		goto cleanup;
-	}
-
 	// Init editor memory pool
 	if (editor_memory_pool_init() < 0)
 	{
@@ -512,7 +505,7 @@ int bbs_main(void)
 	}
 
 	// Save incremental user friends
-	if (user_friend_save_inc(&BBS_user_friend) < 0)
+	if (BBS_user_friend.loaded && user_friend_save_inc(&BBS_user_friend) < 0)
 	{
 		log_error("user_friend_save_inc() error");
 	}

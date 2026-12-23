@@ -182,6 +182,7 @@ int main(int argc, char *argv[])
 	// Load baseline records
 	memset(&friend, 0, sizeof(friend));
 	CHECK(user_friend_load(1, &friend, 0) == 0, "user_friend_load(1) == 0");
+	CHECK(friend.loaded == 1, "user_friend_load marks the list loaded");
 	CHECK(friend.fuid_base_cnt == 3, "loaded three baseline friends");
 	CHECK(friend.fuid_base_cnt == 3 && friend.fuid_base[0] == 10 && friend.fuid_base[1] == 20 &&
 			  friend.fuid_base[2] == 30,
@@ -234,7 +235,21 @@ int main(int argc, char *argv[])
 			  loaded.fuid_base[107] == 1104,
 		  "reloaded friends include 105 new rows");
 	CHECK(user_friend_unload(&loaded) == 0, "unload friends");
+	CHECK(loaded.uid == 0 && loaded.loaded == 0, "unload resets uid and loaded flag");
 	CHECK(user_friend_unload(&friend) == 0, "unload original friends");
+
+	// Lazy load reads the baseline only once
+	memset(&loaded, 0, sizeof(loaded));
+	CHECK(user_friend_load_if_needed(2, &loaded) == 0, "lazy load reads the baseline");
+	CHECK(loaded.loaded == 1 && loaded.fuid_base_cnt == 1 && loaded.fuid_base[0] == 40,
+		  "lazy load returns the stored friend list");
+	CHECK(run_sql(db, "INSERT INTO friend_list (UID, fUID) VALUES (2, 41)") == 0,
+		  "modify the DB after lazy load");
+	CHECK(user_friend_load_if_needed(2, &loaded) == 0 && loaded.fuid_base_cnt == 1,
+		  "lazy load keeps the in-memory list once loaded");
+	CHECK(user_friend_unload(&loaded) == 0, "unload lazy-loaded friends");
+	CHECK(run_sql(db, "DELETE FROM friend_list WHERE UID = 2 AND fUID = 41") == 0,
+		  "restore the uid 2 fixture");
 
 	// A full incremental list saves and merges on the next set
 	memset(&friend, 0, sizeof(friend));
@@ -253,7 +268,10 @@ int main(int argc, char *argv[])
 		  "full incremental list persisted during set");
 	CHECK(user_friend_save_inc(&friend) == 0, "save the remaining incremental friend");
 	CHECK(user_friend_merge_inc(&friend) == 0, "merge the remaining incremental friend");
-	CHECK(friend.fuid_base_cnt == MAX_FRIEND_UID_INC_CNT + 1, "baseline contains all friend rows");
+	CHECK(friend.fuid_base_cnt == MAX_FRIEND_UID_BASE_CNT && friend.fuid_inc_cnt == 0,
+		  "merged baseline is capped at MAX_FRIEND_UID_BASE_CNT");
+	CHECK(query_long(db, "SELECT COUNT(*) FROM friend_list WHERE UID = 4") == MAX_FRIEND_UID_INC_CNT + 1,
+		  "the DB keeps the row saved before the capped merge");
 
 	// query_friend_users removes an unavailable friend only in the incremental list
 	memset(stub_users, 0, sizeof(stub_users));

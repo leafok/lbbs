@@ -15,13 +15,14 @@
 
 enum user_friend_constant_t
 {
-	MAX_FRIEND_UID_BASE_CNT = XOR_ID_LIST_MAX_BASE_CNT,
+	MAX_FRIEND_UID_BASE_CNT = 1000,
 	MAX_FRIEND_UID_INC_CNT = XOR_ID_LIST_MAX_INC_CNT,
 };
 
 struct user_friend_t
 {
 	int uid;
+	int loaded;
 	int32_t fuid_base[MAX_FRIEND_UID_BASE_CNT];
 	int fuid_base_cnt;
 	int32_t fuid_inc[MAX_FRIEND_UID_INC_CNT];
@@ -33,6 +34,8 @@ extern USER_FRIEND BBS_user_friend;
 
 // Load baseline friend UIDs from DB
 extern int user_friend_load(int uid, USER_FRIEND *p_friend, int keep_inc);
+// Load baseline friend UIDs from DB if not loaded yet
+extern int user_friend_load_if_needed(int uid, USER_FRIEND *p_friend);
 // Clear data
 extern int user_friend_unload(USER_FRIEND *p_friend);
 // Save incremental friend UIDs to DB
