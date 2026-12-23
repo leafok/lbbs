@@ -104,14 +104,65 @@ int article_favor_check(int32_t aid, const ARTICLE_FAVOR *p_favor)
 	return xor_id_list_check(aid, &view);
 }
 
-int article_favor_set(int32_t aid, ARTICLE_FAVOR *p_favor, int state)
+int article_favor_slots_used(const ARTICLE_FAVOR *p_favor)
 {
 	XOR_ID_LIST view;
+	int32_t aids[MAX_FAVOR_AID_BASE_CNT + MAX_FAVOR_AID_INC_CNT];
+	int count;
 
 	if (p_favor == NULL)
 	{
 		log_error("NULL pointer error");
 		return -1;
+	}
+
+	if (p_favor->aid_base_cnt + p_favor->aid_inc_cnt < MAX_FAVOR_AID_BASE_CNT)
+	{
+		// Below the cap the merged count cannot reach the cap, so skip the merge
+		return p_favor->aid_base_cnt + p_favor->aid_inc_cnt;
+	}
+
+	article_favor_init_view(&view, p_favor);
+	if (xor_id_list_merge_view(&view, aids, MAX_FAVOR_AID_BASE_CNT + MAX_FAVOR_AID_INC_CNT, &count) < 0)
+	{
+		return -1;
+	}
+
+	return count;
+}
+
+int article_favor_set(int32_t aid, ARTICLE_FAVOR *p_favor, int state)
+{
+	XOR_ID_LIST view;
+	int ret;
+
+	if (p_favor == NULL)
+	{
+		log_error("NULL pointer error");
+		return -1;
+	}
+
+	if (state)
+	{
+		ret = article_favor_check(aid, p_favor);
+		if (ret < 0)
+		{
+			return ret;
+		}
+		if (ret)
+		{
+			return ARTICLE_FAVOR_SET_NO_CHANGE;
+		}
+
+		ret = article_favor_slots_used(p_favor);
+		if (ret < 0)
+		{
+			return ret;
+		}
+		if (ret >= MAX_FAVOR_AID_BASE_CNT)
+		{
+			return ARTICLE_FAVOR_SET_LIMITED;
+		}
 	}
 
 	article_favor_init_view(&view, p_favor);

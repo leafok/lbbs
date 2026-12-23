@@ -12,6 +12,7 @@
 
 #include "article_favor.h"
 #include <stdio.h>
+#include <string.h>
 
 int main(int argc, char *argv[])
 {
@@ -150,6 +151,42 @@ int main(int argc, char *argv[])
 	printf("Base cnt = %d, Inc cnt = %d\n", favor.aid_base_cnt, favor.aid_inc_cnt);
 
 	article_favor_unload(&favor);
+
+	printf("Test #5\n");
+	{
+		ARTICLE_FAVOR full;
+
+		memset(&full, 0, sizeof(full));
+		for (i = 0; i < MAX_FAVOR_AID_BASE_CNT; i++)
+		{
+			if (article_favor_set(i + 1, &full, 1) != ARTICLE_FAVOR_SET_CHANGED)
+			{
+				printf("article_favor_set(%d, 1) failed while filling to the cap\n", i + 1);
+				return 1;
+			}
+		}
+		if (article_favor_slots_used(&full) != MAX_FAVOR_AID_BASE_CNT ||
+			article_favor_set(MAX_FAVOR_AID_BASE_CNT + 1, &full, 1) != ARTICLE_FAVOR_SET_LIMITED ||
+			article_favor_slots_used(&full) != MAX_FAVOR_AID_BASE_CNT)
+		{
+			printf("article_favor_add limit check failed\n");
+			return 1;
+		}
+		if (article_favor_set(1, &full, 0) != ARTICLE_FAVOR_SET_CHANGED ||
+			article_favor_slots_used(&full) != MAX_FAVOR_AID_BASE_CNT - 1 ||
+			article_favor_set(MAX_FAVOR_AID_BASE_CNT + 1, &full, 1) != ARTICLE_FAVOR_SET_CHANGED ||
+			article_favor_slots_used(&full) != MAX_FAVOR_AID_BASE_CNT ||
+			article_favor_set(1, &full, 1) != ARTICLE_FAVOR_SET_LIMITED)
+		{
+			printf("article_favor slot replacement check failed\n");
+			return 1;
+		}
+		if (article_favor_slots_used(NULL) != -1)
+		{
+			printf("article_favor_slots_used(NULL) != -1\n");
+			return 1;
+		}
+	}
 
 	return 0;
 }

@@ -1445,6 +1445,17 @@ int section_list_display(const char *sname, int32_t aid)
 				log_error("article_favor_set(aid=%d, 1) error",
 						  p_articles[selected_index]->tid == 0 ? p_articles[selected_index]->aid : p_articles[selected_index]->tid);
 			}
+			else if (ret == ARTICLE_FAVOR_SET_LIMITED)
+			{
+				clearscr();
+				prints("收藏数量已达上限");
+				press_any_key();
+				if (section_list_draw_screen(sname, stitle, master_list, display_nickname) < 0)
+				{
+					log_error("section_list_draw_screen() error");
+					return -2;
+				}
+			}
 			break;
 		case UNSET_FAVOR_ARTICLE:
 			ret = article_favor_set(p_articles[selected_index]->tid == 0

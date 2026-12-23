@@ -2300,6 +2300,13 @@ static void test_display_commands(void)
 	check_int(favor_set_count, 1, "favor failure invoked");
 
 	flow_reset(1, 1);
+	favor_set_ret = ARTICLE_FAVOR_SET_LIMITED;
+	set_select_keys(k_favor_left, 2);
+	check_int(section_list_display("S1", 0), 0, "favor limit returns to the list");
+	check_int(favor_set_count, 1, "favor limit invoked");
+	check_contains(out_buf, "收藏数量已达上限", "favor limit notice shown");
+
+	flow_reset(1, 1);
 	setpriv(&BBS_priv, 1, S_LIST | S_POST | S_MAN_S, 0);
 	fake_articles[0].excerption = 0;
 	set_select_keys(k_exc_left, 2);

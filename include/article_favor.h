@@ -19,6 +19,14 @@ enum article_favor_constant_t
 	MAX_FAVOR_AID_INC_CNT = XOR_ID_LIST_MAX_INC_CNT,
 };
 
+enum article_favor_set_result_t
+{
+	ARTICLE_FAVOR_SET_NO_CHANGE = 0,
+	ARTICLE_FAVOR_SET_CHANGED = 1,
+	ARTICLE_FAVOR_SET_UNDONE = 2,
+	ARTICLE_FAVOR_SET_LIMITED = 3,
+};
+
 struct article_favor_t
 {
 	int uid;
@@ -42,6 +50,8 @@ extern int article_favor_merge_inc(ARTICLE_FAVOR *p_favor);
 
 // Check if specific article was set as favorite
 extern int article_favor_check(int32_t aid, const ARTICLE_FAVOR *p_favor);
+// Count used favorite slots
+extern int article_favor_slots_used(const ARTICLE_FAVOR *p_favor);
 // Set specific article as favorite
 extern int article_favor_set(int32_t aid, ARTICLE_FAVOR *p_favor, int state);
 
