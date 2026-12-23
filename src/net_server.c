@@ -402,10 +402,15 @@ static int fork_server(void)
 	hash_dict_destroy(hash_dict_pid_sockaddr);
 	hash_dict_destroy(hash_dict_sockaddr_count);
 
-	SSH_session = ssh_new();
-
 	if (SSH_v2)
 	{
+		SSH_session = ssh_new();
+		if (SSH_session == NULL)
+		{
+			log_error("ssh_new() error");
+			goto cleanup;
+		}
+
 		if (ssh_bind_accept_fd(sshbind, SSH_session, socket_client) != SSH_OK)
 		{
 			log_error("ssh_bind_accept_fd() error: %s", ssh_get_error(SSH_session));
@@ -592,16 +597,28 @@ cleanup:
 			close(cdata.child_stderr);
 		}
 
-		ssh_channel_free(SSH_channel);
-		ssh_disconnect(SSH_session);
+		if (SSH_channel != NULL)
+		{
+			ssh_channel_free(SSH_channel);
+		}
+		if (SSH_session != NULL)
+		{
+			ssh_disconnect(SSH_session);
+		}
 	}
 	else if (close(socket_client) == -1)
 	{
 		log_error("Close client socket error: %d", errno);
 	}
 
-	ssh_free(SSH_session);
-	ssh_finalize();
+	if (SSH_session != NULL)
+	{
+		ssh_free(SSH_session);
+	}
+	if (SSH_v2)
+	{
+		ssh_finalize();
+	}
 
 	// Close Input and Output for client
 	io_cleanup();
