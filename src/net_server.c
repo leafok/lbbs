@@ -181,8 +181,6 @@ static int fork_server(void)
 			goto cleanup;
 		}
 
-		ssh_bind_free(sshbind);
-
 		ssh_callbacks_init(&cb);
 		ssh_set_server_callbacks(SSH_session, &cb);
 
@@ -279,17 +277,12 @@ cleanup:
 	{
 		ssh_free(SSH_session);
 	}
-	if (SSH_v2)
-	{
-		ssh_finalize();
-	}
 
 	// Close Input and Output for client
 	close(STDIN_FILENO);
 	close(STDOUT_FILENO);
 
 	log_common("Process exit normally\n");
-	log_end();
 
 	_exit(0);
 
