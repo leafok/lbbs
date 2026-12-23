@@ -792,22 +792,39 @@ int iflush(void)
 			if (pfds[i].fd == STDOUT_FILENO && (pfds[i].revents & POLLOUT))
 #endif
 			{
-				if (stdout_buf_offset < stdout_buf_len)
+				char *p_conv_out;
+				int conv_out_len;
+				int conv_out_offset;
+
+				if (stdout_cd == IO_ICONV_IDENTITY)
 				{
-					ret = io_buf_conv(stdout_cd, stdout_buf, &stdout_buf_len, &stdout_buf_offset, stdout_conv, sizeof(stdout_conv), &stdout_conv_len);
-					if (ret < 0)
+					p_conv_out = stdout_buf;
+					conv_out_len = stdout_buf_len;
+					conv_out_offset = stdout_buf_offset;
+				}
+				else
+				{
+					if (stdout_buf_offset < stdout_buf_len)
 					{
-						log_error("io_buf_conv(stdout, %d, %d, %d) error (conv_size=%zu)", stdout_buf_len,
-								  stdout_buf_offset, stdout_conv_len, sizeof(stdout_conv));
-						stdout_buf_len = stdout_buf_offset; // Discard invalid sequence
+						ret = io_buf_conv(stdout_cd, stdout_buf, &stdout_buf_len, &stdout_buf_offset, stdout_conv, sizeof(stdout_conv), &stdout_conv_len);
+						if (ret < 0)
+						{
+							log_error("io_buf_conv(stdout, %d, %d, %d) error (conv_size=%zu)", stdout_buf_len,
+									  stdout_buf_offset, stdout_conv_len, sizeof(stdout_conv));
+							stdout_buf_len = stdout_buf_offset; // Discard invalid sequence
+						}
 					}
+
+					p_conv_out = stdout_conv;
+					conv_out_len = stdout_conv_len;
+					conv_out_offset = stdout_conv_offset;
 				}
 
-				while (stdout_conv_offset < stdout_conv_len && !SYS_server_exit) // write until complete or error
+				while (conv_out_offset < conv_out_len && !SYS_server_exit) // write until complete or error
 				{
 					if (SSH_v2)
 					{
-						ret = ssh_channel_write(SSH_channel, stdout_conv + stdout_conv_offset, (uint32_t)(stdout_conv_len - stdout_conv_offset));
+						ret = ssh_channel_write(SSH_channel, p_conv_out + conv_out_offset, (uint32_t)(conv_out_len - conv_out_offset));
 						if (ret == SSH_ERROR)
 						{
 							channel_open = ssh_channel_is_open(SSH_channel);
@@ -822,7 +839,7 @@ int iflush(void)
 								// Without the latch every later prints() fails and reports again.
 								log_error("ssh_channel_write(pending=%d) dropped: channel closed by the client"
 										  " (open=%d, eof=%d, closed=%d, window=%u)",
-										  stdout_conv_len - stdout_conv_offset, channel_open, channel_eof,
+										  conv_out_len - conv_out_offset, channel_open, channel_eof,
 										  channel_closed, channel_window);
 								stdout_peer_gone = 1;
 								retry = 0;
@@ -832,7 +849,7 @@ int iflush(void)
 							// Debug level is compiled out of a release build, and this is the one place
 							// that says why an SSH write stopped with bytes still queued
 							log_error("ssh_channel_write(pending=%d) error: %s (open=%d, eof=%d, closed=%d, window=%u)",
-									  stdout_conv_len - stdout_conv_offset, ssh_get_error(SSH_session),
+									  conv_out_len - conv_out_offset, ssh_get_error(SSH_session),
 									  channel_open, channel_eof, channel_closed, channel_window);
 							retry = 0;
 							break;
@@ -840,12 +857,12 @@ int iflush(void)
 					}
 					else if (WS_v2)
 					{
-						ret = (int)ws_write(STDOUT_FILENO, stdout_conv + stdout_conv_offset,
-											(size_t)(stdout_conv_len - stdout_conv_offset));
+						ret = (int)ws_write(STDOUT_FILENO, p_conv_out + conv_out_offset,
+											(size_t)(conv_out_len - conv_out_offset));
 					}
 					else
 					{
-						ret = (int)write(STDOUT_FILENO, stdout_conv + stdout_conv_offset, (size_t)(stdout_conv_len - stdout_conv_offset));
+						ret = (int)write(STDOUT_FILENO, p_conv_out + conv_out_offset, (size_t)(conv_out_len - conv_out_offset));
 					}
 					last_write_ret = ret;
 					last_write_errno = errno;
@@ -894,12 +911,28 @@ int iflush(void)
 					}
 					else
 					{
-						stdout_conv_offset += ret;
-						if (stdout_conv_offset >= stdout_conv_len) // flush buffer completely
+						conv_out_offset += ret;
+						if (stdout_cd == IO_ICONV_IDENTITY)
+						{
+							stdout_buf_offset = conv_out_offset;
+						}
+						else
+						{
+							stdout_conv_offset = conv_out_offset;
+						}
+						if (conv_out_offset >= conv_out_len) // flush buffer completely
 						{
 							ret = 0;
-							stdout_conv_offset = 0;
-							stdout_conv_len = 0;
+							if (stdout_cd == IO_ICONV_IDENTITY)
+							{
+								stdout_buf_offset = 0;
+								stdout_buf_len = 0;
+							}
+							else
+							{
+								stdout_conv_offset = 0;
+								stdout_conv_len = 0;
+							}
 							retry = 0;
 							break;
 						}
