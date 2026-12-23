@@ -399,9 +399,6 @@ static int fork_server(void)
 		}
 	}
 
-	hash_dict_destroy(hash_dict_pid_sockaddr);
-	hash_dict_destroy(hash_dict_sockaddr_count);
-
 	if (SSH_v2)
 	{
 		SSH_session = ssh_new();
