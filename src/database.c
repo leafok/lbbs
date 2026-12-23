@@ -137,11 +137,29 @@ MYSQL *db_open(void)
 #endif
 	}
 #ifndef HAVE_MARIADB_CLIENT
-	else if (mysql_options(db, MYSQL_OPT_SSL_MODE, &ssl_mode) != 0)
+	else
 	{
-		log_error("mysql_options() error");
-		mysql_close(db);
-		return NULL;
+		bool option_error = 0;
+#if defined(MYSQL_VERSION_ID) && MYSQL_VERSION_ID >= 80000
+		bool get_server_public_key = 1;
+#endif
+
+		if (mysql_options(db, MYSQL_OPT_SSL_MODE, &ssl_mode) != 0)
+		{
+			option_error = 1;
+		}
+#if defined(MYSQL_VERSION_ID) && MYSQL_VERSION_ID >= 80000
+		else if (mysql_options(db, MYSQL_OPT_GET_SERVER_PUBLIC_KEY, &get_server_public_key) != 0)
+		{
+			option_error = 1;
+		}
+#endif
+		if (option_error)
+		{
+			log_error("mysql_options() error");
+			mysql_close(db);
+			return NULL;
+		}
 	}
 #endif
 
