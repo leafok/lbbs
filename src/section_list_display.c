@@ -32,9 +32,11 @@
 #include "user_priv.h"
 #include <ctype.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 #include <sys/param.h>
 
 enum _section_list_display_constant_t
@@ -2272,7 +2274,7 @@ int section_list_ex_dir_display(SECTION_LIST *p_section)
 		case 'N':
 		case KEY_PGDN:
 			new_pos = (page_id + 1 < page_count ? MIN(p_menu->item_count - 1, (page_id + 1) * page_size)
-											   : p_menu->item_count - 1);
+												: p_menu->item_count - 1);
 			if (new_pos != item_pos)
 			{
 				section_list_ex_dir_change_pos(&ex_menu_set, item_pos, new_pos);
@@ -2373,42 +2375,101 @@ int section_list_ex_dir_display(SECTION_LIST *p_section)
 	return 0;
 }
 
+static int section_aid_write_all(int fd, const void *buf, size_t len)
+{
+	const char *p = (const char *)buf;
+	size_t offset = 0;
+	ssize_t n;
+
+	while (offset < len)
+	{
+		n = write(fd, p + offset, len - offset);
+		if (n < 0)
+		{
+			if (errno == EINTR)
+			{
+				continue;
+			}
+			return -1;
+		}
+		if (n == 0)
+		{
+			return -1;
+		}
+		offset += (size_t)n;
+	}
+
+	return 0;
+}
+
+static int section_aid_read_full(int fd, void *buf, size_t len)
+{
+	char *p = (char *)buf;
+	size_t offset = 0;
+	ssize_t n;
+
+	while (offset < len)
+	{
+		n = read(fd, p + offset, len - offset);
+		if (n < 0)
+		{
+			if (errno == EINTR)
+			{
+				continue;
+			}
+			return -1;
+		}
+		if (n == 0)
+		{
+			return 0;
+		}
+		offset += (size_t)n;
+	}
+
+	return 1;
+}
+
 int section_aid_locations_save(int uid)
 {
 	char filename[FILE_PATH_LEN];
-	FILE *fp;
+	int fd;
 	int i;
 	int ret = 0;
+	int32_t sid;
 
 	snprintf(filename, sizeof(filename), "%s/%d", VAR_SECTION_AID_LOC_DIR, uid);
 
-	if ((fp = fopen(filename, "wb")) == NULL)
+	if ((fd = open(filename, O_WRONLY | O_CREAT | O_TRUNC, 0666)) < 0)
 	{
-		log_error("fopen(%s, wb) error: %d", filename, errno);
+		log_error("open(%s, wb) error: %d", filename, errno);
 		return -1;
 	}
 
 	for (i = 0; i < p_section_list_pool->section_count; i++)
 	{
-		if (fwrite(&(p_section_list_pool->sections[i].sid), sizeof(p_section_list_pool->sections[i].sid), 1, fp) != 1)
+		sid = p_section_list_pool->sections[i].sid;
+		if (section_aid_write_all(fd, &sid, sizeof(sid)) < 0)
 		{
-			log_error("fwrite(%s, sid) error", filename);
-			ret = -2;
+			log_error("write(%s, sid) error: %d", filename, errno);
+			ret = -1;
 			break;
 		}
 
-		if (fwrite(&(section_aid_locations[i]), sizeof(section_aid_locations[i]), 1, fp) != 1)
+		if (section_aid_write_all(fd, &(section_aid_locations[i]), sizeof(section_aid_locations[i])) < 0)
 		{
-			log_error("fwrite(%s, aid) error", filename);
-			ret = -2;
+			log_error("write(%s, aid) error: %d", filename, errno);
+			ret = -1;
 			break;
 		}
 	}
 
-	if (fclose(fp) < 0)
+	if (close(fd) < 0)
 	{
-		log_error("fclose(%s) error: %d", filename, errno);
-		ret = -1;
+		log_error("close(%s) error: %d", filename, errno);
+		if (ret == 0)
+		{
+			ret = -1;
+		}
 	}
 
 	return ret;
@@ -2417,46 +2478,49 @@ int section_aid_locations_save(int uid)
 int section_aid_locations_load(int uid)
 {
 	char filename[FILE_PATH_LEN];
-	FILE *fp;
+	int fd;
 	int i;
 	int32_t sid;
 	int32_t aid;
 	SECTION_LIST *p_section;
 	int ret = 0;
+	int read_ret;
 
 	snprintf(filename, sizeof(filename), "%s/%d", VAR_SECTION_AID_LOC_DIR, uid);
 
-	if ((fp = fopen(filename, "rb")) == NULL)
+	if ((fd = open(filename, O_RDONLY)) < 0)
 	{
 		if (errno == ENOENT) // file not exist
 		{
 			return 0;
 		}
-		log_error("fopen(%s, rb) error: %d", filename, errno);
+		log_error("open(%s, rb) error: %d", filename, errno);
 		return -1;
 	}
 
-	while (!feof(fp))
+	for (;;)
 	{
-		if (fread(&sid, sizeof(sid), 1, fp) != 1)
+		read_ret = section_aid_read_full(fd, &sid, sizeof(sid));
+		if (read_ret < 0)
 		{
-			if (ferror(fp) == 0)
-			{
-				break;
-			}
-			log_error("fread(%s, sid) error: %d", filename, ferror(fp));
+			log_error("read(%s, sid) error: %d", filename, errno);
 			ret = -2;
 			break;
 		}
-
-		if (fread(&aid, sizeof(aid), 1, fp) != 1)
+		if (read_ret == 0)
 		{
-			if (ferror(fp) == 0)
-			{
-				break;
-			}
-			log_error("fread(%s, aid) error: %d", filename, ferror(fp));
+			break;
+		}
+
+		read_ret = section_aid_read_full(fd, &aid, sizeof(aid));
+		if (read_ret < 0)
+		{
+			log_error("read(%s, aid) error: %d", filename, errno);
 			ret = -2;
+			break;
+		}
+		if (read_ret == 0)
+		{
 			break;
 		}
 
@@ -2476,10 +2540,13 @@ int section_aid_locations_load(int uid)
 		section_aid_locations[i] = aid;
 	}
 
-	if (fclose(fp) < 0)
+	if (close(fd) < 0)
 	{
-		log_error("fclose(%s) error: %d", filename, errno);
-		ret = -1;
+		log_error("close(%s) error: %d", filename, errno);
+		if (ret == 0)
+		{
+			ret = -1;
+		}
 	}
 
 	return ret;
