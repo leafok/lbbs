@@ -235,6 +235,8 @@ int io_telnet_input_filter(unsigned char *buf, int len)
 
 // The relay hands the filtered text to this for charset conversion; a plain copy is enough here
 // because these tests are about which bytes survive the telnet filter, not about conversion
+static int io_buf_conv_calls;
+
 int io_buf_conv(iconv_t cd, char *p_buf, int *p_buf_len, int *p_buf_offset,
 				char *p_conv, size_t conv_size, int *p_conv_len)
 {
@@ -243,6 +245,7 @@ int io_buf_conv(iconv_t cd, char *p_buf, int *p_buf_len, int *p_buf_offset,
 	(void)cd;
 	(void)p_buf_offset;
 
+	io_buf_conv_calls++;
 	len = (size_t)*p_buf_len < conv_size - 1 ? (size_t)*p_buf_len : conv_size - 1;
 	memcpy(p_conv, p_buf, len);
 	*p_conv_len = (int)len;
@@ -1234,6 +1237,7 @@ static void test_bbsnet_telnet_relay(void)
 	close(in_pipe[0]);
 	close(out_pipe[1]);
 	record_reset();
+	io_buf_conv_calls = 0;
 	ret = bbsnet_connect(0);
 	close(in_pipe[1]);
 
@@ -1262,6 +1266,7 @@ static void test_bbsnet_telnet_relay(void)
 	check_true(WIFEXITED(status) && WEXITSTATUS(status) == 0, "relay peer received input and exited cleanly");
 	check_true(WIFEXITED(feeder_status) && WEXITSTATUS(feeder_status) == 0, "feeder delivered the client input");
 	check_str(out, "hello\r\n", "remote output reached the client");
+	check_int(io_buf_conv_calls, 0, "UTF-8 relay bypasses the conversion buffers");
 }
 
 static int run_connect_redirected(int *p_ret, char *out, size_t outsz)

@@ -1432,6 +1432,10 @@ static int bbsnet_connect(int n)
 
 		if (sock_write_wait)
 		{
+			char *p_input_out;
+			int input_out_len;
+			int input_out_offset;
+
 			if (input_buf_offset < input_buf_len)
 			{
 				// For debug
@@ -1441,39 +1445,55 @@ static int bbsnet_connect(int n)
 					log_debug("input: <--[%u]", (unsigned char)(input_buf[j]));
 				}
 #endif
-
-				ret = io_buf_conv(input_cd, input_buf, &input_buf_len, &input_buf_offset, input_conv, sizeof(input_conv), &input_conv_len);
-				if (ret < 0)
-				{
-					log_error("io_buf_conv(input, %d, %d, %d) error", input_buf_len, input_buf_offset, input_conv_len);
-					input_buf_len = input_buf_offset; // Discard invalid sequence
-				}
-
-				// For debug
-#ifdef _DEBUG
-				for (int j = input_conv_offset; j < input_conv_len; j++)
-				{
-					log_debug("input_conv: <--[%u]", (unsigned char)(input_conv[j]));
-				}
-#endif
 			}
 
-			while (input_conv_offset < input_conv_len && !SYS_server_exit)
+			if (input_cd == IO_ICONV_IDENTITY)
+			{
+				p_input_out = input_buf;
+				input_out_len = input_buf_len;
+				input_out_offset = input_buf_offset;
+			}
+			else
+			{
+				if (input_buf_offset < input_buf_len)
+				{
+					ret = io_buf_conv(input_cd, input_buf, &input_buf_len, &input_buf_offset, input_conv, sizeof(input_conv), &input_conv_len);
+					if (ret < 0)
+					{
+						log_error("io_buf_conv(input, %d, %d, %d) error", input_buf_len, input_buf_offset, input_conv_len);
+						input_buf_len = input_buf_offset; // Discard invalid sequence
+					}
+
+					// For debug
+#ifdef _DEBUG
+					for (int j = input_conv_offset; j < input_conv_len; j++)
+					{
+						log_debug("input_conv: <--[%u]", (unsigned char)(input_conv[j]));
+					}
+#endif
+				}
+
+				p_input_out = input_conv;
+				input_out_len = input_conv_len;
+				input_out_offset = input_conv_offset;
+			}
+
+			while (input_out_offset < input_out_len && !SYS_server_exit)
 			{
 				if (bbsnet_conf[n].tunnel != BBSNET_TUNNEL_TELNET)
 				{
-					ret = ssh_channel_write(outbound_channel, input_conv + input_conv_offset, (uint32_t)(input_conv_len - input_conv_offset));
+					ret = ssh_channel_write(outbound_channel, p_input_out + input_out_offset, (uint32_t)(input_out_len - input_out_offset));
 					if (ret == SSH_ERROR)
 					{
 						log_error("ssh_channel_write(remote, pending=%d) error: %s",
-								  input_conv_len - input_conv_offset, ssh_get_error(outbound_session));
+								  input_out_len - input_out_offset, ssh_get_error(outbound_session));
 						loop = 0;
 						break;
 					}
 				}
 				else
 				{
-					ret = (int)write(sock, input_conv + input_conv_offset, (size_t)(input_conv_len - input_conv_offset));
+					ret = (int)write(sock, p_input_out + input_out_offset, (size_t)(input_out_len - input_out_offset));
 				}
 				if (ret < 0)
 				{
@@ -1489,7 +1509,7 @@ static int bbsnet_connect(int n)
 					else
 					{
 						log_error("write(socket, pending=%d) error (%d)",
-								  input_conv_len - input_conv_offset, errno);
+								  input_out_len - input_out_offset, errno);
 						loop = 0;
 						break;
 					}
@@ -1507,18 +1527,34 @@ static int bbsnet_connect(int n)
 					if (io_write_peer_gone(remote_ssh, remote_eof, remote_closed) != 0)
 					{
 						log_error("write to the remote wrote nothing with %d bytes pending (eof=%d, closed=%d)",
-								  input_conv_len - input_conv_offset, remote_eof, remote_closed);
+								  input_out_len - input_out_offset, remote_eof, remote_closed);
 						loop = 0;
 					}
 					break;
 				}
 				else
 				{
-					input_conv_offset += ret;
-					if (input_conv_offset >= input_conv_len) // Output buffer complete
+					input_out_offset += ret;
+					if (input_cd == IO_ICONV_IDENTITY)
 					{
-						input_conv_offset = 0;
-						input_conv_len = 0;
+						input_buf_offset = input_out_offset;
+					}
+					else
+					{
+						input_conv_offset = input_out_offset;
+					}
+					if (input_out_offset >= input_out_len) // Output buffer complete
+					{
+						if (input_cd == IO_ICONV_IDENTITY)
+						{
+							input_buf_offset = 0;
+							input_buf_len = 0;
+						}
+						else
+						{
+							input_conv_offset = 0;
+							input_conv_len = 0;
+						}
 						break;
 					}
 					continue;
@@ -1598,36 +1634,53 @@ static int bbsnet_connect(int n)
 
 		if (stdout_write_wait)
 		{
-			if (output_buf_offset < output_buf_len)
+			char *p_output_out;
+			int output_out_len;
+			int output_out_offset;
+
+			if (output_cd == IO_ICONV_IDENTITY)
 			{
-				ret = io_buf_conv(output_cd, output_buf, &output_buf_len, &output_buf_offset, output_conv, sizeof(output_conv), &output_conv_len);
-				if (ret < 0)
+				p_output_out = output_buf;
+				output_out_len = output_buf_len;
+				output_out_offset = output_buf_offset;
+			}
+			else
+			{
+				if (output_buf_offset < output_buf_len)
 				{
-					log_error("io_buf_conv(output, %d, %d, %d) error", output_buf_len, output_buf_offset, output_conv_len);
-					output_buf_len = output_buf_offset; // Discard invalid sequence
+					ret = io_buf_conv(output_cd, output_buf, &output_buf_len, &output_buf_offset, output_conv, sizeof(output_conv), &output_conv_len);
+					if (ret < 0)
+					{
+						log_error("io_buf_conv(output, %d, %d, %d) error", output_buf_len, output_buf_offset, output_conv_len);
+						output_buf_len = output_buf_offset; // Discard invalid sequence
+					}
 				}
+
+				p_output_out = output_conv;
+				output_out_len = output_conv_len;
+				output_out_offset = output_conv_offset;
 			}
 
-			while (output_conv_offset < output_conv_len && !SYS_server_exit)
+			while (output_out_offset < output_out_len && !SYS_server_exit)
 			{
 				if (SSH_v2)
 				{
-					ret = ssh_channel_write(SSH_channel, output_conv + output_conv_offset, (uint32_t)(output_conv_len - output_conv_offset));
+					ret = ssh_channel_write(SSH_channel, p_output_out + output_out_offset, (uint32_t)(output_out_len - output_out_offset));
 					if (ret == SSH_ERROR)
 					{
 						log_error("ssh_channel_write(client, pending=%d) error: %s",
-								  output_conv_len - output_conv_offset, ssh_get_error(SSH_session));
+								  output_out_len - output_out_offset, ssh_get_error(SSH_session));
 						loop = 0;
 						break;
 					}
 				}
 				else if (WS_v2)
 				{
-					ret = (int)ws_write(STDOUT_FILENO, output_conv + output_conv_offset, (size_t)(output_conv_len - output_conv_offset));
+					ret = (int)ws_write(STDOUT_FILENO, p_output_out + output_out_offset, (size_t)(output_out_len - output_out_offset));
 				}
 				else
 				{
-					ret = (int)write(STDOUT_FILENO, output_conv + output_conv_offset, (size_t)(output_conv_len - output_conv_offset));
+					ret = (int)write(STDOUT_FILENO, p_output_out + output_out_offset, (size_t)(output_out_len - output_out_offset));
 				}
 				if (ret < 0)
 				{
@@ -1643,7 +1696,7 @@ static int bbsnet_connect(int n)
 					else
 					{
 						log_error("write(STDOUT, pending=%d) error (%d)",
-								  output_conv_len - output_conv_offset, errno);
+								  output_out_len - output_out_offset, errno);
 						loop = 0;
 						break;
 					}
@@ -1661,18 +1714,34 @@ static int bbsnet_connect(int n)
 					if (io_write_peer_gone(SSH_v2, client_eof, client_closed) != 0)
 					{
 						log_error("write(STDOUT, pending=%d) wrote nothing: the client is gone (ssh=%d, eof=%d, closed=%d)",
-								  output_conv_len - output_conv_offset, SSH_v2, client_eof, client_closed);
+								  output_out_len - output_out_offset, SSH_v2, client_eof, client_closed);
 						loop = 0;
 					}
 					break;
 				}
 				else
 				{
-					output_conv_offset += ret;
-					if (output_conv_offset >= output_conv_len) // Output buffer complete
+					output_out_offset += ret;
+					if (output_cd == IO_ICONV_IDENTITY)
 					{
-						output_conv_offset = 0;
-						output_conv_len = 0;
+						output_buf_offset = output_out_offset;
+					}
+					else
+					{
+						output_conv_offset = output_out_offset;
+					}
+					if (output_out_offset >= output_out_len) // Output buffer complete
+					{
+						if (output_cd == IO_ICONV_IDENTITY)
+						{
+							output_buf_offset = 0;
+							output_buf_len = 0;
+						}
+						else
+						{
+							output_conv_offset = 0;
+							output_conv_len = 0;
+						}
 						break;
 					}
 					continue;
