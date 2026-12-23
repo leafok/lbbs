@@ -117,6 +117,9 @@ extern int screen_cols;
 extern const char BBS_default_charset[CHARSET_MAX_LEN + 1];
 extern char stdio_charset[CHARSET_MAX_LEN + 1];
 
+// Identity conversion handle: io_buf_conv() copies bytes directly instead of calling iconv
+#define IO_ICONV_IDENTITY ((iconv_t)(-2))
+
 extern int io_screen_set_size(int rows, int cols);
 extern int io_screen_take_resize(void);
 extern int io_screen_too_small(void);

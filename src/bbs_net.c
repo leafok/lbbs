@@ -1076,26 +1076,33 @@ static int bbsnet_connect(int n)
 	log_common("BBSNET connect to %s:%d from %s:%d by [%s]",
 			   remote_addr, remote_port, local_addr, local_port, BBS_username);
 
-	snprintf(tocode, sizeof(tocode), "%s%s", bbsnet_conf[n].charset,
-			 (strcasecmp(stdio_charset, bbsnet_conf[n].charset) == 0 ? "" : "//IGNORE"));
-	input_cd = iconv_open(tocode, stdio_charset);
-	if (input_cd == (iconv_t)(-1))
+	if (strcasecmp(stdio_charset, bbsnet_conf[n].charset) == 0)
 	{
-		log_error("iconv_open(%s->%s) error: %d", stdio_charset, tocode, errno);
-		ret = -1;
-		goto cleanup;
+		input_cd = IO_ICONV_IDENTITY;
+		output_cd = IO_ICONV_IDENTITY;
 	}
-
-	snprintf(tocode, sizeof(tocode), "%s%s", stdio_charset,
-			 (strcasecmp(bbsnet_conf[n].charset, stdio_charset) == 0 ? "" : "//TRANSLIT"));
-	output_cd = iconv_open(tocode, bbsnet_conf[n].charset);
-	if (output_cd == (iconv_t)(-1))
+	else
 	{
-		log_error("iconv_open(%s->%s) error: %d", bbsnet_conf[n].charset, tocode, errno);
-		ret = -1;
-		goto cleanup;
-	}
+		snprintf(tocode, sizeof(tocode), "%s%s", bbsnet_conf[n].charset,
+				 (strcasecmp(stdio_charset, bbsnet_conf[n].charset) == 0 ? "" : "//IGNORE"));
+		input_cd = iconv_open(tocode, stdio_charset);
+		if (input_cd == (iconv_t)(-1))
+		{
+			log_error("iconv_open(%s->%s) error: %d", stdio_charset, tocode, errno);
+			ret = -1;
+			goto cleanup;
+		}
 
+		snprintf(tocode, sizeof(tocode), "%s%s", stdio_charset,
+				 (strcasecmp(bbsnet_conf[n].charset, stdio_charset) == 0 ? "" : "//TRANSLIT"));
+		output_cd = iconv_open(tocode, bbsnet_conf[n].charset);
+		if (output_cd == (iconv_t)(-1))
+		{
+			log_error("iconv_open(%s->%s) error: %d", bbsnet_conf[n].charset, tocode, errno);
+			ret = -1;
+			goto cleanup;
+		}
+	}
 #ifdef HAVE_SYS_EPOLL_H
 	ev.events = EPOLLIN | EPOLLOUT | EPOLLET;
 	ev.data.fd = sock;
@@ -1685,11 +1692,11 @@ cleanup:
 	memset(remote_pass, 0, sizeof(remote_pass));
 	memset(remote_user, 0, sizeof(remote_user));
 
-	if (input_cd != (iconv_t)(-1) && iconv_close(input_cd) < 0)
+	if (input_cd != (iconv_t)(-1) && input_cd != IO_ICONV_IDENTITY && iconv_close(input_cd) < 0)
 	{
 		log_error("iconv_close(input) error (%d)", errno);
 	}
-	if (output_cd != (iconv_t)(-1) && iconv_close(output_cd) < 0)
+	if (output_cd != (iconv_t)(-1) && output_cd != IO_ICONV_IDENTITY && iconv_close(output_cd) < 0)
 	{
 		log_error("iconv_close(output) error (%d)", errno);
 	}

@@ -1573,6 +1573,57 @@ static void test_ignore_invalid_input(void)
 }
 
 // Keys beyond the basic arrows/Home/End: function-key families, modified keys and Fterm codes
+static void test_identity_copy(void)
+{
+	char in[16] = "\xe6\xb5\x8b\xe8\xaf\x95"; // 测试, 6 bytes
+	char out[8];
+	char ctl[8] = "ab\xff" "c";
+	int in_len;
+	int in_off;
+	int out_len;
+	int ret;
+
+	printf("Testing #24 ...\n");
+
+	memset(out, 0, sizeof(out));
+	in_len = 6;
+	in_off = 0;
+	out_len = 0;
+	ret = io_buf_conv(IO_ICONV_IDENTITY, in, &in_len, &in_off, out, 4, &out_len);
+	check_int(ret, 0, "identity conversion stops at a full output buffer");
+	check_int(out_len, 4, "identity conversion fills the output buffer");
+	check_int(in_off, 4, "identity conversion consumes only what fits");
+	check_int(in_len, 6, "identity conversion keeps the unconsumed source");
+	check_true(memcmp(out, in, 4) == 0, "identity conversion copies the first chunk unchanged");
+
+	out_len = 0;
+	ret = io_buf_conv(IO_ICONV_IDENTITY, in, &in_len, &in_off, out, 4, &out_len);
+	check_int(ret, 0, "resumed identity conversion succeeds");
+	check_int(out_len, 2, "resumed identity conversion copies the remainder");
+	check_int(in_len, 0, "identity conversion resets the lengths after full consumption");
+	check_int(in_off, 0, "identity conversion resets the offset after full consumption");
+	check_true(memcmp(out, in + 4, 2) == 0, "resumed identity conversion keeps the rest unchanged");
+
+	memset(out, 0, sizeof(out));
+	in_len = 4;
+	in_off = 0;
+	out_len = 0;
+	ret = io_buf_conv(IO_ICONV_IDENTITY, ctl, &in_len, &in_off, out, 3, &out_len);
+	check_int(ret, 0, "identity conversion stops before a split control pair");
+	check_int(out_len, 2, "identity conversion emits the bytes ahead of the marker");
+	check_int(in_off, 2, "identity conversion retains the marker and payload");
+	check_true(out[0] == 'a' && out[1] == 'b', "identity conversion preserves the prefix");
+
+	out_len = 0;
+	ret = io_buf_conv(IO_ICONV_IDENTITY, ctl, &in_len, &in_off, out, 3, &out_len);
+	check_int(ret, 0, "resumed identity conversion copies the control pair");
+	check_int(out_len, 2, "identity conversion copies the pair together");
+	check_int(in_len, 0, "identity conversion consumes the whole control-pair input");
+	check_true(out[0] == (char)0xff && out[1] == 'c', "identity conversion keeps the control pair intact");
+
+	section_report(24);
+}
+
 static void test_igetch_extended_keys(void)
 {
 	static const struct
@@ -1710,6 +1761,7 @@ int main(void)
 	test_igetch_crlf_split();
 	test_ignore_invalid_input();
 	test_igetch_extended_keys();
+	test_identity_copy();
 
 	if (failed_count > 0)
 	{

@@ -27,7 +27,7 @@
 #include <string.h>
 #include <unistd.h>
 
-static iconv_t cd_list[3];
+static iconv_t cd_list[4];
 
 int LLVMFuzzerInitialize(int *argc, char ***argv)
 {
@@ -39,6 +39,7 @@ int LLVMFuzzerInitialize(int *argc, char ***argv)
 	cd_list[0] = iconv_open("UTF-8//IGNORE", "GBK");
 	cd_list[1] = iconv_open("GBK//TRANSLIT", "UTF-8");
 	cd_list[2] = iconv_open("UTF-8", "UTF-8");
+	cd_list[3] = IO_ICONV_IDENTITY;
 	if (cd_list[0] == (iconv_t)(-1) || cd_list[1] == (iconv_t)(-1) || cd_list[2] == (iconv_t)(-1))
 	{
 		perror("iconv_open");
@@ -50,7 +51,7 @@ int LLVMFuzzerInitialize(int *argc, char ***argv)
 
 static void fuzz_conv(const uint8_t *data, size_t size)
 {
-	iconv_t cd = cd_list[data[3 % size] % 3];
+	iconv_t cd = cd_list[data[3 % size] % 4];
 	char *in_buf;
 	char *out_buf;
 	size_t conv_size = (size_t)(data[2 % size] % 32) + 1;
@@ -67,7 +68,10 @@ static void fuzz_conv(const uint8_t *data, size_t size)
 	}
 	memcpy(in_buf, data, size);
 
-	iconv(cd, NULL, NULL, NULL, NULL);
+	if (cd != IO_ICONV_IDENTITY)
+	{
+		iconv(cd, NULL, NULL, NULL, NULL);
+	}
 
 	for (rounds = 0; rounds < 64; rounds++)
 	{
