@@ -32,10 +32,9 @@ static void user_friend_init_view(XOR_ID_LIST *p_view, const USER_FRIEND *p_frie
 					 &user_friend_db_spec);
 }
 
-int user_friend_load(int uid, USER_FRIEND *p_friend, int keep_inc)
+int user_friend_load_db(MYSQL *db, int uid, USER_FRIEND *p_friend, int keep_inc)
 {
 	XOR_ID_LIST view;
-	int ret;
 
 	if (p_friend == NULL)
 	{
@@ -44,31 +43,8 @@ int user_friend_load(int uid, USER_FRIEND *p_friend, int keep_inc)
 	}
 
 	p_friend->uid = uid;
-	p_friend->loaded = 0;
 	user_friend_init_view(&view, p_friend);
-	ret = xor_id_list_load(&view, keep_inc);
-	if (ret == 0)
-	{
-		p_friend->loaded = 1;
-	}
-
-	return ret;
-}
-
-int user_friend_load_if_needed(int uid, USER_FRIEND *p_friend)
-{
-	if (p_friend == NULL)
-	{
-		log_error("NULL pointer error");
-		return -1;
-	}
-
-	if (p_friend->loaded && p_friend->uid == uid)
-	{
-		return 0;
-	}
-
-	return user_friend_load(uid, p_friend, 0);
+	return xor_id_list_load_db(db, &view, keep_inc);
 }
 
 int user_friend_unload(USER_FRIEND *p_friend)
@@ -79,15 +55,13 @@ int user_friend_unload(USER_FRIEND *p_friend)
 		return -1;
 	}
 
-	p_friend->uid = 0;
-	p_friend->loaded = 0;
 	p_friend->fuid_base_cnt = 0;
 	p_friend->fuid_inc_cnt = 0;
 
 	return 0;
 }
 
-int user_friend_save_inc(const USER_FRIEND *p_friend)
+int user_friend_save_inc_db(MYSQL *db, const USER_FRIEND *p_friend)
 {
 	XOR_ID_LIST view;
 
@@ -98,7 +72,7 @@ int user_friend_save_inc(const USER_FRIEND *p_friend)
 	}
 
 	user_friend_init_view(&view, p_friend);
-	return xor_id_list_save_inc(&view);
+	return xor_id_list_save_inc_db(db, &view);
 }
 
 int user_friend_merge_inc(USER_FRIEND *p_friend)

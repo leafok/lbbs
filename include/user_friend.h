@@ -30,7 +30,6 @@ enum user_friend_set_result_t
 struct user_friend_t
 {
 	int uid;
-	int loaded;
 	int32_t fuid_base[MAX_FRIEND_UID_BASE_CNT];
 	int fuid_base_cnt;
 	int32_t fuid_inc[MAX_FRIEND_UID_INC_CNT];
@@ -41,13 +40,11 @@ typedef struct user_friend_t USER_FRIEND;
 extern USER_FRIEND BBS_user_friend;
 
 // Load baseline friend UIDs from DB
-extern int user_friend_load(int uid, USER_FRIEND *p_friend, int keep_inc);
-// Load baseline friend UIDs from DB if not loaded yet
-extern int user_friend_load_if_needed(int uid, USER_FRIEND *p_friend);
+extern int user_friend_load_db(MYSQL *db, int uid, USER_FRIEND *p_friend, int keep_inc);
 // Clear data
 extern int user_friend_unload(USER_FRIEND *p_friend);
 // Save incremental friend UIDs to DB
-extern int user_friend_save_inc(const USER_FRIEND *p_friend);
+extern int user_friend_save_inc_db(MYSQL *db, const USER_FRIEND *p_friend);
 // Merge incremental friend UIDs to baseline, without DB read / write
 extern int user_friend_merge_inc(USER_FRIEND *p_friend);
 

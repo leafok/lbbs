@@ -181,8 +181,7 @@ int main(int argc, char *argv[])
 
 	// Load baseline records
 	memset(&friend, 0, sizeof(friend));
-	CHECK(user_friend_load(1, &friend, 0) == 0, "user_friend_load(1) == 0");
-	CHECK(friend.loaded == 1, "user_friend_load marks the list loaded");
+	CHECK(user_friend_load_db(test_db, 1, &friend, 0) == 0, "user_friend_load_db(test_db, 1) == 0");
 	CHECK(friend.fuid_base_cnt == 3, "loaded three baseline friends");
 	CHECK(friend.fuid_base_cnt == 3 && friend.fuid_base[0] == 10 && friend.fuid_base[1] == 20 &&
 			  friend.fuid_base[2] == 30,
@@ -191,17 +190,17 @@ int main(int argc, char *argv[])
 	CHECK(user_friend_check(25, &friend) == 0, "unloaded user 25 is not friend");
 
 	memset(&loaded, 0, sizeof(loaded));
-	CHECK(user_friend_load(2, &loaded, 0) == 0, "user_friend_load(2) == 0");
+	CHECK(user_friend_load_db(test_db, 2, &loaded, 0) == 0, "user_friend_load_db(test_db, 2) == 0");
 	CHECK(loaded.fuid_base_cnt == 1 && loaded.fuid_base[0] == 40, "uid 2 friends isolated");
 	memset(&loaded, 0, sizeof(loaded));
-	CHECK(user_friend_load(0, &loaded, 0) == 0 && loaded.fuid_base_cnt == 0,
+	CHECK(user_friend_load_db(test_db, 0, &loaded, 0) == 0 && loaded.fuid_base_cnt == 0,
 		  "uid 0 bypasses the database");
 
 	// XOR incremental changes: unset a baseline friend, set a new one
 	CHECK(user_friend_set(20, &friend, 0) == 1, "queue unset of friend 20");
 	CHECK(user_friend_set(25, &friend, 1) == 1, "queue set of friend 25");
 	CHECK(friend.fuid_inc_cnt == 2, "two incremental friend changes");
-	CHECK(user_friend_save_inc(&friend) == 0, "user_friend_save_inc() == 0");
+	CHECK(user_friend_save_inc_db(test_db, &friend) == 0, "user_friend_save_inc_db(test_db, ) == 0");
 	CHECK(strcmp(query_str(db, "SELECT GROUP_CONCAT(fUID ORDER BY fUID) "
 							   "FROM friend_list WHERE UID = 1"),
 				 "10,25,30") == 0,
@@ -223,33 +222,19 @@ int main(int argc, char *argv[])
 		}
 	}
 	CHECK(friend.fuid_inc_cnt == 105, "105 incremental friends queued");
-	CHECK(user_friend_save_inc(&friend) == 0, "mixed-batch save");
+	CHECK(user_friend_save_inc_db(test_db, &friend) == 0, "mixed-batch save");
 	CHECK(query_long(db, "SELECT COUNT(*) FROM friend_list WHERE UID = 1") == 108,
 		  "save inserts all 105 friend rows");
 	CHECK(user_friend_merge_inc(&friend) == 0, "merge after batch save");
 	CHECK(friend.fuid_base_cnt == 108, "baseline count after batch merge");
 
 	memset(&loaded, 0, sizeof(loaded));
-	CHECK(user_friend_load(1, &loaded, 0) == 0, "reload after batch save");
+	CHECK(user_friend_load_db(test_db, 1, &loaded, 0) == 0, "reload after batch save");
 	CHECK(loaded.fuid_base_cnt == 108 && loaded.fuid_base[0] == 10 &&
 			  loaded.fuid_base[107] == 1104,
 		  "reloaded friends include 105 new rows");
 	CHECK(user_friend_unload(&loaded) == 0, "unload friends");
-	CHECK(loaded.uid == 0 && loaded.loaded == 0, "unload resets uid and loaded flag");
 	CHECK(user_friend_unload(&friend) == 0, "unload original friends");
-
-	// Lazy load reads the baseline only once
-	memset(&loaded, 0, sizeof(loaded));
-	CHECK(user_friend_load_if_needed(2, &loaded) == 0, "lazy load reads the baseline");
-	CHECK(loaded.loaded == 1 && loaded.fuid_base_cnt == 1 && loaded.fuid_base[0] == 40,
-		  "lazy load returns the stored friend list");
-	CHECK(run_sql(db, "INSERT INTO friend_list (UID, fUID) VALUES (2, 41)") == 0,
-		  "modify the DB after lazy load");
-	CHECK(user_friend_load_if_needed(2, &loaded) == 0 && loaded.fuid_base_cnt == 1,
-		  "lazy load keeps the in-memory list once loaded");
-	CHECK(user_friend_unload(&loaded) == 0, "unload lazy-loaded friends");
-	CHECK(run_sql(db, "DELETE FROM friend_list WHERE UID = 2 AND fUID = 41") == 0,
-		  "restore the uid 2 fixture");
 
 	// A full incremental list saves and merges on the next set
 	memset(&friend, 0, sizeof(friend));
@@ -266,7 +251,7 @@ int main(int argc, char *argv[])
 		  "refused add leaves the incremental list unchanged");
 	CHECK(query_long(db, "SELECT COUNT(*) FROM friend_list WHERE UID = 4") == 0,
 		  "refused add did not save to the DB");
-	CHECK(user_friend_save_inc(&friend) == 0, "save the incremental friends");
+	CHECK(user_friend_save_inc_db(test_db, &friend) == 0, "save the incremental friends");
 	CHECK(user_friend_merge_inc(&friend) == 0, "merge the incremental friends");
 	CHECK(friend.fuid_base_cnt == MAX_FRIEND_UID_BASE_CNT && friend.fuid_inc_cnt == 0,
 		  "merged baseline is capped at MAX_FRIEND_UID_BASE_CNT");
@@ -286,7 +271,7 @@ int main(int argc, char *argv[])
 		  "full removal list saved and merged before appending the new friend");
 	CHECK(query_long(db, "SELECT COUNT(*) FROM friend_list WHERE UID = 4") == 0,
 		  "full removal list deleted the DB rows during set");
-	CHECK(user_friend_save_inc(&friend) == 0, "save the remaining incremental friend");
+	CHECK(user_friend_save_inc_db(test_db, &friend) == 0, "save the remaining incremental friend");
 	CHECK(user_friend_merge_inc(&friend) == 0, "merge the remaining incremental friend");
 	CHECK(friend.fuid_base_cnt == 1 && friend.fuid_inc_cnt == 0, "baseline contains the new friend");
 	CHECK(query_long(db, "SELECT COUNT(*) FROM friend_list WHERE UID = 4") == 1,
@@ -311,7 +296,7 @@ int main(int argc, char *argv[])
 		CHECK(user_friend_set(10, &qf, 1) == 1 && user_friend_set(99, &qf, 1) == 1 &&
 				  user_friend_set(12, &qf, 1) == 1,
 			  "queue friends with one missing user");
-		CHECK(user_friend_save_inc(&qf) == 0 && user_friend_merge_inc(&qf) == 0,
+		CHECK(user_friend_save_inc_db(test_db, &qf) == 0 && user_friend_merge_inc(&qf) == 0,
 			  "persist initial query fixture");
 
 		user_count = 0;
@@ -324,7 +309,7 @@ int main(int argc, char *argv[])
 			  "missing friend is staged as an incremental removal");
 		CHECK(query_long(db, "SELECT COUNT(*) FROM friend_list WHERE UID = 3 AND fUID = 99") == 1,
 			  "query does not save the pending removal");
-		CHECK(user_friend_save_inc(&qf) == 0 && user_friend_merge_inc(&qf) == 0,
+		CHECK(user_friend_save_inc_db(test_db, &qf) == 0 && user_friend_merge_inc(&qf) == 0,
 			  "save and merge the pending removal");
 		CHECK(qf.fuid_base_cnt == 2 && query_long(db, "SELECT COUNT(*) FROM friend_list WHERE UID = 3") == 2,
 			  "missing friend is removed from memory and database");

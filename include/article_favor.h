@@ -11,6 +11,7 @@
 
 #include "section_list.h"
 #include "xor_id_list.h"
+#include <mysql.h>
 #include <stdint.h>
 
 enum article_favor_constant_t
@@ -40,11 +41,11 @@ typedef struct article_favor_t ARTICLE_FAVOR;
 extern ARTICLE_FAVOR BBS_article_favor;
 
 // Load baseline article favorite from DB
-extern int article_favor_load(int uid, ARTICLE_FAVOR *p_favor, int keep_inc);
+extern int article_favor_load_db(MYSQL *db, int uid, ARTICLE_FAVOR *p_favor, int keep_inc);
 // Clear data
 extern int article_favor_unload(ARTICLE_FAVOR *p_favor);
 // Save incremental article favorite to DB
-extern int article_favor_save_inc(const ARTICLE_FAVOR *p_favor);
+extern int article_favor_save_inc_db(MYSQL *db, const ARTICLE_FAVOR *p_favor);
 // Merge incremental article favorite to baseline, without DB read / write
 extern int article_favor_merge_inc(ARTICLE_FAVOR *p_favor);
 

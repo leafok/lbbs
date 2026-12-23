@@ -76,14 +76,10 @@ int main(int argc, char *argv[])
 
 	memset(&friend, 0, sizeof(friend));
 
-	CHECK(user_friend_load(0, NULL, 0) == -1, "NULL friend list is rejected");
-	CHECK(user_friend_load_if_needed(0, NULL) == -1, "NULL lazy load is rejected");
-	CHECK(user_friend_load(0, &friend, 0) == 0, "uid 0 bypasses the database");
+	CHECK(user_friend_load_db(NULL, 0, NULL, 0) == -1, "NULL friend list is rejected");
+	CHECK(user_friend_load_db(NULL, 0, &friend, 0) == 0, "uid 0 bypasses the database");
 	CHECK(friend.uid == 0 && friend.fuid_base_cnt == 0 && friend.fuid_inc_cnt == 0,
 		  "uid 0 starts empty");
-	CHECK(friend.loaded == 1, "load marks the friend list loaded");
-	CHECK(user_friend_load_if_needed(0, &friend) == 0 && friend.loaded == 1,
-		  "lazy load keeps an already loaded list");
 	CHECK(user_friend_check(-1, NULL) == -1, "NULL friend list check is rejected");
 	CHECK(user_friend_slots_used(NULL) == -1, "NULL friend count is rejected");
 	CHECK(user_friend_slots_used(&friend) == 0, "empty friend list count is zero");
@@ -223,8 +219,7 @@ int main(int argc, char *argv[])
 	}
 
 	CHECK(user_friend_unload(&friend) == 0, "unload succeeds");
-	CHECK(friend.uid == 0 && friend.loaded == 0 && friend.fuid_base_cnt == 0 && friend.fuid_inc_cnt == 0,
-		  "unload clears both lists and the loaded flag");
+	CHECK(friend.fuid_base_cnt == 0 && friend.fuid_inc_cnt == 0, "unload clears both lists");
 	CHECK(user_friend_unload(NULL) == -1, "NULL unload is rejected");
 
 	printf("user_friend: %d of %d checks passed\n", check_count - failed_count, check_count);

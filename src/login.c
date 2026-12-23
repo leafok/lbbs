@@ -290,12 +290,17 @@ cleanup:
 	return ret;
 }
 
-int bbs_login(void)
+int bbs_login_db(MYSQL *db)
 {
 	char username[BBS_username_max_len + 1];
 	char password[BBS_password_max_len + 1];
 	int i;
 	int ret;
+
+	if (db == NULL)
+	{
+		return -1;
+	}
 
 	for (i = 0; !SYS_server_exit && i < BBS_login_retry_times; i++)
 	{
@@ -311,7 +316,7 @@ int bbs_login(void)
 
 		if (strcmp(username, "guest") == 0)
 		{
-			load_guest_info();
+			(void)load_guest_info_db(db);
 			log_common("User [%s] authenticated successfully", username);
 			return 0;
 		}
@@ -333,7 +338,7 @@ int bbs_login(void)
 				continue;
 			}
 
-			ret = check_user(username, password);
+			ret = check_user_db(db, username, password);
 			if (ret == 3) // Temporary password must be changed before login
 			{
 				user_change_temp_password();
@@ -424,9 +429,8 @@ static int user_mail_watermark_load(MYSQL *db)
 	return ret;
 }
 
-int check_user(const char *username, const char *password)
+int check_user_db(MYSQL *db, const char *username, const char *password)
 {
-	MYSQL *db = NULL;
 	MYSQL_RES *rs = NULL;
 	MYSQL_ROW row;
 	char sql[SQL_BUFFER_LEN];
@@ -435,15 +439,15 @@ int check_user(const char *username, const char *password)
 	char client_addr[IP_ADDR_LEN];
 	int i;
 	int ok = 1;
+	int in_tx = 0;
+	int autocommit_off = 0;
 	char user_tz_env[BBS_user_tz_max_len + 2];
 	char username_f[BBS_username_max_len * 2 + 1];
 	char password_f[BBS_password_max_len * 2 + 1];
 
-	db = db_open();
 	if (db == NULL)
 	{
-		ret = -1;
-		goto cleanup;
+		return -1;
 	}
 
 	// Verify format
@@ -496,6 +500,7 @@ int check_user(const char *username, const char *password)
 		ret = -1;
 		goto cleanup;
 	}
+	autocommit_off = 1;
 
 	if (mysql_query(db, "BEGIN") != 0)
 	{
@@ -503,6 +508,7 @@ int check_user(const char *username, const char *password)
 		ret = -1;
 		goto cleanup;
 	}
+	in_tx = 1;
 
 	// Failed login attempts from the same source (subnet /24) during certain time period
 	strncpy(client_addr, hostaddr_client, sizeof(client_addr) - 1);
@@ -615,6 +621,7 @@ int check_user(const char *username, const char *password)
 				ret = -1;
 				goto cleanup;
 			}
+			in_tx = 0;
 			ret = 3;
 			goto cleanup;
 		}
@@ -641,6 +648,7 @@ int check_user(const char *username, const char *password)
 			ret = -1;
 			goto cleanup;
 		}
+		in_tx = 0;
 
 		if (p_login == 0)
 		{
@@ -672,6 +680,7 @@ int check_user(const char *username, const char *password)
 			ret = -1;
 			goto cleanup;
 		}
+		in_tx = 0;
 
 		prints("\033[1;31m错误的用户名或密码...\033[m\r\n");
 		ret = 1;
@@ -685,6 +694,7 @@ int check_user(const char *username, const char *password)
 		ret = -1;
 		goto cleanup;
 	}
+	autocommit_off = 0;
 
 	ret = load_user_info(db, BBS_uid);
 
@@ -763,7 +773,14 @@ int check_user(const char *username, const char *password)
 
 cleanup:
 	mysql_free_result(rs);
-	mysql_close(db);
+	if (autocommit_off)
+	{
+		if (in_tx)
+		{
+			(void)mysql_query(db, "ROLLBACK");
+		}
+		(void)mysql_query(db, "SET autocommit=1");
+	}
 
 	return ret;
 }
@@ -840,16 +857,13 @@ cleanup:
 	return ret;
 }
 
-int load_guest_info(void)
+int load_guest_info_db(MYSQL *db)
 {
-	MYSQL *db = NULL;
 	int ret = 0;
 
-	db = db_open();
 	if (db == NULL)
 	{
-		ret = -1;
-		goto cleanup;
+		return -1;
 	}
 
 	strncpy(BBS_username, "guest", sizeof(BBS_username) - 1);
@@ -875,8 +889,6 @@ int load_guest_info(void)
 	BBS_last_access_tm = BBS_login_tm = time(NULL);
 
 cleanup:
-	mysql_close(db);
-
 	return ret;
 }
 
@@ -1060,9 +1072,8 @@ int user_mail_notify_sync(int ack_mail, int ack_reply)
 	return 0;
 }
 
-int user_online_update(const char *action)
+int user_online_update_db(MYSQL *db, const char *action)
 {
-	MYSQL *db = NULL;
 	char sql[SQL_BUFFER_LEN];
 	char action_f[BBS_current_action_max_len * 2 + 1];
 	time_t now = time(NULL);
@@ -1102,7 +1113,6 @@ int user_online_update(const char *action)
 
 	if (action_due)
 	{
-		db = db_open();
 		if (db == NULL)
 		{
 			log_error("db_open() error");
@@ -1121,12 +1131,38 @@ int user_online_update(const char *action)
 		if (mysql_query(db, sql) != 0)
 		{
 			log_error("Update user_online error: %s", mysql_error(db));
-			mysql_close(db);
 			return -2;
 		}
 
-		mysql_close(db);
 		ret = 1;
+	}
+
+	return ret;
+}
+
+int user_online_update(const char *action)
+{
+	MYSQL *db = NULL;
+	int ret;
+	time_t now = time(NULL);
+	int action_due = !((action == NULL || strcmp(BBS_current_action, action) == 0) &&
+					   now - BBS_current_action_tm < BBS_current_action_refresh_interval);
+
+	if (action_due)
+	{
+		db = db_open();
+		if (db == NULL)
+		{
+			log_error("db_open() error");
+			return -1;
+		}
+	}
+
+	ret = user_online_update_db(db, action);
+
+	if (db != NULL)
+	{
+		mysql_close(db);
 	}
 
 	return ret;

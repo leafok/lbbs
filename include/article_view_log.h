@@ -9,6 +9,7 @@
 #ifndef _ARTICLE_VIEW_LOG_H_
 #define _ARTICLE_VIEW_LOG_H_
 
+#include <mysql.h>
 #include <stdint.h>
 
 enum article_view_log_constant_t
@@ -29,11 +30,11 @@ typedef struct article_view_log_t ARTICLE_VIEW_LOG;
 extern ARTICLE_VIEW_LOG BBS_article_view_log;
 
 // Load baseline view log from DB
-extern int article_view_log_load(int uid, ARTICLE_VIEW_LOG *p_view_log, int keep_inc);
+extern int article_view_log_load_db(MYSQL *db, int uid, ARTICLE_VIEW_LOG *p_view_log, int keep_inc);
 // Clear data
 extern int article_view_log_unload(ARTICLE_VIEW_LOG *p_view_log);
 // Save incremental view log to DB
-extern int article_view_log_save_inc(const ARTICLE_VIEW_LOG *p_view_log);
+extern int article_view_log_save_inc_db(MYSQL *db, const ARTICLE_VIEW_LOG *p_view_log);
 // Merge incremental view log to baseline, without DB read / write
 extern int article_view_log_merge_inc(ARTICLE_VIEW_LOG *p_view_log);
 

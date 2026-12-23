@@ -9,6 +9,7 @@
 #ifndef _XOR_ID_LIST_H_
 #define _XOR_ID_LIST_H_
 
+#include <mysql.h>
 #include <stdint.h>
 
 enum xor_id_list_constant_t
@@ -42,8 +43,8 @@ extern void xor_id_list_init(XOR_ID_LIST *p_list, int owner_uid,
 							 int32_t *p_base, int *p_base_cnt, int base_cap,
 							 int32_t *p_inc, int *p_inc_cnt, int inc_cap,
 							 const XOR_ID_LIST_DB_SPEC *p_db_spec);
-extern int xor_id_list_load(XOR_ID_LIST *p_list, int keep_inc);
-extern int xor_id_list_save_inc(const XOR_ID_LIST *p_list);
+extern int xor_id_list_load_db(MYSQL *db, XOR_ID_LIST *p_list, int keep_inc);
+extern int xor_id_list_save_inc_db(MYSQL *db, const XOR_ID_LIST *p_list);
 extern int xor_id_list_merge_view(const XOR_ID_LIST *p_list,
 								  int32_t *p_out, int out_cap, int *p_out_cnt);
 extern int xor_id_list_merge_inc(XOR_ID_LIST *p_list);

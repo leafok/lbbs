@@ -21,7 +21,7 @@ int main(int argc, char *argv[])
 	int i;
 	int ret = 0;
 
-	article_favor_load(0, &favor, 0);
+	article_favor_load_db(NULL, 0, &favor, 0);
 
 	printf("Test #1\n");
 

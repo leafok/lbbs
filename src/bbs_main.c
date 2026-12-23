@@ -107,23 +107,33 @@ int bbs_welcome(void)
 	return 0;
 }
 
-int bbs_logout(void)
+int bbs_logout_db(MYSQL *db)
 {
-	MYSQL *db;
+	int own_db = 0;
 
-	db = db_open();
 	if (db == NULL)
 	{
-		return -1;
+		db = db_open();
+		if (db == NULL)
+		{
+			return -1;
+		}
+		own_db = 1;
 	}
 
 	if (user_online_exp(db) < 0)
 	{
-		mysql_close(db);
+		if (own_db)
+		{
+			mysql_close(db);
+		}
 		return -2;
 	}
 
-	mysql_close(db);
+	if (own_db)
+	{
+		mysql_close(db);
+	}
 
 	display_file(DATA_GOODBYE, 1);
 
@@ -133,23 +143,33 @@ int bbs_logout(void)
 	return 0;
 }
 
-int bbs_session_cleanup(void)
+int bbs_session_cleanup_db(MYSQL *db)
 {
-	MYSQL *db;
+	int own_db = 0;
 
-	db = db_open();
 	if (db == NULL)
 	{
-		return -1;
+		db = db_open();
+		if (db == NULL)
+		{
+			return -1;
+		}
+		own_db = 1;
 	}
 
 	if (user_online_del(db) < 0)
 	{
-		mysql_close(db);
+		if (own_db)
+		{
+			mysql_close(db);
+		}
 		return -2;
 	}
 
-	mysql_close(db);
+	if (own_db)
+	{
+		mysql_close(db);
+	}
 
 	return 0;
 }
@@ -323,6 +343,7 @@ int bbs_main(void)
 {
 	struct sigaction act = {0};
 	char msg[LINE_BUFFER_LEN];
+	MYSQL *db = NULL;
 
 	// Set signal handler
 	act.sa_handler = SIG_IGN;
@@ -416,6 +437,13 @@ int bbs_main(void)
 		goto cleanup;
 	}
 
+	// One connection covers authentication, post-login loads and the initial action update
+	if ((db = db_open()) == NULL)
+	{
+		log_error("db_open() error");
+		goto cleanup;
+	}
+
 	// User login
 	if (SSH_v2)
 	{
@@ -433,7 +461,7 @@ int bbs_main(void)
 		snprintf(msg, sizeof(msg), "\033[1m%s 欢迎使用ssh方式访问 \033[1;33m按任意键继续...\033[m", BBS_username);
 		press_any_key_ex(msg, 60);
 	}
-	else if (bbs_login() < 0)
+	else if (bbs_login_db(db) < 0)
 	{
 		goto cleanup;
 	}
@@ -455,18 +483,33 @@ int bbs_main(void)
 	}
 
 	// Load article view log
-	if (article_view_log_load(BBS_priv.uid, &BBS_article_view_log, 0) < 0)
+	if (article_view_log_load_db(db, BBS_priv.uid, &BBS_article_view_log, 0) < 0)
 	{
 		log_error("article_view_log_load() error");
 		goto cleanup;
 	}
 
 	// Load article favorite
-	if (article_favor_load(BBS_priv.uid, &BBS_article_favor, 0) < 0)
+	if (article_favor_load_db(db, BBS_priv.uid, &BBS_article_favor, 0) < 0)
 	{
 		log_error("article_favor_load() error");
 		goto cleanup;
 	}
+
+	// Load user friends
+	if (user_friend_load_db(db, BBS_priv.uid, &BBS_user_friend, 0) < 0)
+	{
+		log_error("user_friend_load() error");
+		goto cleanup;
+	}
+
+	if (user_online_update_db(db, "MENU") < 0)
+	{
+		log_error("user_online_update_db(MENU) error");
+	}
+
+	mysql_close(db);
+	db = NULL;
 
 	// Editor memory pools are initialized lazily by editor_data_load()
 
@@ -478,8 +521,14 @@ int bbs_main(void)
 	// Main
 	bbs_center();
 
+	// Logout and the saves before session cleanup share one connection
+	if ((db = db_open()) == NULL)
+	{
+		log_error("db_open() error");
+	}
+
 	// Logout
-	bbs_logout();
+	bbs_logout_db(db);
 
 	// Save section aid locations
 	if (section_aid_locations_save(BBS_priv.uid) < 0)
@@ -488,26 +537,32 @@ int bbs_main(void)
 	}
 
 	// Save incremental article view log
-	if (article_view_log_save_inc(&BBS_article_view_log) < 0)
+	if (article_view_log_save_inc_db(db, &BBS_article_view_log) < 0)
 	{
 		log_error("article_view_log_save_inc() error");
 	}
 
 	// Save incremental article favorite
-	if (article_favor_save_inc(&BBS_article_favor) < 0)
+	if (article_favor_save_inc_db(db, &BBS_article_favor) < 0)
 	{
 		log_error("article_favor_save_inc() error");
 	}
 
 	// Save incremental user friends
-	if (BBS_user_friend.loaded && user_friend_save_inc(&BBS_user_friend) < 0)
+	if (user_friend_save_inc_db(db, &BBS_user_friend) < 0)
 	{
 		log_error("user_friend_save_inc() error");
 	}
 
 cleanup:
 	// Cleanup session
-	bbs_session_cleanup();
+	bbs_session_cleanup_db(db);
+
+	if (db != NULL)
+	{
+		mysql_close(db);
+		db = NULL;
+	}
 
 	// Cleanup iconv
 	io_conv_cleanup();

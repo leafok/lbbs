@@ -59,8 +59,6 @@ BBS_user_priv BBS_priv;
 static char out_buf[65536];
 static int friend_check_ret = 1;
 static int friend_slots_used_ret = 0;
-static int friend_load_calls = 0;
-static int friend_load_ret = 0;
 static int friend_set_count = 0;
 static int32_t friend_set_uid = -1;
 static int friend_set_state = -1;
@@ -80,13 +78,6 @@ int user_friend_check(int32_t uid, const USER_FRIEND *p_friend)
 	return friend_check_ret;
 }
 
-int user_friend_load_if_needed(int uid, USER_FRIEND *p_friend)
-{
-	(void)uid;
-	(void)p_friend;
-	friend_load_calls++;
-	return friend_load_ret;
-}
 
 int user_friend_slots_used(const USER_FRIEND *p_friend)
 {
@@ -415,8 +406,6 @@ static void reset_state(void)
 	online_action[0] = '\0';
 	friend_check_ret = 1;
 	friend_slots_used_ret = 0;
-	friend_load_calls = 0;
-	friend_load_ret = 0;
 	friend_set_count = 0;
 	friend_set_uid = -1;
 	friend_set_state = -1;
@@ -702,15 +691,6 @@ int main(int argc, char *argv[])
 	CHECK(user_friend_display(&friend) == -2, "query failure returns -2");
 	CHECK(user_friend_display(NULL) == -1, "NULL friend list is rejected");
 
-	reset_state();
-	friend_load_ret = -1;
-	{
-		const int keys[] = {KEY_LEFT};
-
-		set_keys(keys, 1);
-	}
-	CHECK(user_friend_display(&friend) == -2, "friend load failure returns -2");
-	CHECK(friend_load_calls == 1, "friend list loads lazily before display");
 	(void)i;
 
 	printf("user_friend_display: %d of %d checks passed\n", check_count - failed_count, check_count);

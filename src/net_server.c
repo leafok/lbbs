@@ -123,6 +123,7 @@ static ssh_bind sshbind;
 
 static HASH_DICT *hash_dict_pid_sockaddr = NULL;
 static HASH_DICT *hash_dict_sockaddr_count = NULL;
+static MYSQL *ssh_auth_db = NULL;
 
 static const char SFTP_SERVER_PATH[] = "/usr/lib/sftp-server";
 
@@ -137,21 +138,38 @@ static int auth_password(ssh_session session, const char *user,
 		BBS_register_pending = 1;
 		ret = 0;
 	}
-	else if (strcmp(user, "guest") == 0)
-	{
-		ret = load_guest_info();
-	}
 	else
 	{
-		ret = check_user(user, password);
-		if (ret == 3) // Temporary password must be changed before login
+		if (ssh_auth_db == NULL)
 		{
-			ret = 0;
+			ssh_auth_db = db_open();
 		}
-		else if (ret == 2) // Enforce update user agreement
+		if (ssh_auth_db == NULL)
 		{
-			BBS_update_eula = 1;
-			ret = 0;
+			ret = -1;
+		}
+		else if (strcmp(user, "guest") == 0)
+		{
+			ret = load_guest_info_db(ssh_auth_db);
+		}
+		else
+		{
+			ret = check_user_db(ssh_auth_db, user, password);
+			if (ret == 3) // Temporary password must be changed before login
+			{
+				ret = 0;
+			}
+			else if (ret == 2) // Enforce update user agreement
+			{
+				BBS_update_eula = 1;
+				ret = 0;
+			}
+		}
+
+		if (ret < 0 && ssh_auth_db != NULL)
+		{
+			mysql_close(ssh_auth_db);
+			ssh_auth_db = NULL;
 		}
 	}
 
@@ -472,6 +490,12 @@ static int fork_server(void)
 			goto cleanup;
 		}
 
+		if (ssh_auth_db != NULL)
+		{
+			mysql_close(ssh_auth_db);
+			ssh_auth_db = NULL;
+		}
+
 		ssh_set_channel_callbacks(SSH_channel, &channel_cb);
 
 		do
@@ -572,6 +596,12 @@ static int fork_server(void)
 cleanup:
 	// Child process exit
 	SYS_server_exit = 1;
+
+	if (ssh_auth_db != NULL)
+	{
+		mysql_close(ssh_auth_db);
+		ssh_auth_db = NULL;
+	}
 
 	if (SSH_v2)
 	{

@@ -20,9 +20,8 @@
 
 ARTICLE_VIEW_LOG BBS_article_view_log;
 
-int article_view_log_load(int uid, ARTICLE_VIEW_LOG *p_view_log, int keep_inc)
+int article_view_log_load_db(MYSQL *db, int uid, ARTICLE_VIEW_LOG *p_view_log, int keep_inc)
 {
-	MYSQL *db;
 	MYSQL_RES *rs;
 	MYSQL_ROW row;
 	my_ulonglong num_rows;
@@ -49,7 +48,7 @@ int article_view_log_load(int uid, ARTICLE_VIEW_LOG *p_view_log, int keep_inc)
 		return 0;
 	}
 
-	if ((db = db_open()) == NULL)
+	if (db == NULL)
 	{
 		log_error("article_view_log_load() error: Unable to open DB");
 		return -2;
@@ -62,13 +61,11 @@ int article_view_log_load(int uid, ARTICLE_VIEW_LOG *p_view_log, int keep_inc)
 	if (mysql_query(db, sql) != 0)
 	{
 		log_error("Query view_article_log error: %s", mysql_error(db));
-		mysql_close(db);
 		return -3;
 	}
 	if ((rs = mysql_store_result(db)) == NULL)
 	{
 		log_error("Get view_article_log data failed");
-		mysql_close(db);
 		return -3;
 	}
 
@@ -79,7 +76,6 @@ int article_view_log_load(int uid, ARTICLE_VIEW_LOG *p_view_log, int keep_inc)
 		// size and the loop below would then write past it
 		log_error("view_article_log rows %llu exceeds the allocatable range", (unsigned long long)num_rows);
 		mysql_free_result(rs);
-		mysql_close(db);
 		return -4;
 	}
 
@@ -89,7 +85,6 @@ int article_view_log_load(int uid, ARTICLE_VIEW_LOG *p_view_log, int keep_inc)
 	{
 		log_error("malloc(INT32 * %llu) error: OOM", (unsigned long long)num_rows);
 		mysql_free_result(rs);
-		mysql_close(db);
 		return -4;
 	}
 
@@ -98,8 +93,6 @@ int article_view_log_load(int uid, ARTICLE_VIEW_LOG *p_view_log, int keep_inc)
 		p_view_log->aid_base[(p_view_log->aid_base_cnt)++] = atoi(row[0]);
 	}
 	mysql_free_result(rs);
-
-	mysql_close(db);
 
 	log_common("Loaded %d view_article_log records for uid=%d", p_view_log->aid_base_cnt, uid);
 
@@ -110,6 +103,7 @@ int article_view_log_load(int uid, ARTICLE_VIEW_LOG *p_view_log, int keep_inc)
 
 	return 0;
 }
+
 
 int article_view_log_unload(ARTICLE_VIEW_LOG *p_view_log)
 {
@@ -129,9 +123,8 @@ int article_view_log_unload(ARTICLE_VIEW_LOG *p_view_log)
 	return 0;
 }
 
-int article_view_log_save_inc(const ARTICLE_VIEW_LOG *p_view_log)
+int article_view_log_save_inc_db(MYSQL *db, const ARTICLE_VIEW_LOG *p_view_log)
 {
-	MYSQL *db = NULL;
 	char sql[SQL_BUFFER_LEN];
 	char tuple_tmp[LINE_BUFFER_LEN];
 	int i;
@@ -148,7 +141,7 @@ int article_view_log_save_inc(const ARTICLE_VIEW_LOG *p_view_log)
 		return 0;
 	}
 
-	if ((db = db_open()) == NULL)
+	if (db == NULL)
 	{
 		log_error("article_view_log_load() error: Unable to open DB");
 		return -2;
@@ -169,7 +162,6 @@ int article_view_log_save_inc(const ARTICLE_VIEW_LOG *p_view_log)
 			if (mysql_query(db, sql) != 0)
 			{
 				log_error("Add view_article_log error: %s", mysql_error(db));
-				mysql_close(db);
 				return -3;
 			}
 
@@ -186,9 +178,35 @@ int article_view_log_save_inc(const ARTICLE_VIEW_LOG *p_view_log)
 
 	log_common("Saved %d view_article_log records for uid=%d", affected_record, p_view_log->uid);
 
+	return 0;
+}
+
+static int article_view_log_save_inc_local(const ARTICLE_VIEW_LOG *p_view_log)
+{
+	MYSQL *db;
+	int ret;
+
+	if (p_view_log == NULL)
+	{
+		log_error("NULL pointer error");
+		return -1;
+	}
+
+	if (p_view_log->uid <= 0 || p_view_log->aid_inc_cnt == 0)
+	{
+		return 0;
+	}
+
+	if ((db = db_open()) == NULL)
+	{
+		log_error("article_view_log_load() error: Unable to open DB");
+		return -2;
+	}
+
+	ret = article_view_log_save_inc_db(db, p_view_log);
 	mysql_close(db);
 
-	return 0;
+	return ret;
 }
 
 int article_view_log_merge_inc(ARTICLE_VIEW_LOG *p_view_log)
@@ -360,7 +378,7 @@ int article_view_log_set_viewed(int32_t aid, ARTICLE_VIEW_LOG *p_view_log)
 	if (p_view_log->aid_inc_cnt >= MAX_VIEWED_AID_INC_CNT)
 	{
 		// Save incremental article view log
-		if (article_view_log_save_inc(p_view_log) < 0)
+		if (article_view_log_save_inc_local(p_view_log) < 0)
 		{
 			log_error("article_view_log_save_inc() error");
 			return -2;

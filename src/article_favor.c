@@ -12,6 +12,7 @@
 
 #include "article_favor.h"
 #include "common.h"
+#include "database.h"
 #include "log.h"
 #include "xor_id_list.h"
 #include <string.h>
@@ -33,7 +34,7 @@ static void article_favor_init_view(XOR_ID_LIST *p_view, const ARTICLE_FAVOR *p_
 					 &article_favor_db_spec);
 }
 
-int article_favor_load(int uid, ARTICLE_FAVOR *p_favor, int keep_inc)
+int article_favor_load_db(MYSQL *db, int uid, ARTICLE_FAVOR *p_favor, int keep_inc)
 {
 	XOR_ID_LIST view;
 
@@ -45,8 +46,9 @@ int article_favor_load(int uid, ARTICLE_FAVOR *p_favor, int keep_inc)
 
 	p_favor->uid = uid;
 	article_favor_init_view(&view, p_favor);
-	return xor_id_list_load(&view, keep_inc);
+	return xor_id_list_load_db(db, &view, keep_inc);
 }
+
 
 int article_favor_unload(ARTICLE_FAVOR *p_favor)
 {
@@ -62,7 +64,7 @@ int article_favor_unload(ARTICLE_FAVOR *p_favor)
 	return 0;
 }
 
-int article_favor_save_inc(const ARTICLE_FAVOR *p_favor)
+int article_favor_save_inc_db(MYSQL *db, const ARTICLE_FAVOR *p_favor)
 {
 	XOR_ID_LIST view;
 
@@ -73,7 +75,35 @@ int article_favor_save_inc(const ARTICLE_FAVOR *p_favor)
 	}
 
 	article_favor_init_view(&view, p_favor);
-	return xor_id_list_save_inc(&view);
+	return xor_id_list_save_inc_db(db, &view);
+}
+
+static int article_favor_save_inc_local(const ARTICLE_FAVOR *p_favor)
+{
+	MYSQL *db;
+	int ret;
+
+	if (p_favor == NULL)
+	{
+		log_error("NULL pointer error");
+		return -1;
+	}
+
+	if (p_favor->uid <= 0 || p_favor->aid_inc_cnt == 0)
+	{
+		return 0;
+	}
+
+	if ((db = db_open()) == NULL)
+	{
+		log_error("xor_id_list_save_inc() error: Unable to open DB");
+		return -2;
+	}
+
+	ret = article_favor_save_inc_db(db, p_favor);
+	mysql_close(db);
+
+	return ret;
 }
 
 int article_favor_merge_inc(ARTICLE_FAVOR *p_favor)
@@ -186,7 +216,7 @@ int query_favor_articles(ARTICLE_FAVOR *p_favor, int page_id, int page_size, con
 		return -1;
 	}
 
-	if (article_favor_save_inc(p_favor) < 0)
+	if (article_favor_save_inc_local(p_favor) < 0)
 	{
 		log_error("article_favor_save_inc() error");
 		return -2;
@@ -257,7 +287,7 @@ int query_favor_articles(ARTICLE_FAVOR *p_favor, int page_id, int page_size, con
 	{
 		log_common("Skipped %d unavailable favorite articles for uid=%d", skipped_count, p_favor->uid);
 
-		if (article_favor_save_inc(p_favor) < 0)
+		if (article_favor_save_inc_local(p_favor) < 0)
 		{
 			log_error("article_favor_save_inc() error");
 		}

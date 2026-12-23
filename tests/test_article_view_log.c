@@ -19,7 +19,7 @@ int main(int argc, char *argv[])
 	int32_t aid;
 	int i;
 
-	article_view_log_load(0, &view_log, 0);
+	article_view_log_load_db(NULL, 0, &view_log, 0);
 
 	for (i = MAX_VIEWED_AID_INC_CNT * 3; i > 0; i--)
 	{

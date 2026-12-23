@@ -203,7 +203,7 @@ int main(int argc, char *argv[])
 
 	// Load baseline records
 	memset(&favor, 0, sizeof(favor));
-	CHECK(article_favor_load(1, &favor, 0) == 0, "article_favor_load(1) == 0");
+	CHECK(article_favor_load_db(test_db, 1, &favor, 0) == 0, "article_favor_load_db(test_db, 1) == 0");
 	CHECK(favor.aid_base_cnt == 3, "loaded three baseline favorites");
 	CHECK(favor.aid_base_cnt == 3 && favor.aid_base[0] == 10 && favor.aid_base[1] == 20 &&
 			  favor.aid_base[2] == 30,
@@ -212,17 +212,17 @@ int main(int argc, char *argv[])
 	CHECK(article_favor_check(25, &favor) == 0, "unloaded article 25 is not favorite");
 
 	memset(&loaded, 0, sizeof(loaded));
-	CHECK(article_favor_load(2, &loaded, 0) == 0, "article_favor_load(2) == 0");
+	CHECK(article_favor_load_db(test_db, 2, &loaded, 0) == 0, "article_favor_load_db(test_db, 2) == 0");
 	CHECK(loaded.aid_base_cnt == 1 && loaded.aid_base[0] == 40, "uid 2 favorites isolated");
 	memset(&loaded, 0, sizeof(loaded));
-	CHECK(article_favor_load(0, &loaded, 0) == 0 && loaded.aid_base_cnt == 0,
+	CHECK(article_favor_load_db(test_db, 0, &loaded, 0) == 0 && loaded.aid_base_cnt == 0,
 		  "uid 0 bypasses the database");
 
 	// XOR incremental changes: unset a baseline aid, set a new one
 	CHECK(article_favor_set(20, &favor, 0) == 1, "queue unset of article 20");
 	CHECK(article_favor_set(25, &favor, 1) == 1, "queue set of article 25");
 	CHECK(favor.aid_inc_cnt == 2, "two incremental favorite changes");
-	CHECK(article_favor_save_inc(&favor) == 0, "article_favor_save_inc() == 0");
+	CHECK(article_favor_save_inc_db(test_db, &favor) == 0, "article_favor_save_inc_db(test_db, ) == 0");
 	CHECK(strcmp(query_str(db, "SELECT GROUP_CONCAT(AID ORDER BY AID) "
 							   "FROM article_favorite WHERE UID = 1"),
 				 "10,25,30") == 0,
@@ -244,14 +244,14 @@ int main(int argc, char *argv[])
 		}
 	}
 	CHECK(favor.aid_inc_cnt == 105, "105 incremental favorites queued");
-	CHECK(article_favor_save_inc(&favor) == 0, "duplicate mixed-batch save");
+	CHECK(article_favor_save_inc_db(test_db, &favor) == 0, "duplicate mixed-batch save");
 	CHECK(query_long(db, "SELECT COUNT(*) FROM article_favorite WHERE UID = 1") == 108,
 		  "save inserts all 105 favorite rows");
 	CHECK(article_favor_merge_inc(&favor) == 0, "merge after batch save");
 	CHECK(favor.aid_base_cnt == 108, "baseline count after batch merge");
 
 	memset(&loaded, 0, sizeof(loaded));
-	CHECK(article_favor_load(1, &loaded, 0) == 0, "reload after batch save");
+	CHECK(article_favor_load_db(test_db, 1, &loaded, 0) == 0, "reload after batch save");
 	CHECK(loaded.aid_base_cnt == 108 && loaded.aid_base[0] == 10 &&
 			  loaded.aid_base[107] == 1104,
 		  "reloaded favorites include 105 new rows");

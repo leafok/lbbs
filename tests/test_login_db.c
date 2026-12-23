@@ -451,31 +451,31 @@ int main(int argc, char *argv[])
 	printf("Testing #1: format validation and missing connection ...\n");
 	reset_tables(db);
 	reset_state();
-	CHECK(check_user("ab", "secret") == 1 && strstr(print_buf, "格式错误") != NULL, "short username is rejected");
+	CHECK(check_user_db(test_db, "ab", "secret") == 1 && strstr(print_buf, "格式错误") != NULL, "short username is rejected");
 	reset_state();
-	CHECK(check_user("1abc", "secret") == 1, "username starting with a digit is rejected");
+	CHECK(check_user_db(test_db, "1abc", "secret") == 1, "username starting with a digit is rejected");
 	reset_state();
-	CHECK(check_user("bad-name", "secret") == 1, "username with punctuation is rejected");
+	CHECK(check_user_db(test_db, "bad-name", "secret") == 1, "username with punctuation is rejected");
 	reset_state();
-	CHECK(check_user("abcdefghijklm", "secret") == 1, "too-long username is rejected");
+	CHECK(check_user_db(test_db, "abcdefghijklm", "secret") == 1, "too-long username is rejected");
 	reset_state();
-	CHECK(check_user("alice", "abc") == 1, "short password is rejected");
+	CHECK(check_user_db(test_db, "alice", "abc") == 1, "short password is rejected");
 	reset_state();
-	CHECK(check_user("alice", "secret!") == 1, "password with punctuation is rejected");
+	CHECK(check_user_db(test_db, "alice", "secret!") == 1, "password with punctuation is rejected");
 	reset_state();
-	CHECK(check_user("alice", "abcdefghijklm") == 1, "too-long password is rejected");
+	CHECK(check_user_db(test_db, "alice", "abcdefghijklm") == 1, "too-long password is rejected");
 	CHECK(query_long(db, "SELECT COUNT(*) FROM user_err_login_log") == 0, "format rejection writes no error row");
 
 	reset_state();
 	test_db = NULL;
-	CHECK(check_user("alice", "secret") == -1, "missing connection returns -1");
+	CHECK(check_user_db(test_db, "alice", "secret") == -1, "missing connection returns -1");
 	test_db = db;
 	clean_connection(db);
 
 	printf("Testing #2: successful login and online tracking ...\n");
 	reset_tables(db);
 	reset_state();
-	CHECK(check_user("alice", "secret") == 0, "valid credentials log in");
+	CHECK(check_user_db(test_db, "alice", "secret") == 0, "valid credentials log in");
 	CHECK(strcmp(BBS_username, "alice") == 0, "session username is set");
 	CHECK(BBS_priv.uid == 1 && BBS_priv.level == P_USER, "user privilege is loaded");
 	CHECK((BBS_priv.g_priv & (S_DEFAULT | S_POST | S_MSG)) == (S_DEFAULT | S_POST | S_MSG),
@@ -522,7 +522,7 @@ int main(int argc, char *argv[])
 	printf("Testing #3: check_user failure paths ...\n");
 	reset_tables(db);
 	reset_state();
-	CHECK(check_user("alice", "wrongpass") == 1 && strstr(print_buf, "错误的用户名或密码") != NULL,
+	CHECK(check_user_db(test_db, "alice", "wrongpass") == 1 && strstr(print_buf, "错误的用户名或密码") != NULL,
 		  "wrong password is rejected");
 	CHECK(query_long(db, "SELECT COUNT(*) FROM user_err_login_log WHERE username = 'alice' "
 						  "AND login_ip = '127.0.0.1'") == 1, "wrong password is logged");
@@ -532,13 +532,13 @@ int main(int argc, char *argv[])
 	clean_connection(db);
 
 	reset_state();
-	CHECK(check_user("carol", "secret") == 1, "disabled account is rejected");
+	CHECK(check_user_db(test_db, "carol", "secret") == 1, "disabled account is rejected");
 	CHECK(query_long(db, "SELECT COUNT(*) FROM user_err_login_log WHERE username = 'carol'") == 1,
 		  "disabled account looks like wrong password");
 	clean_connection(db);
 
 	reset_state();
-	CHECK(check_user("bob", "secret") == 1 && strstr(print_buf, "无权登陆") != NULL, "p_login=0 is refused");
+	CHECK(check_user_db(test_db, "bob", "secret") == 1 && strstr(print_buf, "无权登陆") != NULL, "p_login=0 is refused");
 	CHECK(query_long(db, "SELECT COUNT(*) FROM user_login_log WHERE UID = 2") == 1,
 		  "p_login=0 still logs the login attempt");
 	CHECK(query_long(db, "SELECT COUNT(*) FROM user_online WHERE UID = 2") == 0,
@@ -553,7 +553,7 @@ int main(int argc, char *argv[])
 	CHECK(run_sql(db, "UPDATE user_pubinfo SET last_login_dt = DATE_SUB(NOW(), INTERVAL 1 HOUR) WHERE UID = 1") == 0,
 		  "move last login before the failures");
 	reset_state();
-	CHECK(check_user("alice", "secret") == 0, "two failures still allow login");
+	CHECK(check_user_db(test_db, "alice", "secret") == 0, "two failures still allow login");
 	clean_connection(db);
 	CHECK(run_sql(db, "DELETE FROM user_err_login_log") == 0, "clear failure log");
 	CHECK(run_sql(db, "INSERT INTO user_err_login_log (username, password, login_dt, login_ip) VALUES "
@@ -561,7 +561,7 @@ int main(int argc, char *argv[])
 					  "('alice', 'bad', NOW(), '10.0.0.1')") == 0,
 		  "seed three account failures");
 	reset_state();
-	CHECK(check_user("alice", "secret") == 1 && strstr(print_buf, "账户存在多次失败登陆尝试") != NULL,
+	CHECK(check_user_db(test_db, "alice", "secret") == 1 && strstr(print_buf, "账户存在多次失败登陆尝试") != NULL,
 		  "three failures lock the account");
 	clean_connection(db);
 
@@ -575,14 +575,14 @@ int main(int argc, char *argv[])
 					  "('x9', 'bad', NOW(), '127.0.0.1'), ('x10', 'bad', NOW(), '127.0.0.1')") == 0,
 		  "seed ten source failures");
 	reset_state();
-	CHECK(check_user("alice", "secret") == 1 && strstr(print_buf, "来源存在多次失败登陆尝试") != NULL,
+	CHECK(check_user_db(test_db, "alice", "secret") == 1 && strstr(print_buf, "来源存在多次失败登陆尝试") != NULL,
 		  "ten source failures block login");
 	CHECK(query_long(db, "SELECT COUNT(*) FROM user_login_log") == 0, "source block writes no login log");
 	clean_connection(db);
 
 	reset_tables(db);
 	reset_state();
-	CHECK(check_user("dead", "secret") == 1 && strstr(print_buf, "永远离开了我们的世界") != NULL,
+	CHECK(check_user_db(test_db, "dead", "secret") == 1 && strstr(print_buf, "永远离开了我们的世界") != NULL,
 		  "expired account is refused");
 	clean_connection(db);
 
@@ -590,20 +590,20 @@ int main(int argc, char *argv[])
 	reset_tables(db);
 	reset_state();
 	BBS_eula_tm = time(NULL) + 1000;
-	CHECK(check_user("alice", "secret") == 2, "login before the agreement update returns 2");
+	CHECK(check_user_db(test_db, "alice", "secret") == 2, "login before the agreement update returns 2");
 	clean_connection(db);
 	BBS_eula_tm = 0;
 
 	// Manager accounts are refused on telnet and allowed over SSH
 	reset_tables(db);
 	reset_state();
-	CHECK(check_user("admin", "secret") == 1 && strstr(print_buf, "必须使用SSH方式登录") != NULL,
+	CHECK(check_user_db(test_db, "admin", "secret") == 1 && strstr(print_buf, "必须使用SSH方式登录") != NULL,
 		  "manager is refused on telnet");
 	clean_connection(db);
 	SSH_v2 = 1;
 	reset_state();
 	SSH_v2 = 1;
-	CHECK(check_user("admin", "secret") == 0, "manager logs in over SSH");
+	CHECK(check_user_db(test_db, "admin", "secret") == 0, "manager logs in over SSH");
 	CHECK((BBS_priv.level & P_ADMIN_M) != 0, "manager privilege level is loaded");
 	clean_connection(db);
 	SSH_v2 = 0;
@@ -611,19 +611,19 @@ int main(int argc, char *argv[])
 	// SQL failure paths leave the connection cleanable
 	CHECK(run_sql(db, "DROP TEMPORARY TABLE user_err_login_log") == 0, "drop failure log");
 	reset_state();
-	CHECK(check_user("alice", "secret") == -1, "failure log query error returns -1");
+	CHECK(check_user_db(test_db, "alice", "secret") == -1, "failure log query error returns -1");
 	clean_connection(db);
 
 	reset_tables(db);
 	CHECK(run_sql(db, "DROP TEMPORARY TABLE user_login_log") == 0, "drop login log");
 	reset_state();
-	CHECK(check_user("alice", "secret") == -1, "login log insert error returns -1");
+	CHECK(check_user_db(test_db, "alice", "secret") == -1, "login log insert error returns -1");
 	clean_connection(db);
 
 	reset_tables(db);
 	CHECK(run_sql(db, "DROP TEMPORARY TABLE visit_log") == 0, "drop visit log");
 	reset_state();
-	CHECK(check_user("alice", "secret") == -1, "online add failure fails login");
+	CHECK(check_user_db(test_db, "alice", "secret") == -1, "online add failure fails login");
 	clean_connection(db);
 
 	printf("Testing #4: load_user_info ...\n");
@@ -652,7 +652,7 @@ int main(int argc, char *argv[])
 	printf("Testing #5: load_guest_info ...\n");
 	reset_tables(db);
 	reset_state();
-	CHECK(load_guest_info() == 0, "guest login succeeds");
+	CHECK(load_guest_info_db(test_db) == 0, "guest login succeeds");
 	CHECK(strcmp(BBS_username, "guest") == 0 && strcmp(BBS_nickname, "Guest") == 0 && BBS_user_exp == 0,
 		  "guest identity is set");
 	CHECK(BBS_priv.uid == 0 && BBS_priv.level == P_GUEST, "guest privilege is set");
@@ -663,32 +663,32 @@ int main(int argc, char *argv[])
 
 	reset_state();
 	test_db = NULL;
-	CHECK(load_guest_info() == -1, "guest login without connection fails");
+	CHECK(load_guest_info_db(test_db) == -1, "guest login without connection fails");
 	test_db = db;
 
 	reset_tables(db);
 	CHECK(run_sql(db, "DROP TEMPORARY TABLE admin_config") == 0, "drop admin_config for guest");
 	reset_state();
-	CHECK(load_guest_info() == -1, "guest privilege load failure fails login");
+	CHECK(load_guest_info_db(test_db) == -1, "guest privilege load failure fails login");
 	clean_connection(db);
 
 	reset_tables(db);
 	CHECK(run_sql(db, "DROP TEMPORARY TABLE visit_log") == 0, "drop visit_log for guest");
 	reset_state();
-	CHECK(load_guest_info() == -1, "guest online add failure fails login");
+	CHECK(load_guest_info_db(test_db) == -1, "guest online add failure fails login");
 	clean_connection(db);
 
-	printf("Testing #6: bbs_login wrapper ...\n");
+	printf("Testing #6: bbs_login_db ...\n");
 	reset_tables(db);
 	reset_state();
 	queue_input("guest");
-	CHECK(bbs_login() == 0 && strcmp(BBS_username, "guest") == 0, "guest username logs in");
+	CHECK(bbs_login_db(test_db) == 0 && strcmp(BBS_username, "guest") == 0, "guest username logs in");
 	clean_connection(db);
 
 	reset_tables(db);
 	reset_state();
 	queue_input("new");
-	CHECK(bbs_login() == -1 && user_register_calls == 1 && user_register_ret == 0,
+	CHECK(bbs_login_db(test_db) == -1 && user_register_calls == 1 && user_register_ret == 0,
 		  "successful registration ends the session");
 	CHECK(display_file_count == 0, "successful registration does not show the login error notice");
 	CHECK(query_long(db, "SELECT COUNT(*) FROM user_login_log") == 0, "new username writes no login");
@@ -697,19 +697,19 @@ int main(int argc, char *argv[])
 	reset_state();
 	user_register_ret = -1;
 	queue_input("new");
-	CHECK(bbs_login() == -1 && user_register_calls == 1 && display_file_count == 0,
+	CHECK(bbs_login_db(test_db) == -1 && user_register_calls == 1 && display_file_count == 0,
 		  "cancelled registration also ends the session without a login error");
 
 	reset_tables(db);
 	reset_state();
-	CHECK(bbs_login() == -1 && display_file_count == 1 && strcmp(display_file_name, DATA_LOGIN_ERROR) == 0,
+	CHECK(bbs_login_db(test_db) == -1 && display_file_count == 1 && strcmp(display_file_name, DATA_LOGIN_ERROR) == 0,
 		  "input EOF ends login and shows the login error notice");
 
 	reset_tables(db);
 	reset_state();
 	queue_input("alice");
 	queue_input("secret");
-	CHECK(bbs_login() == 0 && strcmp(BBS_username, "alice") == 0, "scripted password login succeeds");
+	CHECK(bbs_login_db(test_db) == 0 && strcmp(BBS_username, "alice") == 0, "scripted password login succeeds");
 	CHECK(BBS_login_tm > 0, "bbs_login sets login time");
 	clean_connection(db);
 
@@ -719,7 +719,7 @@ int main(int argc, char *argv[])
 	queue_input("wrongpass");
 	queue_input("alice");
 	queue_input("secret");
-	CHECK(bbs_login() == 0 && strcmp(BBS_username, "alice") == 0, "failed attempt is followed by a successful retry");
+	CHECK(bbs_login_db(test_db) == 0 && strcmp(BBS_username, "alice") == 0, "failed attempt is followed by a successful retry");
 	CHECK(query_long(db, "SELECT COUNT(*) FROM user_err_login_log WHERE username = 'alice'") == 1,
 		  "first failed attempt is recorded");
 	clean_connection(db);
@@ -732,7 +732,7 @@ int main(int argc, char *argv[])
 	queue_input("wrongpass");
 	queue_input("alice");
 	queue_input("wrongpass");
-	CHECK(bbs_login() == -1 && display_file_count == 1 && strcmp(display_file_name, DATA_LOGIN_ERROR) == 0,
+	CHECK(bbs_login_db(test_db) == -1 && display_file_count == 1 && strcmp(display_file_name, DATA_LOGIN_ERROR) == 0,
 		  "three wrong passwords show the login error notice");
 	CHECK(input_pos == 6, "all three attempts were consumed");
 	clean_connection(db);
@@ -742,13 +742,13 @@ int main(int argc, char *argv[])
 	BBS_eula_tm = time(NULL) + 1000;
 	queue_input("alice");
 	queue_input("secret");
-	CHECK(bbs_login() == 0 && BBS_update_eula == 1, "EULA-required login sets the update flag");
+	CHECK(bbs_login_db(test_db) == 0 && BBS_update_eula == 1, "EULA-required login sets the update flag");
 	clean_connection(db);
 	BBS_eula_tm = 0;
 
 	reset_state();
 	SYS_server_exit = 1;
-	CHECK(bbs_login() == -1 && input_pos == 0 && display_file_count == 1, "shutdown skips login and shows error");
+	CHECK(bbs_login_db(test_db) == -1 && input_pos == 0 && display_file_count == 1, "shutdown skips login and shows error");
 	SYS_server_exit = 0;
 
 	printf("Testing #6b: temporary password change ...\n");
@@ -758,7 +758,7 @@ int main(int argc, char *argv[])
 					  "WHERE UID = 1") == 0 &&
 			  run_sql(db, "UPDATE user_pubinfo SET life = 10, last_login_dt = NOW() WHERE UID = 1") == 0,
 		  "seed temporary password user");
-	CHECK(check_user("alice", "tempPass1") == 3, "temporary password requests a password change");
+	CHECK(check_user_db(test_db, "alice", "tempPass1") == 3, "temporary password requests a password change");
 	CHECK(user_password_change_required() == 1, "temporary password change is marked pending");
 	CHECK(query_long(db, "SELECT COUNT(*) FROM user_online WHERE UID = 1") == 0,
 		  "temporary password does not add an online session");
@@ -796,7 +796,7 @@ int main(int argc, char *argv[])
 	queue_input("tempPass1");
 	queue_input("NewPass1");
 	queue_input("NewPass1");
-	CHECK(bbs_login() == -1, "temporary-password login ends after password change");
+	CHECK(bbs_login_db(test_db) == -1, "temporary-password login ends after password change");
 	CHECK(query_long(db, "SELECT COUNT(*) FROM user_list WHERE UID = 1 AND "
 					  "password = SHA2('NewPass1', 256) AND temp_password = ''") == 1,
 		  "login wrapper changes the temporary password");
@@ -1014,7 +1014,7 @@ int main(int argc, char *argv[])
 					  "(3, 'sysop', 1, 1, 1, 0), (7, 'sysop', 1, 1, 0, 0), "
 					  "(10, 'private', 2, 2, 0, 0), (11, 'mention', 1, 1, 0, 0)") == 0,
 		  "seed login mail watermark rows");
-	CHECK(check_user("alice", "secret") == 0, "login succeeds with mail history");
+	CHECK(check_user_db(test_db, "alice", "secret") == 0, "login succeeds with mail history");
 	CHECK(BBS_mail_seen_private_mid == 5, "read max private MID becomes the process watermark");
 	CHECK(BBS_mail_seen_sysop_mid == 7, "read max sysop MID becomes the process watermark");
 	CHECK(BBS_mail_seen_reply_mid == 0, "unread max reply MID does not become a watermark");

@@ -129,7 +129,7 @@ int main(int argc, char *argv[])
 		  "seed view_article_log");
 
 	memset(&view_log, 0, sizeof(view_log));
-	CHECK(article_view_log_load(1, &view_log, 0) == 0, "article_view_log_load(1) == 0");
+	CHECK(article_view_log_load_db(test_db, 1, &view_log, 0) == 0, "article_view_log_load_db(test_db, 1) == 0");
 	CHECK(view_log.aid_base_cnt == 3, "loaded three baseline views");
 	CHECK(view_log.aid_base_cnt == 3 && view_log.aid_base[0] == 10 &&
 			  view_log.aid_base[1] == 30 && view_log.aid_base[2] == 50,
@@ -138,11 +138,11 @@ int main(int argc, char *argv[])
 	CHECK(article_view_log_is_viewed(20, &view_log) == 0, "unloaded article 20 is not viewed");
 
 	memset(&loaded, 0, sizeof(loaded));
-	CHECK(article_view_log_load(0, &loaded, 0) == 0, "article_view_log_load(0) == 0");
+	CHECK(article_view_log_load_db(test_db, 0, &loaded, 0) == 0, "article_view_log_load_db(test_db, 0) == 0");
 	CHECK(loaded.aid_base_cnt == 0 && loaded.aid_base == NULL, "uid 0 has no view base");
 	CHECK(article_view_log_unload(&loaded) == 0, "unload uid 0");
 	memset(&loaded, 0, sizeof(loaded));
-	CHECK(article_view_log_load(2, &loaded, 0) == 0, "article_view_log_load(2) == 0");
+	CHECK(article_view_log_load_db(test_db, 2, &loaded, 0) == 0, "article_view_log_load_db(test_db, 2) == 0");
 	CHECK(loaded.aid_base_cnt == 1 && loaded.aid_base[0] == 40, "uid 2 view log isolated");
 	CHECK(article_view_log_unload(&loaded) == 0, "unload uid 2");
 
@@ -151,7 +151,7 @@ int main(int argc, char *argv[])
 	CHECK(article_view_log_set_viewed(10, &view_log) == 0, "already viewed article is ignored");
 	CHECK(article_view_log_set_viewed(30, &view_log) == 0, "baseline viewed article is ignored");
 	CHECK(view_log.aid_inc_cnt == 1, "one incremental view queued");
-	CHECK(article_view_log_save_inc(&view_log) == 0, "article_view_log_save_inc() == 0");
+	CHECK(article_view_log_save_inc_db(test_db, &view_log) == 0, "article_view_log_save_inc_db(test_db, ) == 0");
 	CHECK(query_long(db, "SELECT COUNT(*) FROM view_article_log WHERE UID = 1") == 4,
 		  "save inserts incremental view");
 	CHECK(query_long(db, "SELECT COUNT(*) FROM view_article_log WHERE UID = 1 AND AID = 20") == 1,
@@ -174,14 +174,14 @@ int main(int argc, char *argv[])
 		}
 	}
 	CHECK(view_log.aid_inc_cnt == 105, "105 incremental views queued");
-	CHECK(article_view_log_save_inc(&view_log) == 0, "mixed-batch view save");
+	CHECK(article_view_log_save_inc_db(test_db, &view_log) == 0, "mixed-batch view save");
 	CHECK(query_long(db, "SELECT COUNT(*) FROM view_article_log WHERE UID = 1") == 109,
 		  "save inserts all 105 view rows");
 	CHECK(article_view_log_merge_inc(&view_log) == 0, "merge after batch view save");
 	CHECK(view_log.aid_base_cnt == 109, "base count after batch view merge");
 
 	memset(&loaded, 0, sizeof(loaded));
-	CHECK(article_view_log_load(1, &loaded, 0) == 0, "reload view log after save");
+	CHECK(article_view_log_load_db(test_db, 1, &loaded, 0) == 0, "reload view log after save");
 	CHECK(loaded.aid_base_cnt == 109 && loaded.aid_base[0] == 10 &&
 			  loaded.aid_base[108] == 1104,
 		  "reloaded view log includes 105 new rows");

@@ -84,9 +84,8 @@ void xor_id_list_init(XOR_ID_LIST *p_list, int owner_uid,
 	p_list->p_db_spec = p_db_spec;
 }
 
-int xor_id_list_load(XOR_ID_LIST *p_list, int keep_inc)
+int xor_id_list_load_db(MYSQL *db, XOR_ID_LIST *p_list, int keep_inc)
 {
-	MYSQL *db;
 	MYSQL_RES *rs;
 	MYSQL_ROW row;
 	char sql[SQL_BUFFER_LEN];
@@ -113,7 +112,7 @@ int xor_id_list_load(XOR_ID_LIST *p_list, int keep_inc)
 		return 0;
 	}
 
-	if ((db = db_open()) == NULL)
+	if (db == NULL)
 	{
 		log_error("xor_id_list_load() error: Unable to open DB");
 		return -2;
@@ -129,13 +128,11 @@ int xor_id_list_load(XOR_ID_LIST *p_list, int keep_inc)
 	if (mysql_query(db, sql) != 0)
 	{
 		log_error("Query %s error: %s", p_list->p_db_spec->table_name, mysql_error(db));
-		mysql_close(db);
 		return -3;
 	}
 	if ((rs = mysql_use_result(db)) == NULL)
 	{
 		log_error("Get %s data failed", p_list->p_db_spec->table_name);
-		mysql_close(db);
 		return -3;
 	}
 
@@ -160,7 +157,6 @@ int xor_id_list_load(XOR_ID_LIST *p_list, int keep_inc)
 		(*p_list->p_base_cnt)++;
 	}
 	mysql_free_result(rs);
-	mysql_close(db);
 
 	log_common("Loaded %d %s records for uid=%d",
 			   *p_list->p_base_cnt, p_list->p_db_spec->table_name, p_list->owner_uid);
@@ -168,9 +164,9 @@ int xor_id_list_load(XOR_ID_LIST *p_list, int keep_inc)
 	return 0;
 }
 
-int xor_id_list_save_inc(const XOR_ID_LIST *p_list)
+
+int xor_id_list_save_inc_db(MYSQL *db, const XOR_ID_LIST *p_list)
 {
-	MYSQL *db = NULL;
 	char sql_add[SQL_BUFFER_LEN];
 	char sql_del[SQL_BUFFER_LEN];
 	char tuple_tmp[LINE_BUFFER_LEN];
@@ -194,7 +190,7 @@ int xor_id_list_save_inc(const XOR_ID_LIST *p_list)
 		return 0;
 	}
 
-	if ((db = db_open()) == NULL)
+	if (db == NULL)
 	{
 		log_error("xor_id_list_save_inc() error: Unable to open DB");
 		return -2;
@@ -242,7 +238,6 @@ int xor_id_list_save_inc(const XOR_ID_LIST *p_list)
 			{
 				log_error("Add %s error: %s", p_list->p_db_spec->table_name, mysql_error(db));
 				log_error("%s", sql_add);
-				mysql_close(db);
 				return -3;
 			}
 
@@ -262,7 +257,6 @@ int xor_id_list_save_inc(const XOR_ID_LIST *p_list)
 			{
 				log_error("Delete %s error: %s", p_list->p_db_spec->table_name, mysql_error(db));
 				log_error("%s", sql_del);
-				mysql_close(db);
 				return -3;
 			}
 
@@ -279,9 +273,37 @@ int xor_id_list_save_inc(const XOR_ID_LIST *p_list)
 	log_common("Saved %d and deleted %d %s records for uid=%d",
 			   cnt_total_add, cnt_total_del, p_list->p_db_spec->table_name, p_list->owner_uid);
 
+	return 0;
+}
+
+static int xor_id_list_save_inc_local(const XOR_ID_LIST *p_list)
+{
+	MYSQL *db;
+	int ret;
+
+	if (!xor_id_list_valid(p_list) || p_list->p_db_spec == NULL ||
+		p_list->p_db_spec->table_name == NULL || p_list->p_db_spec->owner_col == NULL ||
+		p_list->p_db_spec->id_col == NULL)
+	{
+		log_error("Invalid id list or DB spec");
+		return -1;
+	}
+
+	if (p_list->owner_uid <= 0 || *p_list->p_inc_cnt == 0)
+	{
+		return 0;
+	}
+
+	if ((db = db_open()) == NULL)
+	{
+		log_error("xor_id_list_save_inc() error: Unable to open DB");
+		return -2;
+	}
+
+	ret = xor_id_list_save_inc_db(db, p_list);
 	mysql_close(db);
 
-	return 0;
+	return ret;
 }
 
 int xor_id_list_merge_view(const XOR_ID_LIST *p_list, int32_t *p_out, int out_cap, int *p_out_cnt)
@@ -429,7 +451,7 @@ int xor_id_list_set(int32_t id, int state, XOR_ID_LIST *p_list)
 	// Merge if Inc is full
 	if (*p_list->p_inc_cnt >= p_list->inc_cap)
 	{
-		if (p_list->p_db_spec == NULL || xor_id_list_save_inc(p_list) < 0)
+		if (p_list->p_db_spec == NULL || xor_id_list_save_inc_local(p_list) < 0)
 		{
 			log_error("xor_id_list_save_inc() error");
 			return -2;

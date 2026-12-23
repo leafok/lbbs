@@ -273,8 +273,6 @@ BBS_user_priv BBS_priv;
 static int friend_check_ret = 0;
 static int32_t friend_check_uid = -1;
 static int friend_slots_used_ret = 0;
-static int friend_load_calls = 0;
-static int friend_load_ret = 0;
 static int friend_set_count = 0;
 static int32_t friend_set_uid = -1;
 static int friend_set_state = -1;
@@ -301,13 +299,6 @@ int user_friend_set(int32_t uid, USER_FRIEND *p_friend, int state)
 	return friend_set_ret;
 }
 
-int user_friend_load_if_needed(int uid, USER_FRIEND *p_friend)
-{
-	(void)uid;
-	(void)p_friend;
-	friend_load_calls++;
-	return friend_load_ret;
-}
 
 int user_friend_slots_used(const USER_FRIEND *p_friend)
 {
@@ -529,8 +520,6 @@ static void reset_case(void)
 	friend_check_ret = 0;
 	friend_check_uid = -1;
 	friend_slots_used_ret = 0;
-	friend_load_calls = 0;
-	friend_load_ret = 0;
 	friend_set_count = 0;
 	friend_set_uid = -1;
 	friend_set_state = -1;
@@ -833,10 +822,6 @@ int main(int argc, char *argv[])
 	}
 
 	printf("Testing #3: user_list_display loops ...\n");
-	reset_case();
-	friend_load_ret = -1;
-	CHECK(user_list_display(0) == -2, "friend load failure returns -2");
-	CHECK(friend_load_calls == 1 && clearscr_count == 0, "friend load happens before drawing the list");
 	reset_case();
 	query_list_result = -1;
 	CHECK(user_list_display(0) == -2, "query failure returns -2");
