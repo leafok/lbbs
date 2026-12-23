@@ -414,8 +414,6 @@ static int fork_server(void)
 			goto cleanup;
 		}
 
-		ssh_bind_free(sshbind);
-
 		ssh_timeout = 60; // second
 		if (ssh_options_set(SSH_session, SSH_OPTIONS_TIMEOUT, &ssh_timeout) < 0)
 		{
@@ -612,10 +610,6 @@ cleanup:
 	{
 		ssh_free(SSH_session);
 	}
-	if (SSH_v2)
-	{
-		ssh_finalize();
-	}
 
 	// Close Input and Output for client
 	io_cleanup();
@@ -623,7 +617,6 @@ cleanup:
 	close(STDOUT_FILENO);
 
 	log_common("Process exit normally");
-	log_end();
 
 	lbbs_gcov_flush();
 	_exit(0);
