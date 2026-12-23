@@ -58,6 +58,7 @@ USER_FRIEND BBS_user_friend;
 BBS_user_priv BBS_priv;
 static char out_buf[65536];
 static int friend_check_ret = 1;
+static int friend_slots_used_ret = 0;
 static int friend_load_calls = 0;
 static int friend_load_ret = 0;
 static int friend_set_count = 0;
@@ -85,6 +86,12 @@ int user_friend_load_if_needed(int uid, USER_FRIEND *p_friend)
 	(void)p_friend;
 	friend_load_calls++;
 	return friend_load_ret;
+}
+
+int user_friend_slots_used(const USER_FRIEND *p_friend)
+{
+	(void)p_friend;
+	return friend_slots_used_ret;
 }
 
 int user_friend_set(int32_t uid, USER_FRIEND *p_friend, int state)
@@ -407,6 +414,7 @@ static void reset_state(void)
 	online_update_count = 0;
 	online_action[0] = '\0';
 	friend_check_ret = 1;
+	friend_slots_used_ret = 0;
 	friend_load_calls = 0;
 	friend_load_ret = 0;
 	friend_set_count = 0;
@@ -669,6 +677,20 @@ int main(int argc, char *argv[])
 	CHECK(search_select_calls == 1 && friend_set_count == 0 && get_data_calls == 0,
 		  "already-friend search result is refused before confirmation");
 	CHECK(strstr(out_buf, "已经是您的好友") != NULL, "existing friend search shows a refusal notice");
+
+	reset_state();
+	add_stub_user(0, 0, 10, "alice", "Alice");
+	friend_check_ret = 0;
+	friend_slots_used_ret = MAX_FRIEND_UID_BASE_CNT;
+	{
+		const int keys[] = {'a', KEY_LEFT};
+
+		set_keys(keys, 2);
+	}
+	CHECK(user_friend_display(&friend) == 0, "full friend-list add returns to the list");
+	CHECK(search_select_calls == 0 && friend_set_count == 0 && get_data_calls == 0,
+		  "full friend list refuses add before search and confirmation");
+	CHECK(strstr(out_buf, "好友数量已达上限") != NULL, "full friend list shows a limit notice");
 
 	reset_state();
 	query_ret = -1;

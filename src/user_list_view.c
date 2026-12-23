@@ -527,10 +527,27 @@ int user_list_view_display(const USER_LIST_VIEW *p_view, void *p_ctx, void *p_it
 			char confirm_prompt[BBS_username_max_len + 64];
 			char target_username[BBS_username_max_len + 1];
 			int32_t uid = 0;
+			int friend_slots_used;
 			int is_friend;
 			int confirm_ret;
 			int set_ret;
 			int use_search = (ret == ADD_FRIEND && (p_view->flags & USER_LIST_VIEW_FLAG_ADD_BY_SEARCH));
+
+			if (ret == ADD_FRIEND)
+			{
+				friend_slots_used = user_friend_slots_used(&BBS_user_friend);
+				if (friend_slots_used < 0)
+				{
+					log_error("user_friend_slots_used() error");
+					user_list_view_draw_screen(p_view->title, p_view->layout, p_view->flags);
+					break;
+				}
+				if (friend_slots_used >= MAX_FRIEND_UID_BASE_CNT)
+				{
+					user_list_view_show_notice(p_view, "好友数量已达上限");
+					break;
+				}
+			}
 
 			if (use_search)
 			{
@@ -604,7 +621,12 @@ int user_list_view_display(const USER_LIST_VIEW *p_view, void *p_ctx, void *p_it
 				{
 					log_error("user_friend_set(uid=%d, %d) error", uid, (ret == ADD_FRIEND ? 1 : 0));
 				}
-				else if (set_ret == 0)
+				else if (set_ret == USER_FRIEND_SET_LIMITED)
+				{
+					user_list_view_show_notice(p_view, "好友数量已达上限");
+					break;
+				}
+				else if (set_ret == USER_FRIEND_SET_NO_CHANGE)
 				{
 					user_list_view_show_notice(p_view,
 											   (ret == ADD_FRIEND ? "该用户已经是您的好友" : "该用户不是您的好友"));

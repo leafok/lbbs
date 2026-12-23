@@ -129,9 +129,37 @@ int user_friend_check(int32_t fuid, const USER_FRIEND *p_friend)
 	return xor_id_list_check(fuid, &view);
 }
 
+int user_friend_slots_used(const USER_FRIEND *p_friend)
+{
+	XOR_ID_LIST view;
+	int32_t fuids[MAX_FRIEND_UID_BASE_CNT + MAX_FRIEND_UID_INC_CNT];
+	int count;
+
+	if (p_friend == NULL)
+	{
+		log_error("NULL pointer error");
+		return -1;
+	}
+
+	if (p_friend->fuid_base_cnt + p_friend->fuid_inc_cnt < MAX_FRIEND_UID_BASE_CNT)
+	{
+		// Below the cap the merged count cannot reach the cap, so skip the merge
+		return p_friend->fuid_base_cnt + p_friend->fuid_inc_cnt;
+	}
+
+	user_friend_init_view(&view, p_friend);
+	if (xor_id_list_merge_view(&view, fuids, MAX_FRIEND_UID_BASE_CNT + MAX_FRIEND_UID_INC_CNT, &count) < 0)
+	{
+		return -1;
+	}
+
+	return count;
+}
+
 int user_friend_set(int32_t fuid, USER_FRIEND *p_friend, int state)
 {
 	XOR_ID_LIST view;
+	int ret;
 
 	if (p_friend == NULL)
 	{
@@ -141,7 +169,30 @@ int user_friend_set(int32_t fuid, USER_FRIEND *p_friend, int state)
 
 	if (state && fuid == p_friend->uid)
 	{
-		return 0;
+		return USER_FRIEND_SET_NO_CHANGE;
+	}
+
+	if (state)
+	{
+		ret = user_friend_check(fuid, p_friend);
+		if (ret < 0)
+		{
+			return ret;
+		}
+		if (ret)
+		{
+			return USER_FRIEND_SET_NO_CHANGE;
+		}
+
+		ret = user_friend_slots_used(p_friend);
+		if (ret < 0)
+		{
+			return ret;
+		}
+		if (ret >= MAX_FRIEND_UID_BASE_CNT)
+		{
+			return USER_FRIEND_SET_LIMITED;
+		}
 	}
 
 	user_friend_init_view(&view, p_friend);

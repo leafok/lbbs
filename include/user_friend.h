@@ -19,6 +19,14 @@ enum user_friend_constant_t
 	MAX_FRIEND_UID_INC_CNT = XOR_ID_LIST_MAX_INC_CNT,
 };
 
+enum user_friend_set_result_t
+{
+	USER_FRIEND_SET_NO_CHANGE = 0,
+	USER_FRIEND_SET_CHANGED = 1,
+	USER_FRIEND_SET_UNDONE = 2,
+	USER_FRIEND_SET_LIMITED = 3,
+};
+
 struct user_friend_t
 {
 	int uid;
@@ -45,6 +53,8 @@ extern int user_friend_merge_inc(USER_FRIEND *p_friend);
 
 // Check if specific user was set as friend
 extern int user_friend_check(int32_t fuid, const USER_FRIEND *p_friend);
+// Count used friend slots
+extern int user_friend_slots_used(const USER_FRIEND *p_friend);
 // Set specific user as friend
 extern int user_friend_set(int32_t fuid, USER_FRIEND *p_friend, int state);
 

@@ -256,22 +256,41 @@ int main(int argc, char *argv[])
 	friend.uid = 4;
 	for (i = 0; i < MAX_FRIEND_UID_INC_CNT; i++)
 	{
-		CHECK(user_friend_set(5000 + i, &friend, 1) == 1, "fill incremental friend list");
+		CHECK(user_friend_set(5000 + i, &friend, 1) == USER_FRIEND_SET_CHANGED, "fill incremental friend list");
 	}
 	CHECK(friend.fuid_base_cnt == 0 && friend.fuid_inc_cnt == MAX_FRIEND_UID_INC_CNT,
 		  "incremental list is full before the next set");
-	CHECK(user_friend_set(5000 + MAX_FRIEND_UID_INC_CNT, &friend, 1) == 1,
-		  "set beyond a full incremental list succeeds");
-	CHECK(friend.fuid_base_cnt == MAX_FRIEND_UID_INC_CNT && friend.fuid_inc_cnt == 1,
-		  "full incremental list saved and merged before appending");
-	CHECK(query_long(db, "SELECT COUNT(*) FROM friend_list WHERE UID = 4") == MAX_FRIEND_UID_INC_CNT,
-		  "full incremental list persisted during set");
-	CHECK(user_friend_save_inc(&friend) == 0, "save the remaining incremental friend");
-	CHECK(user_friend_merge_inc(&friend) == 0, "merge the remaining incremental friend");
+	CHECK(user_friend_set(5000 + MAX_FRIEND_UID_INC_CNT, &friend, 1) == USER_FRIEND_SET_LIMITED,
+		  "add beyond the base cap is refused");
+	CHECK(friend.fuid_base_cnt == 0 && friend.fuid_inc_cnt == MAX_FRIEND_UID_INC_CNT,
+		  "refused add leaves the incremental list unchanged");
+	CHECK(query_long(db, "SELECT COUNT(*) FROM friend_list WHERE UID = 4") == 0,
+		  "refused add did not save to the DB");
+	CHECK(user_friend_save_inc(&friend) == 0, "save the incremental friends");
+	CHECK(user_friend_merge_inc(&friend) == 0, "merge the incremental friends");
 	CHECK(friend.fuid_base_cnt == MAX_FRIEND_UID_BASE_CNT && friend.fuid_inc_cnt == 0,
 		  "merged baseline is capped at MAX_FRIEND_UID_BASE_CNT");
-	CHECK(query_long(db, "SELECT COUNT(*) FROM friend_list WHERE UID = 4") == MAX_FRIEND_UID_INC_CNT + 1,
-		  "the DB keeps the row saved before the capped merge");
+	CHECK(query_long(db, "SELECT COUNT(*) FROM friend_list WHERE UID = 4") == MAX_FRIEND_UID_BASE_CNT,
+		  "saved incremental friends are in the DB");
+
+	// A full removal list triggers save and merge on the next add
+	for (i = 0; i < MAX_FRIEND_UID_INC_CNT; i++)
+	{
+		CHECK(user_friend_set(5000 + i, &friend, 0) == USER_FRIEND_SET_CHANGED, "queue friend removal");
+	}
+	CHECK(friend.fuid_base_cnt == MAX_FRIEND_UID_BASE_CNT && friend.fuid_inc_cnt == MAX_FRIEND_UID_INC_CNT,
+		  "incremental removal list is full before the next set");
+	CHECK(user_friend_set(5000 + MAX_FRIEND_UID_INC_CNT, &friend, 1) == USER_FRIEND_SET_CHANGED,
+		  "add beyond a full incremental removal list succeeds");
+	CHECK(friend.fuid_base_cnt == 0 && friend.fuid_inc_cnt == 1,
+		  "full removal list saved and merged before appending the new friend");
+	CHECK(query_long(db, "SELECT COUNT(*) FROM friend_list WHERE UID = 4") == 0,
+		  "full removal list deleted the DB rows during set");
+	CHECK(user_friend_save_inc(&friend) == 0, "save the remaining incremental friend");
+	CHECK(user_friend_merge_inc(&friend) == 0, "merge the remaining incremental friend");
+	CHECK(friend.fuid_base_cnt == 1 && friend.fuid_inc_cnt == 0, "baseline contains the new friend");
+	CHECK(query_long(db, "SELECT COUNT(*) FROM friend_list WHERE UID = 4") == 1,
+		  "remaining new friend persisted to the DB");
 
 	// query_friend_users removes an unavailable friend only in the incremental list
 	memset(stub_users, 0, sizeof(stub_users));

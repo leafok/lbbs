@@ -85,6 +85,8 @@ int main(int argc, char *argv[])
 	CHECK(user_friend_load_if_needed(0, &friend) == 0 && friend.loaded == 1,
 		  "lazy load keeps an already loaded list");
 	CHECK(user_friend_check(-1, NULL) == -1, "NULL friend list check is rejected");
+	CHECK(user_friend_slots_used(NULL) == -1, "NULL friend count is rejected");
+	CHECK(user_friend_slots_used(&friend) == 0, "empty friend list count is zero");
 	CHECK(user_friend_set(1, NULL, 1) == -1, "NULL friend list set is rejected");
 
 	// Toggle the same friend through the incremental list
@@ -101,31 +103,47 @@ int main(int argc, char *argv[])
 	CHECK(friend.fuid_base_cnt == 0 && friend.fuid_inc_cnt == 0,
 		  "toggle pairs leave both lists empty");
 
-	// Fill the incremental list; the next set saves (uid 0 = no-op) and merges first
-	for (i = 0; i < MAX_FRIEND_UID_INC_CNT + 5; i++)
+	// Fill the incremental list up to the base cap and refuse further adds
+	for (i = 0; i < MAX_FRIEND_UID_BASE_CNT; i++)
 	{
 		fuid = 1000 + i;
-		CHECK(user_friend_set(fuid, &friend, 1) == 1, "queue friend");
+		CHECK(user_friend_set(fuid, &friend, 1) == USER_FRIEND_SET_CHANGED, "queue friend");
 	}
-	CHECK(friend.fuid_base_cnt == MAX_FRIEND_UID_INC_CNT, "full incremental list merged into base");
-	CHECK(friend.fuid_inc_cnt == 5, "remaining friends stay incremental");
-	CHECK(user_friend_check(1000, &friend) == 1, "merged friend is still present");
-	CHECK(user_friend_check(1000 + MAX_FRIEND_UID_INC_CNT + 4, &friend) == 1,
-		  "incremental friend is present");
+	CHECK(friend.fuid_base_cnt == 0 && friend.fuid_inc_cnt == MAX_FRIEND_UID_INC_CNT,
+		  "friends stay incremental up to the cap");
+	CHECK(user_friend_slots_used(&friend) == MAX_FRIEND_UID_BASE_CNT, "effective count reaches the cap");
+	CHECK(user_friend_set(1000 + MAX_FRIEND_UID_BASE_CNT, &friend, 1) == USER_FRIEND_SET_LIMITED,
+		  "add beyond the base cap is refused");
+	CHECK(friend.fuid_base_cnt == 0 && friend.fuid_inc_cnt == MAX_FRIEND_UID_INC_CNT,
+		  "refused add leaves the list unchanged");
+	CHECK(user_friend_check(1000, &friend) == 1, "incremental friend is present");
 
 	CHECK(user_friend_merge_inc(&friend) == 0, "explicit merge succeeds");
 	CHECK(friend.fuid_base_cnt == MAX_FRIEND_UID_BASE_CNT && friend.fuid_inc_cnt == 0,
 		  "explicit merge folds the remainder up to the base cap");
-	CHECK(user_friend_check(1000, &friend) == 1,
-		  "folds retained friend");
-	CHECK(user_friend_check(1000 + MAX_FRIEND_UID_INC_CNT, &friend) == 0,
-		  "drops friends beyond the base cap");
+	CHECK(user_friend_check(1000, &friend) == 1, "retained friend is present");
+	CHECK(user_friend_check(1000 + MAX_FRIEND_UID_BASE_CNT, &friend) == 0,
+		  "refused friend stays absent");
+	CHECK(user_friend_slots_used(&friend) == MAX_FRIEND_UID_BASE_CNT, "merged count stays at the cap");
 
 	// Remove a merged friend into the incremental list and undo the removal
-	CHECK(user_friend_set(1001, &friend, 0) == 1, "merged friend removal is queued");
+	CHECK(user_friend_set(1001, &friend, 0) == USER_FRIEND_SET_CHANGED, "merged friend removal is queued");
 	CHECK(user_friend_check(1001, &friend) == 0, "removed friend is absent");
-	CHECK(user_friend_set(1001, &friend, 1) == 2, "removal undo drops the incremental entry");
+	CHECK(user_friend_slots_used(&friend) == MAX_FRIEND_UID_BASE_CNT - 1, "removal lowers the count");
+	CHECK(user_friend_set(1001, &friend, 1) == USER_FRIEND_SET_UNDONE, "removal undo drops the incremental entry");
 	CHECK(user_friend_check(1001, &friend) == 1, "undone removal restores the friend");
+	CHECK(user_friend_slots_used(&friend) == MAX_FRIEND_UID_BASE_CNT, "undone removal restores the count");
+
+	// A removal frees a slot for a new friend, and restoring the removed one is then refused
+	CHECK(user_friend_set(1001, &friend, 0) == USER_FRIEND_SET_CHANGED, "remove friend to free a slot");
+	CHECK(user_friend_set(1000 + MAX_FRIEND_UID_BASE_CNT, &friend, 1) == USER_FRIEND_SET_CHANGED,
+		  "new friend fills the freed slot");
+	CHECK(user_friend_check(1001, &friend) == 0 &&
+			  user_friend_check(1000 + MAX_FRIEND_UID_BASE_CNT, &friend) == 1,
+		  "slot swap keeps the old friend removed and the new one present");
+	CHECK(user_friend_slots_used(&friend) == MAX_FRIEND_UID_BASE_CNT, "slot swap keeps count at the cap");
+	CHECK(user_friend_set(1001, &friend, 1) == USER_FRIEND_SET_LIMITED,
+		  "restoring the removed friend is refused while at the cap");
 
 	// Query pages through the combined view and drop missing users incrementally
 	memset(stub_users, 0, sizeof(stub_users));

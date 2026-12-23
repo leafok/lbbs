@@ -272,6 +272,7 @@ USER_FRIEND BBS_user_friend;
 BBS_user_priv BBS_priv;
 static int friend_check_ret = 0;
 static int32_t friend_check_uid = -1;
+static int friend_slots_used_ret = 0;
 static int friend_load_calls = 0;
 static int friend_load_ret = 0;
 static int friend_set_count = 0;
@@ -306,6 +307,12 @@ int user_friend_load_if_needed(int uid, USER_FRIEND *p_friend)
 	(void)p_friend;
 	friend_load_calls++;
 	return friend_load_ret;
+}
+
+int user_friend_slots_used(const USER_FRIEND *p_friend)
+{
+	(void)p_friend;
+	return friend_slots_used_ret;
 }
 
 int query_user_online_info_by_uid(int32_t uid, USER_ONLINE_INFO *p_users, int *p_user_cnt, int start_id)
@@ -521,6 +528,7 @@ static void reset_case(void)
 	BBS_priv.uid = 7;
 	friend_check_ret = 0;
 	friend_check_uid = -1;
+	friend_slots_used_ret = 0;
 	friend_load_calls = 0;
 	friend_load_ret = 0;
 	friend_set_count = 0;
@@ -922,6 +930,37 @@ int main(int argc, char *argv[])
 	CHECK(friend_set_count == 0 && get_data_calls == 0 && press_count == 1,
 		  "adding an existing friend is refused before confirmation");
 	CHECK(strstr(out_buf, "已经是您的好友") != NULL, "already-friend add shows a refusal notice");
+
+	reset_case();
+	fill_user(&stub_users[0], 0, "alice", "Alice", now);
+	stub_user_count = 1;
+	stub_page_count = 1;
+	friend_slots_used_ret = MAX_FRIEND_UID_BASE_CNT;
+	{
+		int ks[] = {'a', KEY_LEFT};
+
+		set_keys(ks, 2);
+		CHECK(user_list_display(0) == 0, "full friend list add returns to the list");
+	}
+	CHECK(friend_set_count == 0 && get_data_calls == 0 && press_count == 1,
+		  "full friend list refuses add before confirmation");
+	CHECK(strstr(out_buf, "好友数量已达上限") != NULL, "full friend list shows a limit notice");
+
+	reset_case();
+	fill_user(&stub_users[0], 0, "alice", "Alice", now);
+	stub_user_count = 1;
+	stub_page_count = 1;
+	friend_set_ret = USER_FRIEND_SET_LIMITED;
+	queue_data("y");
+	{
+		int ks[] = {'a', KEY_LEFT};
+
+		set_keys(ks, 2);
+		CHECK(user_list_display(0) == 0, "limited friend add returns to the list");
+	}
+	CHECK(friend_set_count == 1 && get_data_calls == 1 && press_count == 1,
+		  "a limited set after confirmation shows a refusal notice");
+	CHECK(strstr(out_buf, "好友数量已达上限") != NULL, "limited set shows the limit notice");
 
 	reset_case();
 	fill_user(&stub_users[0], 0, "alice", "Alice", now);
