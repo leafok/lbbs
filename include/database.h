@@ -60,6 +60,7 @@ extern char DB_username[DB_username_max_len + 1];
 extern char DB_password[DB_password_max_len + 1];
 extern char DB_database[DB_database_max_len + 1];
 extern char DB_timezone[DB_timezone_max_len + 1];
+extern int DB_use_tls;
 
 extern MYSQL *db_open(void);
 

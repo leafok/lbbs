@@ -14,6 +14,7 @@ bbs_max_client 1000 # Keep it as low as possible for better performance
 bbs_max_client_per_ip 2
 bbs_start_dt 2003-12-31
 bbs_sys_id 1
+db_use_tls 0 # TLS over DB connection costs additional memory significantly
 db_host localhost
 db_username user
 db_password pass

@@ -27,6 +27,7 @@ char DB_username[DB_username_max_len + 1];
 char DB_password[DB_password_max_len + 1];
 char DB_database[DB_database_max_len + 1];
 char DB_timezone[DB_timezone_max_len + 1];
+int DB_use_tls = 0;
 unsigned int DB_connect_timeout = DB_connect_timeout_second;
 unsigned int DB_read_timeout = DB_io_timeout_second;
 unsigned int DB_write_timeout = DB_io_timeout_second;
@@ -72,7 +73,7 @@ MYSQL *db_open(void)
 #ifdef HAVE_MARIADB_CLIENT
 	my_bool verify_server_cert = 0;
 #else
-	unsigned int ssl_mode = SSL_MODE_PREFERRED;
+	unsigned int ssl_mode = DB_use_tls ? SSL_MODE_PREFERRED : SSL_MODE_DISABLED;
 #endif
 	char sql[SQL_BUFFER_LEN];
 	int fd;
@@ -93,39 +94,50 @@ MYSQL *db_open(void)
 		return NULL;
 	}
 
-	fd = open(DB_ca_cert, O_RDONLY);
-	if (fd == -1)
+	if (DB_use_tls)
 	{
-		if (errno != ENOENT)
+		fd = open(DB_ca_cert, O_RDONLY);
+		if (fd == -1)
 		{
-			log_error("open(%s) error: %d", DB_ca_cert, errno);
+			if (errno != ENOENT)
+			{
+				log_error("open(%s) error: %d", DB_ca_cert, errno);
+			}
 		}
-	}
-	else
-	{
-		close(fd);
-		have_ca_cert = 1;
+		else
+		{
+			close(fd);
+			have_ca_cert = 1;
 #ifndef HAVE_MARIADB_CLIENT
-		ssl_mode = SSL_MODE_VERIFY_CA;
+			ssl_mode = SSL_MODE_VERIFY_CA;
 #endif
-	}
+		}
 
-	if (mysql_ssl_set(db, NULL, NULL, (have_ca_cert ? DB_ca_cert : NULL), NULL, NULL) != 0)
-	{
-		log_error("mysql_ssl_set() error");
-		mysql_close(db);
-		return NULL;
-	}
+		if (mysql_ssl_set(db, NULL, NULL, (have_ca_cert ? DB_ca_cert : NULL), NULL, NULL) != 0)
+		{
+			log_error("mysql_ssl_set() error");
+			mysql_close(db);
+			return NULL;
+		}
 
 #ifdef HAVE_MARIADB_CLIENT
-	if (mysql_optionsv(db, MYSQL_OPT_SSL_VERIFY_SERVER_CERT, &verify_server_cert) != 0)
-	{
-		log_error("mysql_optionsv() error");
-		mysql_close(db);
-		return NULL;
-	}
+		if (mysql_optionsv(db, MYSQL_OPT_SSL_VERIFY_SERVER_CERT, &verify_server_cert) != 0)
+		{
+			log_error("mysql_optionsv() error");
+			mysql_close(db);
+			return NULL;
+		}
 #else
-	if (mysql_options(db, MYSQL_OPT_SSL_MODE, &ssl_mode) != 0)
+		if (mysql_options(db, MYSQL_OPT_SSL_MODE, &ssl_mode) != 0)
+		{
+			log_error("mysql_options() error");
+			mysql_close(db);
+			return NULL;
+		}
+#endif
+	}
+#ifndef HAVE_MARIADB_CLIENT
+	else if (mysql_options(db, MYSQL_OPT_SSL_MODE, &ssl_mode) != 0)
 	{
 		log_error("mysql_options() error");
 		mysql_close(db);

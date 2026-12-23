@@ -49,6 +49,7 @@ char DB_username[DB_username_max_len + 1];
 char DB_password[DB_password_max_len + 1];
 char DB_database[DB_database_max_len + 1];
 char DB_timezone[DB_timezone_max_len + 1];
+int DB_use_tls;
 
 static const char CONF_FILE[] = "~test_init.conf";
 
@@ -115,6 +116,7 @@ static void reset_globals(void)
 	DB_password[0] = '\0';
 	DB_database[0] = '\0';
 	DB_timezone[0] = '\0';
+	DB_use_tls = 0;
 }
 
 // Each test writes a fresh fixture and calls load_conf once against it
@@ -182,6 +184,29 @@ static void test_bridge_config(void)
 	section_report(12);
 }
 
+static void test_db_use_tls(void)
+{
+	printf("Testing #13 ...\n");
+
+	reset_globals();
+	check_true(write_conf("db_use_tls 0\n") == 0, "write_conf(db_use_tls=0)");
+	check_int(load_conf(CONF_FILE), 0, "load_conf(db_use_tls=0)");
+	check_int(DB_use_tls, 0, "db_use_tls 0 disables TLS");
+
+	reset_globals();
+	check_true(write_conf("db_use_tls 1\n") == 0, "write_conf(db_use_tls=1)");
+	check_int(load_conf(CONF_FILE), 0, "load_conf(db_use_tls=1)");
+	check_int(DB_use_tls, 1, "db_use_tls 1 enables TLS");
+
+	reset_globals();
+	DB_use_tls = 1;
+	check_true(write_conf("db_use_tls 2\n") == 0, "write_conf(db_use_tls=2)");
+	check_int(load_conf(CONF_FILE), 0, "load_conf(db_use_tls=2)");
+	check_int(DB_use_tls, 0, "invalid db_use_tls falls back to off");
+
+	section_report(13);
+}
+
 static void test_missing_file(void)
 {
 	printf("Testing #1 ...\n");
@@ -211,6 +236,7 @@ static void test_happy_path(void)
 		"bbs_max_client_per_ip 100\n"
 		"bbs_editor_scroll_region 1\n"
 		"bbs_sys_id    7\n"
+		"db_use_tls    1\n"
 		"db_host       db.internal\n"
 		"db_username   bbsadmin\n"
 		"db_password   s3cret\n"
@@ -236,6 +262,7 @@ static void test_happy_path(void)
 	check_str(DB_password, "s3cret", "db_password populated");
 	check_str(DB_database, "bbs_db", "db_database populated");
 	check_str(DB_timezone, "+08:00", "db_timezone populated");
+	check_int(DB_use_tls, 1, "db_use_tls populated");
 
 	section_report(2);
 }
@@ -452,6 +479,7 @@ int main(void)
 	test_start_dt();
 	test_empty_file();
 	test_bridge_config();
+	test_db_use_tls();
 
 	remove(CONF_FILE);
 

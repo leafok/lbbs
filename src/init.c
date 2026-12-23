@@ -299,6 +299,22 @@ int load_conf(const char *conf_file)
 				INND_max_article = v;
 			}
 		}
+		else if (strcasecmp(p, "db_use_tls") == 0)
+		{
+			if (strcmp(q, "0") == 0)
+			{
+				DB_use_tls = 0;
+			}
+			else if (strcmp(q, "1") == 0)
+			{
+				DB_use_tls = 1;
+			}
+			else
+			{
+				log_error("Ignore config db_use_tls with incorrect value %s", q);
+				DB_use_tls = 0;
+			}
+		}
 		else if (strcasecmp(p, "db_host") == 0)
 		{
 			strncpy(DB_host, q, sizeof(DB_host) - 1);
