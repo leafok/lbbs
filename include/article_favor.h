@@ -16,7 +16,7 @@
 
 enum article_favor_constant_t
 {
-	MAX_FAVOR_AID_BASE_CNT = 5000,
+	MAX_FAVOR_AID_BASE_CNT = 2000,
 	MAX_FAVOR_AID_INC_CNT = XOR_ID_LIST_MAX_INC_CNT,
 };
 
