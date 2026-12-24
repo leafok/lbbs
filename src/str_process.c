@@ -113,6 +113,9 @@ int str_rewrite_reply_title(const char *title, char *out, size_t out_len)
 	return 0;
 }
 
+// Display width of one decoded character: a fixed-width terminal renders every
+// multi-byte character as 2 columns; otherwise ask wcwidth() so East Asian wide
+// characters count 2 and combining characters count 0.
 int str_char_width(int utf8_fixed_width, wchar_t wc)
 {
 	return (utf8_fixed_width ? 2 : wcwidth(wc));
@@ -205,6 +208,22 @@ int str_length_mode(const char *str, int skip_ctrl_seq, int utf8_fixed_width)
 	return ret;
 }
 
+/**
+ * Split one display line from buffer, bounded by max_display_len columns.
+ *
+ * CR and BEL are dropped free of charge, optional ANSI CSI sequences are skipped
+ * at zero display width, and each character is measured with str_char_width().
+ * '\n' counts as 1 column wide (terminal editor convention) and ends the line
+ * with *p_eol = 1.
+ *
+ * @param buffer           NUL-terminated input string
+ * @param max_display_len  maximum display width in columns
+ * @param p_eol            output: 1 when the returned slice ends with '\n'
+ * @param p_display_len    output: display width of the returned slice
+ * @param skip_ctrl_seq    non-zero to skip ANSI CSI sequences
+ * @param utf8_fixed_width non-zero to count each multi-byte character as 2 columns
+ * @return byte length of the returned slice
+ */
 int split_line_mode(const char *buffer, int max_display_len, int *p_eol, int *p_display_len, int skip_ctrl_seq, int utf8_fixed_width)
 {
 	int i;
@@ -270,6 +289,7 @@ int split_line_mode(const char *buffer, int max_display_len, int *p_eol, int *p_
 
 		if (c & 0x80) // head of multi-byte character
 		{
+			// Count the continuation bytes from the leading byte to get the sequence length
 			str_len = 0;
 			c = (char)(c & 0xf0);
 			while (c & 0x80)
@@ -285,6 +305,7 @@ int split_line_mode(const char *buffer, int max_display_len, int *p_eol, int *p_
 			}
 			input_str[str_len] = '\0';
 
+			// Decode to a wide character to obtain its display width
 			if (mbstowcs(wcs, input_str, 1) == (size_t)-1)
 			{
 				log_debug("mbstowcs(%s) error", input_str);
@@ -295,6 +316,7 @@ int split_line_mode(const char *buffer, int max_display_len, int *p_eol, int *p_
 				wc_len = str_char_width(utf8_fixed_width, wcs[0]);
 			}
 
+			// Stop before exceeding max_display_len
 			if (*p_display_len + wc_len > max_display_len)
 			{
 				break;
