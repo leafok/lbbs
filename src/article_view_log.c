@@ -25,7 +25,7 @@ int article_view_log_load_db(MYSQL *db, int uid, ARTICLE_VIEW_LOG *p_view_log, i
 	MYSQL_RES *rs;
 	MYSQL_ROW row;
 	my_ulonglong num_rows;
-	char sql[SQL_BUFFER_LEN];
+	char sql[SQL_SHORT_BUFFER_LEN];
 
 	if (p_view_log == NULL)
 	{
@@ -125,8 +125,8 @@ int article_view_log_unload(ARTICLE_VIEW_LOG *p_view_log)
 
 int article_view_log_save_inc_db(MYSQL *db, const ARTICLE_VIEW_LOG *p_view_log)
 {
-	char sql[SQL_BUFFER_LEN];
-	char tuple_tmp[LINE_BUFFER_LEN];
+	char sql[SQL_BATCH_BUFFER_LEN];
+	char tuple_tmp[128];
 	int i;
 	int affected_record = 0;
 

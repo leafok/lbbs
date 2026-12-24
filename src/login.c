@@ -95,7 +95,7 @@ int user_change_temp_password(void)
 	MYSQL *db = NULL;
 	MYSQL_RES *rs = NULL;
 	MYSQL_ROW row;
-	char sql[SQL_BUFFER_LEN];
+	char sql[SQL_SHORT_BUFFER_LEN];
 	char username[BBS_username_max_len + 1];
 	char old_password[BBS_password_max_len + 1];
 	char new_password[BBS_password_max_len + 1];
@@ -370,7 +370,7 @@ static int user_mail_watermark_load(MYSQL *db)
 {
 	MYSQL_RES *rs = NULL;
 	MYSQL_ROW row;
-	char sql[SQL_BUFFER_LEN];
+	char sql[SQL_SHORT_BUFFER_LEN];
 	int32_t mid;
 	int ret = 0;
 
@@ -433,7 +433,7 @@ int check_user_db(MYSQL *db, const char *username, const char *password)
 {
 	MYSQL_RES *rs = NULL;
 	MYSQL_ROW row;
-	char sql[SQL_BUFFER_LEN];
+	char sql[SQL_SHORT_BUFFER_LEN];
 	int ret = 0;
 	int BBS_uid = 0;
 	char client_addr[IP_ADDR_LEN];
@@ -789,7 +789,7 @@ int load_user_info(MYSQL *db, int BBS_uid)
 {
 	MYSQL_RES *rs = NULL;
 	MYSQL_ROW row;
-	char sql[SQL_BUFFER_LEN];
+	char sql[SQL_SHORT_BUFFER_LEN];
 	int life;
 	time_t last_login_dt;
 	int ret = 0;
@@ -894,7 +894,7 @@ cleanup:
 
 int user_online_add(MYSQL *db)
 {
-	char sql[SQL_BUFFER_LEN];
+	char sql[SQL_SHORT_BUFFER_LEN];
 
 	snprintf(sql, sizeof(sql),
 			 "INSERT INTO visit_log(dt, IP) VALUES(NOW(), '%s')",
@@ -925,7 +925,7 @@ int user_online_add(MYSQL *db)
 
 int user_online_del(MYSQL *db)
 {
-	char sql[SQL_BUFFER_LEN];
+	char sql[SQL_SHORT_BUFFER_LEN];
 
 	snprintf(sql, sizeof(sql),
 			 "DELETE FROM user_online WHERE SID = 'Telnet_Process_%d'",
@@ -941,7 +941,7 @@ int user_online_del(MYSQL *db)
 
 int user_online_exp(MYSQL *db)
 {
-	char sql[SQL_BUFFER_LEN];
+	char sql[SQL_SHORT_BUFFER_LEN];
 
 	// +1 exp for every 5 minutes online since last logout
 	// but at most 24 hours worth of exp can be gained in Telnet session
@@ -1074,7 +1074,7 @@ int user_mail_notify_sync(int ack_mail, int ack_reply)
 
 int user_online_update_db(MYSQL *db, const char *action)
 {
-	char sql[SQL_BUFFER_LEN];
+	char sql[SQL_SHORT_BUFFER_LEN];
 	char action_f[BBS_current_action_max_len * 2 + 1];
 	time_t now = time(NULL);
 	int action_due;
@@ -1171,7 +1171,7 @@ int user_online_update(const char *action)
 int user_update_agreement(void)
 {
 	MYSQL *db = NULL;
-	char sql[SQL_BUFFER_LEN];
+	char sql[SQL_SHORT_BUFFER_LEN];
 	int ch;
 	int ret = 0;
 

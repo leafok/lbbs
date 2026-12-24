@@ -88,7 +88,7 @@ int xor_id_list_load_db(MYSQL *db, XOR_ID_LIST *p_list, int keep_inc)
 {
 	MYSQL_RES *rs;
 	MYSQL_ROW row;
-	char sql[SQL_BUFFER_LEN];
+	char sql[SQL_SHORT_BUFFER_LEN];
 	int32_t id;
 
 	if (p_list == NULL ||
@@ -167,9 +167,9 @@ int xor_id_list_load_db(MYSQL *db, XOR_ID_LIST *p_list, int keep_inc)
 
 int xor_id_list_save_inc_db(MYSQL *db, const XOR_ID_LIST *p_list)
 {
-	char sql_add[SQL_BUFFER_LEN];
-	char sql_del[SQL_BUFFER_LEN];
-	char tuple_tmp[LINE_BUFFER_LEN];
+	char sql_add[SQL_BATCH_BUFFER_LEN];
+	char sql_del[SQL_BATCH_BUFFER_LEN];
+	char tuple_tmp[128];
 	int i;
 	int j;
 	int cnt_pending_add = 0;

@@ -75,7 +75,7 @@ MYSQL *db_open(void)
 #else
 	unsigned int ssl_mode = DB_use_tls ? SSL_MODE_PREFERRED : SSL_MODE_DISABLED;
 #endif
-	char sql[SQL_BUFFER_LEN];
+	char sql[SQL_SHORT_BUFFER_LEN];
 	int fd;
 	int have_ca_cert = 0;
 

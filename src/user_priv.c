@@ -136,7 +136,7 @@ int load_priv(MYSQL *db, BBS_user_priv *p_priv, int uid)
 {
 	MYSQL_RES *rs;
 	MYSQL_ROW row;
-	char sql[SQL_BUFFER_LEN];
+	char sql[SQL_SHORT_BUFFER_LEN];
 	int priv;
 	int is_favor;
 	int sid;

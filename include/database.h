@@ -24,6 +24,8 @@ typedef bool db_stmt_null_t;
 enum database_constant_t
 {
     SQL_BUFFER_LEN = 10240,
+    SQL_SHORT_BUFFER_LEN = 1024,
+    SQL_BATCH_BUFFER_LEN = 4096,
     DB_host_max_len = 256,
     DB_username_max_len = 50,
     DB_password_max_len = 50,
