@@ -12,10 +12,89 @@
 
 #include "log.h"
 #include "memory_pool.h"
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
+#include <sys/mman.h>
 
-MEMORY_POOL *memory_pool_init(size_t node_size, size_t node_count_per_chunk, int chunk_count_limit)
+void *memory_pool_alloc_map(size_t size, unsigned int flags)
+{
+	void *p;
+
+	if (size == 0)
+	{
+		size = 1;
+	}
+
+#if defined(MADV_DONTFORK)
+	if (flags & MEMORY_POOL_FLAG_DONTFORK)
+	{
+		long page_size = sysconf(_SC_PAGESIZE);
+		size_t map_size;
+
+		if (page_size <= 0)
+		{
+			page_size = 4096;
+		}
+		map_size = (size + (size_t)page_size - 1) / (size_t)page_size * (size_t)page_size;
+		p = mmap(NULL, map_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+		if (p == MAP_FAILED)
+		{
+			return NULL;
+		}
+		if (madvise(p, map_size, MADV_DONTFORK) != 0)
+		{
+			log_error("madvise(MADV_DONTFORK) error (%d)", errno);
+		}
+		return p;
+	}
+#else
+	(void)flags;
+#endif
+
+	p = calloc(1, size);
+	return p;
+}
+
+void memory_pool_free_map(void *ptr, size_t size, unsigned int flags)
+{
+	if (ptr == NULL)
+	{
+		return;
+	}
+
+	if (size == 0)
+	{
+		size = 1;
+	}
+
+#if defined(MADV_DONTFORK)
+	if (flags & MEMORY_POOL_FLAG_DONTFORK)
+	{
+		long page_size = sysconf(_SC_PAGESIZE);
+		size_t map_size;
+
+		if (page_size <= 0)
+		{
+			page_size = 4096;
+		}
+		map_size = (size + (size_t)page_size - 1) / (size_t)page_size * (size_t)page_size;
+		if (munmap(ptr, map_size) != 0)
+		{
+			log_error("munmap() error (%d)", errno);
+		}
+		return;
+	}
+#else
+	(void)flags;
+#endif
+
+	free(ptr);
+}
+
+MEMORY_POOL *memory_pool_init_ex(size_t node_size, size_t node_count_per_chunk, int chunk_count_limit,
+								 unsigned int flags)
 {
 	MEMORY_POOL *p_pool;
 
@@ -25,7 +104,7 @@ MEMORY_POOL *memory_pool_init(size_t node_size, size_t node_count_per_chunk, int
 		return NULL;
 	}
 
-	p_pool = malloc(sizeof(MEMORY_POOL));
+	p_pool = memory_pool_alloc_map(sizeof(MEMORY_POOL), flags);
 	if (p_pool == NULL)
 	{
 		log_error("malloc(MEMORY_POOL) error: OOM");
@@ -35,14 +114,15 @@ MEMORY_POOL *memory_pool_init(size_t node_size, size_t node_count_per_chunk, int
 	p_pool->node_size = node_size;
 	p_pool->node_count_per_chunk = node_count_per_chunk;
 	p_pool->chunk_count_limit = chunk_count_limit;
+	p_pool->flags = flags;
 	p_pool->chunk_count = 0;
 	p_pool->p_free = NULL;
 
-	p_pool->p_chunks = malloc(sizeof(void *) * (size_t)chunk_count_limit);
+	p_pool->p_chunks = memory_pool_alloc_map(sizeof(void *) * (size_t)chunk_count_limit, flags);
 	if (p_pool->p_chunks == NULL)
 	{
 		log_error("malloc(sizeof(void *) * %d) error: OOM", chunk_count_limit);
-		free(p_pool);
+		memory_pool_free_map(p_pool, sizeof(MEMORY_POOL), flags);
 		return NULL;
 	}
 
@@ -51,6 +131,11 @@ MEMORY_POOL *memory_pool_init(size_t node_size, size_t node_count_per_chunk, int
 	p_pool->node_count_total = 0;
 
 	return p_pool;
+}
+
+MEMORY_POOL *memory_pool_init(size_t node_size, size_t node_count_per_chunk, int chunk_count_limit)
+{
+	return memory_pool_init_ex(node_size, node_count_per_chunk, chunk_count_limit, 0);
 }
 
 void memory_pool_cleanup(MEMORY_POOL *p_pool)
@@ -68,11 +153,12 @@ void memory_pool_cleanup(MEMORY_POOL *p_pool)
 	while (p_pool->chunk_count > 0)
 	{
 		(p_pool->chunk_count)--;
-		free(p_pool->p_chunks[p_pool->chunk_count]);
+		memory_pool_free_map(p_pool->p_chunks[p_pool->chunk_count],
+							 p_pool->node_size * p_pool->node_count_per_chunk, p_pool->flags);
 	}
 
-	free(p_pool->p_chunks);
-	free(p_pool);
+	memory_pool_free_map(p_pool->p_chunks, sizeof(void *) * (size_t)p_pool->chunk_count_limit, p_pool->flags);
+	memory_pool_free_map(p_pool, sizeof(MEMORY_POOL), p_pool->flags);
 }
 
 static void *memory_pool_add_chunk(MEMORY_POOL *p_pool)
@@ -89,7 +175,7 @@ static void *memory_pool_add_chunk(MEMORY_POOL *p_pool)
 	}
 
 	chunk_size = p_pool->node_size * p_pool->node_count_per_chunk;
-	p_chunk = malloc(chunk_size);
+	p_chunk = memory_pool_alloc_map(chunk_size, p_pool->flags);
 	if (p_chunk == NULL)
 	{
 		log_error("malloc(%zu) error: OOM", chunk_size);

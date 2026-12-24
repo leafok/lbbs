@@ -33,6 +33,7 @@ struct hash_dict_t
 	unsigned int prime_index;
 	MEMORY_POOL *p_item_pool;
 	unsigned int item_count;
+	unsigned int flags;
 };
 typedef struct hash_dict_t HASH_DICT;
 
@@ -48,6 +49,7 @@ struct hash_dict_iter_t
 typedef struct hash_dict_iter_t HASH_DICT_ITER;
 
 extern HASH_DICT *hash_dict_create(int item_count_limit);
+extern HASH_DICT *hash_dict_create_ex(int item_count_limit, unsigned int flags);
 extern void hash_dict_destroy(HASH_DICT *p_dict);
 
 // Return 1 if existing key updated, 0 if new key added, -1 on error

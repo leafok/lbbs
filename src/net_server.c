@@ -814,13 +814,13 @@ int net_server(const char *hostaddr, in_port_t port[])
 
 	ssh_bind_set_blocking(sshbind, 0);
 
-	hash_dict_pid_sockaddr = hash_dict_create(MAX_CLIENT_LIMIT);
+	hash_dict_pid_sockaddr = hash_dict_create_ex(MAX_CLIENT_LIMIT, MEMORY_POOL_FLAG_DONTFORK);
 	if (hash_dict_pid_sockaddr == NULL)
 	{
 		log_error("hash_dict_create(hash_dict_pid_sockaddr) error");
 		return -1;
 	}
-	hash_dict_sockaddr_count = hash_dict_create(MAX_CLIENT_LIMIT);
+	hash_dict_sockaddr_count = hash_dict_create_ex(MAX_CLIENT_LIMIT, MEMORY_POOL_FLAG_DONTFORK);
 	if (hash_dict_sockaddr_count == NULL)
 	{
 		log_error("hash_dict_create(hash_dict_sockaddr_count) error");

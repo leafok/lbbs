@@ -12,7 +12,6 @@
 
 #include "hash_dict.h"
 #include "log.h"
-#include <stdlib.h>
 
 enum _hash_dict_constant_t
 {
@@ -36,7 +35,7 @@ static const unsigned int hash_dict_prime_list[] = {
 
 static const unsigned int hash_dict_prime_list_count = sizeof(hash_dict_prime_list) / sizeof(hash_dict_prime_list[0]);
 
-HASH_DICT *hash_dict_create(int item_count_limit)
+HASH_DICT *hash_dict_create_ex(int item_count_limit, unsigned int flags)
 {
 	HASH_DICT *p_dict = NULL;
 
@@ -46,13 +45,14 @@ HASH_DICT *hash_dict_create(int item_count_limit)
 		return NULL;
 	}
 
-	p_dict = (HASH_DICT *)malloc(sizeof(HASH_DICT));
+	p_dict = (HASH_DICT *)memory_pool_alloc_map(sizeof(HASH_DICT), flags);
 	if (p_dict == NULL)
 	{
 		log_error("malloc(HASH_DICT) error");
 		return NULL;
 	}
 
+	p_dict->flags = flags;
 	p_dict->prime_index = hash_dict_prime_list_count - 1;
 	for (unsigned int i = 0; i < hash_dict_prime_list_count; i++)
 	{
@@ -65,17 +65,18 @@ HASH_DICT *hash_dict_create(int item_count_limit)
 
 	p_dict->bucket_count = (hash_dict_prime_list[p_dict->prime_index] + HASH_DICT_BUCKET_SIZE - 1) / HASH_DICT_BUCKET_SIZE;
 
-	p_dict->p_item_pool = memory_pool_init(sizeof(HASH_ITEM), MP_NODE_COUNT_PER_CHUNK, item_count_limit / MP_NODE_COUNT_PER_CHUNK + 1);
+	p_dict->p_item_pool = memory_pool_init_ex(sizeof(HASH_ITEM), MP_NODE_COUNT_PER_CHUNK,
+											  item_count_limit / MP_NODE_COUNT_PER_CHUNK + 1, flags);
 	if (p_dict->p_item_pool == NULL)
 	{
 		log_error("memory_pool_init(HASH_ITEM) error");
-		free(p_dict);
+		memory_pool_free_map(p_dict, sizeof(HASH_DICT), flags);
 		return NULL;
 	}
 
 	for (unsigned int i = 0; i < p_dict->bucket_count; i++)
 	{
-		p_dict->buckets[i] = calloc(HASH_DICT_BUCKET_SIZE, sizeof(HASH_ITEM *));
+		p_dict->buckets[i] = memory_pool_alloc_map(HASH_DICT_BUCKET_SIZE * sizeof(HASH_ITEM *), flags);
 		if (p_dict->buckets[i] == NULL)
 		{
 			log_error("calloc(HASH_DICT_BUCKET_SIZE, HASH_ITEM) error at bucket %d", i);
@@ -88,6 +89,11 @@ HASH_DICT *hash_dict_create(int item_count_limit)
 	p_dict->item_count = 0;
 
 	return p_dict;
+}
+
+HASH_DICT *hash_dict_create(int item_count_limit)
+{
+	return hash_dict_create_ex(item_count_limit, 0);
 }
 
 void hash_dict_destroy(HASH_DICT *p_dict)
@@ -112,11 +118,11 @@ void hash_dict_destroy(HASH_DICT *p_dict)
 				p_item = p_next;
 			}
 		}
-		free(p_dict->buckets[i]);
+		memory_pool_free_map(p_dict->buckets[i], HASH_DICT_BUCKET_SIZE * sizeof(HASH_ITEM *), p_dict->flags);
 	}
 
 	memory_pool_cleanup(p_dict->p_item_pool);
-	free(p_dict);
+	memory_pool_free_map(p_dict, sizeof(HASH_DICT), p_dict->flags);
 }
 
 int hash_dict_set(HASH_DICT *p_dict, uint64_t key, int64_t value)
