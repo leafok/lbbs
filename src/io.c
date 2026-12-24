@@ -2137,38 +2137,6 @@ int io_buf_conv(iconv_t cd, char *p_buf, int *p_buf_len, int *p_buf_offset, char
 			continue;
 		}
 
-		if (cd == IO_ICONV_IDENTITY)
-		{
-			size_t copy_len;
-			char *p_marker;
-
-			if (out_bytes == 0)
-			{
-				break;
-			}
-
-			copy_len = (in_bytes < out_bytes ? in_bytes : out_bytes);
-			p_marker = memchr(in_buf, KEY_CONTROL, copy_len);
-			if (p_marker != NULL)
-			{
-				copy_len = (size_t)(p_marker - in_buf);
-				if (copy_len == 0)
-				{
-					break;
-				}
-			}
-
-			memcpy(out_buf, in_buf, copy_len);
-			in_buf += copy_len;
-			out_buf += copy_len;
-			in_bytes -= copy_len;
-			out_bytes -= copy_len;
-
-			*p_buf_offset = (int)(in_buf - p_buf);
-			*p_conv_len = (int)(conv_size - out_bytes);
-			continue;
-		}
-
 		ret = (int)iconv(cd, &in_buf, &in_bytes, &out_buf, &out_bytes);
 		if (ret == -1)
 		{
