@@ -255,6 +255,73 @@ void igetch_reset(void)
 	igetch_reset_calls++;
 }
 
+int get_data_ex(int row, int col, char *prompt, char *buffer, int buffer_length,
+				int max_display_len, int *p_resized)
+{
+	int len;
+	int ch;
+
+	(void)row;
+	(void)col;
+	(void)prompt;
+
+	if (p_resized != NULL)
+	{
+		*p_resized = 0;
+	}
+
+	len = (int)strnlen(buffer, (size_t)buffer_length);
+	igetch_reset();
+
+	while (!SYS_server_exit)
+	{
+		ch = igetch_t(60);
+		if (ch == KEY_RESIZE)
+		{
+			if (p_resized != NULL)
+			{
+				*p_resized = 1;
+				return len;
+			}
+			continue;
+		}
+		else if (ch == KEY_TIMEOUT || ch == KEY_NULL)
+		{
+			return -1;
+		}
+		else if (ch == CR)
+		{
+			return len;
+		}
+		else if (ch == KEY_ESC)
+		{
+			buffer[0] = '\0';
+			return 0;
+		}
+		else if (ch == BACKSPACE)
+		{
+			if (len > 0)
+			{
+				buffer[--len] = '\0';
+			}
+		}
+		else if (ch == LF || ch == '\0')
+		{
+			continue;
+		}
+		else if (ch >= 32 && ch < 127)
+		{
+			if (len < buffer_length - 1 && len < max_display_len)
+			{
+				buffer[len++] = (char)ch;
+				buffer[len] = '\0';
+			}
+		}
+	}
+
+	return -1;
+}
+
 int get_data(int row, int col, char *prompt, char *buffer, int buffer_length, int max_display_len)
 {
 	GET_DATA_SCRIPT *p;
@@ -776,58 +843,6 @@ static void test_create_egg(void)
 	CHECK(log_error_count == 1, "create_a_egg() logs the record open failure");
 }
 
-static void test_ask_command(void)
-{
-	char inbuf[2];
-
-	printf("Testing #3: ask_command ...\n");
-
-	reset_stubs();
-	queue_key('z');
-	inbuf[0] = '\0';
-	CHECK(ask_command(inbuf) == 'z', "ask_command() returns a printable key");
-	CHECK(strcmp(inbuf, "z") == 0, "ask_command() stores the key in the buffer");
-	CHECK(igetch_reset_calls == 1, "ask_command() flushes pending input first");
-	CHECK(igetch_t_calls == 1 && igetch_t_last_sec == 60, "ask_command() waits one idle slice");
-	CHECK(outc_count == 1 && outc_last == 'z' && iflush_count == 1, "ask_command() echoes the key");
-
-	reset_stubs();
-	queue_key(KEY_RESIZE);
-	CHECK(ask_command(inbuf) == KEY_RESIZE, "ask_command() returns KEY_RESIZE");
-
-	reset_stubs();
-	queue_key(KEY_TIMEOUT);
-	CHECK(ask_command(inbuf) == -1, "ask_command() returns -1 on timeout");
-
-	reset_stubs();
-	queue_key(KEY_NULL);
-	CHECK(ask_command(inbuf) == -1, "ask_command() returns -1 on a broken pipe");
-
-	reset_stubs();
-	queue_key(CR);
-	CHECK(ask_command(inbuf) == 0, "ask_command() returns 0 on Enter");
-
-	reset_stubs();
-	queue_key(KEY_ESC);
-	CHECK(ask_command(inbuf) == 0, "ask_command() returns 0 on Escape");
-
-	reset_stubs();
-	queue_key(LF);
-	queue_key('\0');
-	queue_key('q');
-	CHECK(ask_command(inbuf) == 'q', "ask_command() skips LF and NUL keys");
-
-	reset_stubs();
-	queue_key(Ctrl('A'));
-	queue_key('R');
-	CHECK(ask_command(inbuf) == 'R', "ask_command() ignores control characters");
-
-	reset_stubs();
-	SYS_server_exit = 1;
-	CHECK(ask_command(inbuf) == -1, "ask_command() exits when the server is stopping");
-	SYS_server_exit = 0;
-}
-
 static void test_game_outcomes(void)
 {
 	struct tm pt = test_localtime();
@@ -993,11 +1008,13 @@ static void test_sell_and_death(void)
 
 static int run_select_menu(int key)
 {
-	int keys[2];
+	int keys[4];
 
 	keys[0] = key;
-	keys[1] = 'q';
-	queue_keys(keys, 2);
+	keys[1] = CR;
+	keys[2] = 'q';
+	keys[3] = CR;
+	queue_keys(keys, 4);
 	return select_menu();
 }
 
@@ -1145,21 +1162,23 @@ static void test_select_menu_actions(void)
 	add_resize_take(1);
 	screen_wait_min_size_ret = 0;
 	queue_key('q');
+	queue_key(CR);
 	CHECK(select_menu() == 0, "a resize redraws and then continues to the command prompt");
 	CHECK(screen_wait_min_size_calls == 1 && clearscr_count >= 1, "the resize path waits and redraws");
 
 	reset_stubs();
 	screen_wait_min_size_ret = -1;
 	queue_key(KEY_RESIZE);
-	CHECK(select_menu() == 0, "ask_command reporting KEY_RESIZE on a too-small screen exits");
+	CHECK(select_menu() == 0, "get_data_ex reporting KEY_RESIZE on a too-small screen exits");
 	CHECK(screen_wait_min_size_calls == 1 && igetch_t_calls == 1, "the in-command resize path is taken");
 
 	reset_stubs();
 	screen_wait_min_size_ret = 0;
 	queue_key(KEY_RESIZE);
 	queue_key('q');
-	CHECK(select_menu() == 0, "ask_command reporting KEY_RESIZE redraws and continues");
-	CHECK(screen_wait_min_size_calls == 1 && igetch_t_calls == 2, "the redraw path asks for the next command");
+	queue_key(CR);
+	CHECK(select_menu() == 0, "get_data_ex reporting KEY_RESIZE redraws and continues");
+	CHECK(screen_wait_min_size_calls == 1 && igetch_t_calls == 3, "the redraw path asks for the next command");
 }
 
 static void test_chicken_main(void)
@@ -1179,6 +1198,7 @@ static void test_chicken_main(void)
 	CHECK(write_text_file("var/chicken/chicken.dat", text) == 0, "main fixture is written");
 	snprintf(userfile_path, sizeof(userfile_path), "%s", "var/chicken/chicken.dat");
 	queue_key('q');
+	queue_key(CR);
 	CHECK(chicken_main() == 0, "chicken_main() runs and exits on q");
 	CHECK(money_refresh_calls == 1, "chicken_main() refreshes money");
 	CHECK(setuserfile_calls == 1, "chicken_main() resolves the user record path");
@@ -1216,7 +1236,6 @@ int main(int argc, char *argv[])
 
 	test_load_and_save();
 	test_create_egg();
-	test_ask_command();
 	test_game_outcomes();
 	test_sell_and_death();
 	test_select_menu_actions();

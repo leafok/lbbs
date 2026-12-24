@@ -15,7 +15,6 @@
 #include "login.h"
 #include "money.h"
 #include "screen.h"
-#include <ctype.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -50,7 +49,6 @@ static int save_chicken(void);
 static int create_a_egg(void);
 static int death(void);
 static int guess(void);
-static int ask_command(char *inbuf);
 static int lose(void);
 static int pressany(int i);
 static int sell(void);
@@ -416,47 +414,6 @@ static int show_chicken(void)
 	return 0;
 }
 
-// Single-key command input. Unlike get_data() it hands a window resize back to the
-// caller, whose fixed layout has to be redrawn at the new size.
-static int ask_command(char *inbuf)
-{
-	int ch;
-
-	igetch_reset();
-
-	while (!SYS_server_exit)
-	{
-		ch = igetch_t(MIN(BBS_max_user_idle_time, 60));
-
-		if (ch == KEY_RESIZE)
-		{
-			return KEY_RESIZE;
-		}
-		else if (ch == KEY_TIMEOUT || ch == KEY_NULL)
-		{
-			return -1;
-		}
-		else if (ch == CR || ch == KEY_ESC)
-		{
-			return 0;
-		}
-		else if (ch == LF || ch == '\0')
-		{
-			continue;
-		}
-		else if (ch > 0 && ch < 256 && !iscntrl(ch))
-		{
-			inbuf[0] = (char)ch;
-			inbuf[1] = '\0';
-			outc((char)ch);
-			iflush();
-			return ch;
-		}
-	}
-
-	return -1;
-}
-
 static int select_menu(void)
 {
 	int loop = 1;
@@ -467,6 +424,7 @@ static int select_menu(void)
 	localtime_r(&now, &ptime);
 	char name_tmp[CHICKEN_NAME_LEN + 1];
 	int ret;
+	int resized;
 
 	while (!SYS_server_exit && loop)
 	{
@@ -484,27 +442,35 @@ static int select_menu(void)
 
 		moveto(23, 0);
 		prints("[0;46;31m  使用帮助  [0;47;34m c 改名字   k 杀鸡   t 消除非疲劳($50)   q 退出     [m");
-		moveto(22, 1);
-		clrtoeol();
-		prints("要做些什么呢?: ");
-		iflush();
 
 		inbuf[0] = '\0';
-		ret = ask_command(inbuf);
-		if (ret == KEY_RESIZE)
+		inbuf[1] = '\0';
+		while (!SYS_server_exit)
 		{
-			// A narrower client would wrap the fixed layout
+			ret = get_data_ex(22, 1, "要做些什么呢?: ", inbuf, sizeof(inbuf), 1, &resized);
+			if (ret < 0)
+			{
+				return 0; // input timeout
+			}
+			if (!resized)
+			{
+				break;
+			}
+
+			// A narrower client would wrap the fixed layout; redraw it and resume the
+			// same input line with the already typed characters preserved in inbuf
 			if (screen_wait_min_size() < 0)
 			{
 				return 0;
 			}
 			clearscr();
 			show_chicken();
-			continue;
+			moveto(23, 0);
+			prints("[0;46;31m  使用帮助  [0;47;34m c 改名字   k 杀鸡   t 消除非疲劳($50)   q 退出     [m");
 		}
-		else if (ret < 0)
+		if (SYS_server_exit)
 		{
-			return 0; // input timeout
+			return 0;
 		}
 
 		BBS_last_access_tm = time(NULL);

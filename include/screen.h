@@ -49,6 +49,11 @@ extern void set_input_echo(int echo);
 
 extern int str_input(char *buffer, int buffer_length, enum io_echo_t echo_mode);
 extern int get_data(int row, int col, char *prompt, char *buffer, int buffer_length, int max_display_len);
+// Like get_data(), but when p_resized is non-NULL a KEY_RESIZE returns the current buffer
+// length with *p_resized set instead of redrawing the input line internally, so the caller
+// can redraw a fixed layout and call get_data_ex() again with the same buffer.
+extern int get_data_ex(int row, int col, char *prompt, char *buffer, int buffer_length,
+                       int max_display_len, int *p_resized);
 
 // eof_exit = 0 : Do not exit at EOF
 //            1 : Prompt for any key at EOF, then exit

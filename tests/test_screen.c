@@ -116,14 +116,23 @@ static int key_pos = 0;
 static int igetch_calls = 0;
 static int igetch_reset_count = 0;
 static int last_igetch_timeout = -1;
+static int resize_rows_after_key = 0;
 
 int igetch(int timeout)
 {
+	int key;
+
 	igetch_calls++;
 	last_igetch_timeout = timeout;
 	if (key_pos < key_len)
 	{
-		return key_queue[key_pos++];
+		key = key_queue[key_pos++];
+		if (key == KEY_RESIZE && resize_rows_after_key > 0)
+		{
+			screen_rows = resize_rows_after_key;
+			resize_rows_after_key = 0;
+		}
+		return key;
 	}
 	return KEY_TIMEOUT;
 }
@@ -266,6 +275,7 @@ static void reset_case(void)
 	igetch_calls = 0;
 	igetch_reset_count = 0;
 	last_igetch_timeout = -1;
+	resize_rows_after_key = 0;
 	too_small_len = 0;
 	too_small_pos = 0;
 	too_small_default = 0;
@@ -386,6 +396,23 @@ int main(int argc, char *argv[])
 	too_small_default = 1;
 	SYS_server_exit = 1;
 	CHECK(screen_wait_min_size() == -1, "shutdown during resize wait returns -1");
+	reset_case();
+	too_small_default = 1;
+	push_key(KEY_RESIZE);
+	push_key(KEY_RESIZE);
+	push_key(KEY_NULL);
+	{
+		const char *p = out_buf;
+		int notice_count = 0;
+
+		CHECK(screen_wait_min_size() == -1, "still-too-small resizes keep waiting");
+		while ((p = strstr(p, "终端窗口过小")) != NULL)
+		{
+			notice_count++;
+			p++;
+		}
+		CHECK(notice_count == 1, "resizing while still too small does not repaint the notice");
+	}
 
 	printf("Testing #3: press_any_key helpers ...\n");
 	reset_case();
@@ -585,6 +612,18 @@ int main(int argc, char *argv[])
 	push_key(KEY_RESIZE);
 	push_key(KEY_NULL);
 	CHECK(get_data(1, 1, "p: ", buf, sizeof(buf), 10) == -1, "resize failure stops get_data");
+
+	reset_case();
+	screen_rows = 24;
+	snprintf(buf, sizeof(buf), "abc");
+	resize_rows_after_key = 30;
+	push_key(KEY_RESIZE);
+	push_key('x');
+	push_key(CR);
+	CHECK(get_data(screen_rows, 1, "p: ", buf, sizeof(buf), 10) == 4 && strcmp(buf, "abcx") == 0,
+		  "resize keeps a bottom-row prompt with its buffer");
+	CHECK(strstr(out_buf, "\033[30;1H") != NULL, "bottom-row prompt moves to the new bottom row");
+	CHECK(strstr(out_buf, "\033[24;1H\033[K") != NULL, "old bottom-row prompt is cleared");
 
 	reset_case();
 	snprintf(buf, sizeof(buf), "ab");

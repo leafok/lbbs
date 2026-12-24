@@ -127,11 +127,14 @@ int screen_wait_min_size(void)
 			   "请调整到至少 80x24，调整后按任意键继续...");
 		iflush();
 
-		ch = igetch_t(60);
-		if (ch == KEY_NULL)
+		do
 		{
-			return -1;
-		}
+			ch = igetch_t(60);
+			if (ch == KEY_NULL)
+			{
+				return -1;
+			}
+		} while (!SYS_server_exit && ch == KEY_RESIZE && io_screen_too_small());
 	}
 
 	return (SYS_server_exit ? -1 : 0);
@@ -359,7 +362,7 @@ int str_input(char *buffer, int buf_size, enum io_echo_t echo_mode)
 	return len;
 }
 
-int get_data(int row, int col, char *prompt, char *buffer, int buf_size, int max_display_len)
+int get_data_ex(int row, int col, char *prompt, char *buffer, int buf_size, int max_display_len, int *p_resized)
 {
 	int len = 0;
 	int col_cur = 0;
@@ -372,6 +375,15 @@ int get_data(int row, int col, char *prompt, char *buffer, int buf_size, int max
 	wchar_t wcs[2];
 	int wc_len;
 	char c;
+	int bottom_row;
+	int old_row;
+
+	if (p_resized != NULL)
+	{
+		*p_resized = 0;
+	}
+
+	bottom_row = (row == screen_rows);
 
 	buffer[buf_size - 1] = '\0';
 	offset = split_line(buffer, max_display_len, &eol, &display_len, 0);
@@ -418,8 +430,30 @@ int get_data(int row, int col, char *prompt, char *buffer, int buf_size, int max
 				return -1;
 			}
 
+			if (p_resized != NULL)
+			{
+				*p_resized = 1;
+				return len;
+			}
+
+			old_row = row;
+			if (bottom_row)
+			{
+				row = screen_rows;
+			}
+			if (row > screen_rows)
+			{
+				row = screen_rows;
+			}
+			if (old_row != row && old_row >= 1 && old_row <= screen_rows)
+			{
+				moveto(old_row, col);
+				clrtoeol();
+			}
+
 			col_cur = col + str_length(prompt, 1) + display_len;
 			moveto(row, col);
+			clrtoeol();
 			prints("%s", prompt);
 			prints("%s", buffer);
 			prints("%*s", max_display_len - display_len, "");
@@ -694,6 +728,11 @@ int get_data(int row, int col, char *prompt, char *buffer, int buf_size, int max
 	}
 
 	return len;
+}
+
+int get_data(int row, int col, char *prompt, char *buffer, int buf_size, int max_display_len)
+{
+	return get_data_ex(row, col, prompt, buffer, buf_size, max_display_len, NULL);
 }
 
 int display_data(const void *p_data, long display_line_total, const long *p_line_offsets, int eof_exit,
