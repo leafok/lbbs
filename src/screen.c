@@ -1025,7 +1025,6 @@ int display_file(const char *filename, int eof_exit)
 	long line_start = 0;
 	char filename_variant[FILE_NAME_LEN];
 	const char *p_filename;
-	TEXT_META meta;
 
 	p_filename = display_file_name(filename, filename_variant, sizeof(filename_variant));
 
@@ -1040,9 +1039,6 @@ int display_file(const char *filename, int eof_exit)
 		log_error("user_online_update(VIEW_FILE) error");
 	}
 
-	text_meta_init(&meta);
-	text_meta_extract_articles(&meta, (const char *)p_data);
-
 	// The shared file data is split at the classic width; a resize only needs the pager
 	// redrawn, so the same lines are displayed again from the line that was on top
 	do
@@ -1051,7 +1047,19 @@ int display_file(const char *filename, int eof_exit)
 							  display_file_key_handler, DATA_READER_HELP, &line_start);
 		if (ret == Ctrl('A'))
 		{
-			link_page_show(&meta);
+			TEXT_META *p_meta = malloc(sizeof(TEXT_META));
+
+			if (p_meta == NULL)
+			{
+				log_error("malloc(TEXT_META) error");
+			}
+			else
+			{
+				text_meta_init(p_meta);
+				text_meta_extract_articles(p_meta, (const char *)p_data);
+				link_page_show(p_meta);
+				free(p_meta);
+			}
 			line_start = display_file_top_line;
 			ret = KEY_RESIZE;
 		}
