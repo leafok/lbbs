@@ -1,18 +1,14 @@
-/***************************************************************************
-						  user_priv.c  -  description
-							 -------------------
-	Copyright            : (C) 2004-2025 by Leaflet
-	Email                : leaflet@leafok.com
- ***************************************************************************/
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/*
+ * user_priv
+ *   - basic operations of user privilege
+ *
+ * Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
+ */
 
-/***************************************************************************
- *                                                                         *
- *   This program is free software; you can redistribute it and/or modify  *
- *   it under the terms of the GNU General Public License as published by  *
- *   the Free Software Foundation; either version 3 of the License, or     *
- *   (at your option) any later version.                                   *
- *                                                                         *
- ***************************************************************************/
+#ifdef HAVE_CONFIG_H
+#include "config.h"
+#endif
 
 #include "bbs.h"
 #include "common.h"
@@ -21,39 +17,46 @@
 #include "user_priv.h"
 #include <stdio.h>
 #include <stdlib.h>
-#include <mysql/mysql.h>
+#include <string.h>
+#include <mysql.h>
 
 BBS_user_priv BBS_priv;
 
-inline static int search_priv(BBS_user_priv *p_priv, int sid, int *p_offset)
+static int search_priv(BBS_user_priv *p_priv, int sid, int *p_offset)
 {
 	int left = 0;
 	int right = p_priv->s_count - 1;
 	int mid = 0;
+	int found = 0;
 
-	while (left < right)
+	while (left <= right)
 	{
 		mid = (left + right) / 2;
 
-		if (sid <= p_priv->s_priv_list[mid].sid)
+		if (sid < p_priv->s_priv_list[mid].sid)
 		{
-			right = mid;
+			right = mid - 1;
 		}
-		else
+		else if (sid > p_priv->s_priv_list[mid].sid)
 		{
 			left = mid + 1;
+		}
+		else // if (sid == p_priv->s_priv_list[mid].sid)
+		{
+			found = 1;
+			left = mid;
+			break;
 		}
 	}
 
 	*p_offset = left;
 
-	return (left == right && sid == p_priv->s_priv_list[left].sid);
+	return (found);
 }
 
 int setpriv(BBS_user_priv *p_priv, int sid, int priv, int is_favor)
 {
 	int offset;
-	int i;
 
 	if (sid == 0)
 	{
@@ -61,7 +64,7 @@ int setpriv(BBS_user_priv *p_priv, int sid, int priv, int is_favor)
 		return 0;
 	}
 
-	if (search_priv(p_priv, sid, &offset)) //found
+	if (search_priv(p_priv, sid, &offset)) // found
 	{
 		p_priv->s_priv_list[offset].s_priv = priv;
 		p_priv->s_priv_list[offset].is_favor = is_favor;
@@ -74,14 +77,16 @@ int setpriv(BBS_user_priv *p_priv, int sid, int priv, int is_favor)
 		return -1;
 	}
 
-	// move items at [left, p_priv->s_count - 1] to [left + 1, p_priv->s_count]
-	for (i = p_priv->s_count - 1; i >= offset; i--)
+	// move items at [offset, p_priv->s_count - 1] to [offset + 1, p_priv->s_count]
+	if (p_priv->s_count - 1 >= offset)
 	{
-		p_priv->s_priv_list[i + 1] = p_priv->s_priv_list[i];
+		memmove(&p_priv->s_priv_list[offset + 1], &p_priv->s_priv_list[offset],
+				(size_t)(p_priv->s_count - offset) * sizeof(p_priv->s_priv_list[0]));
 	}
+
 	p_priv->s_count++;
 
-	// insert new item at offset left
+	// insert new item at offset
 	p_priv->s_priv_list[offset].sid = sid;
 	p_priv->s_priv_list[offset].s_priv = priv;
 	p_priv->s_priv_list[offset].is_favor = is_favor;
@@ -93,7 +98,7 @@ int getpriv(BBS_user_priv *p_priv, int sid, int *p_is_favor)
 {
 	int offset;
 
-	if (search_priv(p_priv, sid, &offset)) //found
+	if (search_priv(p_priv, sid, &offset)) // found
 	{
 		*p_is_favor = p_priv->s_priv_list[offset].is_favor;
 		return p_priv->s_priv_list[offset].s_priv;
@@ -103,18 +108,47 @@ int getpriv(BBS_user_priv *p_priv, int sid, int *p_is_favor)
 	return (sid >= 0 ? p_priv->g_priv : S_NONE);
 }
 
+// setpriv() refuses a new section once s_priv_list holds BBS_max_section entries. The
+// passes in load_priv() keep going with the privileges they already gathered, and a
+// refused entry reads back as the global word, so a dropped board ban or read restriction
+// quietly loosens access. Remember the first refusal of each pass and report how many
+// there were once the pass is over.
+static void count_priv_dropped(int *dropped, int *first_sid, int sid)
+{
+	if (*dropped == 0)
+	{
+		*first_sid = sid;
+	}
+
+	(*dropped)++;
+}
+
+static void log_priv_dropped(int uid, const char *stage, int dropped, int first_sid)
+{
+	if (dropped > 0)
+	{
+		log_error("Drop privilege of %d section(s) of user %d from SID %d at %s stage: s_priv_list limit %d reached",
+			dropped, uid, first_sid, stage, BBS_max_section);
+	}
+}
+
 int load_priv(MYSQL *db, BBS_user_priv *p_priv, int uid)
 {
 	MYSQL_RES *rs;
 	MYSQL_ROW row;
-	char sql[SQL_BUFFER_LEN];
+	char sql[SQL_SHORT_BUFFER_LEN];
 	int priv;
 	int is_favor;
+	int sid;
+	int dropped;
+	int first_sid;
 
 	p_priv->uid = uid;
 	p_priv->level = (uid == 0 ? P_GUEST : P_USER);
 	p_priv->g_priv = S_DEFAULT;
 	p_priv->s_count = 0;
+
+	memset(p_priv->s_priv_list, 0, sizeof(p_priv->s_priv_list));
 
 	if (db == NULL)
 		return 1;
@@ -125,12 +159,12 @@ int load_priv(MYSQL *db, BBS_user_priv *p_priv, int uid)
 			 uid);
 	if (mysql_query(db, sql) != 0)
 	{
-		log_error("Query user_list error: %s\n", mysql_error(db));
+		log_error("Query user_list error: %s", mysql_error(db));
 		return -1;
 	}
 	if ((rs = mysql_store_result(db)) == NULL)
 	{
-		log_error("Get user_list data failed\n");
+		log_error("Get user_list data failed");
 		return -1;
 	}
 	if ((row = mysql_fetch_row(rs)))
@@ -147,12 +181,12 @@ int load_priv(MYSQL *db, BBS_user_priv *p_priv, int uid)
 			 uid);
 	if (mysql_query(db, sql) != 0)
 	{
-		log_error("Query admin_config error: %s\n", mysql_error(db));
+		log_error("Query admin_config error: %s", mysql_error(db));
 		return -1;
 	}
 	if ((rs = mysql_store_result(db)) == NULL)
 	{
-		log_error("Get admin_config data failed\n");
+		log_error("Get admin_config data failed");
 		return -1;
 	}
 	if ((row = mysql_fetch_row(rs)))
@@ -171,21 +205,28 @@ int load_priv(MYSQL *db, BBS_user_priv *p_priv, int uid)
 			 uid);
 	if (mysql_query(db, sql) != 0)
 	{
-		log_error("Query section_master error: %s\n", mysql_error(db));
+		log_error("Query section_master error: %s", mysql_error(db));
 		return -1;
 	}
 	if ((rs = mysql_store_result(db)) == NULL)
 	{
-		log_error("Get section_master data failed\n");
+		log_error("Get section_master data failed");
 		return -1;
 	}
+
+	dropped = 0;
 	while ((row = mysql_fetch_row(rs)))
 	{
+		sid = atoi(row[0]);
 		p_priv->level |= (atoi(row[1]) ? P_MAN_M : P_MAN_S);
-		priv = (getpriv(p_priv, atoi(row[0]), &is_favor) | (atoi(row[1]) ? S_MAN_M : S_MAN_S));
-		setpriv(p_priv, atoi(row[0]), priv, is_favor);
+		priv = (getpriv(p_priv, sid, &is_favor) | (atoi(row[1]) ? S_MAN_M : S_MAN_S));
+		if (setpriv(p_priv, sid, priv, is_favor) < 0)
+		{
+			count_priv_dropped(&dropped, &first_sid, sid);
+		}
 	}
 	mysql_free_result(rs);
+	log_priv_dropped(uid, "section master", dropped, first_sid);
 
 	// Section status
 	snprintf(sql, sizeof(sql),
@@ -195,17 +236,20 @@ int load_priv(MYSQL *db, BBS_user_priv *p_priv, int uid)
 			 "ORDER BY SID");
 	if (mysql_query(db, sql) != 0)
 	{
-		log_error("Query section_config error: %s\n", mysql_error(db));
+		log_error("Query section_config error: %s", mysql_error(db));
 		return -1;
 	}
 	if ((rs = mysql_store_result(db)) == NULL)
 	{
-		log_error("Get section_config data failed\n");
+		log_error("Get section_config data failed");
 		return -1;
 	}
+
+	dropped = 0;
 	while ((row = mysql_fetch_row(rs)))
 	{
-		int priv = getpriv(p_priv, atoi(row[0]), &is_favor);
+		sid = atoi(row[0]);
+		priv = getpriv(p_priv, sid, &is_favor);
 		if (p_priv->level < atoi(row[2]))
 		{
 			priv &= (~S_LIST);
@@ -218,9 +262,13 @@ int load_priv(MYSQL *db, BBS_user_priv *p_priv, int uid)
 		{
 			priv &= (~S_GETEXP);
 		}
-		setpriv(p_priv, atoi(row[0]), priv, is_favor);
+		if (setpriv(p_priv, sid, priv, is_favor) < 0)
+		{
+			count_priv_dropped(&dropped, &first_sid, sid);
+		}
 	}
 	mysql_free_result(rs);
+	log_priv_dropped(uid, "section status", dropped, first_sid);
 
 	// Section ban
 	snprintf(sql, sizeof(sql),
@@ -229,20 +277,27 @@ int load_priv(MYSQL *db, BBS_user_priv *p_priv, int uid)
 			 uid);
 	if (mysql_query(db, sql) != 0)
 	{
-		log_error("Query ban_user_list error: %s\n", mysql_error(db));
+		log_error("Query ban_user_list error: %s", mysql_error(db));
 		return -1;
 	}
 	if ((rs = mysql_store_result(db)) == NULL)
 	{
-		log_error("Get ban_user_list data failed\n");
+		log_error("Get ban_user_list data failed");
 		return -1;
 	}
+
+	dropped = 0;
 	while ((row = mysql_fetch_row(rs)))
 	{
-		priv = getpriv(p_priv, atoi(row[0]), &is_favor) & (~S_POST);
-		setpriv(p_priv, atoi(row[0]), priv, is_favor);
+		sid = atoi(row[0]);
+		priv = getpriv(p_priv, sid, &is_favor) & (~S_POST);
+		if (setpriv(p_priv, sid, priv, is_favor) < 0)
+		{
+			count_priv_dropped(&dropped, &first_sid, sid);
+		}
 	}
 	mysql_free_result(rs);
+	log_priv_dropped(uid, "section ban", dropped, first_sid);
 
 	// User favor section
 	snprintf(sql, sizeof(sql),
@@ -250,24 +305,31 @@ int load_priv(MYSQL *db, BBS_user_priv *p_priv, int uid)
 			 uid);
 	if (mysql_query(db, sql) != 0)
 	{
-		log_error("Query section_favorite error: %s\n", mysql_error(db));
+		log_error("Query section_favorite error: %s", mysql_error(db));
 		return -1;
 	}
 	if ((rs = mysql_store_result(db)) == NULL)
 	{
-		log_error("Get section_favorite data failed\n");
+		log_error("Get section_favorite data failed");
 		return -1;
 	}
+
+	dropped = 0;
 	while ((row = mysql_fetch_row(rs)))
 	{
-		priv = getpriv(p_priv, atoi(row[0]), &is_favor);
+		sid = atoi(row[0]);
+		priv = getpriv(p_priv, sid, &is_favor);
 		if (!is_favor)
 		{
-			setpriv(p_priv, atoi(row[0]), priv, 1);
-			priv = getpriv(p_priv, atoi(row[0]), &is_favor);
+			if (setpriv(p_priv, sid, priv, 1) < 0)
+			{
+				count_priv_dropped(&dropped, &first_sid, sid);
+			}
+			priv = getpriv(p_priv, sid, &is_favor);
 		}
 	}
 	mysql_free_result(rs);
+	log_priv_dropped(uid, "section favorite", dropped, first_sid);
 
 	return 0;
 }

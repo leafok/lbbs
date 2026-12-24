@@ -1,18 +1,10 @@
-/***************************************************************************
-						net_server.h  -  description
-							 -------------------
-	Copyright            : (C) 2004-2025 by Leaflet
-	Email                : leaflet@leafok.com
- ***************************************************************************/
-
-/***************************************************************************
- *                                                                         *
- *   This program is free software; you can redistribute it and/or modify  *
- *   it under the terms of the GNU General Public License as published by  *
- *   the Free Software Foundation; either version 3 of the License, or     *
- *   (at your option) any later version.                                   *
- *                                                                         *
- ***************************************************************************/
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/*
+ * net_server
+ *   - network server with SSH support
+ *
+ * Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
+ */
 
 #ifndef _NET_SERVER_H_
 #define _NET_SERVER_H_

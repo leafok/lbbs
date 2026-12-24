@@ -1,29 +1,35 @@
 bin_PROGRAMS = bbsd
-EXTRA_PROGRAMS = test_trie_dict test_file_loader test_section_list test_lml test_ssh_server test_article_view_log test_memory_pool
 
-bbsd_SOURCES = article_cache.c article_del.c article_post.c article_view_log.c bbs.c bbs_cmd.c bbs_main.c common.c database.c \
-			   editor.c file_loader.c init.c io.c lml.c log.c login.c memory_pool.c menu.c main.c menu_proc.c net_server.c \
-			   screen.c section_list.c section_list_display.c section_list_loader.c str_process.c \
-			   trie_dict.c user_priv.c
+lib_LTLIBRARIES = libbbs.la
+libbbs_la_SOURCES = bbs_net.c
+
+bbsd_SOURCES = ${srcdir}/../include/*.h article_cache.c base64.c article_del.c article_favor.c article_favor_display.c article_op.c \
+			   article_post.c article_store.c article_view_log.c bbs.c bbs_cmd.c bbs_main.c bwf.c common.c data_file_mgr.c database.c deny_reg.c \
+			   compose.c editor.c file_loader.c hash_dict.c init.c io.c ip_mask.c lml.c log.c link_page.c login.c lru_cache.c mail.c mail_unread.c memory_pool.c menu.c main.c \
+			   menu_proc.c net_server.c screen.c section_list.c section_list_display.c section_list_loader.c str_process.c \
+			   text_meta.c trie_dict.c user_friend.c user_friend_display.c user_list.c user_info_display.c user_info_update.c user_list_display.c user_list_view.c user_priv.c user_stat.c ws.c \
+			   user_register.c xor_id_list.c
+
+if STATIC_LINK
+bbsd_LDADD = libbbs.la ../utils/game/libgame.la
+endif
 
 bbsd_LDFLAGS=-export-dynamic
 
-test_trie_dict_SOURCES = log.c test_trie_dict.c trie_dict.c
-test_file_loader_SOURCES = file_loader.c log.c str_process.c test_file_loader.c trie_dict.c
-test_section_list_SOURCES = common.c log.c section_list.c test_section_list.c trie_dict.c
-test_lml_SOURCES = lml.c log.c test_lml.c
-test_ssh_server_SOURCES = log.c test_ssh_server.c
-test_article_view_log_SOURCES = article_view_log.c database.c log.c test_article_view_log.c
-test_memory_pool_SOURCES = log.c memory_pool.c test_memory_pool.c
-
-lib_LTLIBRARIES = libbbs.la
-
-libbbs_la_SOURCES = bbs_net.c
-
-AM_CFLAGS = -std=c17 -Wall -Werror -Wno-unused-parameter -Wformat -Wconversion -Wdeprecated -finline-functions
-AM_CPPFLAGS = -I../include
-LIBS = -L/usr/lib64/mysql/ -lmysqlclient -lsystemd -lssh -lz -ldl
+AM_CFLAGS = -I${srcdir}/../include -I${srcdir}/../utils/game \
+			-std=c17 -Wall -Werror -Wformat -Wpedantic -Wformat-security -Wconversion \
+			-Wdeprecated -finline-functions
+LIBS = ${LIBSSH_LIBS} ${MYSQLCLIENT_LIBS} ${SYSTEMD_LIBS} ${LIBPCRE2_LIBS} ${ICONV_LIBS} ${UTIL_LIBS} -ldl
 
 libdir = ${prefix}/lib
 
-CLEANFILES = @EXTRA_CLEAN@ ${EXTRA_PROGRAMS}
+# compile-only target for the foreign-ABI CI cell: it builds every object without linking, so the
+# portability diagnostics (size_t, time_t, pointer width) still surface on a host that has no 32-bit
+# development packages for libssh, libmysqlclient or libpcre2
+.PHONY: abi-objects
+abi-objects:
+	@for f in $(bbsd_SOURCES) $(libbbs_la_SOURCES); do \
+		case $$f in \
+			*.c) $(MAKE) "$${f%.c}.o" || exit 1 ;; \
+		esac; \
+	done

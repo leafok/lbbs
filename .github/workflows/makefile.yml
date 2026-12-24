@@ -1,0 +1,527 @@
+name: Makefile CI
+
+on:
+  push:
+    branches:
+      - "main"
+      - "v*.*"
+      - "innbbsd"
+  pull_request:
+    branches:
+      - "main"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            os: ubuntu-latest
+            db_server: mysql
+            db_image: mysql:8.4
+            distcheck: "yes"
+          # configure selects epoll whenever sys/epoll.h exists, so without this cell the poll fallback
+          # behind every HAVE_SYS_EPOLL_H conditional is never compiled
+          - name: linux-x86_64-poll
+            os: ubuntu-latest
+            configure_flags: "--without-epoll"
+            expect_epoll: "no"
+          # --with-mariadb defaults to yes and libmariadb is probed first, so this cell is what keeps
+          # the HAVE_MARIADB_CLIENT branches compiling
+          - name: linux-x86_64-mariadb
+            os: ubuntu-latest
+            db_dev_package: libmariadb-dev
+            expect_mariadb_client: "yes"
+            db_server: mariadb
+            db_image: mariadb:11.8
+          # the portability diagnostics that only exist on a 32-bit ABI: size_t, time_t and pointer width.
+          # It compiles the objects without linking, because no distro ships 32-bit development packages
+          # for libssh, libmysqlclient or libpcre2
+          - name: linux-i386
+            os: ubuntu-latest
+            cflags: "-m32 -g"
+            ldflags: "-m32"
+            abi_check: "i386"
+          # the POSIX-semaphore locking back end, and the page-split that leaves its lock words writable
+          # while the pool data is frozen, only compile when sysv is off, so nothing else builds them
+          - name: linux-x86_64-no-sysv
+            os: ubuntu-latest
+            configure_flags: "--without-sysv"
+            expect_sysv: "no"
+          # without optimization the compiler's range analysis changes, which is what makes
+          # -Wformat-truncation and -Wpedantic report cases that -O2 folds away
+          - name: linux-x86_64-O0
+            os: ubuntu-latest
+            cflags: "-O0 -g"
+            expect_cflags: "-O0"
+          # sanitizers see the stack buffers the editor writes into (screen rows, data lines, status
+          # line), and LeakSanitizer runs by default, so this cell also guards the IPC the testers create.
+          # It gets a database too, so the DB-tier testers and the e2e daemon session run under the
+          # sanitizers instead of skipping.
+          - name: linux-x86_64-asan
+            os: ubuntu-latest
+            db_server: mysql
+            db_image: mysql:8.4
+            cflags: "-O1 -g -fsanitize=address,undefined"
+            ldflags: "-fsanitize=address,undefined"
+            expect_cflags: "-fsanitize=address"
+            ubsan_options: "halt_on_error=1:print_stacktrace=1"
+
+    steps:
+    - uses: actions/checkout@v6
+
+    - name: Install dependencies (Linux)
+      if: runner.os == 'Linux'
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y gcc make autoconf automake libtool pkg-config libpcre2-dev libssh-dev libsystemd-dev ${{ matrix.db_dev_package || 'libmysqlclient-dev' }} systemd-dev
+
+    # DB-backed testers print SKIP and exit 0 when LBBS_TEST_DB_* is unset; start a real server
+    # only in the cells that request db_server, then require the tests to have run.
+    - name: Start database
+      if: runner.os == 'Linux' && (matrix.db_server == 'mysql' || matrix.db_server == 'mariadb')
+      env:
+        DB_SERVER: ${{ matrix.db_server }}
+        DB_IMAGE: ${{ matrix.db_image }}
+      run: |
+        if [ "$DB_SERVER" = "mysql" ]; then
+          docker run -d --name lbbs-db \
+            -e MYSQL_ROOT_PASSWORD=rootpass \
+            -e MYSQL_DATABASE=lbbs_test \
+            -e MYSQL_USER=lbbs \
+            -e MYSQL_PASSWORD=lbbs_pass \
+            -p 3306:3306 "$DB_IMAGE"
+          ping_cmd='mysqladmin ping -uroot -prootpass --silent'
+        else
+          docker run -d --name lbbs-db \
+            -e MARIADB_ROOT_PASSWORD=rootpass \
+            -e MARIADB_DATABASE=lbbs_test \
+            -e MARIADB_USER=lbbs \
+            -e MARIADB_PASSWORD=lbbs_pass \
+            -p 3306:3306 "$DB_IMAGE"
+          ping_cmd='mariadb-admin ping -uroot -prootpass --silent'
+        fi
+        ready=no
+        for i in $(seq 1 60); do
+          if docker exec lbbs-db sh -c "$ping_cmd" >/dev/null 2>&1; then
+            ready=yes
+            break
+          fi
+          sleep 1
+        done
+        if [ "$ready" != yes ]; then
+          docker logs lbbs-db >&2
+          exit 1
+        fi
+        for i in $(seq 1 30); do
+          if timeout 1 bash -c '</dev/tcp/127.0.0.1/3306' 2>/dev/null; then
+            break
+          fi
+          sleep 1
+        done
+        echo "LBBS_TEST_DB_HOST=127.0.0.1" >> "$GITHUB_ENV"
+        echo "LBBS_TEST_DB_USER=lbbs" >> "$GITHUB_ENV"
+        echo "LBBS_TEST_DB_PASSWORD=lbbs_pass" >> "$GITHUB_ENV"
+        echo "LBBS_TEST_DB_DATABASE=lbbs_test" >> "$GITHUB_ENV"
+
+    # i386 headers for -m32; the dependency libraries are only needed at link time
+    - name: Install 32-bit support
+      if: matrix.abi_check == 'i386'
+      run: sudo apt-get install -y gcc-multilib
+
+    - name: autogen
+      run: autoreconf --install --force
+
+    - name: configure
+      # the cells that do not pick a compiler setting keep the autoconf default of -g -O2
+      run: env CFLAGS="${{ matrix.cflags || '-g -O2' }}" LDFLAGS="${{ matrix.ldflags || '' }}" ./configure ${{ matrix.configure_flags }}
+
+    # a cell that silently falls back to the default backend measures nothing, so read the choice back
+    - name: Check the configured backends
+      run: |
+        if [ "${{ matrix.expect_epoll }}" = "no" ] && grep -q "define HAVE_SYS_EPOLL_H 1" config.h; then
+        	echo "--without-epoll still configured an epoll build" >&2
+        	exit 1
+        fi
+        if [ "${{ matrix.expect_mariadb_client }}" = "yes" ] && ! grep -q "define HAVE_MARIADB_CLIENT 1" config.h; then
+        	echo "configure did not select the MariaDB client library" >&2
+        	exit 1
+        fi
+        if [ "${{ matrix.expect_sysv }}" = "no" ] && grep -q "define HAVE_SYSTEM_V 1" config.h; then
+        	echo "--without-sysv still configured a System V semaphore build" >&2
+        	exit 1
+        fi
+        if [ -n "${{ matrix.expect_cflags }}" ] && ! grep -q "^CFLAGS = .*${{ matrix.expect_cflags }}" Makefile; then
+        	grep '^CFLAGS = ' Makefile >&2
+        	echo "the compiler flags did not reach the build" >&2
+        	exit 1
+        fi
+
+    - name: Compile every object for a foreign ABI
+      if: matrix.abi_check == 'i386'
+      run: |
+        make -C src abi-objects
+        make -C utils/innbbsd abi-objects
+        if [ "$(file src/*.o utils/innbbsd/*.o | grep -vc 'ELF 32-bit LSB relocatable, Intel i386')" != "0" ]; then
+        	file src/*.o utils/innbbsd/*.o | grep -v 'ELF 32-bit LSB relocatable, Intel i386' >&2
+        	echo "the -m32 build did not produce 32-bit objects" >&2
+        	exit 1
+        fi
+
+    - name: Run make check
+      if: matrix.abi_check != 'i386'
+      env:
+        UBSAN_OPTIONS: ${{ matrix.ubsan_options }}
+      run: make check
+
+    - name: Show failed test logs
+      if: failure()
+      run: cat tests/test-suite.log 2>/dev/null || true
+
+    - name: Verify database tests ran
+      if: matrix.db_server == 'mysql' || matrix.db_server == 'mariadb'
+      run: |
+        db_logs=$(grep -l 'LBBS_TEST_DB_' tests/test_*.c | sed 's#tests/\(.*\)\.c#tests/\1.log#')
+        if grep -H '^SKIP:' $db_logs; then
+          echo "database-backed tests were skipped in a database cell" >&2
+          exit 1
+        fi
+
+    # the release tarball must configure, build, pass the tests and install/uninstall out of tree
+    - name: Run make distcheck
+      if: matrix.distcheck == 'yes'
+      run: make distcheck
+
+    # the flags only say what configure was asked for; the linked binary says what actually happened,
+    # and src/bbsd exists only once something has been built
+    - name: Check the sanitizer was linked
+      if: matrix.expect_cflags == '-fsanitize=address'
+      run: |
+        if ! nm src/bbsd | grep -q __asan_init; then
+        	echo "bbsd was not linked against the address sanitizer" >&2
+        	exit 1
+        fi
+
+    # everything must land inside DESTDIR, run from there, and come back out on uninstall
+    - name: Stage a relocatable install
+      if: matrix.abi_check != 'i386'
+      run: |
+        make install-strip DESTDIR="$RUNNER_TEMP/pkg"
+        staged=$(find "$RUNNER_TEMP/pkg" -type f -name bbsd)
+        if [ -z "$staged" ]; then
+        	echo "bbsd was not installed under \$RUNNER_TEMP/pkg" >&2
+        	exit 1
+        fi
+        "$staged" -v
+        make uninstall DESTDIR="$RUNNER_TEMP/pkg"
+        left=$(find "$RUNNER_TEMP/pkg" -type f | wc -l)
+        if [ "$left" -ne 0 ]; then
+        	find "$RUNNER_TEMP/pkg" -type f >&2
+        	echo "make uninstall left $left files behind" >&2
+        	exit 1
+        fi
+
+    - name: Show config.log on failure
+      if: failure()
+      run: cat config.log
+
+    - name: Stop database
+      if: always() && runner.os == 'Linux' && (matrix.db_server == 'mysql' || matrix.db_server == 'mariadb')
+      run: docker rm -f lbbs-db || true
+
+  # MSYS2 provides the POSIX runtime the daemon and testers depend on; this cell only builds and
+  # runs the non-database tests. It uses the UCRT64 libmariadbclient package, the variant current
+  # MSYS2 repositories still provide.
+  msys2:
+    name: msys2-x86_64
+    runs-on: windows-latest
+
+    defaults:
+      run:
+        shell: msys2 {0}
+
+    steps:
+    - uses: actions/checkout@v6
+
+    - name: Install dependencies (MSYS2)
+      uses: msys2/setup-msys2@v2
+      with:
+        msystem: MSYS
+        update: true
+        install: >-
+          base-devel
+          gcc
+          autotools
+          msys2-runtime-devel
+          libssh
+          libssh-devel
+          pcre2-devel
+          libiconv
+          libiconv-devel
+          mingw-w64-ucrt-x86_64-libmariadbclient
+
+    - name: autogen
+      run: autoreconf --install --force
+
+    - name: configure
+      run: env PKG_CONFIG_PATH=/usr/lib/pkgconfig/:/ucrt64/lib/pkgconfig/ ICONV_CFLAGS="-I/usr/include" ICONV_LIBS="-liconv" LDFLAGS="-L/usr/lib" ./configure --prefix="$PWD/_install" --disable-shared
+
+    - name: Check the configured backends
+      run: |
+        if grep -q "define HAVE_SYSTEM_V 1" config.h; then
+        	echo "MSYS2 must use POSIX semaphores, not System V IPC" >&2
+        	exit 1
+        fi
+        if ! grep -q "define HAVE_MARIADB_CLIENT 1" config.h; then
+        	echo "configure did not select the MariaDB client library" >&2
+        	exit 1
+        fi
+        if grep -q "define _ENABLE_SHARED 1" config.h; then
+        	echo "--disable-shared still configured a shared-library build" >&2
+        	exit 1
+        fi
+
+    - name: Run make check
+      run: PATH="$PATH:/ucrt64/bin" make check
+
+    - name: Show failed test logs
+      if: failure()
+      run: cat tests/test-suite.log 2>/dev/null || true
+
+    - name: Show config.log on failure
+      if: failure()
+      run: cat config.log
+
+  # arm64 (Apple Silicon) image, so the macOS code paths get compiled and tested natively.
+  # macOS arm64 runners are capacity-constrained, so keep this job on main only: branch pushes
+  # skip it instead of queueing or cancelling macOS jobs, while the Linux cells cover every branch.
+  macos:
+    name: macos-arm64
+    runs-on: macos-26
+    if: github.ref == 'refs/heads/main'
+
+    steps:
+    - uses: actions/checkout@v6
+
+    # macOS runners have no Docker, so the server comes from Homebrew and runs from a temp data dir
+    - name: Start database (macOS)
+      run: |
+        brew install mysql@8.4
+        MYSQL_PREFIX="$(brew --prefix mysql@8.4)"
+        MYSQL_DATA="$RUNNER_TEMP/mysql-data"
+        mkdir -p "$MYSQL_DATA"
+        "$MYSQL_PREFIX/bin/mysqld" --no-defaults --initialize-insecure --basedir="$MYSQL_PREFIX" --datadir="$MYSQL_DATA"
+        "$MYSQL_PREFIX/bin/mysqld" --no-defaults --basedir="$MYSQL_PREFIX" --datadir="$MYSQL_DATA" \
+          --socket="$RUNNER_TEMP/mysql.sock" --pid-file="$RUNNER_TEMP/mysqld.pid" \
+          --port=3306 --bind-address=127.0.0.1 --mysqlx=0 --log-error="$RUNNER_TEMP/mysqld.err" &
+        ready=no
+        for i in $(seq 1 60); do
+          if "$MYSQL_PREFIX/bin/mysqladmin" --no-defaults --socket="$RUNNER_TEMP/mysql.sock" -uroot ping --silent >/dev/null 2>&1; then
+            ready=yes
+            break
+          fi
+          sleep 1
+        done
+        if [ "$ready" != yes ]; then
+          cat "$RUNNER_TEMP/mysqld.err" >&2
+          exit 1
+        fi
+        "$MYSQL_PREFIX/bin/mysql" --no-defaults --socket="$RUNNER_TEMP/mysql.sock" -uroot -e \
+          "CREATE DATABASE lbbs_test CHARACTER SET utf8mb4; CREATE USER 'lbbs'@'127.0.0.1' IDENTIFIED BY 'lbbs_pass'; GRANT ALL ON lbbs_test.* TO 'lbbs'@'127.0.0.1'; FLUSH PRIVILEGES;"
+        ready=no
+        for i in $(seq 1 30); do
+          if "$MYSQL_PREFIX/bin/mysqladmin" --no-defaults -h127.0.0.1 -P3306 -ulbbs -plbbs_pass ping --silent >/dev/null 2>&1; then
+            ready=yes
+            break
+          fi
+          sleep 1
+        done
+        if [ "$ready" != yes ]; then
+          cat "$RUNNER_TEMP/mysqld.err" >&2
+          exit 1
+        fi
+        echo "MYSQL_BIN=$MYSQL_PREFIX/bin" >> "$GITHUB_ENV"
+        echo "LBBS_TEST_DB_HOST=127.0.0.1" >> "$GITHUB_ENV"
+        echo "LBBS_TEST_DB_USER=lbbs" >> "$GITHUB_ENV"
+        echo "LBBS_TEST_DB_PASSWORD=lbbs_pass" >> "$GITHUB_ENV"
+        echo "LBBS_TEST_DB_DATABASE=lbbs_test" >> "$GITHUB_ENV"
+
+    - name: Install dependencies (macOS)
+      run: brew install autoconf automake libtool pkgconf libssh pcre2 mysql-client@8.4
+
+    # mysql-client@8.4 is keg-only, so configure only finds mysqlclient.pc through its prefix
+    - name: Set up pkg-config path (macOS)
+      run: echo "PKG_CONFIG_PATH=$(brew --prefix mysql-client@8.4)/lib/pkgconfig:$(brew --prefix libssh)/lib/pkgconfig:$(brew --prefix pcre2)/lib/pkgconfig" >> "$GITHUB_ENV"
+
+    - name: autogen
+      run: autoreconf --install --force
+
+    - name: configure
+      run: env CFLAGS="-g -O2" LDFLAGS="" ./configure
+
+    - name: Run make check
+      run: make check
+
+    - name: Show failed test logs
+      if: failure()
+      run: cat tests/test-suite.log 2>/dev/null || true
+
+    - name: Verify database tests ran
+      run: |
+        db_logs=$(grep -l 'LBBS_TEST_DB_' tests/test_*.c | sed 's#tests/\(.*\)\.c#tests/\1.log#')
+        if grep -H '^SKIP:' $db_logs; then
+          echo "database-backed tests were skipped in the macOS cell" >&2
+          exit 1
+        fi
+
+    # everything must land inside DESTDIR, run from there, and come back out on uninstall
+    - name: Stage a relocatable install
+      run: |
+        make install-strip DESTDIR="$RUNNER_TEMP/pkg"
+        staged=$(find "$RUNNER_TEMP/pkg" -type f -name bbsd)
+        if [ -z "$staged" ]; then
+        	echo "bbsd was not installed under \$RUNNER_TEMP/pkg" >&2
+        	exit 1
+        fi
+        "$staged" -v
+        make uninstall DESTDIR="$RUNNER_TEMP/pkg"
+        left=$(find "$RUNNER_TEMP/pkg" -type f | wc -l)
+        if [ "$left" -ne 0 ]; then
+        	find "$RUNNER_TEMP/pkg" -type f >&2
+        	echo "make uninstall left $left files behind" >&2
+        	exit 1
+        fi
+
+    - name: Show config.log on failure
+      if: failure()
+      run: cat config.log
+
+    - name: Stop database (macOS)
+      if: always()
+      run: |
+        if [ -f "$RUNNER_TEMP/mysqld.pid" ]; then
+          kill "$(cat "$RUNNER_TEMP/mysqld.pid")" || true
+        fi
+
+  fuzz:
+    name: fuzz-smoke
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v6
+
+    - name: Install dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y clang make autoconf automake libtool pkg-config libpcre2-dev libssh-dev libsystemd-dev libmysqlclient-dev systemd-dev
+
+    - name: configure
+      run: |
+        autoreconf --install --force
+        ./configure
+
+    - name: Run fuzz smoke
+      env:
+        OUT: ${{ runner.temp }}/lbbs-fuzz
+      run: sh tests/fuzz/run.sh 30
+
+    - name: Upload fuzz artifacts
+      if: failure()
+      uses: actions/upload-artifact@v7
+      with:
+        name: fuzz-artifacts
+        path: |
+          ${{ runner.temp }}/lbbs-fuzz/crash-*
+          ${{ runner.temp }}/lbbs-fuzz/timeout-*
+          ${{ runner.temp }}/lbbs-fuzz/leak-*
+          ${{ runner.temp }}/lbbs-fuzz/oom-*
+        if-no-files-found: ignore
+
+  coverage:
+    name: coverage
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v6
+
+    - name: Install dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y gcc make autoconf automake libtool pkg-config libpcre2-dev libssh-dev libsystemd-dev libmysqlclient-dev systemd-dev
+
+    - name: Start database
+      run: |
+        docker run -d --name lbbs-db \
+          -e MYSQL_ROOT_PASSWORD=rootpass \
+          -e MYSQL_DATABASE=lbbs_test \
+          -e MYSQL_USER=lbbs \
+          -e MYSQL_PASSWORD=lbbs_pass \
+          -p 3306:3306 mysql:8.4
+        ready=no
+        for i in $(seq 1 60); do
+          if docker exec lbbs-db mysqladmin ping -uroot -prootpass --silent >/dev/null 2>&1; then
+            ready=yes
+            break
+          fi
+          sleep 1
+        done
+        if [ "$ready" != yes ]; then
+          docker logs lbbs-db >&2
+          exit 1
+        fi
+        for i in $(seq 1 30); do
+          if timeout 1 bash -c '</dev/tcp/127.0.0.1/3306' 2>/dev/null; then
+            break
+          fi
+          sleep 1
+        done
+        echo "LBBS_TEST_DB_HOST=127.0.0.1" >> "$GITHUB_ENV"
+        echo "LBBS_TEST_DB_USER=lbbs" >> "$GITHUB_ENV"
+        echo "LBBS_TEST_DB_PASSWORD=lbbs_pass" >> "$GITHUB_ENV"
+        echo "LBBS_TEST_DB_DATABASE=lbbs_test" >> "$GITHUB_ENV"
+
+    - name: Build with coverage
+      run: |
+        autoreconf --install --force
+        CFLAGS="--coverage -O0 -g -DLBBS_GCOV_FLUSH" LDFLAGS="--coverage" ./configure
+        make -j2
+
+    - name: Run make check
+      run: make check -j1
+
+    - name: Show failed test logs
+      if: failure()
+      run: cat tests/test-suite.log 2>/dev/null || true
+
+    - name: Check database tests ran
+      run: |
+        db_logs=$(grep -l 'LBBS_TEST_DB_' tests/test_*.c | sed 's#tests/\(.*\)\.c#tests/\1.log#')
+        if grep -H '^SKIP:' $db_logs; then
+          echo "database-backed tests were skipped in the coverage job" >&2
+          exit 1
+        fi
+
+    - name: Generate coverage report
+      run: python3 tests/gcov_report.py | tee coverage.txt
+
+    - name: Publish coverage summary
+      run: cat coverage.txt >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Upload coverage report
+      uses: actions/upload-artifact@v7
+      with:
+        name: coverage-report
+        path: coverage.txt
+
+    - name: Stop database
+      if: always()
+      run: docker rm -f lbbs-db || true

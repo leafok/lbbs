@@ -1,45 +1,43 @@
-/***************************************************************************
-						  user_priv.h  -  description
-							 -------------------
-	Copyright            : (C) 2004-2025 by Leaflet
-	Email                : leaflet@leafok.com
- ***************************************************************************/
-
-/***************************************************************************
- *                                                                         *
- *   This program is free software; you can redistribute it and/or modify  *
- *   it under the terms of the GNU General Public License as published by  *
- *   the Free Software Foundation; either version 3 of the License, or     *
- *   (at your option) any later version.                                   *
- *                                                                         *
- ***************************************************************************/
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/*
+ * user_priv
+ *   - basic operations of user privilege
+ *
+ * Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
+ */
 
 #ifndef _USER_PRIV_H_
 #define _USER_PRIV_H_
 
 #include "bbs.h"
-#include <mysql/mysql.h>
+#include <mysql.h>
 
 // User privilege
-#define S_NONE 0x0
-#define S_LIST 0x1
-#define S_GETEXP 0x2
-#define S_POST 0x4
-#define S_MSG 0x8
-#define S_MAN_S 0x20
-#define S_MAN_M 0x60 //(0x40 | 0x20)
-#define S_ADMIN 0xe0 //(0x80 | 0x40 | 0x20)
-#define S_ALL 0xff
-#define S_DEFAULT 0x3 // 0x1 | 0x2
+enum user_priv_t
+{
+	S_NONE = 0x0,
+	S_LIST = 0x1,
+	S_GETEXP = 0x2,
+	S_POST = 0x4,
+	S_MSG = 0x8,
+	S_MAN_S = 0x20,
+	S_MAN_M = 0x60, //(0x40 | 0x20)
+	S_ADMIN = 0xe0, //(0x80 | 0x40 | 0x20)
+	S_ALL = 0xff,
+	S_DEFAULT = 0x3, // 0x1 | 0x2
+};
 
-#define P_GUEST 0x0		//ÓÎ¿Í
-#define P_USER 0x1		//ÆÕÍ¨ÓÃ»§
-//#define P_AUTH_USER 0x2 // Reserved
-#define P_MAN_S 0x4		//¸±°æÖ÷
-#define P_MAN_M 0x8		//Õý°æÖ÷
-#define P_MAN_C 0x10	// Reserved
-#define P_ADMIN_S 0x20	//¸±ÏµÍ³¹ÜÀíÔ±
-#define P_ADMIN_M 0x40	//Ö÷ÏµÍ³¹ÜÀíÔ±
+enum user_level_t
+{
+	P_GUEST = 0x0,	   // æ¸¸å®¢
+	P_USER = 0x1,	   // æ™®é€šç”¨æˆ·
+	P_AUTH_USER = 0x2, // Reserved
+	P_MAN_S = 0x4,	   // å‰¯ç‰ˆä¸»
+	P_MAN_M = 0x8,	   // æ­£ç‰ˆä¸»
+	P_MAN_C = 0x10,	   // Reserved
+	P_ADMIN_S = 0x20,  // å‰¯ç³»ç»Ÿç®¡ç†å‘˜
+	P_ADMIN_M = 0x40,  // ä¸»ç³»ç»Ÿç®¡ç†å‘˜
+};
 
 struct user_priv
 {
@@ -60,7 +58,7 @@ typedef struct user_priv BBS_user_priv;
 extern BBS_user_priv BBS_priv;
 
 // Check whether user level matches any bit in the given param
-inline int checklevel(BBS_user_priv *p_priv, int level)
+static inline int checklevel(BBS_user_priv *p_priv, int level)
 {
 	if (level == P_GUEST)
 	{
@@ -71,7 +69,7 @@ inline int checklevel(BBS_user_priv *p_priv, int level)
 }
 
 // Check whether user level is equal or greater than the given param
-inline int checklevel2(BBS_user_priv *p_priv, int level)
+static inline int checklevel2(BBS_user_priv *p_priv, int level)
 {
 	return ((p_priv->level >= level) ? 1 : 0);
 }
@@ -80,13 +78,13 @@ extern int setpriv(BBS_user_priv *p_priv, int sid, int priv, int is_favor);
 
 extern int getpriv(BBS_user_priv *p_priv, int sid, int *p_is_favor);
 
-inline int checkpriv(BBS_user_priv *p_priv, int sid, int priv)
+static inline int checkpriv(BBS_user_priv *p_priv, int sid, int priv)
 {
 	int is_favor = 0;
 	return (((getpriv(p_priv, sid, &is_favor) & priv)) == priv ? 1 : 0);
 }
 
-inline int is_favor(BBS_user_priv *p_priv, int sid)
+static inline int is_favor(BBS_user_priv *p_priv, int sid)
 {
 	int is_favor = 0;
 	getpriv(p_priv, sid, &is_favor);

@@ -1,18 +1,10 @@
-/***************************************************************************
-						  common.h  -  description
-							 -------------------
-	Copyright            : (C) 2004-2025 by Leaflet
-	Email                : leaflet@leafok.com
- ***************************************************************************/
-
-/***************************************************************************
- *                                                                         *
- *   This program is free software; you can redistribute it and/or modify  *
- *   it under the terms of the GNU General Public License as published by  *
- *   the Free Software Foundation; either version 3 of the License, or     *
- *   (at your option) any later version.                                   *
- *                                                                         *
- ***************************************************************************/
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/*
+ * common
+ *   - common definitions
+ *
+ * Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
+ */
 
 #ifndef _COMMON_H_
 #define _COMMON_H_
@@ -21,84 +13,118 @@
 #include <libssh/libssh.h>
 #include <libssh/server.h>
 
-#define LINE_BUFFER_LEN 1024
-#define FILE_PATH_LEN 4096
+#ifdef LBBS_GCOV_FLUSH
+extern void __gcov_dump(void);
+#define lbbs_gcov_flush() __gcov_dump()
+#else
+#define lbbs_gcov_flush() ((void)0)
+#endif
+
+enum common_constant_t
+{
+    LINE_BUFFER_LEN = 1024,
+    FILE_PATH_LEN = 4096,
+    FILE_NAME_LEN = 256,
+
+    // Largest article content the editor and the article cache handle, in bytes
+    ARTICLE_CONTENT_MAX_LEN = 1024 * 1024 * 4, // 4MB
+
+    // Screen
+    SCREEN_ROWS = 24,
+    SCREEN_COLS = 80,
+
+    TAB_SIZE = 4,
+
+    // Network
+    MAX_CLIENT_LIMIT = 10000,
+    MAX_CLIENT_PER_IP_LIMIT = 10000,
+    IP_ADDR_LEN = 50,
+    MAX_EVENTS = 10,
+};
 
 // Version
-#define APP_NAME "LBBS"
-#define APP_VER "1.1.0"
-#define APP_INFO (APP_NAME " version " APP_VER " build on " __DATE__ " " __TIME__)
+extern const char APP_INFO[];
+extern const char COPYRIGHT_INFO[];
 
 // Enviroment
-#define CONF_BBSD "conf/bbsd.conf"
-#define CONF_MENU "var/menu_merged.conf"
-#define CONF_BBSNET "conf/bbsnet.conf"
-#define SSH_HOST_KEYFILE "conf/ssh_host_rsa_key"
+extern const char CONF_BBSD[];
+extern const char CONF_MENU[];
+extern const char CONF_BBSNET[];
+extern const char CONF_BWF[];
+extern const char CONF_DENY_REG[];
+extern const char CONF_TOP10_MENU[];
+extern const char SSH_HOST_RSA_KEY_FILE[];
+extern const char SSH_HOST_ED25519_KEY_FILE[];
+extern const char SSH_HOST_ECDSA_KEY_FILE[];
+extern const char SSH_KNOWN_HOSTS_FILE[];
 
-#define LOG_FILE_INFO "log/bbsd.log"
-#define LOG_FILE_ERROR "log/error.log"
+extern const char LOG_FILE_INFO[];
+extern const char LOG_FILE_ERROR[];
 
-#define DATA_WELCOME "data/welcome.txt"
-#define DATA_REGISTER "data/register.txt"
-#define DATA_GOODBYE "data/goodbye.txt"
-#define DATA_LICENSE "data/license.txt"
-#define DATA_COPYRIGHT "data/copyright.txt"
-#define DATA_LOGIN_ERROR "data/login_error.txt"
-#define DATA_ACTIVE_BOARD "data/active_board.txt"
-#define DATA_READ_HELP "data/read_help.txt"
+extern const char DATA_WELCOME[];
+extern const char DATA_GOODBYE[];
+extern const char DATA_EULA[];
+extern const char DATA_LICENSE[];
+extern const char DATA_COPYRIGHT[];
+extern const char DATA_VERSION[];
+extern const char DATA_LOGIN_ERROR[];
+extern const char DATA_ACTIVE_BOARD[];
+extern const char DATA_ARTICLE_HELP[];
+extern const char DATA_READER_HELP[];
+extern const char DATA_USER_HELP[];
+extern const char DATA_MAIL_HELP[];
+extern const char DATA_EDITOR_HELP[];
 
-#define VAR_BBS_TOP "var/bbs_top.txt"
+extern const char VAR_BBS_TOP[];
 
-#define VAR_ARTICLE_BLOCK_SHM "var/article_block_shm.~"
-#define VAR_SECTION_LIST_SHM "var/section_list_shm.~"
-#define VAR_TRIE_DICT_SHM "var/trie_dict_shm.~"
+extern const char VAR_ARTICLE_BLOCK_SHM[];
+extern const char VAR_SECTION_LIST_SHM[];
+extern const char VAR_TRIE_DICT_SHM[];
+extern const char VAR_USER_LIST_SHM[];
+extern const char VAR_MAIL_UNREAD_SHM[];
 
-#define VAR_ARTICLE_CACHE_DIR "var/articles/"
+// The lock that keeps one install directory to a single bbsd, see bbsd_instance_lock()
+extern const char VAR_BBSD_LOCK[];
+
+extern const char VAR_ARTICLE_CACHE_DIR[];
+extern const char VAR_EDIT_TEMP_DIR[];
+extern const char VAR_GEN_EX_MENU_DIR[];
+extern const char VAR_SECTION_AID_LOC_DIR[];
 
 // File loader
 extern const char *data_files_load_startup[];
-extern int data_files_load_startup_count;
-
-// Screen
-#define SCREEN_ROWS 24
-#define SCREEN_COLS 80
+extern const int data_files_load_startup_count;
 
 // Network
-#define MAX_CLIENT_LIMIT 2000
-#define MAX_CLIENT_PER_IP_LIMIT 100
-#define IP_ADDR_LEN 50
-#define MAX_EVENTS 10
-
-// User
-#define BBS_MAX_USER_LIMIT 100000
-
-extern int socket_server[2];
-extern int socket_client;
 extern char hostaddr_client[IP_ADDR_LEN];
 extern int port_client;
 
 // SSHv2
 extern int SSH_v2;
-extern ssh_bind sshbind;
 extern ssh_session SSH_session;
 extern ssh_channel SSH_channel;
+extern ssh_event SSH_event;
 
-extern const char *get_time_str(char *string, size_t length);
+// WebSocket
+extern int WS_v2;
 
 // Signal handler
 extern void sig_hup_handler(int);
 extern void sig_term_handler(int);
 extern void sig_chld_handler(int);
 
+// Instance lock
+// Returns 0 once the directory is held for this process, -1 with EWOULDBLOCK when another bbsd
+// started from it still holds it. The caller logs the failure; errno is left as the kernel set it.
+extern int bbsd_instance_lock(const char *path);
+extern void bbsd_instance_unlock(void);
+
 // System
 extern volatile int SYS_server_exit;
+extern volatile int SYS_loader_process_count;
 extern volatile int SYS_child_process_count;
 extern volatile int SYS_child_exit;
 extern volatile int SYS_conf_reload;
-extern volatile int SYS_data_file_reload;
-extern volatile int SYS_section_list_reload;
-
-// Network
-extern const char *ip_mask(char *s, int level, char mask);
+extern volatile int SYS_shutdown_incomplete;
 
 #endif //_COMMON_H_

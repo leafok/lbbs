@@ -1,18 +1,10 @@
-/***************************************************************************
-						  menu.h  -  description
-							 -------------------
-	Copyright            : (C) 2004-2025 by Leaflet
-	Email                : leaflet@leafok.com
- ***************************************************************************/
-
-/***************************************************************************
- *                                                                         *
- *   This program is free software; you can redistribute it and/or modify  *
- *   it under the terms of the GNU General Public License as published by  *
- *   the Free Software Foundation; either version 3 of the License, or     *
- *   (at your option) any later version.                                   *
- *                                                                         *
- ***************************************************************************/
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/*
+ * menu
+ *   - configurable user interactive menu feature
+ *
+ * Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
+ */
 
 #ifndef _MENU_H_
 #define _MENU_H_
@@ -22,17 +14,25 @@
 #include "trie_dict.h"
 #include <stdint.h>
 
-#define MAX_MENU_NAME_LENGTH 30
-#define MAX_ITEMS_PER_MENU 256
-#define MAX_MENUITEM_NAME_LENGTH 256
-#define MAX_MENUITEM_TEXT_LENGTH 100
-#define MAX_MENUITEM_ACTION_LENGTH 30
-#define MAX_MENUTITLE_TEXT_LENGTH 50
-#define MAX_MENU_SCR_NAME_LENGTH 20
-#define MAX_MENU_SCR_BUF_LENGTH 2000
-#define MAX_MENUS 256
-#define MAX_MENUITEMS 5120
-#define MAX_MENU_DEPTH 50
+// A background whose glyphs are ambiguous-width gets a sibling screen named with this suffix,
+// padded so that a variable-width client measures it like the base screen; the loader records
+// both ids and the display picks by UTF8_fixed_width
+#define MENU_SCREEN_VARIANT_SUFFIX "_eaw"
+
+enum menu_constant_t
+{
+	MAX_MENU_NAME_LENGTH = 30,
+	MAX_ITEMS_PER_MENU = 256,
+	MAX_MENUITEM_NAME_LENGTH = 256,
+	MAX_MENUITEM_TEXT_LENGTH = 200,
+	MAX_MENUITEM_ACTION_LENGTH = 30,
+	MAX_MENUTITLE_TEXT_LENGTH = 100,
+	MAX_MENU_SCR_NAME_LENGTH = 20,
+	MAX_MENU_SCR_BUF_LENGTH = 2000,
+	MAX_MENUS = 256,
+	MAX_MENUITEMS = 5120,
+	MAX_MENU_DEPTH = 50,
+};
 
 typedef uint64_t MENU_ID;
 typedef uint64_t MENU_ITEM_ID;
@@ -73,6 +73,7 @@ struct menu_t
 	MENU_TITLE title;
 	char screen_name[MAX_MENU_SCR_NAME_LENGTH];
 	MENU_SCREEN_ID screen_id;
+	MENU_SCREEN_ID screen_id_eaw;
 	int8_t screen_show;
 	int16_t screen_row, screen_col;
 	MENU_ITEM_ID items[MAX_ITEMS_PER_MENU];
@@ -86,7 +87,8 @@ typedef struct menu_t MENU;
 
 struct menu_set_t
 {
-	int shmid;
+	char shm_name[FILE_NAME_LEN];
+	size_t shm_size;
 	void *p_reserved;
 	void *p_menu_pool;
 	void *p_menu_item_pool;
@@ -105,14 +107,17 @@ struct menu_set_t
 	int16_t menu_item_r_row[MAX_ITEMS_PER_MENU];
 	int16_t menu_item_r_col[MAX_ITEMS_PER_MENU];
 	int16_t menu_item_page_id[MAX_ITEMS_PER_MENU];
+	int8_t allow_exit;
 };
 typedef struct menu_set_t MENU_SET;
 
-extern MENU_SET *p_bbs_menu;
+extern MENU_SET bbs_menu;
+extern MENU_SET top10_menu;
 
 extern int load_menu(MENU_SET *p_menu_set, const char *conf_file);
 extern int unload_menu(MENU_SET *p_menu_set);
 
+extern int get_menu_shm_readonly(MENU_SET *p_menu_set);
 extern int set_menu_shm_readonly(MENU_SET *p_menu_set);
 extern int detach_menu_shm(MENU_SET *p_menu_set);
 
@@ -120,43 +125,48 @@ extern int display_menu_cursor(MENU_SET *p_menu_set, int show);
 extern int menu_control(MENU_SET *p_menu_set, int key);
 extern int display_menu(MENU_SET *p_menu_set);
 
-inline MENU *get_menu(MENU_SET *p_menu_set, const char *menu_name)
+// The menu name dictionary holds the id of the menu, so the id has to go through the pool
+// before it is a MENU pointer
+static inline MENU *get_menu_by_id(MENU_SET *p_menu_set, MENU_ID menu_id)
 {
-	MENU *value = NULL;
-
-	trie_dict_get(p_menu_set->p_menu_name_dict, menu_name, (int64_t *)&value);
-
-	return ((MENU *)value);
-}
-
-inline MENU *get_menu_by_id(MENU_SET *p_menu_set, MENU_ID menu_id)
-{
-	if (menu_id < 0 || menu_id >= p_menu_set->menu_count)
+	if (p_menu_set->menu_count <= 0 || menu_id >= (uint64_t) p_menu_set->menu_count)
 	{
 		return NULL;
 	}
 
-	return (p_menu_set->p_menu_pool + sizeof(MENU) * menu_id);
+	return (MENU *)((char *)(p_menu_set->p_menu_pool) + sizeof(MENU) * (size_t)menu_id);
 }
 
-inline MENU_ITEM *get_menu_item_by_id(MENU_SET *p_menu_set, MENU_ITEM_ID menu_item_id)
+static inline MENU *get_menu(MENU_SET *p_menu_set, const char *menu_name)
+{
+	int64_t menu_id = -1;
+
+	if (trie_dict_get(p_menu_set->p_menu_name_dict, menu_name, &menu_id) != 1)
+	{
+		return NULL;
+	}
+
+	return get_menu_by_id(p_menu_set, (MENU_ID)menu_id);
+}
+
+static inline MENU_ITEM *get_menu_item_by_id(MENU_SET *p_menu_set, MENU_ITEM_ID menu_item_id)
 {
 	if (menu_item_id < 0 || menu_item_id >= p_menu_set->menu_item_count)
 	{
 		return NULL;
 	}
 
-	return (p_menu_set->p_menu_item_pool + sizeof(MENU_ITEM) * menu_item_id);
+	return (MENU_ITEM *)((char *)(p_menu_set->p_menu_item_pool) + sizeof(MENU_ITEM) * menu_item_id);
 }
 
-inline MENU_SCREEN *get_menu_screen_by_id(MENU_SET *p_menu_set, MENU_SCREEN_ID menu_screen_id)
+static inline MENU_SCREEN *get_menu_screen_by_id(MENU_SET *p_menu_set, MENU_SCREEN_ID menu_screen_id)
 {
 	if (menu_screen_id < 0 || menu_screen_id >= p_menu_set->menu_screen_count)
 	{
 		return NULL;
 	}
 
-	return (p_menu_set->p_menu_screen_pool + sizeof(MENU_ITEM) * menu_screen_id);
+	return (MENU_SCREEN *)((char *)(p_menu_set->p_menu_screen_pool) + sizeof(MENU_SCREEN) * menu_screen_id);
 }
 
 #endif //_MENU_H_

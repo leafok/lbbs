@@ -1,22 +1,21 @@
-/***************************************************************************
-						article_post.c  -  description
-							 -------------------
-	copyright            : (C) 2004-2025 by Leaflet
-	email                : leaflet@leafok.com
- ***************************************************************************/
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/*
+ * article_post
+ *   - user interactive feature to post / modify / reply article
+ *
+ * Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
+ */
 
-/***************************************************************************
- *                                                                         *
- *   This program is free software; you can redistribute it and/or modify  *
- *   it under the terms of the GNU General Public License as published by  *
- *   the Free Software Foundation; either version 3 of the License, or     *
- *   (at your option) any later version.                                   *
- *                                                                         *
- ***************************************************************************/
+#ifdef HAVE_CONFIG_H
+#include "config.h"
+#endif
 
 #include "article_cache.h"
 #include "article_post.h"
+#include "article_store.h"
 #include "bbs.h"
+#include "bwf.h"
+#include "compose.h"
 #include "database.h"
 #include "editor.h"
 #include "io.h"
@@ -29,12 +28,11 @@
 #include <stdlib.h>
 #include <time.h>
 
-#define TITLE_INPUT_MAX_LEN 74
-#define ARTICLE_CONTENT_MAX_LEN 1024 * 1024 * 4 // 4MB
-#define ARTICLE_QUOTE_MAX_LINES 20
-#define ARTICLE_QUOTE_LINE_MAX_LEN 76
-
-#define MODIFY_DT_MAX_LEN 50
+enum _article_post_constant_t
+{
+	TITLE_INPUT_MAX_LEN = 72,
+	MODIFY_DT_MAX_LEN = 50,
+};
 
 int article_post(const SECTION_LIST *p_section, ARTICLE *p_article_new)
 {
@@ -42,30 +40,30 @@ int article_post(const SECTION_LIST *p_section, ARTICLE *p_article_new)
 	MYSQL_RES *rs = NULL;
 	MYSQL_ROW row;
 	char sql[SQL_BUFFER_LEN];
-	char *sql_content = NULL;
 	EDITOR_DATA *p_editor_data = NULL;
-	char title_input[TITLE_INPUT_MAX_LEN + 1];
-	char title_f[BBS_article_title_max_len * 2 + 1];
+	char title_input[BBS_article_title_max_len + 1];
 	char *content = NULL;
-	char *content_f = NULL;
 	long len_content;
-	char nickname_f[BBS_nickname_max_len * 2 + 1];
 	int sign_id = 0;
+	int reply_note = 1;
+	int compose_ret;
 	long len;
+	int resized;
 	int ch;
 	char *p, *q;
 	long ret = 0;
 
 	if (p_section == NULL || p_article_new == NULL)
 	{
-		log_error("NULL pointer error\n");
+		log_error("NULL pointer error");
+		return -1;
 	}
 
 	if (!checkpriv(&BBS_priv, p_section->sid, S_POST))
 	{
 		clearscr();
 		moveto(1, 1);
-		prints("ÄúÃ»ÓĞÈ¨ÏŞÔÚ±¾°æ¿é·¢±íÎÄÕÂ\n");
+		prints("æ‚¨æ²¡æœ‰æƒé™åœ¨æœ¬ç‰ˆå—å‘è¡¨æ–‡ç« \n");
 		press_any_key();
 
 		return 0;
@@ -78,7 +76,7 @@ int article_post(const SECTION_LIST *p_section, ARTICLE *p_article_new)
 	p_editor_data = editor_data_load("");
 	if (p_editor_data == NULL)
 	{
-		log_error("editor_data_load() error\n");
+		log_error("editor_data_load() error");
 		ret = -1;
 		goto cleanup;
 	}
@@ -87,37 +85,53 @@ int article_post(const SECTION_LIST *p_section, ARTICLE *p_article_new)
 	for (ch = 'T'; !SYS_server_exit;)
 	{
 		clearscr();
-		moveto(21, 1);
-		prints("·¢±íÎÄÕÂÓÚ %s[%s] ÌÖÂÛÇø£¬ÀàĞÍ: %s", p_section->stitle, p_section->sname, (p_article_new->transship ? "×ªÔØ" : "Ô­´´"));
-		moveto(22, 1);
-		prints("±êÌâ: %s", (p_article_new->title[0] == '\0' ? "[ÎŞ]" : p_article_new->title));
-		moveto(23, 1);
-		prints("Ê¹ÓÃµÚ [1;32m%d[m ¸öÇ©Ãû", sign_id);
+		moveto(screen_rows - 3, 1);
+		prints("å‘è¡¨æ–‡ç« äº %s[%s] è®¨è®ºåŒºï¼Œç±»å‹: %sï¼Œå›å¤é€šçŸ¥: %s",
+			   p_section->stitle, p_section->sname,
+			   (p_article_new->transship ? "è½¬è½½" : "åŸåˆ›"),
+			   (reply_note ? "å¼€å¯" : "å…³é—­"));
+		moveto(screen_rows - 2, 1);
+		prints("æ ‡é¢˜: %s", (p_article_new->title[0] == '\0' ? "[æ— ]" : p_article_new->title));
+		moveto(screen_rows - 1, 1);
+		prints("ä½¿ç”¨ç¬¬ [1;32m%d[m ä¸ªç­¾å", sign_id);
 
 		if (toupper(ch) != 'T')
 		{
-			prints("    °´[1;32m0[m~[1;32m3[mÑ¡Ç©Ãûµµ(0±íÊ¾²»Ê¹ÓÃ)");
+			prints("    æŒ‰[1;32m0[m~[1;32m3[mé€‰ç­¾åæ¡£(0è¡¨ç¤ºä¸ä½¿ç”¨)");
 
-			moveto(24, 1);
-			prints("[1;32mT[m¸Ä±êÌâ, [1;32mC[mÈ¡Ïû, [1;32mZ[mÉèÎª×ªÔØ, [1;32mY[mÉèÎªÔ­´´, [1;32mEnter[m¼ÌĞø: ");
+			moveto(screen_rows, 1);
+			prints("[1;32mT[mæ”¹æ ‡é¢˜, [1;32mC[må–æ¶ˆ, [1;32mZ[mè®¾ä¸º%s, [1;32mN[m%s, [1;32mEnter[mç»§ç»­: ",
+				   (p_article_new->transship ? "åŸåˆ›" : "è½¬è½½"),
+				   (reply_note ? "å…³é—­å›å¤é€šçŸ¥" : "å¼€å¯å›å¤é€šçŸ¥"));
 			iflush();
 			ch = 0;
 		}
 
-		for (; !SYS_server_exit; ch = igetch_t(MAX_DELAY_TIME))
+		while (!SYS_server_exit)
 		{
+			if (ch == KEY_RESIZE)
+			{
+				ch = 0;
+				break;
+			}
 			switch (toupper(ch))
 			{
 			case KEY_NULL:
 			case KEY_TIMEOUT:
 				goto cleanup;
 			case CR:
-				igetch_reset();
 				break;
 			case 'T':
-				moveto(24, 1);
-				clrtoeol();
-				len = get_data(24, 1, "±êÌâ: ", title_input, TITLE_INPUT_MAX_LEN, 1);
+				len = get_data_ex(screen_rows, 1, "æ ‡é¢˜: ", title_input, sizeof(title_input), TITLE_INPUT_MAX_LEN, &resized);
+				if (len < 0)
+				{
+					goto cleanup;
+				}
+				if (resized)
+				{
+					ch = 'T';
+					break;
+				}
 				for (p = title_input; *p == ' '; p++)
 					;
 				for (q = title_input + len; q > p && *(q - 1) == ' '; q--)
@@ -126,6 +140,15 @@ int article_post(const SECTION_LIST *p_section, ARTICLE *p_article_new)
 				len = q - p;
 				if (*p != '\0')
 				{
+					if ((ret = check_badwords(p, '*')) < 0)
+					{
+						log_error("check_badwords(title) error");
+					}
+					else if (ret > 0)
+					{
+						memcpy(title_input, p, (size_t)len + 1);
+						continue;
+					}
 					memcpy(p_article_new->title, p, (size_t)len + 1);
 					memcpy(title_input, p_article_new->title, (size_t)len + 1);
 				}
@@ -134,14 +157,14 @@ int article_post(const SECTION_LIST *p_section, ARTICLE *p_article_new)
 			case 'C':
 				clearscr();
 				moveto(1, 1);
-				prints("È¡Ïû...");
+				prints("å–æ¶ˆ...");
 				press_any_key();
 				goto cleanup;
-			case 'Y':
-				p_article_new->transship = 0;
-				break;
 			case 'Z':
-				p_article_new->transship = 1;
+				p_article_new->transship = (p_article_new->transship ? 0 : 1);
+				break;
+			case 'N':
+				reply_note = (reply_note ? 0 : 1);
 				break;
 			case '0':
 			case '1':
@@ -150,6 +173,7 @@ int article_post(const SECTION_LIST *p_section, ARTICLE *p_article_new)
 				sign_id = ch - '0';
 				break;
 			default: // Invalid selection
+				ch = igetch_t(BBS_max_user_idle_time);
 				continue;
 			}
 
@@ -161,48 +185,17 @@ int article_post(const SECTION_LIST *p_section, ARTICLE *p_article_new)
 			continue;
 		}
 
-		for (ch = 'E'; !SYS_server_exit && toupper(ch) == 'E';)
+		compose_ret = compose_editor_loop(p_editor_data, "(S)å‘é€, (C)å–æ¶ˆ, (T)æ›´æ”¹æ ‡é¢˜ or (E)å†ç¼–è¾‘? [S]: ");
+		if (compose_ret == COMPOSE_EDITOR_TITLE)
 		{
-			editor_display(p_editor_data);
-
-			clearscr();
-			moveto(1, 1);
-			prints("(S)·¢ËÍ, (C)È¡Ïû, (T)¸ü¸Ä±êÌâ or (E)ÔÙ±à¼­? [S]: ");
-			iflush();
-
-			for (ch = 0; !SYS_server_exit; ch = igetch_t(MAX_DELAY_TIME))
-			{
-				switch (toupper(ch))
-				{
-				case KEY_NULL:
-				case KEY_TIMEOUT:
-					goto cleanup;
-				case CR:
-					igetch_reset();
-				case 'S':
-					break;
-				case 'C':
-					clearscr();
-					moveto(1, 1);
-					prints("È¡Ïû...");
-					press_any_key();
-					goto cleanup;
-				case 'T':
-					break;
-				case 'E':
-					break;
-				default: // Invalid selection
-					continue;
-				}
-
-				break;
-			}
+			ch = 'T';
+			continue;
 		}
-
-		if (toupper(ch) != 'T')
+		if (compose_ret != COMPOSE_EDITOR_SEND)
 		{
-			break;
+			goto cleanup;
 		}
+		break;
 	}
 
 	if (SYS_server_exit) // Do not save data on shutdown
@@ -213,7 +206,7 @@ int article_post(const SECTION_LIST *p_section, ARTICLE *p_article_new)
 	content = malloc(ARTICLE_CONTENT_MAX_LEN);
 	if (content == NULL)
 	{
-		log_error("malloc(content) error: OOM\n");
+		log_error("malloc(content) error: OOM");
 		ret = -1;
 		goto cleanup;
 	}
@@ -221,7 +214,14 @@ int article_post(const SECTION_LIST *p_section, ARTICLE *p_article_new)
 	len_content = editor_data_save(p_editor_data, content, ARTICLE_CONTENT_MAX_LEN);
 	if (len_content < 0)
 	{
-		log_error("editor_data_save() error\n");
+		log_error("editor_data_save() error");
+		ret = -1;
+		goto cleanup;
+	}
+
+	if (check_badwords(content, '*') < 0)
+	{
+		log_error("check_badwords(content) error");
 		ret = -1;
 		goto cleanup;
 	}
@@ -229,7 +229,7 @@ int article_post(const SECTION_LIST *p_section, ARTICLE *p_article_new)
 	db = db_open();
 	if (db == NULL)
 	{
-		log_error("db_open() error: %s\n", mysql_error(db));
+		log_error("db_open() error");
 		ret = -1;
 		goto cleanup;
 	}
@@ -242,157 +242,76 @@ int article_post(const SECTION_LIST *p_section, ARTICLE *p_article_new)
 
 		if (mysql_query(db, sql) != 0)
 		{
-			log_error("Query sign error: %s\n", mysql_error(db));
+			log_error("Query sign error: %s", mysql_error(db));
 			ret = -1;
 			goto cleanup;
 		}
 		if ((rs = mysql_use_result(db)) == NULL)
 		{
-			log_error("Get sign data failed\n");
+			log_error("Get sign data failed");
 			ret = -1;
 			goto cleanup;
 		}
 
-		if ((row = mysql_fetch_row(rs)))
+		if ((row = mysql_fetch_row(rs)) && row[0] != NULL)
 		{
 			len_content += snprintf(content + len_content,
 									ARTICLE_CONTENT_MAX_LEN - (size_t)len_content,
 									"\n\n--\n%s\n", row[0]);
+			if (len_content >= (long)ARTICLE_CONTENT_MAX_LEN)
+			{
+				// snprintf truncated: the signature filled the rest of content
+				len_content = (long)ARTICLE_CONTENT_MAX_LEN - 1;
+			}
 		}
 		mysql_free_result(rs);
 		rs = NULL;
 	}
 
-	// Begin transaction
-	if (mysql_query(db, "SET autocommit=0") != 0)
+	// Persist content + article + exp + op-log in one transaction
+	article_store_req store_req;
+	article_store_res store_res;
+
+	memset(&store_req, 0, sizeof(store_req));
+	store_req.sid = p_section->sid;
+	store_req.tid = 0;
+	store_req.parent_aid = 0;
+	store_req.uid = BBS_priv.uid;
+	store_req.sys_id = BBS_sys_id;
+	store_req.username = BBS_username;
+	store_req.nickname = BBS_nickname;
+	store_req.title = p_article_new->title;
+	store_req.content = content;
+	store_req.content_len = (int32_t)len_content;
+	store_req.transship = p_article_new->transship;
+	store_req.sub_ip = hostaddr_client;
+	store_req.reply_note = reply_note;
+	store_req.exp_snapshot = BBS_user_exp;
+	store_req.icon = 1;
+	store_req.exp_delta = (checkpriv(&BBS_priv, p_section->sid, S_GETEXP)
+							   ? (p_article_new->transship ? 5 : 15)
+							   : 0);
+	store_req.notify = 0;
+
+	if (article_store_write(db, &store_req, &store_res) != 0)
 	{
-		log_error("SET autocommit=0 error: %s\n", mysql_error(db));
+		log_error("article_store_write() error");
 		ret = -1;
 		goto cleanup;
 	}
 
-	if (mysql_query(db, "BEGIN") != 0)
-	{
-		log_error("Begin transaction error: %s\n", mysql_error(db));
-		ret = -1;
-		goto cleanup;
-	}
-
-	// Secure SQL parameters
-	content_f = malloc((size_t)len_content * 2 + 1);
-	if (content_f == NULL)
-	{
-		log_error("malloc(content_f) error: OOM\n");
-		ret = -1;
-		goto cleanup;
-	}
-
-	mysql_real_escape_string(db, nickname_f, BBS_nickname, (unsigned long)strnlen(BBS_nickname, sizeof(BBS_nickname)));
-	mysql_real_escape_string(db, title_f, p_article_new->title, strnlen(p_article_new->title, sizeof(p_article_new->title)));
-	mysql_real_escape_string(db, content_f, content, (unsigned long)len_content);
+	p_article_new->aid = store_res.aid;
+	p_article_new->cid = store_res.cid;
 
 	free(content);
 	content = NULL;
-
-	// Add content
-	sql_content = malloc(SQL_BUFFER_LEN + (size_t)len_content * 2 + 1);
-	if (sql_content == NULL)
-	{
-		log_error("malloc(sql_content) error: OOM\n");
-		ret = -1;
-		goto cleanup;
-	}
-
-	snprintf(sql_content, SQL_BUFFER_LEN + (size_t)len_content * 2 + 1,
-			 "INSERT INTO bbs_content(AID, content) values(0, '%s')",
-			 content_f);
-
-	free(content_f);
-	content_f = NULL;
-
-	if (mysql_query(db, sql_content) != 0)
-	{
-		log_error("Add article content error: %s\n", mysql_error(db));
-		ret = -1;
-		goto cleanup;
-	}
-
-	p_article_new->cid = (int32_t)mysql_insert_id(db);
-
-	free(sql_content);
-	sql_content = NULL;
-
-	// Add article
-	snprintf(sql, sizeof(sql),
-			 "INSERT INTO bbs(SID, TID, UID, username, nickname, title, CID, transship, "
-			 "sub_dt, sub_ip, reply_note, exp, last_reply_dt, icon, length) "
-			 "VALUES(%d, 0, %d, '%s', '%s', '%s', %d, %d, NOW(), '%s', 1, %d, NOW(), 1, %ld)",
-			 p_section->sid, BBS_priv.uid, BBS_username, nickname_f, title_f,
-			 p_article_new->cid, p_article_new->transship, hostaddr_client, BBS_user_exp, len_content);
-
-	if (mysql_query(db, sql) != 0)
-	{
-		log_error("Add article error: %s\n", mysql_error(db));
-		ret = -1;
-		goto cleanup;
-	}
-
-	p_article_new->aid = (int32_t)mysql_insert_id(db);
-
-	// Link content to article
-	snprintf(sql, sizeof(sql),
-			 "UPDATE bbs_content SET AID = %d WHERE CID = %d",
-			 p_article_new->aid, p_article_new->cid);
-
-	if (mysql_query(db, sql) != 0)
-	{
-		log_error("Update content error: %s\n", mysql_error(db));
-		ret = -1;
-		goto cleanup;
-	}
-
-	// Add exp
-	if (checkpriv(&BBS_priv, p_section->sid, S_GETEXP)) // Except in test section
-	{
-		snprintf(sql, sizeof(sql),
-				 "UPDATE user_pubinfo SET exp = exp + %d WHERE UID = %d",
-				 (p_article_new->transship ? 5 : 15), BBS_priv.uid);
-
-		if (mysql_query(db, sql) != 0)
-		{
-			log_error("Update exp error: %s\n", mysql_error(db));
-			ret = -1;
-			goto cleanup;
-		}
-	}
-
-	// Add log
-	snprintf(sql, sizeof(sql),
-			 "INSERT INTO bbs_article_op(AID, UID, type, op_dt, op_ip)"
-			 "VALUES(%d, %d, 'A', NOW(), '%s')",
-			 p_article_new->aid, BBS_priv.uid, hostaddr_client);
-
-	if (mysql_query(db, sql) != 0)
-	{
-		log_error("Add log error: %s\n", mysql_error(db));
-		ret = -1;
-		goto cleanup;
-	}
-
-	// Commit transaction
-	if (mysql_query(db, "COMMIT") != 0)
-	{
-		log_error("Commit transaction error: %s\n", mysql_error(db));
-		ret = -1;
-		goto cleanup;
-	}
 
 	mysql_close(db);
 	db = NULL;
 
 	clearscr();
 	moveto(1, 1);
-	prints("·¢ËÍÍê³É£¬ĞÂÎÄÕÂÍ¨³£»áÔÚ%dÃëºó¿É¼û", BBS_section_list_load_interval);
+	prints("å‘é€å®Œæˆï¼Œæ–°æ–‡ç« é€šå¸¸ä¼šåœ¨%dç§’åå¯è§", BBS_section_list_load_interval);
 	press_any_key();
 	ret = 1; // Success
 
@@ -402,9 +321,7 @@ cleanup:
 	// Cleanup buffers
 	editor_data_cleanup(p_editor_data);
 
-	free(sql_content);
 	free(content);
-	free(content_f);
 
 	return (int)ret;
 }
@@ -419,6 +336,8 @@ int article_modify(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTI
 	char *content = NULL;
 	char *content_f = NULL;
 	long len_content;
+	int content_display_length;
+	int reply_note = 1;
 	int ch;
 	long ret = 0;
 	time_t now;
@@ -429,14 +348,15 @@ int article_modify(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTI
 
 	if (p_section == NULL || p_article == NULL)
 	{
-		log_error("NULL pointer error\n");
+		log_error("NULL pointer error");
+		return -1;
 	}
 
 	if (p_article->excerption) // Modify is not allowed
 	{
 		clearscr();
 		moveto(1, 1);
-		prints("¸ÃÎÄÕÂÎŞ·¨±»±à¼­£¬ÇëÁªÏµ°æÖ÷¡£");
+		prints("è¯¥æ–‡ç« æ— æ³•è¢«ç¼–è¾‘ï¼Œè¯·è”ç³»ç‰ˆä¸»ã€‚");
 		press_any_key();
 
 		return 0;
@@ -445,26 +365,26 @@ int article_modify(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTI
 	db = db_open();
 	if (db == NULL)
 	{
-		log_error("db_open() error: %s\n", mysql_error(db));
+		log_error("db_open() error");
 		ret = -1;
 		goto cleanup;
 	}
 
 	snprintf(sql, sizeof(sql),
-			 "SELECT bbs_content.CID, bbs_content.content "
+			 "SELECT bbs_content.CID, bbs_content.content, reply_note "
 			 "FROM bbs INNER JOIN bbs_content ON bbs.CID = bbs_content.CID "
 			 "WHERE bbs.AID = %d",
 			 p_article->aid);
 
 	if (mysql_query(db, sql) != 0)
 	{
-		log_error("Query article content error: %s\n", mysql_error(db));
+		log_error("Query article content error: %s", mysql_error(db));
 		ret = -1;
 		goto cleanup;
 	}
 	if ((rs = mysql_use_result(db)) == NULL)
 	{
-		log_error("Get article content data failed\n");
+		log_error("Get article content data failed");
 		ret = -1;
 		goto cleanup;
 	}
@@ -474,7 +394,7 @@ int article_modify(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTI
 		content = malloc(ARTICLE_CONTENT_MAX_LEN);
 		if (content == NULL)
 		{
-			log_error("malloc(content) error: OOM\n");
+			log_error("malloc(content) error: OOM");
 			ret = -1;
 			goto cleanup;
 		}
@@ -488,14 +408,23 @@ int article_modify(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTI
 		p_editor_data = editor_data_load(content);
 		if (p_editor_data == NULL)
 		{
-			log_error("editor_data_load(aid=%d, cid=%d) error\n", p_article->aid, atoi(row[0]));
+			log_error("editor_data_load(aid=%d, cid=%d) error", p_article->aid, atoi(row[0]));
 			ret = -1;
 			goto cleanup;
 		}
 
 		free(content);
 		content = NULL;
+
+		reply_note = atoi(row[2]);
 	}
+	else
+	{
+		log_error("Article content not found (aid=%d)", p_article->aid);
+		ret = -1;
+		goto cleanup;
+	}
+
 	mysql_free_result(rs);
 	rs = NULL;
 
@@ -506,28 +435,32 @@ int article_modify(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTI
 	{
 		editor_display(p_editor_data);
 
-		clearscr();
-		moveto(1, 1);
-		prints("(S)±£´æ, (C)È¡Ïû or (E)ÔÙ±à¼­? [S]: ");
-		iflush();
-
-		for (ch = 0; !SYS_server_exit; ch = igetch_t(MAX_DELAY_TIME))
+		while (!SYS_server_exit)
 		{
+			clearscr();
+			moveto(1, 1);
+			prints("(S)ä¿å­˜, (C)å–æ¶ˆ, (N)%så›å¤é€šçŸ¥ or (E)å†ç¼–è¾‘? [S]: ",
+				   (reply_note ? "å…³é—­" : "å¼€å¯"));
+			iflush();
+
+			ch = igetch_t(BBS_max_user_idle_time);
 			switch (toupper(ch))
 			{
 			case KEY_NULL:
 			case KEY_TIMEOUT:
 				goto cleanup;
 			case CR:
-				igetch_reset();
 			case 'S':
 				break;
 			case 'C':
 				clearscr();
 				moveto(1, 1);
-				prints("È¡Ïû...");
+				prints("å–æ¶ˆ...");
 				press_any_key();
 				goto cleanup;
+			case 'N':
+				reply_note = (reply_note ? 0 : 1);
+				continue;
 			case 'E':
 				break;
 			default: // Invalid selection
@@ -547,31 +480,56 @@ int article_modify(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTI
 	content = malloc(ARTICLE_CONTENT_MAX_LEN);
 	if (content == NULL)
 	{
-		log_error("malloc(content) error: OOM\n");
+		log_error("malloc(content) error: OOM");
 		ret = -1;
 		goto cleanup;
 	}
 
-	len_content = editor_data_save(p_editor_data, content, ARTICLE_CONTENT_MAX_LEN - LINE_BUFFER_LEN);
+	len_content = editor_data_save(p_editor_data, content, (size_t)ARTICLE_CONTENT_MAX_LEN - LINE_BUFFER_LEN);
 	if (len_content < 0)
 	{
-		log_error("editor_data_save() error\n");
+		log_error("editor_data_save() error");
+		ret = -1;
+		goto cleanup;
+	}
+
+	if (check_badwords(content, '*') < 0)
+	{
+		log_error("check_badwords(content) error");
 		ret = -1;
 		goto cleanup;
 	}
 
 	time(&now);
 	localtime_r(&now, &tm_modify_dt);
-	strftime(str_modify_dt, sizeof(str_modify_dt), "%Y-%m-%d %H:%M:%S (UTC %z)", &tm_modify_dt);
+	{
+		char date_str[24] = ""; // Y-m-d H:i:s plus terminator
+		char tz_str[16] = "";
+		char tz_fmt[16] = "";
+
+		strftime(date_str, sizeof(date_str), "%Y-%m-%d %H:%M:%S", &tm_modify_dt);
+		if (strftime(tz_str, sizeof(tz_str), "%z", &tm_modify_dt) == 0)
+		{
+			// On failure the CRT leaves the buffer contents indeterminate; force termination
+			tz_str[0] = '\0';
+		}
+		// The marker reads the same as the web version's format P, which puts a colon in the offset
+		// tz_str is at most 15 bytes and a converted offset is 7 bytes, so tz_fmt always fits
+		str_tz_colon(tz_str, tz_fmt, sizeof(tz_fmt));
+		snprintf(str_modify_dt, sizeof(str_modify_dt), "%s (UTC %s)", date_str, tz_fmt);
+	}
 
 	len_content += snprintf(content + len_content, LINE_BUFFER_LEN,
-							"\n--\n¡ù ×÷ÕßÒÑÓÚ %s ĞŞ¸Ä±¾ÎÄ¡ù\n",
+							"\n--\nâ€» ä½œè€…å·²äº %s ä¿®æ”¹æœ¬æ–‡â€»\n",
 							str_modify_dt);
+
+	// Calculate display length of content
+	content_display_length = str_length(content, 1);
 
 	db = db_open();
 	if (db == NULL)
 	{
-		log_error("db_open() error: %s\n", mysql_error(db));
+		log_error("db_open() error");
 		ret = -1;
 		goto cleanup;
 	}
@@ -579,14 +537,14 @@ int article_modify(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTI
 	// Begin transaction
 	if (mysql_query(db, "SET autocommit=0") != 0)
 	{
-		log_error("SET autocommit=0 error: %s\n", mysql_error(db));
+		log_error("SET autocommit=0 error: %s", mysql_error(db));
 		ret = -1;
 		goto cleanup;
 	}
 
 	if (mysql_query(db, "BEGIN") != 0)
 	{
-		log_error("Begin transaction error: %s\n", mysql_error(db));
+		log_error("Begin transaction error: %s", mysql_error(db));
 		ret = -1;
 		goto cleanup;
 	}
@@ -595,12 +553,12 @@ int article_modify(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTI
 	content_f = malloc((size_t)len_content * 2 + 1);
 	if (content_f == NULL)
 	{
-		log_error("malloc(content_f) error: OOM\n");
+		log_error("malloc(content_f) error: OOM");
 		ret = -1;
 		goto cleanup;
 	}
 
-	mysql_real_escape_string(db, content_f, content, (unsigned long)len_content);
+	db_escape_string(db, content_f, (size_t)len_content * 2 + 1, content, (size_t)len_content);
 
 	free(content);
 	content = NULL;
@@ -609,7 +567,7 @@ int article_modify(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTI
 	sql_content = malloc(SQL_BUFFER_LEN + (size_t)len_content * 2 + 1);
 	if (sql_content == NULL)
 	{
-		log_error("malloc(sql_content) error: OOM\n");
+		log_error("malloc(sql_content) error: OOM");
 		ret = -1;
 		goto cleanup;
 	}
@@ -623,7 +581,7 @@ int article_modify(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTI
 
 	if (mysql_query(db, sql_content) != 0)
 	{
-		log_error("Add article content error: %s\n", mysql_error(db));
+		log_error("Add article content error: %s", mysql_error(db));
 		ret = -1;
 		goto cleanup;
 	}
@@ -635,19 +593,19 @@ int article_modify(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTI
 
 	// Update article
 	snprintf(sql, sizeof(sql),
-			 "UPDATE bbs SET CID = %d, length = %ld, excerption = 0 WHERE AID = %d", // Set excerption = 0 explictly in case of rare condition
-			 p_article_new->cid, len_content, p_article->aid);
+			 "UPDATE bbs SET CID = %d, length = %d, reply_note = %d, excerption = 0 WHERE AID = %d", // Set excerption = 0 explictly in case of rare condition
+			 p_article_new->cid, content_display_length, reply_note, p_article->aid);
 
 	if (mysql_query(db, sql) != 0)
 	{
-		log_error("Add article error: %s\n", mysql_error(db));
+		log_error("Add article error: %s", mysql_error(db));
 		ret = -1;
 		goto cleanup;
 	}
 
 	if (mysql_query(db, sql) != 0)
 	{
-		log_error("Update content error: %s\n", mysql_error(db));
+		log_error("Update content error: %s", mysql_error(db));
 		ret = -1;
 		goto cleanup;
 	}
@@ -660,7 +618,7 @@ int article_modify(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTI
 
 	if (mysql_query(db, sql) != 0)
 	{
-		log_error("Add log error: %s\n", mysql_error(db));
+		log_error("Add log error: %s", mysql_error(db));
 		ret = -1;
 		goto cleanup;
 	}
@@ -668,7 +626,7 @@ int article_modify(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTI
 	// Commit transaction
 	if (mysql_query(db, "COMMIT") != 0)
 	{
-		log_error("Commit transaction error: %s\n", mysql_error(db));
+		log_error("Commit transaction error: %s", mysql_error(db));
 		ret = -1;
 		goto cleanup;
 	}
@@ -678,7 +636,7 @@ int article_modify(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTI
 
 	clearscr();
 	moveto(1, 1);
-	prints("ĞŞ¸ÄÍê³É£¬ĞÂÄÚÈİÍ¨³£»áÔÚ%dÃëºó¿É¼û", BBS_section_list_load_interval);
+	prints("ä¿®æ”¹å®Œæˆï¼Œæ–°å†…å®¹é€šå¸¸ä¼šåœ¨%dç§’åå¯è§", BBS_section_list_load_interval);
 	press_any_key();
 	ret = 1; // Success
 
@@ -701,37 +659,38 @@ int article_reply(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTIC
 	MYSQL *db = NULL;
 	MYSQL_RES *rs = NULL;
 	MYSQL_ROW row;
-	long line_offsets[ARTICLE_QUOTE_MAX_LINES + 1];
 	char sql[SQL_BUFFER_LEN];
-	char *sql_content = NULL;
 	EDITOR_DATA *p_editor_data = NULL;
 	char title_input[BBS_article_title_max_len + sizeof("Re: ")];
-	char title_f[BBS_article_title_max_len * 2 + 1];
+	char quote_label[512];
 	char *content = NULL;
 	char *content_f = NULL;
 	long len_content;
-	char nickname_f[BBS_nickname_max_len * 2 + 1];
 	int sign_id = 0;
+	int reply_note = 0;
+	int full_quote = 0;
+	int cid = 0;
+	int compose_ret;
 	long len;
+	int resized;
 	int ch;
 	char *p, *q;
 	int eol;
 	int display_len;
-	long quote_content_lines;
-	long i;
 	long ret = 0;
 	int topic_locked = 0;
 
 	if (p_section == NULL || p_article == NULL)
 	{
-		log_error("NULL pointer error\n");
+		log_error("NULL pointer error");
+		return -1;
 	}
 
 	if (!checkpriv(&BBS_priv, p_section->sid, S_POST))
 	{
 		clearscr();
 		moveto(1, 1);
-		prints("ÄúÃ»ÓĞÈ¨ÏŞÔÚ±¾°æ¿é·¢±íÎÄÕÂ\n");
+		prints("æ‚¨æ²¡æœ‰æƒé™åœ¨æœ¬ç‰ˆå—å‘è¡¨æ–‡ç« \n");
 		press_any_key();
 
 		return 0;
@@ -745,7 +704,7 @@ int article_reply(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTIC
 	db = db_open();
 	if (db == NULL)
 	{
-		log_error("db_open() error: %s\n", mysql_error(db));
+		log_error("db_open() error");
 		ret = -1;
 		goto cleanup;
 	}
@@ -756,13 +715,13 @@ int article_reply(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTIC
 
 	if (mysql_query(db, sql) != 0)
 	{
-		log_error("Query article status error: %s\n", mysql_error(db));
+		log_error("Query article status error: %s", mysql_error(db));
 		ret = -1;
 		goto cleanup;
 	}
 	if ((rs = mysql_store_result(db)) == NULL)
 	{
-		log_error("Get article status data failed\n");
+		log_error("Get article status data failed");
 		ret = -1;
 		goto cleanup;
 	}
@@ -784,7 +743,7 @@ int article_reply(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTIC
 
 		clearscr();
 		moveto(1, 1);
-		prints("¸ÃÖ÷ÌâĞ»¾ø»Ø¸´");
+		prints("è¯¥ä¸»é¢˜è°¢ç»å›å¤");
 		press_any_key();
 
 		goto cleanup;
@@ -798,121 +757,117 @@ int article_reply(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTIC
 
 	if (mysql_query(db, sql) != 0)
 	{
-		log_error("Query article content error: %s\n", mysql_error(db));
+		log_error("Query article content error: %s", mysql_error(db));
 		ret = -1;
 		goto cleanup;
 	}
 	if ((rs = mysql_use_result(db)) == NULL)
 	{
-		log_error("Get article content data failed\n");
+		log_error("Get article content data failed");
 		ret = -1;
 		goto cleanup;
 	}
 
 	if ((row = mysql_fetch_row(rs)))
 	{
-		content = malloc(ARTICLE_CONTENT_MAX_LEN);
-		if (content == NULL)
-		{
-			log_error("malloc(content) error: OOM\n");
-			ret = -1;
-			goto cleanup;
-		}
+		cid = atoi(row[0]);
 
 		content_f = malloc(ARTICLE_CONTENT_MAX_LEN);
 		if (content_f == NULL)
 		{
-			log_error("malloc(content_f) error: OOM\n");
+			log_error("malloc(content_f) error: OOM");
 			ret = -1;
 			goto cleanup;
 		}
 
 		// Apply LML render to content body
-		len = lml_plain(row[1], content_f, ARTICLE_CONTENT_MAX_LEN);
-		content_f[len] = '\0';
-
-		// Remove control sequence
-		len = str_filter(content_f, 0);
-
-		len = snprintf(content, ARTICLE_CONTENT_MAX_LEN,
-					   "\n\n¡¾ ÔÚ %s (%s) µÄ´ó×÷ÖĞÌáµ½: ¡¿\n",
-					   p_article->username, p_article->nickname);
-
-		quote_content_lines = split_data_lines(content_f, ARTICLE_QUOTE_LINE_MAX_LEN, line_offsets, ARTICLE_QUOTE_MAX_LINES + 1, 0);
-		for (i = 0; i < quote_content_lines; i++)
+		if (compose_quote_render(row[1], content_f, ARTICLE_CONTENT_MAX_LEN) < 0)
 		{
-			memcpy(content + len, ": ", 2); // quote line prefix
-			len += 2;
-			memcpy(content + len, content_f + line_offsets[i], (size_t)(line_offsets[i + 1] - line_offsets[i]));
-			len += (line_offsets[i + 1] - line_offsets[i]);
-			if (content[len - 1] != '\n') // Appennd \n if not exist
-			{
-				content[len] = '\n';
-				len++;
-			}
-		}
-		if (content[len - 1] != '\n') // Appennd \n if not exist
-		{
-			content[len] = '\n';
-			len++;
-		}
-		content[len] = '\0';
-
-		free(content_f);
-		content_f = NULL;
-
-		p_editor_data = editor_data_load(content);
-		if (p_editor_data == NULL)
-		{
-			log_error("editor_data_load(aid=%d, cid=%d) error\n", p_article->aid, atoi(row[0]));
+			log_error("lml_render(aid=%d) error", p_article->aid);
 			ret = -1;
 			goto cleanup;
 		}
-
-		free(content);
-		content = NULL;
 	}
+	else
+	{
+		log_error("Article content not found (aid=%d)", p_article->aid);
+		ret = -1;
+		goto cleanup;
+	}
+
 	mysql_free_result(rs);
 	rs = NULL;
 
 	mysql_close(db);
 	db = NULL;
 
+	content = malloc(ARTICLE_CONTENT_MAX_LEN);
+	if (content == NULL)
+	{
+		log_error("malloc(content) error: OOM");
+		ret = -1;
+		goto cleanup;
+	}
+
 	// Set title and sign
 	for (ch = 'T'; !SYS_server_exit;)
 	{
 		clearscr();
-		moveto(21, 1);
-		prints("»Ø¸´ÎÄÕÂÓÚ %s[%s] ÌÖÂÛÇø", p_section->stitle, p_section->sname);
-		moveto(22, 1);
-		prints("±êÌâ: %s", (p_article_new->title[0] == '\0' ? "[ÎŞ]" : p_article_new->title));
-		moveto(23, 1);
-		prints("Ê¹ÓÃµÚ [1;32m%d[m ¸öÇ©Ãû", sign_id);
+		moveto(screen_rows - 3, 1);
+		prints("å›å¤æ–‡ç« äº %s[%s] è®¨è®ºåŒº, å›å¤é€šçŸ¥: %s, å¼•ç”¨æ¨¡å¼: %s",
+			   p_section->stitle, p_section->sname,
+			   (reply_note ? "å¼€å¯" : "å…³é—­"),
+			   (full_quote ? "å®Œæ•´" : "ç²¾ç®€"));
+		moveto(screen_rows - 2, 1);
+		prints("æ ‡é¢˜: %s", (p_article_new->title[0] == '\0' ? "[æ— ]" : p_article_new->title));
+		moveto(screen_rows - 1, 1);
+		prints("ä½¿ç”¨ç¬¬ [1;32m%d[m ä¸ªç­¾å", sign_id);
 
 		if (toupper(ch) != 'T')
 		{
-			prints("    °´[1;32m0[m~[1;32m3[mÑ¡Ç©Ãûµµ(0±íÊ¾²»Ê¹ÓÃ)");
+			prints("    æŒ‰[1;32m0[m~[1;32m3[mé€‰ç­¾åæ¡£(0è¡¨ç¤ºä¸ä½¿ç”¨)");
 
-			moveto(24, 1);
-			prints("[1;32mT[m¸Ä±êÌâ, [1;32mC[mÈ¡Ïû, [1;32mEnter[m¼ÌĞø: ");
+			moveto(screen_rows, 1);
+			if (p_editor_data == NULL)
+			{
+				prints("[1;32mT[mæ”¹æ ‡é¢˜, [1;32mC[må–æ¶ˆ, [1;32mN[m%s, [1;32mQ[m%s, [1;32mEnter[mç»§ç»­: ",
+					   (reply_note ? "å…³é—­å›å¤é€šçŸ¥" : "å¼€å¯å›å¤é€šçŸ¥"), (full_quote ? "ç²¾ç®€å¼•ç”¨" : "å®Œæ•´å¼•ç”¨"));
+			}
+			else
+			{
+				// Quote mode cannot change after editing started, or the edited text would be lost
+				prints("[1;32mT[mæ”¹æ ‡é¢˜, [1;32mC[må–æ¶ˆ, [1;32mN[m%s, [1;32mEnter[mç»§ç»­: ",
+					   (reply_note ? "å…³é—­å›å¤é€šçŸ¥" : "å¼€å¯å›å¤é€šçŸ¥"));
+			}
 			iflush();
 			ch = 0;
 		}
 
-		for (; !SYS_server_exit; ch = igetch_t(MAX_DELAY_TIME))
+		while (!SYS_server_exit)
 		{
+			if (ch == KEY_RESIZE)
+			{
+				ch = 0;
+				break;
+			}
 			switch (toupper(ch))
 			{
 			case KEY_NULL:
 			case KEY_TIMEOUT:
 				goto cleanup;
 			case CR:
-				igetch_reset();
 				break;
 			case 'T':
-				moveto(24, 1);
-				clrtoeol();
-				len = get_data(24, 1, "±êÌâ: ", title_input, TITLE_INPUT_MAX_LEN, 1);
+				len = get_data_ex(screen_rows, 1, "æ ‡é¢˜: ", title_input, sizeof(title_input), TITLE_INPUT_MAX_LEN, &resized);
+				if (len < 0)
+				{
+					goto cleanup;
+				}
+				if (resized)
+				{
+					ch = 'T';
+					break;
+				}
 				for (p = title_input; *p == ' '; p++)
 					;
 				for (q = title_input + len; q > p && *(q - 1) == ' '; q--)
@@ -921,6 +876,15 @@ int article_reply(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTIC
 				len = q - p;
 				if (*p != '\0')
 				{
+					if ((ret = check_badwords(p, '*')) < 0)
+					{
+						log_error("check_badwords(title) error");
+					}
+					else if (ret > 0)
+					{
+						memcpy(title_input, p, (size_t)len + 1);
+						continue;
+					}
 					memcpy(p_article_new->title, p, (size_t)len + 1);
 					memcpy(title_input, p_article_new->title, (size_t)len + 1);
 				}
@@ -929,9 +893,20 @@ int article_reply(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTIC
 			case 'C':
 				clearscr();
 				moveto(1, 1);
-				prints("È¡Ïû...");
+				prints("å–æ¶ˆ...");
 				press_any_key();
 				goto cleanup;
+			case 'N':
+				reply_note = (reply_note ? 0 : 1);
+				break;
+			case 'Q':
+				if (p_editor_data != NULL)
+				{
+					ch = igetch_t(BBS_max_user_idle_time);
+					continue;
+				}
+				full_quote = (full_quote ? 0 : 1);
+				break;
 			case '0':
 			case '1':
 			case '2':
@@ -939,6 +914,7 @@ int article_reply(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTIC
 				sign_id = ch - '0';
 				break;
 			default: // Invalid selection
+				ch = igetch_t(BBS_max_user_idle_time);
 				continue;
 			}
 
@@ -950,48 +926,37 @@ int article_reply(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTIC
 			continue;
 		}
 
-		for (ch = 'E'; !SYS_server_exit && toupper(ch) == 'E';)
+		if (p_editor_data == NULL)
 		{
-			editor_display(p_editor_data);
-
-			clearscr();
-			moveto(1, 1);
-			prints("(S)·¢ËÍ, (C)È¡Ïû, (T)¸ü¸Ä±êÌâ or (E)ÔÙ±à¼­? [S]: ");
-			iflush();
-
-			for (ch = 0; !SYS_server_exit; ch = igetch_t(MAX_DELAY_TIME))
+			snprintf(quote_label, sizeof(quote_label), "%s (%s)", p_article->username, p_article->nickname);
+			len = compose_quote_build(content, ARTICLE_CONTENT_MAX_LEN, content_f, quote_label, full_quote);
+			if (len < 0)
 			{
-				switch (toupper(ch))
-				{
-				case KEY_NULL:
-				case KEY_TIMEOUT:
-					goto cleanup;
-				case CR:
-					igetch_reset();
-				case 'S':
-					break;
-				case 'C':
-					clearscr();
-					moveto(1, 1);
-					prints("È¡Ïû...");
-					press_any_key();
-					goto cleanup;
-				case 'T':
-					break;
-				case 'E':
-					break;
-				default: // Invalid selection
-					continue;
-				}
+				log_error("Format quoted reply error");
+				ret = -1;
+				goto cleanup;
+			}
 
-				break;
+			p_editor_data = editor_data_load(content);
+			if (p_editor_data == NULL)
+			{
+				log_error("editor_data_load(aid=%d, cid=%d) error", p_article->aid, cid);
+				ret = -1;
+				goto cleanup;
 			}
 		}
 
-		if (toupper(ch) != 'T')
+		compose_ret = compose_editor_loop(p_editor_data, "(S)å‘é€, (C)å–æ¶ˆ, (T)æ›´æ”¹æ ‡é¢˜ or (E)å†ç¼–è¾‘? [S]: ");
+		if (compose_ret == COMPOSE_EDITOR_TITLE)
 		{
-			break;
+			ch = 'T';
+			continue;
 		}
+		if (compose_ret != COMPOSE_EDITOR_SEND)
+		{
+			goto cleanup;
+		}
+		break;
 	}
 
 	if (SYS_server_exit) // Do not save data on shutdown
@@ -999,18 +964,17 @@ int article_reply(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTIC
 		goto cleanup;
 	}
 
-	content = malloc(ARTICLE_CONTENT_MAX_LEN);
-	if (content == NULL)
+	len_content = editor_data_save(p_editor_data, content, ARTICLE_CONTENT_MAX_LEN);
+	if (len_content < 0)
 	{
-		log_error("malloc(content) error: OOM\n");
+		log_error("editor_data_save() error");
 		ret = -1;
 		goto cleanup;
 	}
 
-	len_content = editor_data_save(p_editor_data, content, ARTICLE_CONTENT_MAX_LEN);
-	if (len_content < 0)
+	if (check_badwords(content, '*') < 0)
 	{
-		log_error("editor_data_save() error\n");
+		log_error("check_badwords(content) error");
 		ret = -1;
 		goto cleanup;
 	}
@@ -1018,7 +982,7 @@ int article_reply(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTIC
 	db = db_open();
 	if (db == NULL)
 	{
-		log_error("db_open() error: %s\n", mysql_error(db));
+		log_error("db_open() error");
 		ret = -1;
 		goto cleanup;
 	}
@@ -1031,173 +995,75 @@ int article_reply(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTIC
 
 		if (mysql_query(db, sql) != 0)
 		{
-			log_error("Query sign error: %s\n", mysql_error(db));
+			log_error("Query sign error: %s", mysql_error(db));
 			ret = -1;
 			goto cleanup;
 		}
 		if ((rs = mysql_use_result(db)) == NULL)
 		{
-			log_error("Get sign data failed\n");
+			log_error("Get sign data failed");
 			ret = -1;
 			goto cleanup;
 		}
 
-		if ((row = mysql_fetch_row(rs)))
+		if ((row = mysql_fetch_row(rs)) && row[0] != NULL)
 		{
 			len_content += snprintf(content + len_content,
 									ARTICLE_CONTENT_MAX_LEN - (size_t)len_content,
 									"\n\n--\n%s\n", row[0]);
+			if (len_content >= (long)ARTICLE_CONTENT_MAX_LEN)
+			{
+				// snprintf truncated: the signature filled the rest of content
+				len_content = (long)ARTICLE_CONTENT_MAX_LEN - 1;
+			}
 		}
 		mysql_free_result(rs);
 		rs = NULL;
 	}
 
-	// Begin transaction
-	if (mysql_query(db, "SET autocommit=0") != 0)
+	// Persist content + reply + notifications + exp + op-log in one transaction
+	article_store_req store_req;
+	article_store_res store_res;
+
+	memset(&store_req, 0, sizeof(store_req));
+	store_req.sid = p_section->sid;
+	store_req.tid = (p_article->tid == 0 ? p_article->aid : p_article->tid);
+	store_req.parent_tid = p_article->tid;
+	store_req.parent_aid = p_article->aid;
+	store_req.uid = BBS_priv.uid;
+	store_req.sys_id = BBS_sys_id;
+	store_req.username = BBS_username;
+	store_req.nickname = BBS_nickname;
+	store_req.title = p_article_new->title;
+	store_req.content = content;
+	store_req.content_len = (int32_t)len_content;
+	store_req.transship = 0;
+	store_req.sub_ip = hostaddr_client;
+	store_req.reply_note = reply_note;
+	store_req.exp_snapshot = BBS_user_exp;
+	store_req.icon = 1;
+	store_req.exp_delta = (checkpriv(&BBS_priv, p_section->sid, S_GETEXP) ? 3 : 0);
+	store_req.notify = 1;
+
+	if (article_store_write(db, &store_req, &store_res) != 0)
 	{
-		log_error("SET autocommit=0 error: %s\n", mysql_error(db));
+		log_error("article_store_write() error");
 		ret = -1;
 		goto cleanup;
 	}
 
-	if (mysql_query(db, "BEGIN") != 0)
-	{
-		log_error("Begin transaction error: %s\n", mysql_error(db));
-		ret = -1;
-		goto cleanup;
-	}
-
-	// Secure SQL parameters
-	content_f = malloc((size_t)len_content * 2 + 1);
-	if (content_f == NULL)
-	{
-		log_error("malloc(content_f) error: OOM\n");
-		ret = -1;
-		goto cleanup;
-	}
-
-	mysql_real_escape_string(db, nickname_f, BBS_nickname, (unsigned long)strnlen(BBS_nickname, sizeof(BBS_nickname)));
-	mysql_real_escape_string(db, title_f, p_article_new->title, strnlen(p_article_new->title, sizeof(p_article_new->title)));
-	mysql_real_escape_string(db, content_f, content, (unsigned long)len_content);
+	p_article_new->aid = store_res.aid;
+	p_article_new->cid = store_res.cid;
 
 	free(content);
 	content = NULL;
-
-	// Add content
-	sql_content = malloc(SQL_BUFFER_LEN + (size_t)len_content * 2 + 1);
-	if (sql_content == NULL)
-	{
-		log_error("malloc(sql_content) error: OOM\n");
-		ret = -1;
-		goto cleanup;
-	}
-
-	snprintf(sql_content, SQL_BUFFER_LEN + (size_t)len_content * 2 + 1,
-			 "INSERT INTO bbs_content(AID, content) values(0, '%s')",
-			 content_f);
-
-	free(content_f);
-	content_f = NULL;
-
-	if (mysql_query(db, sql_content) != 0)
-	{
-		log_error("Add article content error: %s\n", mysql_error(db));
-		ret = -1;
-		goto cleanup;
-	}
-
-	p_article_new->cid = (int32_t)mysql_insert_id(db);
-
-	free(sql_content);
-	sql_content = NULL;
-
-	// Add article
-	snprintf(sql, sizeof(sql),
-			 "INSERT INTO bbs(SID, TID, UID, username, nickname, title, CID, transship, "
-			 "sub_dt, sub_ip, reply_note, exp, last_reply_dt, icon, length) "
-			 "VALUES(%d, %d, %d, '%s', '%s', '%s', %d, 0, NOW(), '%s', 1, %d, NOW(), 1, %ld)",
-			 p_section->sid, (p_article->tid == 0 ? p_article->aid : p_article->tid),
-			 BBS_priv.uid, BBS_username, nickname_f, title_f,
-			 p_article_new->cid, hostaddr_client, BBS_user_exp, len_content);
-
-	if (mysql_query(db, sql) != 0)
-	{
-		log_error("Add article error: %s\n", mysql_error(db));
-		ret = -1;
-		goto cleanup;
-	}
-
-	p_article_new->aid = (int32_t)mysql_insert_id(db);
-
-	// Update topic article
-	snprintf(sql, sizeof(sql),
-			 "UPDATE bbs SET reply_count = reply_count + 1, "
-			 "last_reply_dt = NOW(), last_reply_UID=%d, last_reply_username = '%s', "
-			 "last_reply_nickname = '%s' WHERE AID = %d",
-			 BBS_priv.uid, BBS_username, nickname_f,
-			 (p_article->tid == 0 ? p_article->aid : p_article->tid));
-
-	if (mysql_query(db, sql) != 0)
-	{
-		log_error("Update topic article error: %s\n", mysql_error(db));
-		ret = -1;
-		goto cleanup;
-	}
-
-	// Link content to article
-	snprintf(sql, sizeof(sql),
-			 "UPDATE bbs_content SET AID = %d WHERE CID = %d",
-			 p_article_new->aid, p_article_new->cid);
-
-	if (mysql_query(db, sql) != 0)
-	{
-		log_error("Update content error: %s\n", mysql_error(db));
-		ret = -1;
-		goto cleanup;
-	}
-
-	// Add exp
-	if (checkpriv(&BBS_priv, p_section->sid, S_GETEXP)) // Except in test section
-	{
-		snprintf(sql, sizeof(sql),
-				 "UPDATE user_pubinfo SET exp = exp + %d WHERE UID = %d",
-				 3, BBS_priv.uid);
-
-		if (mysql_query(db, sql) != 0)
-		{
-			log_error("Update exp error: %s\n", mysql_error(db));
-			ret = -1;
-			goto cleanup;
-		}
-	}
-
-	// Add log
-	snprintf(sql, sizeof(sql),
-			 "INSERT INTO bbs_article_op(AID, UID, type, op_dt, op_ip)"
-			 "VALUES(%d, %d, 'A', NOW(), '%s')",
-			 p_article_new->aid, BBS_priv.uid, hostaddr_client);
-
-	if (mysql_query(db, sql) != 0)
-	{
-		log_error("Add log error: %s\n", mysql_error(db));
-		ret = -1;
-		goto cleanup;
-	}
-
-	// Commit transaction
-	if (mysql_query(db, "COMMIT") != 0)
-	{
-		log_error("Commit transaction error: %s\n", mysql_error(db));
-		ret = -1;
-		goto cleanup;
-	}
 
 	mysql_close(db);
 	db = NULL;
 
 	clearscr();
 	moveto(1, 1);
-	prints("·¢ËÍÍê³É£¬ĞÂÎÄÕÂÍ¨³£»áÔÚ%dÃëºó¿É¼û", BBS_section_list_load_interval);
+	prints("å‘é€å®Œæˆï¼Œæ–°æ–‡ç« é€šå¸¸ä¼šåœ¨%dç§’åå¯è§", BBS_section_list_load_interval);
 	press_any_key();
 	ret = 1; // Success
 
@@ -1208,7 +1074,6 @@ cleanup:
 	// Cleanup buffers
 	editor_data_cleanup(p_editor_data);
 
-	free(sql_content);
 	free(content);
 	free(content_f);
 

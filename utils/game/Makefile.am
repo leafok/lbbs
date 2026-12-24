@@ -1,11 +1,10 @@
 lib_LTLIBRARIES = libgame.la
 
-libgame_la_SOURCES = chicken.c money.c
+libgame_la_SOURCES = money.h chicken.h chicken.c money.c
 
-AM_CFLAGS = -std=c17 -Wall -Werror -Wno-unused-parameter -Wformat -Wconversion -Wdeprecated -finline-functions
-AM_CPPFLAGS = -I$(top_builddir)/include
-LIBS = -L/usr/lib64/mysql/ -lmysqlclient -lz
+AM_CFLAGS = -I${srcdir}/../../include ${MYSQLCLIENT_CFLAGS} ${ICONV_CFLAGS} \
+            -std=c17 -Wall -Werror -Wformat -Wpedantic -Wformat-security -Wconversion \
+            -Wdeprecated -finline-functions
+LIBS = ${MYSQLCLIENT_LIBS} ${ICONV_LIBS}
 
 libdir = ${prefix}/game/so
-
-CLEANFILES = @EXTRA_CLEAN@

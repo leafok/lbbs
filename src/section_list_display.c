@@ -1,20 +1,18 @@
-/***************************************************************************
-					section_list_display.c  -  description
-							 -------------------
-	Copyright            : (C) 2004-2025 by Leaflet
-	Email                : leaflet@leafok.com
- ***************************************************************************/
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/*
+ * section_list_display
+ *   - user interactive feature of section articles list
+ *
+ * Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
+ */
 
-/***************************************************************************
- *                                                                         *
- *   This program is free software; you can redistribute it and/or modify  *
- *   it under the terms of the GNU General Public License as published by  *
- *   the Free Software Foundation; either version 3 of the License, or     *
- *   (at your option) any later version.                                   *
- *                                                                         *
- ***************************************************************************/
+#ifdef HAVE_CONFIG_H
+#include "config.h"
+#endif
 
 #include "article_cache.h"
+#include "article_favor.h"
+#include "article_op.h"
 #include "article_post.h"
 #include "article_view_log.h"
 #include "article_del.h"
@@ -22,48 +20,155 @@
 #include "io.h"
 #include "log.h"
 #include "login.h"
+#include "link_page.h"
+#include "menu.h"
+#include "menu_proc.h"
 #include "section_list_display.h"
 #include "section_list_loader.h"
 #include "screen.h"
 #include "str_process.h"
+#include "user_info_display.h"
+#include "user_list_display.h"
 #include "user_priv.h"
+#include <ctype.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 #include <sys/param.h>
 
+enum _section_list_display_constant_t
+{
+	TITLE_SEARCH_MAX_LEN = 60,
+};
+
+static const char ex_article_action[] = "VIEW_EX_ARTICLE";
+static int32_t section_aid_locations[BBS_max_section] = {0};
 static int section_topic_view_mode = 0;
 static int section_topic_view_tid = -1;
 
 enum select_cmd_t
 {
 	EXIT_SECTION = 0,
-	VIEW_ARTICLE = 1,
-	CHANGE_PAGE = 2,
-	SHOW_HELP = 3,
-	CHANGE_NAME_DISPLAY = 4,
-	POST_ARTICLE = 5,
-	EDIT_ARTICLE = 6,
-	DELETE_ARTICLE = 7,
-	FIRST_TOPIC_ARTICLE = 8,
-	LAST_TOPIC_ARTICLE = 9,
+	VIEW_ARTICLE,
+	CHANGE_PAGE,
+	REDRAW_SCREEN,
+	SHOW_HELP,
+	CHANGE_NAME_DISPLAY,
+	POST_ARTICLE,
+	EDIT_ARTICLE,
+	DELETE_ARTICLE,
+	QUERY_ARTICLE,
+	QUERY_USER,
+	SET_FAVOR_ARTICLE,
+	UNSET_FAVOR_ARTICLE,
+	SET_EXCERPTION_ARTICLE,
+	FIRST_TOPIC_ARTICLE,
+	LAST_TOPIC_ARTICLE,
+	LAST_SECTION_ARTICLE,
+	SCAN_NEW_ARTICLE,
+	SCAN_ARTICLE_BACKWARD_BY_USER,
+	SCAN_ARTICLE_FORWARD_BY_USER,
+	SCAN_ARTICLE_BACKWARD_BY_TITLE,
+	SCAN_ARTICLE_FORWARD_BY_TITLE,
+	VIEW_EX_DIR,
+	SHOW_TOP10,
+	SEARCH_USER,
 };
 
-static int section_list_draw_items(int page_id, ARTICLE *p_articles[], int article_count, int display_nickname)
+// Query one screen-sized page: page rows are recomputed from the current window height
+static int section_list_query_view(SECTION_LIST *p_section, int page_id,
+								   const ARTICLE *p_articles[], int ontop_flags[],
+								   int *p_article_count, int *p_page_count)
+{
+	int ret;
+	int offset;
+	int i;
+
+	ret = query_section_articles(p_section, page_id, screen_list_rows(), p_articles,
+								 p_article_count, p_page_count, &offset);
+	if (ret < 0)
+	{
+		return ret;
+	}
+
+	for (i = 0; i < *p_article_count; i++)
+	{
+		ontop_flags[i] = (i >= offset);
+	}
+
+	return 0;
+}
+
+// A sub-screen (editor, pager, user info) may have absorbed a window resize while it
+// owned the display; re-derive the page grid around the selected article
+static int section_list_resync_grid(int *p_page_id, int *p_selected_index, int *p_page_size)
+{
+	int pos;
+
+	if (screen_list_rows() == *p_page_size)
+	{
+		return 0;
+	}
+
+	if (screen_wait_min_size() < 0)
+	{
+		return -1;
+	}
+
+	pos = *p_page_id * *p_page_size + *p_selected_index;
+	*p_page_id = pos / screen_list_rows();
+	*p_selected_index = pos % screen_list_rows();
+	*p_page_size = screen_list_rows();
+
+	return 1;
+}
+
+// Convert a 20-per-page location to the current screen-sized page grid
+static int section_list_locate(SECTION_LIST *p_section, const ARTICLE *p_article_cur, int direction, int step,
+							   int *p_page_id, int *p_selected_index)
+{
+	int page20;
+	int offset20;
+	int article_count;
+	int page_size = screen_list_rows();
+	int ret;
+
+	ret = locate_article_in_section(p_section, p_article_cur, direction, step,
+									&page20, &offset20, &article_count);
+	if (ret <= 0)
+	{
+		return ret;
+	}
+
+	*p_page_id = (page20 * BBS_article_limit_per_page + offset20) / page_size;
+	*p_selected_index = (page20 * BBS_article_limit_per_page + offset20) % page_size;
+
+	return 1;
+}
+
+static int section_list_draw_items(const ARTICLE *p_articles[], int article_count, int display_nickname,
+								   const int ontop_flags[])
 {
 	char str_time[LINE_BUFFER_LEN];
 	struct tm tm_sub;
 	char title_f[BBS_article_title_max_len + 1];
+	char title_rewrite[BBS_article_title_max_len + 1];
 	int title_f_len;
 	int eol;
 	int len;
 	int i;
 	char article_flag;
 	int is_viewed;
+	int is_favor;
+	int name_width;
+	int pad;
 	time_t tm_now;
 
 	time(&tm_now);
-
-	clrline(4, 23);
+	name_width = (display_nickname ? BBS_nickname_max_len / 2 : BBS_username_max_len);
 
 	for (i = 0; i < article_count; i++)
 	{
@@ -76,20 +181,36 @@ static int section_list_draw_items(int page_id, ARTICLE *p_articles[], int artic
 			is_viewed = article_view_log_is_viewed(p_articles[i]->aid, &BBS_article_view_log);
 			if (is_viewed < 0)
 			{
-				log_error("article_view_log_is_viewed(aid=%d) error\n", p_articles[i]->aid);
+				log_error("article_view_log_is_viewed(aid=%d) error", p_articles[i]->aid);
 				is_viewed = 0;
 			}
 		}
 
-		article_flag = (is_viewed ? ' ' : 'N');
+		if (p_articles[i]->tid == 0)
+		{
+			is_favor = article_favor_check(p_articles[i]->aid, &BBS_article_favor);
+			if (is_favor < 0)
+			{
+				log_error("article_favor_check(aid=%d) error", p_articles[i]->aid);
+				is_favor = 0;
+			}
+		}
+		else
+		{
+			is_favor = 0;
+		}
 
-		if (p_articles[i]->excerption)
+		if (article_excerption_of(p_articles[i]))
 		{
 			article_flag = (is_viewed ? 'm' : 'M');
 		}
 		else if (p_articles[i]->lock && is_viewed)
 		{
 			article_flag = 'x';
+		}
+		else
+		{
+			article_flag = (is_viewed ? ' ' : 'N');
 		}
 
 		localtime_r(&p_articles[i]->sub_dt, &tm_sub);
@@ -102,28 +223,80 @@ static int section_list_draw_items(int page_id, ARTICLE *p_articles[], int artic
 			strftime(str_time, sizeof(str_time), "%m/%Y", &tm_sub);
 		}
 
-		strncpy(title_f, (p_articles[i]->tid == 0 ? "°Ò " : ""), sizeof(title_f) - 1);
+		strncpy(title_f, (p_articles[i]->tid == 0 ? "‚óè " : ""), sizeof(title_f) - 1);
 		title_f[sizeof(title_f) - 1] = '\0';
-		strncat(title_f, (p_articles[i]->transship ? "[◊™‘ÿ]" : ""), sizeof(title_f) - 1 - strnlen(title_f, sizeof(title_f)));
-		strncat(title_f, p_articles[i]->title, sizeof(title_f) - 1 - strnlen(title_f, sizeof(title_f)));
-		len = split_line(title_f, 47 - (display_nickname ? 8 : 0), &eol, &title_f_len, 1);
+		strncat(title_f, (p_articles[i]->transship ? "[ËΩ¨ËΩΩ]" : ""), sizeof(title_f) - 1 - strnlen(title_f, sizeof(title_f)));
+
+		if (p_articles[i]->tid != 0 &&
+			str_rewrite_reply_title(p_articles[i]->title, title_rewrite, sizeof(title_rewrite)) == 0)
+		{
+			strncat(title_f, title_rewrite, sizeof(title_f) - 1 - strnlen(title_f, sizeof(title_f)));
+		}
+		else
+		{
+			strncat(title_f, p_articles[i]->title, sizeof(title_f) - 1 - strnlen(title_f, sizeof(title_f)));
+		}
+
+		len = split_line(title_f, 59 - (display_nickname ? BBS_nickname_max_len / 2 : BBS_username_max_len), &eol, &title_f_len, 1);
 		if (title_f[len] != '\0')
 		{
 			title_f[len] = '\0';
 		}
 
 		moveto(4 + i, 1);
-		prints("  %s%7d\033[m %c %s%*s %s %s%s\033[m",
-			   (p_articles[i]->aid == section_topic_view_tid ? "\033[1;33m" : (p_articles[i]->tid == section_topic_view_tid ? "\033[1;36m" : "")),
-			   p_articles[i]->aid,
-			   article_flag,
-			   (display_nickname ? p_articles[i]->nickname : p_articles[i]->username),
-			   (display_nickname ? BBS_nickname_max_len - (int)strnlen(p_articles[i]->nickname, sizeof(p_articles[i]->nickname))
-								 : BBS_username_max_len - (int)strnlen(p_articles[i]->username, sizeof(p_articles[i]->username))),
-			   "",
-			   str_time,
-			   (p_articles[i]->aid == section_topic_view_tid ? "\033[1;33m" : (p_articles[i]->tid == section_topic_view_tid ? "\033[1;36m" : "")),
-			   title_f);
+		if (ontop_flags[i])
+		{
+			prints("   \033[1;33m[ÊèêÁ§∫]\033[m%c%c %s%*s %s%c%s%s\033[m",
+				   (is_favor ? '@' : ' '),
+				   article_flag,
+				   (display_nickname ? p_articles[i]->nickname : p_articles[i]->username),
+				   (display_nickname ? BBS_nickname_max_len / 2 - str_length(p_articles[i]->nickname, 1)
+									 : BBS_username_max_len - str_length(p_articles[i]->username, 1)),
+				   "",
+				   str_time,
+				   (p_articles[i]->attachment_count > 0 ? '@' : ' '),
+				   (p_articles[i]->aid == section_topic_view_tid
+						? "\033[1;33m"
+						: (p_articles[i]->tid == section_topic_view_tid
+							   ? "\033[1;36m"
+							   : "")),
+				   title_f);
+		}
+		else
+		{
+			prints("  %s%7d\033[m%c%c %s%*s %s%c%s%s\033[m",
+				   (p_articles[i]->aid == section_topic_view_tid
+						? "\033[1;33m"
+						: (p_articles[i]->tid == section_topic_view_tid
+							   ? "\033[1;36m"
+							   : "")),
+				   p_articles[i]->aid,
+				   (is_favor ? '@' : ' '),
+				   article_flag,
+				   (display_nickname ? p_articles[i]->nickname : p_articles[i]->username),
+				   (display_nickname ? BBS_nickname_max_len / 2 - str_length(p_articles[i]->nickname, 1)
+									 : BBS_username_max_len - str_length(p_articles[i]->username, 1)),
+				   "",
+				   str_time,
+				   (p_articles[i]->attachment_count > 0 ? '@' : ' '),
+				   (p_articles[i]->aid == section_topic_view_tid
+						? "\033[1;33m"
+						: (p_articles[i]->tid == section_topic_view_tid
+							   ? "\033[1;36m"
+							   : "")),
+				   title_f);
+		}
+		pad = SCREEN_COLS - (14 + name_width + str_length(str_time, 1) + title_f_len);
+		if (pad > 0)
+		{
+			prints("%*s", pad, "");
+		}
+	}
+
+	for (i = article_count; i < screen_list_rows(); i++)
+	{
+		moveto(4 + i, 0);
+		clrtoeol();
 	}
 
 	return 0;
@@ -131,30 +304,30 @@ static int section_list_draw_items(int page_id, ARTICLE *p_articles[], int artic
 
 static int section_list_draw_screen(const char *sname, const char *stitle, const char *master_list, int display_nickname)
 {
-	char str_section_master[LINE_BUFFER_LEN] = "≥œ’˜∞Ê÷˜÷–";
+	char str_section_master[LINE_BUFFER_LEN] = "ËØöÂæÅÁâà‰∏ª‰∏≠";
 	char str_section_name[LINE_BUFFER_LEN];
 
 	if (master_list[0] != '\0')
 	{
-		snprintf(str_section_master, sizeof(str_section_master), "∞Ê÷˜£∫%s", master_list);
+		snprintf(str_section_master, sizeof(str_section_master), "Áâà‰∏ª: %s", master_list);
 	}
-	snprintf(str_section_name, sizeof(str_section_name), "Ã÷¬€«¯ [%s]", sname);
+	snprintf(str_section_name, sizeof(str_section_name), "ËÆ®ËÆ∫Âå∫ [%s]", sname);
 
 	clearscr();
 	show_top(str_section_master, stitle, str_section_name);
 	moveto(2, 0);
-	prints("∑µªÿ[\033[1;32m°˚\033[0;37m,\033[1;32mESC\033[0;37m] —°‘Ò[\033[1;32m°¸\033[0;37m,\033[1;32m°˝\033[0;37m] "
-		   "‘ƒ∂¡[\033[1;32m°˙\033[0;37m,\033[1;32mENTER\033[0;37m] ∑¢±Ì[\033[1;32mCtrl-P\033[0;37m] "
-		   "%s[\033[1;32mn\033[0;37m] ∞Ô÷˙[\033[1;32mh\033[0;37m]\033[m",
-		   (display_nickname ? "œ‘ æ”√ªß√˚" : "œ‘ æÍ«≥∆"));
+	prints("ËøîÂõû[\033[1;32m‚Üê\033[0;37m,\033[1;32mESC\033[0;37m] ÈÄâÊã©[\033[1;32m‚Üë\033[0;37m,\033[1;32m‚Üì\033[0;37m] "
+		   "ÈòÖËØª[\033[1;32m‚Üí\033[0;37m,\033[1;32mENTER\033[0;37m] ÂèëË°®[\033[1;32mCtrl-P\033[0;37m] "
+		   "%s[\033[1;32mn\033[0;37m] Á≤æÂçéÂå∫[\033[1;32mx\033[0;37m] Â∏ÆÂä©[\033[1;32mh\033[0;37m]\033[m",
+		   (display_nickname ? "Áî®Êà∑Âêç" : "ÊòµÁß∞"));
 	moveto(3, 0);
 	if (display_nickname)
 	{
-		prints("\033[44;37m  \033[1;37m ±‡  ∫≈   ∑¢≤º’ﬂÍ«≥∆           »’  ∆⁄  Œƒ’¬±ÍÃ‚                               \033[m");
+		prints("\033[44;37m  \033[1;37m Áºñ  Âè∑   ÂèëÂ∏ÉËÄÖÊòµÁß∞           Êó•  Êúü  ÊñáÁ´†Ê†áÈ¢ò                               \033[m");
 	}
 	else
 	{
-		prints("\033[44;37m  \033[1;37m ±‡  ∫≈   ∑¢ ≤º ’ﬂ     »’  ∆⁄  Œƒ’¬±ÍÃ‚                                       \033[m");
+		prints("\033[44;37m  \033[1;37m Áºñ  Âè∑   Âèë Â∏É ËÄÖ     Êó•  Êúü  ÊñáÁ´†Ê†áÈ¢ò                                       \033[m");
 	}
 
 	return 0;
@@ -178,38 +351,86 @@ static enum select_cmd_t section_list_select(int total_page, int item_count, int
 	{
 		ch = igetch(100);
 
+		if (ch != KEY_NULL && ch != KEY_TIMEOUT)
+		{
+			BBS_last_access_tm = time(NULL);
+
+			// Refresh current action
+			if (user_online_update(NULL) < 0)
+			{
+				log_error("user_online_update(NULL) error");
+			}
+		}
+
 		switch (ch)
 		{
-		case KEY_ESC:
-		case KEY_LEFT:
-			BBS_last_access_tm = time(NULL);
-		case KEY_NULL:			 // broken pipe
-			return EXIT_SECTION; // exit section
+		case KEY_NULL: // broken pipe
+			log_debug("KEY_NULL");
+			return EXIT_SECTION;
 		case KEY_TIMEOUT:
-			if (time(NULL) - BBS_last_access_tm >= MAX_DELAY_TIME)
+			if (time(NULL) - BBS_last_access_tm >= BBS_max_user_idle_time)
 			{
-				return EXIT_SECTION; // exit section
+				log_debug("User input timeout");
+				return EXIT_SECTION;
 			}
 			continue;
+		case KEY_ESC:
+		case KEY_LEFT:
+			return EXIT_SECTION;
 		case 'n':
-			BBS_last_access_tm = time(NULL);
 			return CHANGE_NAME_DISPLAY;
 		case CR:
-			igetch_reset();
 		case 'r':
 		case KEY_RIGHT:
 			if (item_count > 0)
 			{
-				BBS_last_access_tm = time(NULL);
 				return VIEW_ARTICLE;
 			}
 			break;
 		case Ctrl('P'):
 			return POST_ARTICLE;
 		case 'E':
-			return EDIT_ARTICLE;
+			if (item_count > 0)
+			{
+				return EDIT_ARTICLE;
+			}
+			break;
 		case 'd':
-			return DELETE_ARTICLE;
+			if (item_count > 0)
+			{
+				return DELETE_ARTICLE;
+			}
+			break;
+		case Ctrl('Q'):
+			if (item_count > 0)
+			{
+				return QUERY_ARTICLE;
+			}
+			break;
+		case Ctrl('A'):
+			if (item_count > 0)
+			{
+				return QUERY_USER;
+			}
+			break;
+		case 'F':
+			if (item_count > 0)
+			{
+				return SET_FAVOR_ARTICLE;
+			}
+			break;
+		case '-':
+			if (item_count > 0)
+			{
+				return UNSET_FAVOR_ARTICLE;
+			}
+			break;
+		case 'm':
+			if (item_count > 0)
+			{
+				return SET_EXCERPTION_ARTICLE;
+			}
+			break;
 		case KEY_HOME:
 			*p_page_id = 0;
 		case 'P':
@@ -222,7 +443,18 @@ static enum select_cmd_t section_list_select(int total_page, int item_count, int
 				if (*p_page_id > 0)
 				{
 					(*p_page_id)--;
-					*p_selected_index = BBS_article_limit_per_page - 1;
+					*p_selected_index = screen_list_rows() - 1;
+				}
+				else if (ch == KEY_UP || ch == 'k') // Rotate to the tail of section list
+				{
+					if (total_page > 0)
+					{
+						*p_page_id = total_page - 1;
+					}
+					if (item_count > 0)
+					{
+						*p_selected_index = item_count - 1;
+					}
 				}
 			}
 			else
@@ -232,6 +464,10 @@ static enum select_cmd_t section_list_select(int total_page, int item_count, int
 			break;
 		case '$':
 		case KEY_END:
+			if (*p_page_id + 1 == total_page && *p_selected_index + 1 == item_count) // Press END at end of list
+			{
+				return LAST_SECTION_ARTICLE;
+			}
 			if (total_page > 0)
 			{
 				*p_page_id = total_page - 1;
@@ -251,9 +487,10 @@ static enum select_cmd_t section_list_select(int total_page, int item_count, int
 					(*p_page_id)++;
 					*p_selected_index = 0;
 				}
-				else // end of last page
+				else if (ch == KEY_DOWN || ch == 'j') // Rotate to the head of section list
 				{
-					return CHANGE_PAGE; // force refresh pages
+					*p_page_id = 0;
+					*p_selected_index = 0;
 				}
 			}
 			else
@@ -262,12 +499,59 @@ static enum select_cmd_t section_list_select(int total_page, int item_count, int
 			}
 			break;
 		case '=':
-			return FIRST_TOPIC_ARTICLE;
+			if (item_count > 0)
+			{
+				return FIRST_TOPIC_ARTICLE;
+			}
+			break;
 		case '\\':
-			return LAST_TOPIC_ARTICLE;
+			if (item_count > 0)
+			{
+				return LAST_TOPIC_ARTICLE;
+			}
+			break;
+		case 'S':
+			if (item_count > 0)
+			{
+				return SCAN_NEW_ARTICLE;
+			}
+			break;
+		case 'A':
+			if (item_count > 0)
+			{
+				return SCAN_ARTICLE_BACKWARD_BY_USER;
+			}
+			break;
+		case 'a':
+			if (item_count > 0)
+			{
+				return SCAN_ARTICLE_FORWARD_BY_USER;
+			}
+			break;
+		case '?':
+			if (item_count > 0)
+			{
+				return SCAN_ARTICLE_BACKWARD_BY_TITLE;
+			}
+			break;
+		case '/':
+			if (item_count > 0)
+			{
+				return SCAN_ARTICLE_FORWARD_BY_TITLE;
+			}
+			break;
+		case 'u':
+			return SEARCH_USER;
 		case 'h':
 			return SHOW_HELP;
+		case 'x':
+			return VIEW_EX_DIR;
+		case 'H':
+			return SHOW_TOP10;
+		case KEY_RESIZE:
+			return REDRAW_SCREEN;
 		default:
+			break;
 		}
 
 		if (old_page_id != *p_page_id)
@@ -292,7 +576,6 @@ static enum select_cmd_t section_list_select(int total_page, int item_count, int
 			old_selected_index = *p_selected_index;
 		}
 
-		BBS_last_access_tm = time(NULL);
 		if (BBS_last_access_tm - last_refresh_tm >= BBS_section_list_load_interval)
 		{
 			return CHANGE_PAGE; // force section list refresh
@@ -300,6 +583,39 @@ static enum select_cmd_t section_list_select(int total_page, int item_count, int
 	}
 
 	return EXIT_SECTION;
+}
+
+static int display_article_nav_key(int *p_key, const DISPLAY_CTX *p_ctx, int topic_view)
+{
+	switch (*p_key)
+	{
+	case KEY_UP:
+	case KEY_PGUP:
+	case KEY_HOME:
+		if (p_ctx->reach_begin)
+		{
+			*p_key = (topic_view ? KEY_PGUP : KEY_UP);
+			return 1;
+		}
+		break;
+	case 'k':
+		*p_key = (topic_view ? KEY_PGUP : KEY_UP);
+		return 1;
+	case KEY_DOWN:
+	case KEY_PGDN:
+	case KEY_END:
+		if (p_ctx->reach_end)
+		{
+			*p_key = (topic_view ? KEY_PGDN : KEY_DOWN);
+			return 1;
+		}
+		break;
+	case 'j':
+		*p_key = (topic_view ? KEY_PGDN : KEY_DOWN);
+		return 1;
+	}
+
+	return 0;
 }
 
 static int display_article_key_handler(int *p_key, DISPLAY_CTX *p_ctx)
@@ -313,155 +629,349 @@ static int display_article_key_handler(int *p_key, DISPLAY_CTX *p_ctx)
 		if (section_topic_view_mode)
 		{
 			snprintf(p_ctx->msg, sizeof(p_ctx->msg),
-					 "| ∑µªÿ[\033[32m°˚\033[33m,\033[32mESC\033[33m] "
-					 "Õ¨÷˜Ã‚‘ƒ∂¡[\033[32m°¸\033[33m/\033[32m°˝\033[33m] "
-					 "«–ªª[\033[32mp\033[33m] ªÿ∏¥[\033[32mr\033[33m] ∞Ô÷˙[\033[32mh\033[33m] |");
+					 "| ËøîÂõû[\033[32m‚Üê\033[33m,\033[32mESC\033[33m] "
+					 "Âêå‰∏ªÈ¢òÈòÖËØª[\033[32m‚Üë\033[33m/\033[32m‚Üì\033[33m] "
+					 "ÂàáÊç¢[\033[32mp\033[33m] ÂõûÂ§ç[\033[32mr\033[33m] "
+					 "Â∏ÆÂä©[\033[32mh\033[33m] |");
 		}
 		else
 		{
 			snprintf(p_ctx->msg, sizeof(p_ctx->msg),
-					 "| ∑µªÿ[\033[32m°˚\033[33m,\033[32mESC\033[33m] "
-					 "“∆∂Ø[\033[32m°¸\033[33m/\033[32m°˝\033[33m/\033[32mPgUp\033[33m/\033[32mPgDn\033[33m] "
-					 "«–ªª[\033[32mp\033[33m] ªÿ∏¥[\033[32mr\033[33m] ∞Ô÷˙[\033[32mh\033[33m] |");
+					 "| ËøîÂõû[\033[32m‚Üê\033[33m,\033[32mESC\033[33m] "
+					 "ÁßªÂä®[\033[32m‚Üë\033[33m/\033[32m‚Üì\033[33m/\033[32mPgUp\033[33m/\033[32mPgDn\033[33m] "
+					 "ÂàáÊç¢[\033[32mp\033[33m] ÂõûÂ§ç[\033[32mr\033[33m] "
+					 "Â∏ÆÂä©[\033[32mh\033[33m] |");
 		}
 		*p_key = 0;
 		break;
-	case 'r': // Reply article
+	case 'r':		// Reply article
+	case Ctrl('A'): // Attachment and article links
+	case '=':		// First topic article
+	case '\\':		// Last topic article
 		return 1;
-	case '=': // First topic article
-		return 1;
-	case '\\': // Last topic article
-		return 1;
-	case KEY_UP:
-	case KEY_PGUP:
-	case KEY_HOME:
-		if (p_ctx->reach_begin)
-		{
-			if (section_topic_view_mode)
-			{
-				*p_key = KEY_PGUP;
-			}
-			else
-			{
-				*p_key = KEY_UP;
-			}
-			return 1;
-		}
+	default:
 		break;
-	case 'k':
-		if (section_topic_view_mode)
-		{
-			*p_key = KEY_PGUP;
-		}
-		else
-		{
-			*p_key = KEY_UP;
-		}
-		return 1;
-	case KEY_DOWN:
-	case KEY_PGDN:
-	case KEY_END:
-		if (p_ctx->reach_end)
-		{
-			if (section_topic_view_mode)
-			{
-				*p_key = KEY_PGDN;
-			}
-			else
-			{
-				*p_key = KEY_DOWN;
-			}
-			return 1;
-		}
-		break;
-	case 'j':
-		if (section_topic_view_mode)
-		{
-			*p_key = KEY_PGDN;
-		}
-		else
-		{
-			*p_key = KEY_DOWN;
-		}
-		return 1;
 	}
+
+	return display_article_nav_key(p_key, p_ctx, section_topic_view_mode);
+}
+
+static int display_ex_dir_article_key_handler(int *p_key, DISPLAY_CTX *p_ctx)
+{
+	switch (*p_key)
+	{
+	case 0: // Set msg
+		snprintf(p_ctx->msg, sizeof(p_ctx->msg),
+				 "| ËøîÂõû[\033[32m‚Üê\033[33m,\033[32mESC\033[33m] "
+				 "ÂàáÊç¢[\033[32m‚Üë\033[33m/\033[32m‚Üì\033[33m] "
+				 "ÁßªÂä®[\033[32mPgUp\033[33m/\033[32mPgDn\033[33m] "
+				 "Â∏ÆÂä©[\033[32mh\033[33m] |");
+		*p_key = 0;
+		break;
+	case Ctrl('A'): // Attachment and article links
+		return 1;
+	default:
+		break;
+	}
+
+	return display_article_nav_key(p_key, p_ctx, 0);
+}
+
+static int section_article_display_once(const ARTICLE *p_article,
+										display_data_key_handler key_handler,
+										long *p_line_top, long *p_line_top_total)
+{
+	ARTICLE_CACHE cache;
+	int width;
+	int ret;
+	long line_start;
+
+	width = article_cache_width_select(screen_cols);
+	if (article_cache_load_width(&cache, VAR_ARTICLE_CACHE_DIR, p_article, width) < 0)
+	{
+		log_error("article_cache_load(aid=%d, cid=%d, cols=%d) error", p_article->aid, p_article->cid, width);
+		return -1;
+	}
+
+	if (user_online_update("VIEW_ARTICLE") < 0)
+	{
+		log_error("user_online_update(VIEW_ARTICLE) error");
+	}
+
+	// The width buckets are rendered apart, so the line count differs; keep the
+	// relative position of the top line instead of the line index
+	line_start = 0;
+	if (*p_line_top > 0)
+	{
+		line_start = *p_line_top * cache.line_total / *p_line_top_total;
+		line_start = MIN(line_start, MAX(0, cache.line_total - 1));
+	}
+
+	ret = display_data_ex(cache.p_data, cache.line_total, cache.line_offsets, 0,
+						  key_handler, DATA_READER_HELP, &line_start);
+
+	if (ret == KEY_RESIZE)
+	{
+		*p_line_top = line_start;
+		*p_line_top_total = MAX(1, cache.line_total);
+	}
+	else
+	{
+		*p_line_top = 0;
+	}
+
+	if (article_cache_unload(&cache) < 0)
+	{
+		log_error("article_cache_unload(aid=%d, cid=%d) error", p_article->aid, p_article->cid);
+		return -1;
+	}
+
+	// Update article_view_log
+	if (article_view_log_set_viewed(p_article->aid, &BBS_article_view_log) < 0)
+	{
+		log_error("article_view_log_set_viewed(aid=%d) error", p_article->aid);
+	}
+
+	return ret;
+}
+
+static int section_list_display_deleted_article(const SECTION_LIST *p_section, const ARTICLE *p_article)
+{
+	ARTICLE_CACHE cache;
+	int width;
+	int ret;
+	int loop;
+	long line_top = 0;
+	long line_top_total = 1;
+	long line_start;
+
+	do
+	{
+		loop = 0;
+		width = article_cache_width_select(screen_cols);
+		if (article_cache_load_width(&cache, VAR_ARTICLE_CACHE_DIR, p_article, width) < 0)
+		{
+			log_error("article_cache_load_width(aid=%d, cid=%d, cols=%d) error",
+					  p_article->aid, p_article->cid, width);
+			return 0;
+		}
+
+		if (user_online_update("VIEW_ARTICLE") < 0)
+		{
+			log_error("user_online_update(VIEW_ARTICLE) error");
+		}
+
+		line_start = 0;
+		if (line_top > 0)
+		{
+			line_start = line_top * cache.line_total / line_top_total;
+			line_start = MIN(line_start, MAX(0, cache.line_total - 1));
+		}
+
+		ret = display_data_ex(cache.p_data, cache.line_total, cache.line_offsets, 0,
+							  display_article_key_handler, DATA_READER_HELP, &line_start);
+
+		if (ret == KEY_RESIZE)
+		{
+			line_top = line_start;
+			line_top_total = MAX(1, cache.line_total);
+		}
+		else
+		{
+			line_top = 0;
+		}
+
+		if (article_cache_unload(&cache) < 0)
+		{
+			log_error("article_cache_unload(aid=%d, cid=%d) error", p_article->aid, p_article->cid);
+			break;
+		}
+
+		if (article_view_log_set_viewed(p_article->aid, &BBS_article_view_log) < 0)
+		{
+			log_error("article_view_log_set_viewed(aid=%d) error", p_article->aid);
+		}
+
+		if (ret == KEY_RESIZE)
+		{
+			loop = 1;
+		}
+		else if (ret == Ctrl('A'))
+		{
+			TEXT_META meta;
+
+			if (article_cache_load_meta(VAR_ARTICLE_CACHE_DIR, p_article, &meta) < 0)
+			{
+				text_meta_init(&meta);
+			}
+			link_page_show(&meta);
+			line_top = 0;
+			line_top_total = 1;
+			loop = 1;
+		}
+	} while (loop && !SYS_server_exit);
 
 	return 0;
 }
 
-int section_list_display(const char *sname)
+int section_list_display(const char *sname, int32_t aid)
 {
 	static int display_nickname = 0;
 
 	SECTION_LIST *p_section;
+	int64_t section_index;
+	int32_t aid_location;
 	char stitle[BBS_section_title_max_len + 1];
 	char master_list[(BBS_username_max_len + 1) * 3 + 1];
 	char page_info_str[LINE_BUFFER_LEN];
-	ARTICLE *p_articles[BBS_article_limit_per_page];
+	const ARTICLE *p_articles[SCREEN_LIST_ROWS_MAX];
+	int ontop_flags[SCREEN_LIST_ROWS_MAX];
 	int article_count;
 	int page_count;
+	int page_size = screen_list_rows();
 	int page_id = 0;
 	int selected_index = 0;
-	ARTICLE_CACHE cache;
+	int8_t excerption_toggle = 0;
 	int ret;
 	int loop;
+	long line_top;
+	long line_top_total;
 	int direction;
 	ARTICLE article_new;
 	int page_id_cur;
+	const ARTICLE *p_article_locate;
+	USER_INFO user_info;
+	char user_intro[BBS_user_intro_max_len + 1];
+	char username[BBS_username_max_len + 1];
+	char username_list[1][BBS_username_max_len + 1];
+	int32_t uid;
+	int i;
+	int ok;
+	char title[BBS_article_title_max_len + 1] = "\0";
 
 	p_section = section_list_find_by_name(sname);
 	if (p_section == NULL)
 	{
-		log_error("Section %s not found\n", sname);
+		log_error("Section %s not found", sname);
 		return -1;
 	}
 
-	if ((ret = section_list_rd_lock(p_section)) < 0)
+	if (!checkpriv(&BBS_priv, p_section->sid, S_LIST))
 	{
-		log_error("section_list_rd_lock(sid = 0) error\n");
-		return -2;
+		log_error("Forbid access to unauthorized section, sid=%d, uid=%d",
+				  p_section->sid, BBS_priv.uid);
+		return -1;
 	}
 
-	strncpy(stitle, p_section->stitle, sizeof(stitle) - 1);
-	stitle[sizeof(stitle) - 1] = '\0';
-	strncpy(master_list, p_section->master_list, sizeof(master_list) - 1);
-	master_list[sizeof(master_list) - 1] = '\0';
+	section_index = get_section_index(p_section);
 
-	if ((ret = section_list_rd_unlock(p_section)) < 0)
+	if (get_section_info(p_section, NULL, stitle, master_list) < 0)
 	{
-		log_error("section_list_rd_unlock(sid = 0) error\n");
-		return -2;
+		log_error("get_section_info(sid=%d) error", p_section->sid);
+		return -4;
+	}
+
+	if (aid == 0)
+	{
+		aid_location = section_aid_locations[section_index];
+	}
+	else
+	{
+		aid_location = aid;
+	}
+
+	// Locate at article with aid_locate
+	if (aid_location > 0)
+	{
+		p_article_locate = article_block_find_by_aid(aid_location);
+		if (p_article_locate == NULL) // Not found
+		{
+			log_error("article_block_find_by_aid(%d) error", aid_location);
+			section_aid_locations[section_index] = 0;
+		}
+		else
+		{
+			ret = section_list_locate(p_section, p_article_locate, 0, 0,
+									  &page_id, &selected_index);
+			if (ret < 0)
+			{
+				log_error("locate_article_in_section(sid=%d, aid=%d, direction=0, step=0) error",
+						  p_section->sid, p_article_locate->aid);
+				return -3;
+			}
+			else if (aid > 0 && ret == 0 && p_article_locate->visible == 0 &&
+					 p_article_locate->sid == p_section->sid &&
+					 checkpriv(&BBS_priv, p_article_locate->sid, S_LIST))
+			{
+				return section_list_display_deleted_article(p_section, p_article_locate);
+			}
+		}
 	}
 
 	if (section_list_draw_screen(sname, stitle, master_list, display_nickname) < 0)
 	{
-		log_error("section_list_draw_screen() error\n");
+		log_error("section_list_draw_screen() error");
 		return -2;
 	}
 
-	ret = query_section_articles(p_section, page_id, p_articles, &article_count, &page_count);
+	ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
 	if (ret < 0)
 	{
-		log_error("query_section_articles(sid=%d, page_id=%d) error\n", p_section->sid, page_id);
+		log_error("query_section_articles(sid=%d, page_id=%d) error", p_section->sid, page_id);
 		return -3;
 	}
+
+	section_topic_view_tid = -1;
 
 	if (article_count == 0) // empty section
 	{
 		selected_index = 0;
 	}
+	else if (aid > 0)
+	{
+		// Update current topic
+		section_topic_view_tid = (p_articles[selected_index]->tid == 0 ? p_articles[selected_index]->aid : p_articles[selected_index]->tid);
+
+		// Update current aid location
+		section_aid_locations[section_index] = p_articles[selected_index]->aid;
+	}
 
 	while (!SYS_server_exit)
 	{
-		ret = section_list_draw_items(page_id, p_articles, article_count, display_nickname);
+		// The window may have changed while a sub-screen (pager, editor, user info)
+		// owned the display; re-derive the page grid around the selected article
+		ret = section_list_resync_grid(&page_id, &selected_index, &page_size);
 		if (ret < 0)
 		{
-			log_error("section_list_draw_items(sid=%d, page_id=%d) error\n", p_section->sid, page_id);
+			return 0;
+		}
+		else if (ret > 0)
+		{
+			ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
+			if (ret < 0)
+			{
+				log_error("query_section_articles(sid=%d, page_id=%d) error", p_section->sid, page_id);
+				return -3;
+			}
+			if (article_count == 0) // empty section
+			{
+				selected_index = 0;
+			}
+			else if (selected_index >= article_count)
+			{
+				selected_index = article_count - 1;
+			}
+		}
+
+		ret = section_list_draw_items(p_articles, article_count, display_nickname, ontop_flags);
+		if (ret < 0)
+		{
+			log_error("section_list_draw_items(sid=%d, page_id=%d) error", p_section->sid, page_id);
 			return -4;
 		}
 
 		snprintf(page_info_str, sizeof(page_info_str),
-				 "\033[33m[µ⁄\033[36m%d\033[33m/\033[36m%d\033[33m“≥]",
+				 "\033[33m[Á¨¨\033[36m%d\033[33m/\033[36m%d\033[33mÈ°µ]",
 				 page_id + 1, MAX(page_count, 1));
 
 		show_bottom(page_info_str);
@@ -469,19 +979,45 @@ int section_list_display(const char *sname)
 
 		if (user_online_update(sname) < 0)
 		{
-			log_error("user_online_update(%s) error\n", sname);
+			log_error("user_online_update(%s) error", sname);
 		}
 
-		ret = section_list_select(page_count, article_count, &page_id, &selected_index);
+		ret = (int)section_list_select(page_count, article_count, &page_id, &selected_index);
+
 		switch (ret)
 		{
 		case EXIT_SECTION:
+			// Update current aid location
+			if (selected_index < article_count && p_articles[selected_index] != NULL)
+			{
+				if (ontop_flags[selected_index])
+				{
+					ret = last_article_in_section(p_section, &p_article_locate);
+					if (ret < 0)
+					{
+						log_error("last_article_in_section(sid=%d) error", p_section->sid);
+						return -3;
+					}
+					else if (ret == 0)
+					{
+						section_aid_locations[section_index] = 0;
+					}
+					else // ret > 0
+					{
+						section_aid_locations[section_index] = p_article_locate->aid;
+					}
+				}
+				else
+				{
+					section_aid_locations[section_index] = (p_articles[selected_index]->visible ? p_articles[selected_index]->aid : 0);
+				}
+			}
 			return 0;
 		case CHANGE_PAGE:
-			ret = query_section_articles(p_section, page_id, p_articles, &article_count, &page_count);
+			ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
 			if (ret < 0)
 			{
-				log_error("query_section_articles(sid=%d, page_id=%d) error\n", p_section->sid, page_id);
+				log_error("query_section_articles(sid=%d, page_id=%d) error", p_section->sid, page_id);
 				return -3;
 			}
 			if (article_count == 0) // empty section
@@ -493,35 +1029,77 @@ int section_list_display(const char *sname)
 				selected_index = article_count - 1;
 			}
 			break;
+		case REDRAW_SCREEN:
+			if (screen_wait_min_size() < 0)
+			{
+				return 0;
+			}
+			if (section_list_draw_screen(sname, stitle, master_list, display_nickname) < 0)
+			{
+				log_error("section_list_draw_screen() error");
+				return -2;
+			}
+			// Keep the selected article at the same position in the new window-sized page grid
+			ret = section_list_resync_grid(&page_id, &selected_index, &page_size);
+			if (ret < 0)
+			{
+				return 0;
+			}
+			else if (ret > 0)
+			{
+				ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
+				if (ret < 0)
+				{
+					log_error("query_section_articles(sid=%d, page_id=%d) error", p_section->sid, page_id);
+					return -3;
+				}
+				if (article_count == 0) // empty section
+				{
+					selected_index = 0;
+				}
+				else if (selected_index >= article_count)
+				{
+					selected_index = article_count - 1;
+				}
+			}
+			break;
 		case VIEW_ARTICLE:
+			line_top = 0;
+			line_top_total = 1;
 			do
 			{
 				loop = 0;
 
-				if (article_cache_load(&cache, VAR_ARTICLE_CACHE_DIR, p_articles[selected_index]) < 0)
+				// The article pager may have absorbed a window resize; re-derive the
+				// page grid before the next article navigation
+				ret = section_list_resync_grid(&page_id, &selected_index, &page_size);
+				if (ret < 0)
 				{
-					log_error("article_cache_load(aid=%d, cid=%d) error\n", p_articles[selected_index]->aid, p_articles[selected_index]->cid);
+					return 0;
+				}
+				else if (ret > 0)
+				{
+					ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
+					if (ret < 0)
+					{
+						log_error("query_section_articles(sid=%d, page_id=%d) error", p_section->sid, page_id);
+						return -3;
+					}
+					if (article_count == 0) // empty section
+					{
+						selected_index = 0;
+					}
+					else if (selected_index >= article_count)
+					{
+						selected_index = article_count - 1;
+					}
+				}
+
+				ret = section_article_display_once(p_articles[selected_index], display_article_key_handler,
+												   &line_top, &line_top_total);
+				if (ret < 0)
+				{
 					break;
-				}
-
-				if (user_online_update("VIEW_ARTICLE") < 0)
-				{
-					log_error("user_online_update(VIEW_ARTICLE) error\n");
-				}
-
-				ret = display_data(cache.p_data, cache.line_total, cache.line_offsets, 0,
-								   display_article_key_handler, DATA_READ_HELP);
-
-				if (article_cache_unload(&cache) < 0)
-				{
-					log_error("article_cache_unload(aid=%d, cid=%d) error\n", p_articles[selected_index]->aid, p_articles[selected_index]->cid);
-					break;
-				}
-
-				// Update article_view_log
-				if (article_view_log_set_viewed(p_articles[selected_index]->aid, &BBS_article_view_log) < 0)
-				{
-					log_error("article_view_log_set_viewed(aid=%d) error\n", p_articles[selected_index]->aid);
 				}
 
 				switch (ret)
@@ -532,23 +1110,16 @@ int section_list_display(const char *sname)
 						if (page_id > 0)
 						{
 							page_id--;
-							selected_index = BBS_article_limit_per_page - 1;
 
-							ret = query_section_articles(p_section, page_id, p_articles, &article_count, &page_count);
+							ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
 							if (ret < 0)
 							{
-								log_error("query_section_articles(sid=%d, page_id=%d) error\n", p_section->sid, page_id);
+								log_error("query_section_articles(sid=%d, page_id=%d) error", p_section->sid, page_id);
 								return -3;
 							}
 
-							if (article_count != BBS_article_limit_per_page) // page is not full
-							{
-								selected_index = MAX(0, article_count - 1);
-							}
-							else
-							{
-								loop = 1;
-							}
+							selected_index = MAX(0, article_count - 1);
+							loop = (article_count > 0);
 						}
 					}
 					else
@@ -565,10 +1136,10 @@ int section_list_display(const char *sname)
 							page_id++;
 							selected_index = 0;
 
-							ret = query_section_articles(p_section, page_id, p_articles, &article_count, &page_count);
+							ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
 							if (ret < 0)
 							{
-								log_error("query_section_articles(sid=%d, page_id=%d) error\n", p_section->sid, page_id);
+								log_error("query_section_articles(sid=%d, page_id=%d) error", p_section->sid, page_id);
 								return -3;
 							}
 
@@ -588,23 +1159,38 @@ int section_list_display(const char *sname)
 						loop = 1;
 					}
 					break;
+				case KEY_RESIZE:
+					loop = 1;
+					break;
+				case Ctrl('A'):
+				{
+					TEXT_META meta;
+
+					if (article_cache_load_meta(VAR_ARTICLE_CACHE_DIR, p_articles[selected_index], &meta) < 0)
+					{
+						text_meta_init(&meta);
+					}
+					link_page_show(&meta);
+					loop = 1;
+					break;
+				}
 				case KEY_PGUP:
 				case KEY_PGDN:
 					direction = (ret == KEY_PGUP ? -1 : 1);
-					ret = locate_article_in_section(p_section, p_articles[selected_index], direction, 1,
-													&page_id, &selected_index, &article_count);
+					ret = section_list_locate(p_section, p_articles[selected_index], direction, 1,
+											  &page_id, &selected_index);
 					if (ret < 0)
 					{
-						log_error("locate_article_in_section(sid=%d, aid=%d, direction=%d, step=1) error\n",
+						log_error("locate_article_in_section(sid=%d, aid=%d, direction=%d, step=1) error",
 								  p_section->sid, p_articles[selected_index]->aid, direction);
 						return -3;
 					}
 					else if (ret > 0) // found
 					{
-						ret = query_section_articles(p_section, page_id, p_articles, &article_count, &page_count);
+						ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
 						if (ret < 0)
 						{
-							log_error("query_section_articles(sid=%d, page_id=%d) error\n", p_section->sid, page_id);
+							log_error("query_section_articles(sid=%d, page_id=%d) error", p_section->sid, page_id);
 							return -3;
 						}
 						loop = 1;
@@ -613,12 +1199,35 @@ int section_list_display(const char *sname)
 				case 'r': // Reply article
 					if (user_online_update("REPLY_ARTICLE") < 0)
 					{
-						log_error("user_online_update(REPLY_ARTICLE) error\n");
+						log_error("user_online_update(REPLY_ARTICLE) error");
 					}
 
 					if (article_reply(p_section, p_articles[selected_index], &article_new) < 0)
 					{
-						log_error("article_reply(aid=%d) error\n", p_articles[selected_index]->aid);
+						log_error("article_reply(aid=%d) error", p_articles[selected_index]->aid);
+					}
+					else if (ret > 0) // Article replied
+					{
+						// The editor may have absorbed a window resize; re-derive the
+						// page grid before querying the page the list returns to
+						if (section_list_resync_grid(&page_id, &selected_index, &page_size) < 0)
+						{
+							return 0;
+						}
+						ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
+						if (ret < 0)
+						{
+							log_error("query_section_articles(sid=%d, page_id=%d) error", p_section->sid, page_id);
+							return -3;
+						}
+						if (article_count == 0) // empty section
+						{
+							selected_index = 0;
+						}
+						else if (selected_index >= article_count)
+						{
+							selected_index = article_count - 1;
+						}
 					}
 					loop = 1;
 					break;
@@ -626,11 +1235,11 @@ int section_list_display(const char *sname)
 				case '\\': // Last topic article
 					page_id_cur = page_id;
 					direction = (ret == '=' ? -1 : 1);
-					ret = locate_article_in_section(p_section, p_articles[selected_index], direction, BBS_article_limit_per_section,
-													&page_id, &selected_index, &article_count);
+					ret = section_list_locate(p_section, p_articles[selected_index], direction, BBS_article_limit_per_section,
+											  &page_id, &selected_index);
 					if (ret < 0)
 					{
-						log_error("locate_article_in_section(sid=%d, aid=%d, direction=%d, step=%d) error\n",
+						log_error("locate_article_in_section(sid=%d, aid=%d, direction=%d, step=%d) error",
 								  p_section->sid, p_articles[selected_index]->aid, direction, BBS_article_limit_per_section);
 						return -3;
 					}
@@ -638,10 +1247,10 @@ int section_list_display(const char *sname)
 					{
 						if (page_id != page_id_cur) // page changed
 						{
-							ret = query_section_articles(p_section, page_id, p_articles, &article_count, &page_count);
+							ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
 							if (ret < 0)
 							{
-								log_error("query_section_articles(sid=%d, page_id=%d) error\n", p_section->sid, page_id);
+								log_error("query_section_articles(sid=%d, page_id=%d) error", p_section->sid, page_id);
 								return -3;
 							}
 						}
@@ -653,36 +1262,57 @@ int section_list_display(const char *sname)
 
 			// Update current topic
 			section_topic_view_tid = (p_articles[selected_index]->tid == 0 ? p_articles[selected_index]->aid : p_articles[selected_index]->tid);
+
+			if (section_list_draw_screen(sname, stitle, master_list, display_nickname) < 0)
+			{
+				log_error("section_list_draw_screen() error");
+				return -2;
+			}
+			break;
 		case CHANGE_NAME_DISPLAY:
 			display_nickname = !display_nickname;
 			if (section_list_draw_screen(sname, stitle, master_list, display_nickname) < 0)
 			{
-				log_error("section_list_draw_screen() error\n");
+				log_error("section_list_draw_screen() error");
 				return -2;
 			}
 			break;
 		case POST_ARTICLE:
 			if (user_online_update("POST_ARTICLE") < 0)
 			{
-				log_error("user_online_update(POST_ARTICLE) error\n");
+				log_error("user_online_update(POST_ARTICLE) error");
 			}
 
 			if ((ret = article_post(p_section, &article_new)) < 0)
 			{
-				log_error("article_post(sid=%d) error\n", p_section->sid);
+				log_error("article_post(sid=%d) error", p_section->sid);
 			}
 			else if (ret > 0) // New article posted
 			{
-				ret = query_section_articles(p_section, page_id, p_articles, &article_count, &page_count);
+				// The editor may have absorbed a window resize; re-derive the
+				// page grid before querying the page the list returns to
+				if (section_list_resync_grid(&page_id, &selected_index, &page_size) < 0)
+				{
+					return 0;
+				}
+				ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
 				if (ret < 0)
 				{
-					log_error("query_section_articles(sid=%d, page_id=%d) error\n", p_section->sid, page_id);
+					log_error("query_section_articles(sid=%d, page_id=%d) error: %d", p_section->sid, page_id, ret);
 					return -3;
+				}
+				if (article_count == 0) // empty section
+				{
+					selected_index = 0;
+				}
+				else if (selected_index >= article_count)
+				{
+					selected_index = article_count - 1;
 				}
 			}
 			if (section_list_draw_screen(sname, stitle, master_list, display_nickname) < 0)
 			{
-				log_error("section_list_draw_screen() error\n");
+				log_error("section_list_draw_screen() error");
 				return -2;
 			}
 			break;
@@ -695,16 +1325,39 @@ int section_list_display(const char *sname)
 
 			if (user_online_update("EDIT_ARTICLE") < 0)
 			{
-				log_error("user_online_update() error\n");
+				log_error("user_online_update() error");
 			}
 
 			if (article_modify(p_section, p_articles[selected_index], &article_new) < 0)
 			{
-				log_error("article_modify(aid=%d) error\n", p_articles[selected_index]->aid);
+				log_error("article_modify(aid=%d) error", p_articles[selected_index]->aid);
+			}
+			else if (ret > 0) // Article modified
+			{
+				// The editor may have absorbed a window resize; re-derive the
+				// page grid before querying the page the list returns to
+				if (section_list_resync_grid(&page_id, &selected_index, &page_size) < 0)
+				{
+					return 0;
+				}
+				ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
+				if (ret < 0)
+				{
+					log_error("query_section_articles(sid=%d, page_id=%d) error", p_section->sid, page_id);
+					return -3;
+				}
+				if (article_count == 0) // empty section
+				{
+					selected_index = 0;
+				}
+				else if (selected_index >= article_count)
+				{
+					selected_index = article_count - 1;
+				}
 			}
 			if (section_list_draw_screen(sname, stitle, master_list, display_nickname) < 0)
 			{
-				log_error("section_list_draw_screen() error\n");
+				log_error("section_list_draw_screen() error");
 				return -2;
 			}
 			break;
@@ -716,58 +1369,1185 @@ int section_list_display(const char *sname)
 			}
 			if ((ret = article_del(p_section, p_articles[selected_index])) < 0)
 			{
-				log_error("article_del(aid=%d) error\n", p_articles[selected_index]->aid);
+				log_error("article_del(aid=%d) error", p_articles[selected_index]->aid);
 			}
 			else if (ret > 0) // Article deleted
 			{
-				ret = query_section_articles(p_section, page_id, p_articles, &article_count, &page_count);
-				if (ret < 0)
+				do
 				{
-					log_error("query_section_articles(sid=%d, page_id=%d) error\n", p_section->sid, page_id);
-					return -3;
-				}
+					ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
+					if (ret < 0)
+					{
+						log_error("query_section_articles(sid=%d, page_id=%d) error", p_section->sid, page_id);
+					}
+					if (ret >= 0 && selected_index > article_count - 1)
+					{
+						selected_index = article_count - 1;
+						break;
+					}
+					else if (ret < 0 && page_id > 0)
+					{
+						page_id--;
+						selected_index = screen_list_rows() - 1;
+					}
+					else if (ret < 0 && page_id <= 0)
+					{
+						selected_index = 0;
+						break;
+					}
+				} while (ret < 0);
 			}
 			if (section_list_draw_screen(sname, stitle, master_list, display_nickname) < 0)
 			{
-				log_error("section_list_draw_screen() error\n");
+				log_error("section_list_draw_screen() error");
 				return -2;
+			}
+			break;
+		case QUERY_ARTICLE:
+			if ((ret = display_article_meta(p_articles[selected_index]->aid)) < 0)
+			{
+				log_error("display_article_meta(aid=%d) error", p_articles[selected_index]->aid);
+			}
+			if (section_list_draw_screen(sname, stitle, master_list, display_nickname) < 0)
+			{
+				log_error("section_list_draw_screen() error");
+				return -2;
+			}
+			break;
+		case QUERY_USER:
+			if ((ret = query_user_info_by_uid(p_articles[selected_index]->uid, &user_info, user_intro, sizeof(user_intro))) < 0)
+			{
+				log_error("query_user_info_by_uid(uid=%d) error", p_articles[selected_index]->uid);
+				return -2;
+			}
+			else if (ret == 0)
+			{
+				clearscr();
+				prints("ËØ•Áî®Êà∑Â∑≤ÂçáÂ§©");
+				press_any_key();
+			}
+			else if (user_info_display(&user_info) < 0) // && ret > 0
+			{
+				log_error("user_info_display(uid=%d) error", p_articles[selected_index]->uid);
+			}
+
+			if (section_list_draw_screen(sname, stitle, master_list, display_nickname) < 0)
+			{
+				log_error("section_list_draw_screen() error");
+				return -2;
+			}
+			break;
+		case SET_FAVOR_ARTICLE:
+			ret = article_favor_set(p_articles[selected_index]->tid == 0
+										? p_articles[selected_index]->aid
+										: p_articles[selected_index]->tid,
+									&BBS_article_favor, 1);
+			if (ret < 0)
+			{
+				log_error("article_favor_set(aid=%d, 1) error",
+						  p_articles[selected_index]->tid == 0 ? p_articles[selected_index]->aid : p_articles[selected_index]->tid);
+			}
+			else if (ret == ARTICLE_FAVOR_SET_LIMITED)
+			{
+				clearscr();
+				prints("Êî∂ËóèÊï∞ÈáèÂ∑≤Ëææ‰∏äÈôê");
+				press_any_key();
+				if (section_list_draw_screen(sname, stitle, master_list, display_nickname) < 0)
+				{
+					log_error("section_list_draw_screen() error");
+					return -2;
+				}
+			}
+			break;
+		case UNSET_FAVOR_ARTICLE:
+			ret = article_favor_set(p_articles[selected_index]->tid == 0
+										? p_articles[selected_index]->aid
+										: p_articles[selected_index]->tid,
+									&BBS_article_favor, 0);
+			if (ret < 0)
+			{
+				log_error("article_favor_set(aid=%d, 0) error",
+						  p_articles[selected_index]->tid == 0 ? p_articles[selected_index]->aid : p_articles[selected_index]->tid);
+			}
+			break;
+		case SET_EXCERPTION_ARTICLE:
+			if (checkpriv(&BBS_priv, p_section->sid, S_POST | S_MAN_S))
+			{
+				excerption_toggle = (article_excerption_of(p_articles[selected_index]) ? 0 : 1);
+				ret = article_excerption_set(p_section, p_articles[selected_index]->aid, excerption_toggle);
+				if (ret < 0)
+				{
+					log_error("article_excerption_set(sid=%d, aid=%d, set=%d) error\n",
+							  p_section->sid, p_articles[selected_index]->aid, excerption_toggle);
+				}
 			}
 			break;
 		case FIRST_TOPIC_ARTICLE:
 		case LAST_TOPIC_ARTICLE:
 			page_id_cur = page_id;
 			direction = (ret == FIRST_TOPIC_ARTICLE ? -1 : 1);
-			ret = locate_article_in_section(p_section, p_articles[selected_index], direction, BBS_article_limit_per_section,
-											&page_id, &selected_index, &article_count);
+			ret = section_list_locate(p_section, p_articles[selected_index], direction, BBS_article_limit_per_section,
+									  &page_id, &selected_index);
 			if (ret < 0)
 			{
-				log_error("locate_article_in_section(sid=%d, aid=%d, direction=%d, step=%d) error\n",
+				log_error("locate_article_in_section(sid=%d, aid=%d, direction=%d, step=%d) error",
 						  p_section->sid, p_articles[selected_index]->aid, direction, BBS_article_limit_per_section);
 				return -3;
 			}
 			else if (ret > 0 && page_id != page_id_cur) // found and page changed
 			{
-				ret = query_section_articles(p_section, page_id, p_articles, &article_count, &page_count);
+				ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
 				if (ret < 0)
 				{
-					log_error("query_section_articles(sid=%d, page_id=%d) error\n", p_section->sid, page_id);
+					log_error("query_section_articles(sid=%d, page_id=%d) error", p_section->sid, page_id);
 					return -3;
 				}
 			}
 			break;
-		case SHOW_HELP:
-			// Display help information
-			display_file(DATA_READ_HELP, 1);
+		case LAST_SECTION_ARTICLE:
+			page_id_cur = page_id;
+			ret = last_article_in_section(p_section, &p_article_locate);
+			if (ret < 0)
+			{
+				log_error("last_article_in_section(sid=%d) error", p_section->sid);
+				return -3;
+			}
+			else if (ret == 0)
+			{
+				break;
+			}
+			ret = section_list_locate(p_section, p_article_locate, 0, 0,
+									  &page_id, &selected_index);
+			if (ret < 0)
+			{
+				log_error("locate_article_in_section(sid=%d, aid=%d, direction=0, step=0) error",
+						  p_section->sid, p_article_locate->aid);
+				return -3;
+			}
+			else if (ret > 0 && page_id != page_id_cur) // found and page changed
+			{
+				ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
+				if (ret < 0)
+				{
+					log_error("query_section_articles(sid=%d, page_id=%d) error", p_section->sid, page_id);
+					return -3;
+				}
+			}
+			break;
+		case SCAN_NEW_ARTICLE:
+			ret = scan_unread_article_in_section(p_section, p_articles[selected_index], &p_article_locate);
+			if (ret < 0)
+			{
+				log_error("scan_unread_article_in_section(sid=%d, aid=%d) error",
+						  p_section->sid, p_articles[selected_index]->aid);
+				return -3;
+			}
+			else if (ret == 0) // not found
+			{
+				break;
+			}
+			page_id_cur = page_id;
+			ret = section_list_locate(p_section, p_article_locate, 0, 0,
+									  &page_id, &selected_index);
+			if (ret < 0)
+			{
+				log_error("locate_article_in_section(sid=%d, aid=%d, direction=0, step=0) error",
+						  p_section->sid, p_article_locate->aid);
+				return -3;
+			}
+			else if (ret > 0 && page_id != page_id_cur) // found and page changed
+			{
+				ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
+				if (ret < 0)
+				{
+					log_error("query_section_articles(sid=%d, page_id=%d) error", p_section->sid, page_id);
+					return -3;
+				}
+			}
+			break;
+		case SCAN_ARTICLE_BACKWARD_BY_USER:
+		case SCAN_ARTICLE_FORWARD_BY_USER:
+			direction = (ret == SCAN_ARTICLE_FORWARD_BY_USER ? 1 : -1);
+			strncpy(username, p_articles[selected_index]->username, sizeof(username) - 1);
+			username[sizeof(username) - 1] = '\0';
+			uid = 0;
+
+			moveto(screen_rows, 1);
+			clrtoeol();
+			get_data(screen_rows, 1,
+					 (direction == 1 ? "‚ÜìÊêúÂØª‰ΩúËÄÖ: " : "‚ÜëÊêúÂØª‰ΩúËÄÖ: "),
+					 username, sizeof(username), BBS_username_max_len);
+
+			// The prompt may have absorbed a window resize, whose too-small notice
+			// overwrote the heading; repaint it, as after any other sub-screen
 			if (section_list_draw_screen(sname, stitle, master_list, display_nickname) < 0)
 			{
-				log_error("section_list_draw_screen() error\n");
+				log_error("section_list_draw_screen() error");
+				return -2;
+			}
+
+			if (username[0] == '\0')
+			{
+				break;
+			}
+
+			// Verify format
+			for (i = 0, ok = 1; ok && username[i] != '\0'; i++)
+			{
+				if (!(isalpha((unsigned char)username[i]) || (i > 0 && (isdigit((unsigned char)username[i]) || username[i] == '_'))))
+				{
+					ok = 0;
+				}
+			}
+			if (ok && i > BBS_username_max_len)
+			{
+				ok = 0;
+			}
+			if (!ok)
+			{
+				break;
+			}
+
+			ret = query_user_info_by_username(username, 1, &uid, username_list);
+			if (ret < 0)
+			{
+				log_error("query_user_info_by_username(%s) error", username);
+				break;
+			}
+
+			if (uid > 0)
+			{
+				ret = scan_article_in_section_by_uid(p_section, p_articles[selected_index],
+													 direction, uid, &p_article_locate);
+				if (ret < 0)
+				{
+					log_error("scan_article_in_section_by_uid(sid=%d, aid=%d, direction=%d, uid=%d) error",
+							  p_section->sid, p_articles[selected_index]->aid, direction, uid);
+					return -3;
+				}
+				else if (ret == 0) // not found
+				{
+					break;
+				}
+			}
+			else // uid == 0
+			{
+				ret = scan_article_in_section_by_username(p_section, p_articles[selected_index],
+														  direction, username, &p_article_locate);
+				if (ret < 0)
+				{
+					log_error("scan_article_in_section_by_username(sid=%d, aid=%d, direction=%d, username=%s) error",
+							  p_section->sid, p_articles[selected_index]->aid, direction, username);
+					return -3;
+				}
+				else if (ret == 0) // not found
+				{
+					break;
+				}
+			}
+
+			page_id_cur = page_id;
+			ret = section_list_locate(p_section, p_article_locate, 0, 0,
+									  &page_id, &selected_index);
+			if (ret < 0)
+			{
+				log_error("locate_article_in_section(sid=%d, aid=%d, direction=0, step=0) error",
+						  p_section->sid, p_article_locate->aid);
+				return -3;
+			}
+			else if (ret > 0) // found
+			{
+				// The search prompt may have absorbed a window resize, in which case
+				// the location above is already in the new grid
+				if (page_id != page_id_cur || screen_list_rows() != page_size) // page changed or the window did
+				{
+					page_size = screen_list_rows();
+					ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
+					if (ret < 0)
+					{
+						log_error("query_section_articles(sid=%d, page_id=%d) error", p_section->sid, page_id);
+						return -3;
+					}
+				}
+			}
+			break;
+		case SCAN_ARTICLE_BACKWARD_BY_TITLE:
+		case SCAN_ARTICLE_FORWARD_BY_TITLE:
+			direction = (ret == SCAN_ARTICLE_FORWARD_BY_TITLE ? 1 : -1);
+
+			moveto(screen_rows, 1);
+			clrtoeol();
+			get_data(screen_rows, 1,
+					 (direction == 1 ? "‚ÜìÊêúÂØªÊ†áÈ¢ò: " : "‚ÜëÊêúÂØªÊ†áÈ¢ò: "),
+					 title, sizeof(title), TITLE_SEARCH_MAX_LEN);
+
+			// The prompt may have absorbed a window resize, whose too-small notice
+			// overwrote the heading; repaint it, as after any other sub-screen
+			if (section_list_draw_screen(sname, stitle, master_list, display_nickname) < 0)
+			{
+				log_error("section_list_draw_screen() error");
+				return -2;
+			}
+
+			if (title[0] == '\0')
+			{
+				break;
+			}
+
+			ret = scan_article_in_section_by_title(p_section, p_articles[selected_index],
+												   direction, title, &p_article_locate);
+			if (ret < 0)
+			{
+				log_error("scan_article_in_section_by_title(sid=%d, aid=%d, direction=%d, title=%s) error",
+						  p_section->sid, p_articles[selected_index]->aid, direction, title);
+				return -3;
+			}
+			else if (ret == 0) // not found
+			{
+				break;
+			}
+
+			page_id_cur = page_id;
+			ret = section_list_locate(p_section, p_article_locate, 0, 0,
+									  &page_id, &selected_index);
+			if (ret < 0)
+			{
+				log_error("locate_article_in_section(sid=%d, aid=%d, direction=0, step=0) error",
+						  p_section->sid, p_article_locate->aid);
+				return -3;
+			}
+			else if (ret > 0) // found
+			{
+				// The search prompt may have absorbed a window resize, in which case
+				// the location above is already in the new grid
+				if (page_id != page_id_cur || screen_list_rows() != page_size) // page changed or the window did
+				{
+					page_size = screen_list_rows();
+					ret = section_list_query_view(p_section, page_id, p_articles, ontop_flags, &article_count, &page_count);
+					if (ret < 0)
+					{
+						log_error("query_section_articles(sid=%d, page_id=%d) error", p_section->sid, page_id);
+						return -3;
+					}
+				}
+			}
+			break;
+		case SEARCH_USER:
+			user_list_search();
+			if (section_list_draw_screen(sname, stitle, master_list, display_nickname) < 0)
+			{
+				log_error("section_list_draw_screen() error");
+				return -2;
+			}
+			break;
+		case SHOW_HELP:
+			// Display help information
+			display_file(DATA_ARTICLE_HELP, 1);
+			if (section_list_draw_screen(sname, stitle, master_list, display_nickname) < 0)
+			{
+				log_error("section_list_draw_screen() error");
+				return -2;
+			}
+			break;
+		case VIEW_EX_DIR:
+			if (section_list_ex_dir_display(p_section) < 0)
+			{
+				log_error("section_list_ex_dir_display(sid=%d) error", p_section->sid);
+			}
+			if (section_list_draw_screen(sname, stitle, master_list, display_nickname) < 0)
+			{
+				log_error("section_list_draw_screen() error");
+				return -2;
+			}
+			break;
+		case SHOW_TOP10:
+			show_top10_menu(NULL);
+			if (section_list_draw_screen(sname, stitle, master_list, display_nickname) < 0)
+			{
+				log_error("section_list_draw_screen() error");
 				return -2;
 			}
 			break;
 		default:
-			log_error("Unknown command %d\n", ret);
+			log_error("Unknown command %d", ret);
 		}
 	}
 
 	return 0;
+}
+
+static MENU *section_list_ex_current_menu(MENU_SET *p_menu_set)
+{
+	if (p_menu_set == NULL || p_menu_set->menu_count <= 0 ||
+		p_menu_set->choose_step < 0 || p_menu_set->choose_step >= MAX_MENU_DEPTH)
+	{
+		return NULL;
+	}
+
+	return get_menu_by_id(p_menu_set, p_menu_set->menu_id_path[p_menu_set->choose_step]);
+}
+
+static MENU_ITEM *section_list_ex_menu_item(MENU_SET *p_menu_set, const MENU *p_menu, int item_pos)
+{
+	if (p_menu == NULL || item_pos < 0 || item_pos >= p_menu->item_count)
+	{
+		return NULL;
+	}
+
+	return get_menu_item_by_id(p_menu_set, p_menu->items[item_pos]);
+}
+
+static int section_list_ex_article_display(MENU_SET *p_menu_set)
+{
+	const ARTICLE *p_articles[MAX_ITEMS_PER_MENU];
+	const ARTICLE *p_article;
+	int16_t article_positions[MAX_ITEMS_PER_MENU];
+	MENU *p_menu;
+	MENU_ITEM *p_menu_item;
+	int article_count = 0;
+	int current_index = -1;
+	int16_t item_pos;
+	int32_t aid;
+	int i;
+	int ret;
+	long line_top = 0;
+	long line_top_total = 1;
+
+	if (p_menu_set == NULL || p_menu_set->menu_count <= 0 ||
+		p_menu_set->choose_step < 0 || p_menu_set->choose_step >= MAX_MENU_DEPTH)
+	{
+		return -1;
+	}
+
+	p_menu = get_menu_by_id(p_menu_set, p_menu_set->menu_id_path[p_menu_set->choose_step]);
+	if (p_menu == NULL || p_menu->item_count <= 0)
+	{
+		return -1;
+	}
+
+	item_pos = p_menu_set->menu_item_pos[p_menu_set->choose_step];
+	for (i = 0; i < p_menu->item_count && article_count < MAX_ITEMS_PER_MENU; i++)
+	{
+		p_menu_item = get_menu_item_by_id(p_menu_set, p_menu->items[i]);
+		if (p_menu_item == NULL || strcmp(p_menu_item->action, ex_article_action) != 0)
+		{
+			continue;
+		}
+
+		aid = atoi(p_menu_item->name);
+		if (aid <= 0)
+		{
+			continue;
+		}
+
+		p_article = article_block_find_by_aid(aid);
+		if (p_article == NULL)
+		{
+			continue;
+		}
+
+		p_articles[article_count] = p_article;
+		article_positions[article_count] = (int16_t)i;
+		if (i == item_pos)
+		{
+			current_index = article_count;
+		}
+		article_count++;
+	}
+
+	if (article_count <= 0 || current_index < 0)
+	{
+		log_error("Invalid ex article item in menu [%s]", p_menu->name);
+		return -1;
+	}
+
+	while (!SYS_server_exit)
+	{
+		ret = section_article_display_once(p_articles[current_index], display_ex_dir_article_key_handler,
+										   &line_top, &line_top_total);
+		if (ret < 0)
+		{
+			break;
+		}
+
+		if (ret == KEY_UP)
+		{
+			if (current_index <= 0)
+			{
+				break;
+			}
+			current_index--;
+			line_top = 0;
+			line_top_total = 1;
+		}
+		else if (ret == KEY_DOWN)
+		{
+			if (current_index + 1 >= article_count)
+			{
+				break;
+			}
+			current_index++;
+			line_top = 0;
+			line_top_total = 1;
+		}
+		else if (ret == KEY_RESIZE)
+		{
+			continue;
+		}
+		else if (ret == Ctrl('A'))
+		{
+			TEXT_META meta;
+
+			if (article_cache_load_meta(VAR_ARTICLE_CACHE_DIR, p_articles[current_index], &meta) < 0)
+			{
+				text_meta_init(&meta);
+			}
+			link_page_show(&meta);
+			line_top = 0;
+			line_top_total = 1;
+			continue;
+		}
+		else
+		{
+			break;
+		}
+	}
+
+	p_menu_set->menu_item_pos[p_menu_set->choose_step] = article_positions[current_index];
+
+	return 0;
+}
+
+static void section_list_ex_dir_draw_cursor(int row, int show)
+{
+	moveto(row, 1);
+	outc(show ? '>' : ' ');
+}
+
+static int section_list_ex_dir_draw_page(MENU_SET *p_menu_set, int item_pos)
+{
+	MENU *p_menu;
+	MENU_ITEM *p_menu_item;
+	const ARTICLE *p_article;
+	struct tm tm_sub;
+	char title_f[MAX_MENUITEM_NAME_LENGTH + 1];
+	char str_time[LINE_BUFFER_LEN];
+	char cursor;
+	const char *title_src;
+	int page_size = MAX(1, screen_list_rows());
+	int page_id;
+	int page_start;
+	int page_end;
+	int title_width;
+	int eol;
+	int title_len;
+	int len;
+	int32_t aid;
+	int i;
+
+	p_menu = section_list_ex_current_menu(p_menu_set);
+	if (p_menu == NULL)
+	{
+		return -1;
+	}
+
+	if (p_menu->item_count <= 0)
+	{
+		return 0;
+	}
+
+	item_pos = MIN(MAX(item_pos, 0), p_menu->item_count - 1);
+	page_id = item_pos / page_size;
+	page_start = page_id * page_size;
+	page_end = MIN(p_menu->item_count, page_start + page_size);
+	title_width = SCREEN_COLS - 22;
+
+	clrline(4, screen_rows - 1);
+
+	for (i = page_start; i < page_end; i++)
+	{
+		p_menu_item = section_list_ex_menu_item(p_menu_set, p_menu, i);
+		if (p_menu_item == NULL)
+		{
+			continue;
+		}
+
+		moveto(4 + (i - page_start), 1);
+		cursor = (i == item_pos ? '>' : ' ');
+		str_time[0] = '\0';
+
+		if (p_menu_item->submenu)
+		{
+			title_src = p_menu_item->text;
+			snprintf(str_time, sizeof(str_time), "%.*s", 10, p_menu_item->name);
+			prints("%c  [ÁõÆÂΩï]  ", cursor);
+		}
+		else if (strcmp(p_menu_item->action, ex_article_action) == 0)
+		{
+			aid = atoi(p_menu_item->name);
+			p_article = (aid > 0 ? article_block_find_by_aid(aid) : NULL);
+			if (p_article != NULL)
+			{
+				title_src = p_article->title;
+				localtime_r(&p_article->sub_dt, &tm_sub);
+				strftime(str_time, sizeof(str_time), "%Y.%m.%d", &tm_sub);
+				prints("%c %7d %c", cursor, (int)p_article->aid,
+					   (p_article->attachment_count > 0 ? '@' : ' '));
+			}
+			else
+			{
+				title_src = "(ÊñáÁ´†‰∏çÂ≠òÂú®)";
+				prints("%c %7d %c", cursor, (int)aid, ' ');
+			}
+		}
+		else
+		{
+			title_src = "";
+			prints("%c %7s %c", cursor, "", ' ');
+		}
+
+		snprintf(title_f, sizeof(title_f), "%s", title_src);
+		len = split_line(title_f, title_width, &eol, &title_len, 1);
+		if (title_f[len] != '\0')
+		{
+			title_f[len] = '\0';
+		}
+		prints("%s%*s %-10.10s", title_f, MAX(0, title_width - title_len), "", str_time);
+	}
+
+	return 0;
+}
+
+static void section_list_ex_dir_show_bottom(MENU_SET *p_menu_set, int item_pos)
+{
+	MENU *p_menu;
+	char page_info_str[LINE_BUFFER_LEN];
+	int page_size = MAX(1, screen_list_rows());
+	int page_id = 0;
+	int page_count = 1;
+
+	p_menu = section_list_ex_current_menu(p_menu_set);
+	if (p_menu != NULL && p_menu->item_count > 0)
+	{
+		item_pos = MIN(MAX(item_pos, 0), p_menu->item_count - 1);
+		page_id = item_pos / page_size;
+		page_count = MAX(1, (p_menu->item_count + page_size - 1) / page_size);
+	}
+
+	snprintf(page_info_str, sizeof(page_info_str),
+			 "\033[33m[Á¨¨\033[36m%d\033[33m/\033[36m%d\033[33mÈ°µ]",
+			 page_id + 1, page_count);
+	show_bottom(page_info_str);
+}
+
+static int section_list_ex_dir_draw_screen(MENU_SET *p_menu_set, int item_pos)
+{
+	MENU *p_menu;
+	const char *title = "Á≤æÂçéÂå∫";
+	int title_width = SCREEN_COLS - 22;
+	int header_title_len;
+	int ret;
+
+	p_menu = section_list_ex_current_menu(p_menu_set);
+	if (p_menu != NULL && p_menu->title.text[0] != '\0')
+	{
+		title = p_menu->title.text;
+	}
+
+	clearscr();
+	show_top(title, BBS_name, "");
+	moveto(2, 0);
+	prints("ËøîÂõû[\033[1;32m‚Üê\033[0;37m,\033[1;32mESC\033[0;37m] ÈÄâÊã©[\033[1;32m‚Üë\033[0;37m,\033[1;32m‚Üì\033[0;37m] "
+		   "ÈòÖËØª[\033[1;32m‚Üí\033[0;37m,\033[1;32mENTER\033[0;37m] Â∏ÆÂä©[\033[1;32mh\033[0;37m]\033[m");
+
+	moveto(3, 0);
+	header_title_len = str_length("ÊñáÁ´†Ê†áÈ¢ò", 1);
+	prints("\033[44;37m  \033[1;37mÁºñ  Âè∑\033[37m   \033[1;37mÊñáÁ´†Ê†áÈ¢ò\033[37m");
+	prints("%*s", MAX(0, title_width - header_title_len), "");
+	prints(" \033[1;37m  Êó•  Êúü  \033[m");
+
+	ret = section_list_ex_dir_draw_page(p_menu_set, item_pos);
+	section_list_ex_dir_show_bottom(p_menu_set, item_pos);
+	return ret;
+}
+
+static void section_list_ex_dir_change_pos(MENU_SET *p_menu_set, int old_pos, int new_pos)
+{
+	int page_size = MAX(1, screen_list_rows());
+
+	p_menu_set->menu_item_pos[p_menu_set->choose_step] = (int16_t)new_pos;
+
+	if (old_pos / page_size != new_pos / page_size)
+	{
+		section_list_ex_dir_draw_page(p_menu_set, new_pos);
+		section_list_ex_dir_show_bottom(p_menu_set, new_pos);
+	}
+	else
+	{
+		section_list_ex_dir_draw_cursor(4 + (old_pos % page_size), 0);
+		section_list_ex_dir_draw_cursor(4 + (new_pos % page_size), 1);
+	}
+
+	iflush();
+}
+
+static void section_list_ex_dir_leave_menu(MENU_SET *p_menu_set, int *p_item_pos)
+{
+	MENU *p_menu;
+
+	p_menu_set->choose_step--;
+	p_menu = section_list_ex_current_menu(p_menu_set);
+	*p_item_pos = (p_menu != NULL ? p_menu_set->menu_item_pos[p_menu_set->choose_step] : 0);
+	if (p_menu != NULL && *p_item_pos >= p_menu->item_count)
+	{
+		*p_item_pos = MAX(0, p_menu->item_count - 1);
+	}
+}
+
+int section_list_ex_dir_display(SECTION_LIST *p_section)
+{
+	MENU_SET ex_menu_set;
+	MENU *p_menu;
+	MENU *p_submenu;
+	MENU_ITEM *p_menu_item;
+	int ch = 0;
+	int loop;
+	int item_pos;
+	int new_pos;
+	int page_size;
+	int page_id;
+	int page_count;
+	int old_pos;
+
+	if (p_section == NULL)
+	{
+		log_error("NULL pointer error");
+		return -1;
+	}
+
+	if (p_section->ex_menu_tm == 0) // N/A
+	{
+		moveto(2, 1);
+		clrtoeol();
+		prints("ËØ•ÁâàÂùóÁ≤æÂçéÂå∫Êú™ÂºÄÊîæ");
+		press_any_key();
+		return 0;
+	}
+
+	if (get_section_ex_menu_set(p_section, &ex_menu_set) < 0)
+	{
+		log_error("get_section_ex_menu_set(sid=%d) error", p_section->sid);
+		return -3;
+	}
+	if (get_menu_shm_readonly(&ex_menu_set) < 0)
+	{
+		log_error("get_menu_shm_readonly(sid=%d) error", p_section->sid);
+		return -3;
+	}
+
+	p_menu = section_list_ex_current_menu(&ex_menu_set);
+	if (p_menu == NULL)
+	{
+		log_error("Invalid ex menu set (sid=%d)", p_section->sid);
+		detach_menu_shm(&ex_menu_set);
+		return 0;
+	}
+
+	item_pos = (p_menu->item_count > 0 ? MIN(MAX(ex_menu_set.menu_item_pos[ex_menu_set.choose_step], 0),
+											 p_menu->item_count - 1)
+									   : 0);
+	ex_menu_set.menu_item_pos[ex_menu_set.choose_step] = (int16_t)item_pos;
+
+	section_list_ex_dir_draw_screen(&ex_menu_set, item_pos);
+
+	for (loop = 1; !SYS_server_exit && loop;)
+	{
+		p_menu = section_list_ex_current_menu(&ex_menu_set);
+		if (p_menu == NULL)
+		{
+			log_error("Invalid ex menu state (sid=%d)", p_section->sid);
+			break;
+		}
+
+		if (p_menu->item_count <= 0)
+		{
+			moveto(4, 1);
+			clrtoeol();
+			prints("Ê≤°ÊúâÂèØÈÄâÈ°π");
+			press_any_key();
+			if (ex_menu_set.choose_step > 0)
+			{
+				section_list_ex_dir_leave_menu(&ex_menu_set, &item_pos);
+				section_list_ex_dir_draw_screen(&ex_menu_set, item_pos);
+				continue;
+			}
+			break;
+		}
+
+		if (item_pos < 0 || item_pos >= p_menu->item_count)
+		{
+			item_pos = 0;
+		}
+		ex_menu_set.menu_item_pos[ex_menu_set.choose_step] = (int16_t)item_pos;
+
+		iflush();
+		ch = igetch(100);
+
+		if (ch != KEY_NULL && ch != KEY_TIMEOUT)
+		{
+			BBS_last_access_tm = time(NULL);
+
+			// Refresh current action
+			if (user_online_update(NULL) < 0)
+			{
+				log_error("user_online_update(NULL) error");
+			}
+		}
+
+		old_pos = item_pos;
+		page_size = MAX(1, screen_list_rows());
+		page_id = item_pos / page_size;
+		page_count = (p_menu->item_count + page_size - 1) / page_size;
+
+		switch (ch)
+		{
+		case KEY_NULL: // broken pipe
+			log_debug("KEY_NULL");
+			loop = 0;
+			break;
+		case KEY_TIMEOUT:
+			if (time(NULL) - BBS_last_access_tm >= BBS_max_user_idle_time)
+			{
+				log_debug("User input timeout");
+				loop = 0;
+			}
+			break;
+		case KEY_RESIZE:
+			if (screen_wait_min_size() < 0)
+			{
+				loop = 0;
+				break;
+			}
+			section_list_ex_dir_draw_screen(&ex_menu_set, item_pos);
+			break;
+		case 'h':
+			display_file(DATA_ARTICLE_HELP, 1);
+			section_list_ex_dir_draw_screen(&ex_menu_set, item_pos);
+			break;
+		case KEY_ESC:
+		case KEY_LEFT:
+			if (ex_menu_set.choose_step > 0)
+			{
+				section_list_ex_dir_leave_menu(&ex_menu_set, &item_pos);
+				section_list_ex_dir_draw_screen(&ex_menu_set, item_pos);
+			}
+			else
+			{
+				loop = 0;
+			}
+			break;
+		case KEY_HOME:
+			new_pos = 0;
+			if (new_pos != item_pos)
+			{
+				section_list_ex_dir_change_pos(&ex_menu_set, item_pos, new_pos);
+				item_pos = new_pos;
+			}
+			break;
+		case KEY_END:
+			new_pos = p_menu->item_count - 1;
+			if (new_pos != item_pos)
+			{
+				section_list_ex_dir_change_pos(&ex_menu_set, item_pos, new_pos);
+				item_pos = new_pos;
+			}
+			break;
+		case 'P':
+		case KEY_PGUP:
+			new_pos = (page_id > 0 ? MIN(p_menu->item_count - 1, page_id * page_size - 1) : 0);
+			if (new_pos != item_pos)
+			{
+				section_list_ex_dir_change_pos(&ex_menu_set, item_pos, new_pos);
+				item_pos = new_pos;
+			}
+			break;
+		case 'N':
+		case KEY_PGDN:
+			new_pos = (page_id + 1 < page_count ? MIN(p_menu->item_count - 1, (page_id + 1) * page_size)
+												: p_menu->item_count - 1);
+			if (new_pos != item_pos)
+			{
+				section_list_ex_dir_change_pos(&ex_menu_set, item_pos, new_pos);
+				item_pos = new_pos;
+			}
+			break;
+		case 'k':
+		case KEY_UP:
+			new_pos = (item_pos > 0 ? item_pos - 1 : p_menu->item_count - 1);
+			if (new_pos != item_pos)
+			{
+				section_list_ex_dir_change_pos(&ex_menu_set, old_pos, new_pos);
+				item_pos = new_pos;
+			}
+			break;
+		case 'j':
+		case KEY_DOWN:
+			new_pos = (item_pos + 1 < p_menu->item_count ? item_pos + 1 : 0);
+			if (new_pos != item_pos)
+			{
+				section_list_ex_dir_change_pos(&ex_menu_set, old_pos, new_pos);
+				item_pos = new_pos;
+			}
+			break;
+		case CR:
+		case KEY_RIGHT:
+		case 'r':
+			p_menu_item = section_list_ex_menu_item(&ex_menu_set, p_menu, item_pos);
+			if (p_menu_item == NULL)
+			{
+				break;
+			}
+
+			if (p_menu_item->submenu)
+			{
+				if (strcmp(p_menu_item->action, "..") == 0)
+				{
+					if (ex_menu_set.choose_step > 0)
+					{
+						section_list_ex_dir_leave_menu(&ex_menu_set, &item_pos);
+						section_list_ex_dir_draw_screen(&ex_menu_set, item_pos);
+					}
+					else
+					{
+						loop = 0;
+					}
+				}
+				else
+				{
+					if (ex_menu_set.choose_step >= MAX_MENU_DEPTH - 1)
+					{
+						log_error("Menu [%s] is nested past %d levels", p_menu->name, MAX_MENU_DEPTH);
+						break;
+					}
+
+					p_submenu = get_menu_by_id(&ex_menu_set, p_menu_item->action_menu_id);
+					if (p_submenu == NULL)
+					{
+						log_error("Invalid ex submenu [%s]", p_menu_item->action);
+						break;
+					}
+
+					ex_menu_set.menu_item_pos[ex_menu_set.choose_step] = (int16_t)item_pos;
+					ex_menu_set.choose_step++;
+					ex_menu_set.menu_id_path[ex_menu_set.choose_step] = p_menu_item->action_menu_id;
+					ex_menu_set.menu_item_pos[ex_menu_set.choose_step] = 0;
+					item_pos = 0;
+					section_list_ex_dir_draw_screen(&ex_menu_set, item_pos);
+				}
+			}
+			else if (strcmp(p_menu_item->action, ex_article_action) == 0)
+			{
+				ex_menu_set.menu_item_pos[ex_menu_set.choose_step] = (int16_t)item_pos;
+				if (section_list_ex_article_display(&ex_menu_set) < 0)
+				{
+					log_error("section_list_ex_article_display(sid=%d) error", p_section->sid);
+				}
+				p_menu = section_list_ex_current_menu(&ex_menu_set);
+				if (p_menu == NULL)
+				{
+					break;
+				}
+				item_pos = ex_menu_set.menu_item_pos[ex_menu_set.choose_step];
+				if (item_pos < 0 || item_pos >= p_menu->item_count)
+				{
+					item_pos = 0;
+				}
+				section_list_ex_dir_draw_screen(&ex_menu_set, item_pos);
+			}
+			break;
+		default:
+			break;
+		}
+	}
+
+	detach_menu_shm(&ex_menu_set);
+
+	return 0;
+}
+
+static int section_aid_write_all(int fd, const void *buf, size_t len)
+{
+	const char *p = (const char *)buf;
+	size_t offset = 0;
+	ssize_t n;
+
+	while (offset < len)
+	{
+		n = write(fd, p + offset, len - offset);
+		if (n < 0)
+		{
+			if (errno == EINTR)
+			{
+				continue;
+			}
+			return -1;
+		}
+		if (n == 0)
+		{
+			return -1;
+		}
+		offset += (size_t)n;
+	}
+
+	return 0;
+}
+
+static int section_aid_read_full(int fd, void *buf, size_t len)
+{
+	char *p = (char *)buf;
+	size_t offset = 0;
+	ssize_t n;
+
+	while (offset < len)
+	{
+		n = read(fd, p + offset, len - offset);
+		if (n < 0)
+		{
+			if (errno == EINTR)
+			{
+				continue;
+			}
+			return -1;
+		}
+		if (n == 0)
+		{
+			return 0;
+		}
+		offset += (size_t)n;
+	}
+
+	return 1;
+}
+
+int section_aid_locations_save(int uid)
+{
+	char filename[FILE_PATH_LEN];
+	int fd;
+	int i;
+	int ret = 0;
+	int32_t sid;
+
+	snprintf(filename, sizeof(filename), "%s/%d", VAR_SECTION_AID_LOC_DIR, uid);
+
+	if ((fd = open(filename, O_WRONLY | O_CREAT | O_TRUNC, 0666)) < 0)
+	{
+		log_error("open(%s, wb) error: %d", filename, errno);
+		return -1;
+	}
+
+	for (i = 0; i < p_section_list_pool->section_count; i++)
+	{
+		sid = p_section_list_pool->sections[i].sid;
+		if (section_aid_write_all(fd, &sid, sizeof(sid)) < 0)
+		{
+			log_error("write(%s, sid) error: %d", filename, errno);
+			ret = -1;
+			break;
+		}
+
+		if (section_aid_write_all(fd, &(section_aid_locations[i]), sizeof(section_aid_locations[i])) < 0)
+		{
+			log_error("write(%s, aid) error: %d", filename, errno);
+			ret = -1;
+			break;
+		}
+	}
+
+	if (close(fd) < 0)
+	{
+		log_error("close(%s) error: %d", filename, errno);
+		if (ret == 0)
+		{
+			ret = -1;
+		}
+	}
+
+	return ret;
+}
+
+int section_aid_locations_load(int uid)
+{
+	char filename[FILE_PATH_LEN];
+	int fd;
+	int i;
+	int32_t sid;
+	int32_t aid;
+	SECTION_LIST *p_section;
+	int ret = 0;
+	int read_ret;
+
+	snprintf(filename, sizeof(filename), "%s/%d", VAR_SECTION_AID_LOC_DIR, uid);
+
+	if ((fd = open(filename, O_RDONLY)) < 0)
+	{
+		if (errno == ENOENT) // file not exist
+		{
+			return 0;
+		}
+		log_error("open(%s, rb) error: %d", filename, errno);
+		return -1;
+	}
+
+	for (;;)
+	{
+		read_ret = section_aid_read_full(fd, &sid, sizeof(sid));
+		if (read_ret < 0)
+		{
+			log_error("read(%s, sid) error: %d", filename, errno);
+			ret = -2;
+			break;
+		}
+		if (read_ret == 0)
+		{
+			break;
+		}
+
+		read_ret = section_aid_read_full(fd, &aid, sizeof(aid));
+		if (read_ret < 0)
+		{
+			log_error("read(%s, aid) error: %d", filename, errno);
+			ret = -2;
+			break;
+		}
+		if (read_ret == 0)
+		{
+			break;
+		}
+
+		p_section = section_list_find_by_sid(sid);
+		if (p_section == NULL)
+		{
+			continue; // skip section no longer exist
+		}
+
+		i = get_section_index(p_section);
+		if (i < 0)
+		{
+			log_error("get_section_index(sid=%d) error", sid);
+			ret = -3;
+			break;
+		}
+		section_aid_locations[i] = aid;
+	}
+
+	if (close(fd) < 0)
+	{
+		log_error("close(%s) error: %d", filename, errno);
+		if (ret == 0)
+		{
+			ret = -1;
+		}
+	}
+
+	return ret;
 }

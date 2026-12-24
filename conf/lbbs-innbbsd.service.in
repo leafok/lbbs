@@ -1,0 +1,21 @@
+[Unit]
+Description=LBBS NNTP Bridge (innbbsd)
+Wants=network-online.target
+After=network-online.target mysql.service
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+User=bbs
+Group=bbs
+Restart=always
+RestartSec=2s
+
+# The daemon does not call sd_notify(), so systemd cannot use Type=notify here.
+Type=simple
+ExecStart=@prefix@/bin/innbbsd -f
+KillSignal=SIGTERM
+ExecReload=/bin/kill -HUP $MAINPID
+
+[Install]
+WantedBy=multi-user.target

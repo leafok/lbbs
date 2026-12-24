@@ -1,9 +1,12 @@
-EXTRA_DIST = makedist.sh
-SUBDIRS=game
+# Named file by file, as at the top level: a dist_ prefixed data list is installed and distributed, so
+# utils/conf/db_conn.conf.php, which is created locally from its template, can never reach an archive.
+lbbsutilsbindir = $(prefix)/$(subdir)/bin
+dist_lbbsutilsbin_DATA = bin/gen_ex_list.php bin/gen_section_menu.php bin/gen_top.php
 
-AM_CFLAGS = -std=c17 -Wall -Werror -Wno-unused-parameter -Wformat -Wconversion -Wdeprecated -finline-functions
+lbbsutilslibdir = $(prefix)/$(subdir)/lib
+dist_lbbsutilslib_DATA = lib/db_open.inc.php lib/section_list.inc.php lib/str_process.inc.php
 
-CLEANFILES=@EXTRA_CLEAN@
+lbbsutilsconfdir = $(prefix)/$(subdir)/conf
+dist_lbbsutilsconf_DATA = conf/db_conn.conf.php.default
 
-install-data-local:
-	sh makedist.sh $(prefix)/$(subdir)
+SUBDIRS = game innbbsd

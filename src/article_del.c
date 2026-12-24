@@ -1,20 +1,17 @@
-/***************************************************************************
-						article_del.c  -  description
-							 -------------------
-	copyright            : (C) 2004-2025 by Leaflet
-	email                : leaflet@leafok.com
- ***************************************************************************/
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/*
+ * article_del
+ *   - user interactive feature to delete article
+ *
+ * Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
+ */
 
-/***************************************************************************
- *                                                                         *
- *   This program is free software; you can redistribute it and/or modify  *
- *   it under the terms of the GNU General Public License as published by  *
- *   the Free Software Foundation; either version 3 of the License, or     *
- *   (at your option) any later version.                                   *
- *                                                                         *
- ***************************************************************************/
+#ifdef HAVE_CONFIG_H
+#include "config.h"
+#endif
 
 #include "article_del.h"
+#include "bbs.h"
 #include "database.h"
 #include "io.h"
 #include "log.h"
@@ -22,6 +19,7 @@
 #include "user_priv.h"
 #include <ctype.h>
 #include <stdlib.h>
+#include <string.h>
 
 int article_del(const SECTION_LIST *p_section, const ARTICLE *p_article)
 {
@@ -29,6 +27,9 @@ int article_del(const SECTION_LIST *p_section, const ARTICLE *p_article)
 	MYSQL_RES *rs = NULL;
 	MYSQL_ROW row;
 	char sql[SQL_BUFFER_LEN];
+	char msg_content[BBS_msg_max_len + 1];
+	char esc_content[BBS_msg_max_len * 2 + 1];
+	char esc_ip[IP_ADDR_LEN * 2 + 1];
 	int ret = 0;
 	int ch;
 	int article_visible = 0;
@@ -37,14 +38,15 @@ int article_del(const SECTION_LIST *p_section, const ARTICLE *p_article)
 
 	if (p_section == NULL || p_article == NULL)
 	{
-		log_error("NULL pointer error\n");
+		log_error("NULL pointer error");
+		return -1;
 	}
 
 	if (p_article->excerption) // Delete is not allowed
 	{
 		clearscr();
 		moveto(1, 1);
-		prints("∏√Œƒ’¬Œﬁ∑®±ª…æ≥˝£¨«Î¡™œµ∞Ê÷˜°£");
+		prints("ËØ•ÊñáÁ´†Êó†Ê≥ïË¢´Âà†Èô§ÔºåËØ∑ËÅîÁ≥ªÁâà‰∏ª„ÄÇ");
 		press_any_key();
 
 		return 0;
@@ -52,10 +54,10 @@ int article_del(const SECTION_LIST *p_section, const ARTICLE *p_article)
 
 	clearscr();
 	moveto(1, 1);
-	prints("’Êµƒ“™…æ≥˝Œƒ’¬£ø(Y) «, (N)∑Ò [N]: ");
+	prints("ÁúüÁöÑË¶ÅÂà†Èô§ÊñáÁ´†Ôºü(Y)ÊòØ, (N)Âê¶ [N]: ");
 	iflush();
 
-	for (ch = 0; !SYS_server_exit; ch = igetch_t(MAX_DELAY_TIME))
+	for (ch = 0; !SYS_server_exit; ch = igetch_t(BBS_max_user_idle_time))
 	{
 		switch (toupper(ch))
 		{
@@ -63,7 +65,6 @@ int article_del(const SECTION_LIST *p_section, const ARTICLE *p_article)
 		case KEY_TIMEOUT:
 			goto cleanup;
 		case CR:
-			igetch_reset();
 		case KEY_ESC:
 		case 'N':
 			return 0;
@@ -84,7 +85,7 @@ int article_del(const SECTION_LIST *p_section, const ARTICLE *p_article)
 	db = db_open();
 	if (db == NULL)
 	{
-		log_error("db_open() error: %s\n", mysql_error(db));
+		log_error("db_open() error");
 		ret = -1;
 		goto cleanup;
 	}
@@ -92,14 +93,14 @@ int article_del(const SECTION_LIST *p_section, const ARTICLE *p_article)
 	// Begin transaction
 	if (mysql_query(db, "SET autocommit=0") != 0)
 	{
-		log_error("SET autocommit=0 error: %s\n", mysql_error(db));
+		log_error("SET autocommit=0 error: %s", mysql_error(db));
 		ret = -1;
 		goto cleanup;
 	}
 
 	if (mysql_query(db, "BEGIN") != 0)
 	{
-		log_error("Begin transaction error: %s\n", mysql_error(db));
+		log_error("Begin transaction error: %s", mysql_error(db));
 		ret = -1;
 		goto cleanup;
 	}
@@ -110,13 +111,13 @@ int article_del(const SECTION_LIST *p_section, const ARTICLE *p_article)
 
 	if (mysql_query(db, sql) != 0)
 	{
-		log_error("Query article status error: %s\n", mysql_error(db));
+		log_error("Query article status error: %s", mysql_error(db));
 		ret = -1;
 		goto cleanup;
 	}
 	if ((rs = mysql_use_result(db)) == NULL)
 	{
-		log_error("Get article status data failed\n");
+		log_error("Get article status data failed");
 		ret = -1;
 		goto cleanup;
 	}
@@ -136,7 +137,7 @@ int article_del(const SECTION_LIST *p_section, const ARTICLE *p_article)
 
 		clearscr();
 		moveto(1, 1);
-		prints("∏√Œƒ’¬“—±ª…æ≥˝£¨«Î…‘∫ÛÀ¢–¬¡–±Ì°£");
+		prints("ËØ•ÊñáÁ´†Â∑≤Ë¢´Âà†Èô§ÔºåËØ∑Á®çÂêéÂà∑Êñ∞ÂàóË°®„ÄÇ");
 		press_any_key();
 
 		goto cleanup;
@@ -146,7 +147,7 @@ int article_del(const SECTION_LIST *p_section, const ARTICLE *p_article)
 	{
 		clearscr();
 		moveto(1, 1);
-		prints("∏√Œƒ’¬Œﬁ∑®±ª…æ≥˝£¨«Î¡™œµ∞Ê÷˜°£");
+		prints("ËØ•ÊñáÁ´†Êó†Ê≥ïË¢´Âà†Èô§ÔºåËØ∑ËÅîÁ≥ªÁâà‰∏ª„ÄÇ");
 		press_any_key();
 
 		goto cleanup;
@@ -161,7 +162,7 @@ int article_del(const SECTION_LIST *p_section, const ARTICLE *p_article)
 
 	if (mysql_query(db, sql) != 0)
 	{
-		log_error("Update article status error: %s\n", mysql_error(db));
+		log_error("Update article status error: %s", mysql_error(db));
 		ret = -1;
 		goto cleanup;
 	}
@@ -182,9 +183,43 @@ int article_del(const SECTION_LIST *p_section, const ARTICLE *p_article)
 
 	if (mysql_query(db, sql) != 0)
 	{
-		log_error("Update exp error: %s\n", mysql_error(db));
+		log_error("Update exp error: %s", mysql_error(db));
 		ret = -1;
 		goto cleanup;
+	}
+
+	if (p_article->uid != BBS_priv.uid) // Delete by admin
+	{
+		int len_content;
+
+		len_content = snprintf(msg_content, sizeof(msg_content),
+							   "ÊÇ®ÊâÄÂèëË°®ÁöÑ[article %d]%d[/url]Âè∑ÊñáÁ´†ÔºåËøùÂèç‰∫ÜÊú¨ËÆ∫ÂùõÁöÑÁõ∏ÂÖ≥ËßÑÂÆöÔºåÁé∞Â∑≤Ë¢´ÁßªËá≥‚ÄúÂõûÊî∂Á´ô‚Äù„ÄÇ"
+							   "[align right]ÊâßË°å‰∫∫Ôºö[user %d]%s[/user][/align]",
+							   p_article->aid, p_article->aid, BBS_priv.uid, BBS_username);
+		if (len_content < 0)
+		{
+			log_error("Format message error");
+			ret = -1;
+			goto cleanup;
+		}
+		if ((size_t)len_content >= sizeof(msg_content))
+		{
+			len_content = (int)sizeof(msg_content) - 1;
+		}
+		esc_content[db_escape_string(db, esc_content, sizeof(esc_content), msg_content, (size_t)len_content)] = '\0';
+		esc_ip[db_escape_string(db, esc_ip, sizeof(esc_ip), hostaddr_client, strlen(hostaddr_client))] = '\0';
+
+		snprintf(sql, sizeof(sql),
+				 "INSERT INTO bbs_msg(fromUID, toUID, subject, content, type, send_dt, send_ip) "
+				 "VALUES(%d, %d, '', '%s', 'sysop', NOW(), '%s')",
+				 BBS_sys_id, p_article->uid, esc_content, esc_ip);
+
+		if (mysql_query(db, sql) != 0)
+		{
+			log_error("Add message error: %s", mysql_error(db));
+			ret = -1;
+			goto cleanup;
+		}
 	}
 
 	// Add log
@@ -197,7 +232,7 @@ int article_del(const SECTION_LIST *p_section, const ARTICLE *p_article)
 
 	if (mysql_query(db, sql) != 0)
 	{
-		log_error("Add log error: %s\n", mysql_error(db));
+		log_error("Add log error: %s", mysql_error(db));
 		ret = -1;
 		goto cleanup;
 	}
@@ -211,7 +246,7 @@ int article_del(const SECTION_LIST *p_section, const ARTICLE *p_article)
 
 		if (mysql_query(db, sql) != 0)
 		{
-			log_error("Update article error: %s\n", mysql_error(db));
+			log_error("Update article error: %s", mysql_error(db));
 			ret = -1;
 			goto cleanup;
 		}
@@ -220,7 +255,7 @@ int article_del(const SECTION_LIST *p_section, const ARTICLE *p_article)
 	// Commit transaction
 	if (mysql_query(db, "COMMIT") != 0)
 	{
-		log_error("Commit transaction error: %s\n", mysql_error(db));
+		log_error("Commit transaction error: %s", mysql_error(db));
 		ret = -1;
 		goto cleanup;
 	}
@@ -230,7 +265,7 @@ int article_del(const SECTION_LIST *p_section, const ARTICLE *p_article)
 
 	clearscr();
 	moveto(1, 1);
-	prints("…æ≥˝≥…π¶£¨«Î‘⁄%d√Î∫ÛÀ¢–¬¡–±Ì°£", BBS_section_list_load_interval);
+	prints("Âà†Èô§ÊàêÂäüÔºåËØ∑Âú®%dÁßíÂêéÂà∑Êñ∞ÂàóË°®„ÄÇ", BBS_section_list_load_interval);
 	press_any_key();
 	ret = 1; // Success
 

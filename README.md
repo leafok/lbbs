@@ -1,93 +1,71 @@
 # LBBS - Classical terminal server of LeafOK BBS
 
-Copyright (C) 2004-2025 by Leaflet
+Chinese version of README.md is located at [README.zh_CN.md](README.zh_CN.md)
 
-Email : leaflet@leafok.com
+## Introduction
 
-Demo site : bbs.fenglin.info (Telnet 2323 / SSH2 2322)
+This software aims to provide a terminal interface, over Telnet or SSH2, for a pure web-based BBS [leafok_bbs](https://github.com/leafok/leafok_bbs).
 
-Introduction
-=================
-This software (named as LBBS) aims to providing a telnet-based interface for a pure web-based BBS (named as LeafOK BBS).
+Current release: v1.10.0, see [ChangeLog.md](ChangeLog.md) for the history.
 
-LeafOK BBS is a powerful BBS system, not only providing almost every function that a standard BBS should have, but also giving many features other BBS hasn't complemented yet.
+Demo site: fenglin.info (Telnet 2323 / SSH2 2322)
 
-As an open source project, LeafOK BBS use MySQL as its major data depository, and PHP as its developing language. With MySQL and PHP, LeafOK BBS becomes a platform-independent system. It can works stably on many popular Web Servers such as Apache and IIS.
+![Welcome screen](misc/images/ssh_welcome.jpg "Welcome to LBBS")
+![Main menu](misc/images/telnet_menu.jpg "Main menu")
+![Section view](misc/images/telnet_section.jpg "List of articles")
+![Article reader](misc/images/telnet_article_reader.jpg "Article reader")
 
-However, as a pure web-based BBS, its shortage is inevitable. For LeafOK BBS uses Browser/Server as its architecture, it will cause more data traffic between Users and Server than telnet-based BBS, and its response is a little slower than telnet-based BBS.
+## Features
 
-In order to conquer these shortage, a new project was launched. LBBS is a telnet-based BBS which is full compatible with LeafOK BBS. It also uses MySQL as its data repository, and keep coherence with the data structure of LeafOK BBS. LBBS is designed to be a system running on Linux, with GNU C as its developing language.
+The terminal server reads the same database as the web site, and keeps the articles it serves cached and indexed locally:
 
-Thank you for using this software. If you meet any bugs or have any suggestion, please tell me.
+1. Login with accounts registered on the web side, with online status maintained by the daemon.
+2. Board categories and per-board article lists with topic grouping, pinned entries and featured excerpts, plus an article reader with quick navigation between articles and topics, rendering the LML markup stored with the web content.
+3. A full-screen text editor for posting, modifying and replying, with line deletion and an ANSI color assistant.
+4. Personal favorites, a "Top 10 Hot Topics" menu, and search over users and articles by username, author or title.
+5. UTF-8 or GBK per user, with character set conversion when shuttling to another station.
+6. Terminal size aware display: the screen follows the client window in both Telnet and SSH mode, article text uses the widest pre-generated width that fits, lists and the editor reload after a resize, and size changes are forwarded to the remote station.
+7. Site shuttle (BBSNET) to other stations over Telnet or SSH, with per-station access rules.
+8. Bad-words filtering, configurable menus, and editing and preview of the site's data files (welcome text, help, EULA) from inside the terminal.
+9. Built-in games.
+10. systemd service, logrotate drop-in and Docker deployment.
+11. A WebSocket listener for a browser terminal (`bbs_ws_port`, closed until set), served through the site's `/wss` path; the page ships with leafok_bbs under `term/`.
 
+## System Requirements
 
-System Requirement
-==================
-Operation System: Linux
+1. GNU C Compiler (version 13.3 or higher)
+2. autoconf (version 2.69 or higher) and automake (version 1.16 or higher)
+3. PHP (version 8.4 or higher)
+4. MySQL database (version 8.4 or higher)
+5. libssh and PCRE2 development files, and a MySQL or MariaDB client library
+6. systemd development files (optional, for service readiness notification)
 
-Software: 
-1) GNU C Compiler
-2) PHP ( Version >= 8.2 )
-3) MySQL database ( Version >= 8.4 )
+## Installation
 
+The database structure is shared with the web version, so complete that setup first. Build and install with:
 
-Quick Installation
-==================
-To install LBBS quickly, please do the following steps:
+```bash
+autoreconf --install --force
+./configure --prefix=/usr/local/lbbs
+make
+sudo make install
+```
 
-0) Prerequisite
+A container can be built and started from the same tree with `docker compose up --build -d`. Configuration files, the SSH host keys, the systemd and logrotate units, and the cleanup of leftover shared memory are covered by the guide in [INSTALL.md](INSTALL.md).
 
-   Follow README.md under https://github.com/leafok88/leafok_bbs to initialize the database structure shared by both web version and telnet version. It is highly recommended to finish the configuration steps of web version first and make sure those features could work properly.
+## Documentation
 
-1) Extract the source files from a tarball or export from GitHub
+- Installation guide: [INSTALL.md](INSTALL.md), [INSTALL.zh_CN.md](INSTALL.zh_CN.md)
+- Tutorial videos, covering installation and the technical design: [Tutorial.md](Tutorial.md), [Tutorial.zh_CN.md](Tutorial.zh_CN.md)
+- Release history: [ChangeLog.md](ChangeLog.md), [ChangeLog.zh_CN.md](ChangeLog.zh_CN.md)
 
-   Run the following command to set up the autoconf/automake environment,
+## Copyright
 
-   sh ./autogen.sh
+Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
 
-   and fix any error if exists.
+## License
 
-2) Compile source files
-
-   ./configure --prefix=/usr/local/lbbs
-
-   make
-
-3) Create user and group
-
-   sudo useradd bbs
-
-4) Install binary files and data files
-
-   sudo make install
-
-5) Modify following configuration files
-
-   Default configuration files is saved as *.default, you should rename them first.
-   
-   /usr/local/lbbs/conf/bbsd.conf
-   
-   /usr/local/lbbs/utils/conf/db_conn.inc.php
-
-6) Generate menu configuration file with section data by running the script
-
-   sudo -u bbs php /usr/local/lbbs/utils/bin/gen_section_menu.php
-
-7) Create or copy SSH2 RSA certificate into /usr/local/lbbs/conf
-
-   ssh-keygen -t rsa -C "Your Server Name" -f ssh_host_rsa_key
-
-8) Startup
-
-   sudo /usr/local/lbbs/bin/bbsd
-
-9) Set up systemd
-
-   Create your own /usr/lib/systemd/system/lbbs.service from the sample at conf/lbbs.service.default, and make any change if necessary. Please note that the startup argument "-f" with bbsd should be used in systemd notify mode.
-
-   Run the following bash command to startup the service:
-
-   sudo systemctl daemon-reload
-
-   sudo systemctl start lbbs
-
+This program is free software; you can redistribute it and/or modify
+it under the terms of the [GNU General Public License](LICENSE) as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.

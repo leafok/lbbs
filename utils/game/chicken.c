@@ -1,14 +1,21 @@
-/* µç×Ó¼¦ Ğ¡ÂëÁ¦..¼¸a¼¸bÓÎÏ·.¡õ */
+/* ç”µå­é¸¡ å°ç åŠ›..å‡ aå‡ bæ¸¸æˆ.â–¡ */
 
-/* Writed by Birdman From 140.116.102.125 ´´ÒâÍÛ¹ş¹ş*/
+/* Writed by Birdman From 140.116.102.125 åˆ›æ„å“‡å“ˆå“ˆ*/
+
+#ifdef HAVE_CONFIG_H
+#include "config.h"
+#endif
 
 #include "bbs.h"
+#include "bwf.h"
+#include "chicken.h"
 #include "common.h"
 #include "io.h"
 #include "log.h"
 #include "login.h"
 #include "money.h"
 #include "screen.h"
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,18 +23,20 @@
 #include <unistd.h>
 #include <sys/param.h>
 
-#define DATA_FILE "var/chicken"
-#define LOG_FILE "var/chicken/log"
-#define CHICKEN_NAME_LEN 20
+enum _chicken_constant_t
+{
+	CHICKEN_NAME_LEN = 40,
+};
 
-char
-	*cstate[10] = {"ÎÒÔÚ³Ô·¹", "Íµ³ÔÁãÊ³", "À­±ã±ã", "±¿µ°..Êä¸ø¼¦?", "¹ş..Ó®Ğ¡¼¦Ò²Ã»¶à¹âÈÙ", "Ã»Ê³ÎïÀ²..", "Æ£ÀÍÈ«Ïû!"};
-char *cage[9] = {"µ®Éú", "ÖÜËê", "Ó×Äê", "ÉÙÄê", "ÇàÄê", "»îÁ¦", "×³Äê", "ÖĞÄê"};
-char *menu[8] = {"ÓÎÏ·", "ÔË¶¯", "µ÷½Ì¼ÆÄÜ", "ÂòÂô¹¤¾ß", "ÇåÀí¼¦Éá"};
+static const char DATA_FILE[] = "var/chicken";
+static const char LOG_FILE[] = "var/chicken/log";
+
+static const char *cstate[10] =
+	{"æˆ‘åœ¨åƒé¥­", "å·åƒé›¶é£Ÿ", "æ‹‰ä¾¿ä¾¿", "ç¬¨è›‹..è¾“ç»™é¸¡?", "å“ˆ..èµ¢å°é¸¡ä¹Ÿæ²¡å¤šå…‰è£", "æ²¡é£Ÿç‰©å•¦..", "ç–²åŠ³å…¨æ¶ˆ!"};
 
 char fname[FILE_PATH_LEN];
 time_t birth;
-int weight, satis, mon, day, age, angery, sick, oo, happy, clean, tiredstrong, play;
+int weight, satis, day, month, age, angery, sick, oo, happy, clean, tiredstrong, play;
 int winn, losee, last, chictime, agetmp, food, zfood;
 char chicken_name[CHICKEN_NAME_LEN + 1];
 FILE *cfp;
@@ -49,7 +58,7 @@ static int select_menu(void);
 static int tie(void);
 static int win_c(void);
 
-int chicken_main()
+int chicken_main(void)
 {
 	if (money_refresh() < 0)
 	{
@@ -65,7 +74,7 @@ int chicken_main()
 
 	if (user_online_update("CHICKEN") < 0)
 	{
-		log_error("user_online_update(CHICKEN) error\n");
+		log_error("user_online_update(CHICKEN) error");
 	}
 
 	show_chicken();
@@ -75,11 +84,12 @@ int chicken_main()
 	return 0;
 }
 
-static int load_chicken()
+static int load_chicken(void)
 {
 	FILE *fp;
 	time_t now;
 	struct tm ptime;
+	int ret;
 
 	agetmp = 1;
 	//  modify_user_mode(CHICK);
@@ -88,48 +98,71 @@ static int load_chicken()
 
 	if ((fp = fopen(fname, "r+")) == NULL)
 	{
-		chicken_name[0] = '\0';
 		if (create_a_egg() < 0)
 		{
 			return -1;
 		}
 		last = 1;
 		fp = fopen(fname, "r");
-		fscanf(fp, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %s ", &weight, &mon, &day, &satis, &age, &oo, &happy, &clean, &tiredstrong, &play, &winn, &losee, &food, &zfood, chicken_name);
-		fclose(fp);
+		if (fp == NULL)
+		{
+			log_error("Error!!cannot open file '%s'!", fname);
+			return -1;
+		}
 	}
 	else
 	{
 		last = 0;
-		fscanf(fp, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %s ", &weight, &mon, &day, &satis, &age, &oo, &happy, &clean, &tiredstrong, &play, &winn, &losee, &food, &zfood, chicken_name);
-		fclose(fp);
 	}
+	ret = fscanf(fp, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %s ",
+				 &weight, &day, &month, &satis, &age, &oo, &happy, &clean, &tiredstrong, &play, &winn, &losee, &food, &zfood, chicken_name);
+	if (ret != 15)
+	{
+		log_error("Error in chicken data");
+	}
+	fclose(fp);
 
-	if (day < (ptime.tm_mon + 1))
+	// The record keeps no birth year, so a negative span can only mean this year's
+	// birthday has not come round yet: the chicken was born in the previous year.
+	age = (ptime.tm_mon + 1 - month) * 31 +
+		  (ptime.tm_mday - day);
+	if (age < 0)
 	{
-		age = ptime.tm_mday;
-		age = age + 31 - mon;
-	}
-	else
-	{
-		age = ptime.tm_mday - mon;
+		age += 12 * 31;
 	}
 
 	return 0;
 }
 
-int save_chicken()
+int save_chicken(void)
 {
 	FILE *fp;
+	long len;
 
 	fp = fopen(fname, "r+");
-	fprintf(fp, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %s ", weight, mon, day, satis, age, oo, happy, clean, tiredstrong, play, winn, losee, food, zfood, chicken_name);
+	if (fp == NULL)
+	{
+		log_error("Error!!cannot open file '%s'!", fname);
+		return -1;
+	}
+
+	fprintf(fp, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %s ",
+			weight, day, month, satis, age, oo, happy, clean, tiredstrong, play, winn, losee, food, zfood, chicken_name);
+	fflush(fp);
+
+	// "r+" keeps the tail of a longer record, so a shorter name must cut it away
+	len = ftell(fp);
+	if (len >= 0 && ftruncate(fileno(fp), (off_t)len) < 0)
+	{
+		log_error("ftruncate(%s) error: %s", fname, strerror(errno));
+	}
+
 	fclose(fp);
 
 	return 0;
 }
 
-static int create_a_egg()
+static int create_a_egg(void)
 {
 	FILE *fp;
 	struct tm ptime;
@@ -137,18 +170,25 @@ static int create_a_egg()
 	time(&now);
 	localtime_r(&now, &ptime);
 	char name_tmp[CHICKEN_NAME_LEN + 1];
+	int ret;
+
+	snprintf(name_tmp, sizeof(name_tmp), "å®å®");
 
 	clrtobot(2);
-	while (!SYS_server_exit && chicken_name[0] == '\0')
+
+	for (chicken_name[0] = '\0'; !SYS_server_exit && chicken_name[0] == '\0';)
 	{
-		strncpy(chicken_name, "±¦±¦", sizeof(chicken_name) - 1);
-		chicken_name[sizeof(chicken_name) - 1] = '\0';
-
-		strncpy(name_tmp, chicken_name, sizeof(name_tmp) - 1);
-		name_tmp[sizeof(name_tmp) - 1] = '\0';
-
-		if (get_data(2, 0, "°ïĞ¡¼¦È¡¸öºÃÃû×Ö£º", name_tmp, sizeof(name_tmp), DOECHO) > 0)
+		if (get_data(2, 1, "å¸®å°é¸¡å–ä¸ªå¥½åå­—: ", name_tmp, sizeof(name_tmp), CHICKEN_NAME_LEN / 2) > 0)
 		{
+			if ((ret = check_badwords(name_tmp, '*')) < 0)
+			{
+				log_error("check_badwords(name) error");
+			}
+			else if (ret > 0)
+			{
+				name_tmp[0] = '\0'; // Never offer the masked text back as the next attempt
+				continue;
+			}
 			strncpy(chicken_name, name_tmp, sizeof(chicken_name) - 1);
 			chicken_name[sizeof(chicken_name) - 1] = '\0';
 		}
@@ -156,18 +196,19 @@ static int create_a_egg()
 
 	if ((fp = fopen(fname, "w")) == NULL)
 	{
-		log_error("Error!!cannot open file '%s'!\n", fname);
+		log_error("Error!!cannot open file '%s'!", fname);
 		return -2;
 	}
-	fprintf(fp, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %s ", ptime.tm_hour * 2, ptime.tm_mday, ptime.tm_mon + 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 5, chicken_name);
+	fprintf(fp, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %s ",
+			ptime.tm_hour * 2, ptime.tm_mday, ptime.tm_mon + 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 5, chicken_name);
 	fclose(fp);
 
 	if ((fp = fopen(LOG_FILE, "a")) == NULL)
 	{
-		log_error("Error!!cannot open file '%s'!\n", LOG_FILE);
+		log_error("Error!!cannot open file '%s'!", LOG_FILE);
 		return -2;
 	}
-	fprintf(fp, "[32m%s[m ÔÚ [34;43m[%d/%d  %d:%02d][m  ÑøÁËÒ»Ö»½Ğ [33m%s[m µÄĞ¡¼¦\r\n",
+	fprintf(fp, "[32m%s[m åœ¨ [34;43m[%d/%d  %d:%02d][m  å…»äº†ä¸€åªå« [33m%s[m çš„å°é¸¡\r\n",
 			BBS_username, ptime.tm_mon + 1, ptime.tm_mday,
 			ptime.tm_hour, ptime.tm_min, chicken_name);
 	fclose(fp);
@@ -175,7 +216,7 @@ static int create_a_egg()
 	return 0;
 }
 
-static int show_chicken()
+static int show_chicken(void)
 {
 	if (chictime >= 200)
 	{
@@ -194,18 +235,18 @@ static int show_chicken()
 	clrtobot(1);
 	prints(
 		"[33mName:%s[m"
-		"  [45mAge :%dËê[m"
-		"  ÖØÁ¿:%d"
-		"  Ê³Îï:%d"
-		"  ÁãÊ³:%d"
-		"  Æ£ÀÍ:%d"
-		"  ±ã±ã:%d\r\n"
-		"  ÉúÈÕ:%dÔÂ%dÈÕ"
-		"  ÌÇÌÇ:%8d"
-		"  ¿ìÀÖ¶È:%d"
-		"  ÂúÒâ¶È:%d",
-		// "  ´ó²¹Íè:%d\r\n",
-		chicken_name, age, weight, food, zfood, tiredstrong, clean, day, mon, money_balance(), happy, satis); //,oo);
+		"  [45mAge :%då²[m"
+		"  é‡é‡:%d"
+		"  é£Ÿç‰©:%d"
+		"  é›¶é£Ÿ:%d"
+		"  ç–²åŠ³:%d"
+		"  ä¾¿ä¾¿:%d\r\n"
+		"  ç”Ÿæ—¥:%dæœˆ%dæ—¥"
+		"  ç³–ç³–:%8d"
+		"  å¿«ä¹åº¦:%d"
+		"  æ»¡æ„åº¦:%d",
+		// "  å¤§è¡¥ä¸¸:%d\r\n",
+		chicken_name, age, weight, food, zfood, tiredstrong, clean, month, day, money_balance(), happy, satis); //,oo);
 
 	moveto(3, 0);
 	if (age <= 16)
@@ -214,166 +255,166 @@ static int show_chicken()
 		{
 		case 0:
 		case 1:
-			prints("  ¡ñ¡ñ¡ñ¡ñ\r\n"
-				   "¡ñ  ¡ñ¡ñ  ¡ñ\r\n"
-				   "¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ\r\n"
-				   "¡ñ¡ñ    ¡ñ¡ñ\r\n"
-				   "¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ\r\n"
-				   "  ¡ñ¡ñ¡ñ¡ñ   ");
+			prints("  â—â—â—â—\r\n"
+				   "â—  â—â—  â—\r\n"
+				   "â—â—â—â—â—â—\r\n"
+				   "â—â—    â—â—\r\n"
+				   "â—â—â—â—â—â—\r\n"
+				   "  â—â—â—â—   ");
 
 			break;
 		case 2:
 		case 3:
-			prints("    ¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ\r\n"
-				   "  ¡ñ            ¡ñ\r\n"
-				   "¡ñ    ¡ñ    ¡ñ    ¡ñ\r\n"
-				   "¡ñ                ¡ñ\r\n"
-				   "¡ñ      ¡ñ¡ñ      ¡ñ\r\n"
-				   "¡ñ                ¡ñ\r\n"
-				   "¡ñ                ¡ñ\r\n"
-				   "  ¡ñ            ¡ñ\r\n"
-				   "    ¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ   ");
+			prints("    â—â—â—â—â—â—\r\n"
+				   "  â—            â—\r\n"
+				   "â—    â—    â—    â—\r\n"
+				   "â—                â—\r\n"
+				   "â—      â—â—      â—\r\n"
+				   "â—                â—\r\n"
+				   "â—                â—\r\n"
+				   "  â—            â—\r\n"
+				   "    â—â—â—â—â—â—   ");
 
 			break;
 		case 4:
 		case 5:
 
-			prints("      ¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ\r\n"
-				   "    ¡ñ            ¡ñ\r\n"
-				   "  ¡ñ  ¡ñ        ¡ñ  ¡ñ\r\n"
-				   "  ¡ñ                ¡ñ\r\n"
-				   "  ¡ñ      ¡ñ¡ñ      ¡ñ\r\n"
-				   "¡ñ¡ñ¡ñ    ¡ñ¡ñ      ¡ñ¡ñ\r\n"
-				   "  ¡ñ                ¡ñ\r\n"
-				   "  ¡ñ                ¡ñ\r\n"
-				   "    ¡ñ  ¡ñ¡ñ¡ñ¡ñ  ¡ñ\r\n"
-				   "      ¡ñ      ¡ñ  ¡ñ\r\n"
-				   "                ¡ñ    ");
+			prints("      â—â—â—â—â—â—\r\n"
+				   "    â—            â—\r\n"
+				   "  â—  â—        â—  â—\r\n"
+				   "  â—                â—\r\n"
+				   "  â—      â—â—      â—\r\n"
+				   "â—â—â—    â—â—      â—â—\r\n"
+				   "  â—                â—\r\n"
+				   "  â—                â—\r\n"
+				   "    â—  â—â—â—â—  â—\r\n"
+				   "      â—      â—  â—\r\n"
+				   "                â—    ");
 			break;
 		case 6:
 		case 7:
-			prints("   ¡ñ    ¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ\r\n"
-				   "¡ñ  ¡ñ¡ñ  ¡ñ        ¡ñ\r\n"
-				   "¡ñ              ¡ñ    ¡ñ\r\n"
-				   "  ¡ñ¡ñ¡ñ                ¡ñ\r\n"
-				   "¡ñ                      ¡ñ\r\n"
-				   "¡ñ  ¡ñ¡ñ                ¡ñ\r\n"
-				   "  ¡ñ  ¡ñ                ¡ñ\r\n"
-				   "      ¡ñ                ¡ñ\r\n"
-				   "        ¡ñ            ¡ñ\r\n"
-				   "          ¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ        ");
+			prints("   â—    â—â—â—â—â—â—\r\n"
+				   "â—  â—â—  â—        â—\r\n"
+				   "â—              â—    â—\r\n"
+				   "  â—â—â—                â—\r\n"
+				   "â—                      â—\r\n"
+				   "â—  â—â—                â—\r\n"
+				   "  â—  â—                â—\r\n"
+				   "      â—                â—\r\n"
+				   "        â—            â—\r\n"
+				   "          â—â—â—â—â—â—        ");
 			break;
 
 		case 8:
 		case 9:
 		case 10:
-			prints("    ¡ñ¡ñ          ¡ñ¡ñ\r\n"
-				   "  ¡ñ¡ñ¡ñ¡ñ      ¡ñ¡ñ¡ñ¡ñ\r\n"
-				   "  ¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ\r\n"
-				   "  ¡ñ                  ¡ñ\r\n"
-				   "  ¡ñ    ¡ñ      ¡ñ    ¡ñ\r\n"
-				   "¡ñ                      ¡ñ\r\n"
-				   "¡ñ        ¡ñ¡ñ¡ñ        ¡ñ\r\n"
-				   "  ¡ñ                  ¡ñ\r\n"
-				   "¡ñ    ¡ñ          ¡ñ  ¡ñ\r\n"
-				   "  ¡ñ¡ñ            ¡ñ¡ñ¡ñ\r\n"
-				   "  ¡ñ                  ¡ñ\r\n"
-				   "    ¡ñ              ¡ñ\r\n"
-				   "      ¡ñ  ¡ñ¡ñ¡ñ  ¡ñ\r\n"
-				   "      ¡ñ  ¡ñ    ¡ñ\r\n"
-				   "        ¡ñ               ");
+			prints("    â—â—          â—â—\r\n"
+				   "  â—â—â—â—      â—â—â—â—\r\n"
+				   "  â—â—â—â—â—â—â—â—â—â—â—\r\n"
+				   "  â—                  â—\r\n"
+				   "  â—    â—      â—    â—\r\n"
+				   "â—                      â—\r\n"
+				   "â—        â—â—â—        â—\r\n"
+				   "  â—                  â—\r\n"
+				   "â—    â—          â—  â—\r\n"
+				   "  â—â—            â—â—â—\r\n"
+				   "  â—                  â—\r\n"
+				   "    â—              â—\r\n"
+				   "      â—  â—â—â—  â—\r\n"
+				   "      â—  â—    â—\r\n"
+				   "        â—               ");
 
 			break;
 
 		case 11:
 		case 12:
-			prints("        ¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ\r\n"
-				   "      ¡ñ    ¡ñ    ¡ñ¡ñ\r\n"
-				   "    ¡ñ  ¡ñ      ¡ñ  ¡ñ¡ñ\r\n"
-				   "  ¡ñ¡ñ              ¡ñ¡ñ¡ñ\r\n"
-				   "¡ñ              ¡ñ    ¡ñ¡ñ\r\n"
-				   "¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ      ¡ñ¡ñ\r\n"
-				   "  ¡ñ                  ¡ñ¡ñ\r\n"
-				   "    ¡ñ        ¡ñ  ¡ñ    ¡ñ\r\n"
-				   "    ¡ñ        ¡ñ  ¡ñ    ¡ñ\r\n"
-				   "    ¡ñ          ¡ñ      ¡ñ\r\n"
-				   "      ¡ñ              ¡ñ\r\n"
-				   "        ¡ñ  ¡ñ¡ñ¡ñ  ¡ñ\r\n"
-				   "        ¡ñ  ¡ñ  ¡ñ  ¡ñ\r\n"
-				   "          ¡ñ      ¡ñ             ");
+			prints("        â—â—â—â—â—â—\r\n"
+				   "      â—    â—    â—â—\r\n"
+				   "    â—  â—      â—  â—â—\r\n"
+				   "  â—â—              â—â—â—\r\n"
+				   "â—              â—    â—â—\r\n"
+				   "â—â—â—â—â—â—â—â—      â—â—\r\n"
+				   "  â—                  â—â—\r\n"
+				   "    â—        â—  â—    â—\r\n"
+				   "    â—        â—  â—    â—\r\n"
+				   "    â—          â—      â—\r\n"
+				   "      â—              â—\r\n"
+				   "        â—  â—â—â—  â—\r\n"
+				   "        â—  â—  â—  â—\r\n"
+				   "          â—      â—             ");
 
 			break;
 		case 13:
 		case 14:
-			prints("              ¡ñ¡ñ¡ñ¡ñ\r\n"
-				   "      ¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ\r\n"
-				   "    ¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ\r\n"
-				   "  ¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ\r\n"
-				   "  ¡ñ    ¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ\r\n"
-				   "¡ñ¡ñ    ¡ñ            ¡ñ¡ñ\r\n"
-				   "¡ñ¡ñ¡ñ¡ñ                ¡ñ\r\n"
-				   "  ¡ñ                    ¡ñ\r\n"
-				   "    ¡ñ¡ñ            ¡ñ¡ñ\r\n"
-				   "  ¡ñ    ¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ  ¡ñ\r\n"
-				   "  ¡ñ                  ¡ñ\r\n"
-				   "    ¡ñ                  ¡ñ\r\n"
-				   "      ¡ñ                ¡ñ\r\n"
-				   "    ¡ñ¡ñ¡ñ            ¡ñ¡ñ¡ñ        ");
+			prints("              â—â—â—â—\r\n"
+				   "      â—â—â—â—â—â—â—â—\r\n"
+				   "    â—â—â—â—â—â—â—â—â—â—\r\n"
+				   "  â—â—â—â—â—â—â—â—â—â—â—â—\r\n"
+				   "  â—    â—â—â—â—â—â—â—â—â—\r\n"
+				   "â—â—    â—            â—â—\r\n"
+				   "â—â—â—â—                â—\r\n"
+				   "  â—                    â—\r\n"
+				   "    â—â—            â—â—\r\n"
+				   "  â—    â—â—â—â—â—â—  â—\r\n"
+				   "  â—                  â—\r\n"
+				   "    â—                  â—\r\n"
+				   "      â—                â—\r\n"
+				   "    â—â—â—            â—â—â—        ");
 			break;
 		case 15:
 		case 16:
-			prints("  ¡ñ    ¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ\r\n"
-				   "¡ñ  ¡ñ¡ñ  ¡ñ        ¡ñ\r\n"
-				   "¡ñ              ¡ñ    ¡ñ\r\n"
-				   "  ¡ñ¡ñ¡ñ                ¡ñ\r\n"
-				   "¡ñ                      ¡ñ\r\n"
-				   "¡ñ  ¡ñ¡ñ                ¡ñ\r\n"
-				   "  ¡ñ  ¡ñ                ¡ñ\r\n"
-				   "      ¡ñ        ¡ñ  ¡ñ    ¡ñ\r\n"
-				   "      ¡ñ          ¡ñ      ¡ñ\r\n"
-				   "      ¡ñ                  ¡ñ\r\n"
-				   "        ¡ñ              ¡ñ\r\n"
-				   "        ¡ñ  ¡ñ¡ñ  ¡ñ¡ñ¡ñ\r\n"
-				   "        ¡ñ  ¡ñ¡ñ  ¡ñ\r\n"
-				   "          ¡ñ    ¡ñ             ");
+			prints("  â—    â—â—â—â—â—â—\r\n"
+				   "â—  â—â—  â—        â—\r\n"
+				   "â—              â—    â—\r\n"
+				   "  â—â—â—                â—\r\n"
+				   "â—                      â—\r\n"
+				   "â—  â—â—                â—\r\n"
+				   "  â—  â—                â—\r\n"
+				   "      â—        â—  â—    â—\r\n"
+				   "      â—          â—      â—\r\n"
+				   "      â—                  â—\r\n"
+				   "        â—              â—\r\n"
+				   "        â—  â—â—  â—â—â—\r\n"
+				   "        â—  â—â—  â—\r\n"
+				   "          â—    â—             ");
 
 			break;
 		}
 	}
 	else
 	{
-		prints("          ¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ\r\n"
-			   "        ¡ñ          ¡ñ¡ñ¡ñ\r\n"
-			   "      ¡ñ    ¡ñ    ¡ñ  ¡ñ¡ñ¡ñ\r\n"
-			   "  ¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ        ¡ñ¡ñ\r\n"
-			   "  ¡ñ          ¡ñ          ¡ñ\r\n"
-			   "  ¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ          ¡ñ            [1;5;31mÎÒÊÇ´ó¹ÖÄñ[m\r\n"
-			   "  ¡ñ        ¡ñ            ¡ñ\r\n"
-			   "  ¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ            ¡ñ\r\n"
-			   "  ¡ñ                    ¡ñ\r\n"
-			   "  ¡ñ                    ¡ñ\r\n"
-			   "    ¡ñ                ¡ñ\r\n"
-			   "¡ñ¡ñ  ¡ñ            ¡ñ\r\n"
-			   "¡ñ      ¡ñ¡ñ¡ñ¡ñ¡ñ¡ñ  ¡ñ¡ñ\r\n"
-			   "  ¡ñ                      ¡ñ\r\n"
-			   "¡ñ¡ñ¡ñ    ÎÒÊÇ´ó¹ÖÄñ       ¡ñ¡ñ¡ñ ");
+		prints("          â—â—â—â—â—â—â—\r\n"
+			   "        â—          â—â—â—\r\n"
+			   "      â—    â—    â—  â—â—â—\r\n"
+			   "  â—â—â—â—â—â—â—        â—â—\r\n"
+			   "  â—          â—          â—\r\n"
+			   "  â—â—â—â—â—â—â—          â—            [1;5;31mæˆ‘æ˜¯å¤§æ€ªé¸Ÿ[m\r\n"
+			   "  â—        â—            â—\r\n"
+			   "  â—â—â—â—â—â—            â—\r\n"
+			   "  â—                    â—\r\n"
+			   "  â—                    â—\r\n"
+			   "    â—                â—\r\n"
+			   "â—â—  â—            â—\r\n"
+			   "â—      â—â—â—â—â—â—  â—â—\r\n"
+			   "  â—                      â—\r\n"
+			   "â—â—â—    æˆ‘æ˜¯å¤§æ€ªé¸Ÿ       â—â—â— ");
 	}
 	if (clean > 10)
 	{
 		moveto(10, 30);
-		prints("±ã±ãºÃ¶à..³ô³ô...");
+		prints("ä¾¿ä¾¿å¥½å¤š..è‡­è‡­...");
 		if (clean > 15)
 			death();
 		press_any_key();
 	}
 
 	moveto(17, 0);
-	prints("[32m[1]-³Ô·¹     [2]-³ÔÁãÊ³   [3]-ÇåÀí¼¦Éá   [4]-¸úĞ¡¼¦²ÂÈ­  [5]-Ä¿Ç°Õ½¼¨[m");
-	prints("\r\n[32m[6]-Âò¼¦ËÇÁÏ$20  [7]-ÂòÁãÊ³$30  [8]-³Ô´ó²¹Íè  [9]-Âô¼¦à¸ [m");
+	prints("[32m[1]-åƒé¥­     [2]-åƒé›¶é£Ÿ   [3]-æ¸…ç†é¸¡èˆ   [4]-è·Ÿå°é¸¡çŒœæ‹³  [5]-ç›®å‰æˆ˜ç»©[m");
+	prints("\r\n[32m[6]-ä¹°é¸¡é¥²æ–™$20  [7]-ä¹°é›¶é£Ÿ$30  [8]-åƒå¤§è¡¥ä¸¸  [9]-å–é¸¡å–” [m");
 	return 0;
 }
 
-static int select_menu()
+static int select_menu(void)
 {
 	int loop = 1;
 	char inbuf[2];
@@ -382,22 +423,70 @@ static int select_menu()
 	time(&now);
 	localtime_r(&now, &ptime);
 	char name_tmp[CHICKEN_NAME_LEN + 1];
+	int ret;
+	int resized;
 
 	while (!SYS_server_exit && loop)
 	{
-		moveto(23, 0);
-		prints("[0;46;31m  Ê¹ÓÃ°ïÖú  [0;47;34m c ¸ÄÃû×Ö   k É±¼¦   t Ïû³ı·ÇÆ£ÀÍ($50)   q ÍË³ö     [m");
-		inbuf[0] = '\0';
-		if (get_data(22, 0, "Òª×öĞ©Ê²Ã´ÄØ?£º", inbuf, sizeof(inbuf), DOECHO) < 0)
+		if (io_screen_take_resize() || io_screen_too_small())
 		{
-			return 0; // input timeout
+			// A narrower client would wrap the fixed layout; the size may already be
+			// recorded even when a pause or prompt consumed the resize event
+			if (screen_wait_min_size() < 0)
+			{
+				return 0;
+			}
+			clearscr();
+			show_chicken();
 		}
+
+		moveto(23, 0);
+		prints("[0;46;31m  ä½¿ç”¨å¸®åŠ©  [0;47;34m c æ”¹åå­—   k æ€é¸¡   t æ¶ˆé™¤éç–²åŠ³($50)   q é€€å‡º     [m");
+
+		inbuf[0] = '\0';
+		inbuf[1] = '\0';
+		while (!SYS_server_exit)
+		{
+			ret = get_data_ex(22, 1, "è¦åšäº›ä»€ä¹ˆå‘¢?: ", inbuf, sizeof(inbuf), 1, &resized);
+			if (ret < 0)
+			{
+				return 0; // input timeout
+			}
+			if (!resized)
+			{
+				break;
+			}
+
+			// A narrower client would wrap the fixed layout; redraw it and resume the
+			// same input line with the already typed characters preserved in inbuf
+			if (screen_wait_min_size() < 0)
+			{
+				return 0;
+			}
+			clearscr();
+			show_chicken();
+			moveto(23, 0);
+			prints("[0;46;31m  ä½¿ç”¨å¸®åŠ©  [0;47;34m c æ”¹åå­—   k æ€é¸¡   t æ¶ˆé™¤éç–²åŠ³($50)   q é€€å‡º     [m");
+		}
+		if (SYS_server_exit)
+		{
+			return 0;
+		}
+
+		BBS_last_access_tm = time(NULL);
+
+		// Refresh current action
+		if (user_online_update(NULL) < 0)
+		{
+			log_error("user_online_update(NULL) error");
+		}
+
 		if (tiredstrong > 20)
 		{
 			clearscr();
 			moveto(15, 30);
-			prints("ÎØ~~~Ğ¡¼¦»áÀÛ»µµÄ...ÒªÏÈÈ¥ĞİÏ¢Ò»ÏÂ..");
-			prints("\r\n\r\nĞİ    Ñø     ÖĞ");
+			prints("å‘œ~~~å°é¸¡ä¼šç´¯åçš„...è¦å…ˆå»ä¼‘æ¯ä¸€ä¸‹..");
+			prints("\r\n\r\nä¼‘    å…»     ä¸­");
 		}
 		switch (inbuf[0])
 		{
@@ -409,15 +498,15 @@ static int select_menu()
 			}
 			clrtobot(10);
 			moveto(10, 0);
-			prints("       ¡õ¡õ¡õ¡õ¡õ¡õ\r\n"
-				   "         ¡ß¡à ¡õ  ¡õ\r\n"
-				   "              ¡õ  ¡õ                             ¡õ¡õ¡õ¡õ  ¡õ          \r\n"
-				   "              ¡õ  ¡õ     ¡õ              ¡õ      ¡õ¡õ¡õ¡õ¡õ¡õ¡õ            \r\n"
-				   "         £Ã£ï£ë£å ¡õ    _¡õ¡õ¡õ¡õ¡õ¡õ¡õ¡õ¡õ_    ¡õ¡õ¡õ¡õ¡õ¡õ¡õ¡õ                  \r\n"
-				   "             ¡õ   ¡õ     £¥£¥£¥£¥£¥£¥£¥£¥£¥       ¡õ¡ª¡É¡É¡ª¡õ          \r\n"
-				   "            ¡õ    ¡õ     ¡õ¡õ¡õ¡õ¡õ¡õ¡õ¡õ¡õ       ©¦Mcdonald©¦      ¡¡¡¡¡¡ ¡¡\r\n"
-				   "           ¡õ     ¡õ     ¡ù¡ù¡ù¡ù¡ù¡ù¡ù¡ù¡ù¡¡     ¡õ¡ª¡ª¡ª¡ª¡õ          \r\n"
-				   "       ¡õ¡õ¡õ¡õ¡õ¡õ      ¡õ¡õ¡õ¡õ¡õ¡õ¡õ¡õ¡õ     ¡õ¡õ¡õ¡õ¡õ¡õ¡õ¡õ ");
+			prints("       â–¡â–¡â–¡â–¡â–¡â–¡\r\n"
+				   "         âˆµâˆ´ â–¡  â–¡\r\n"
+				   "              â–¡  â–¡                             â–¡â–¡â–¡â–¡  â–¡          \r\n"
+				   "              â–¡  â–¡     â–¡              â–¡      â–¡â–¡â–¡â–¡â–¡â–¡â–¡            \r\n"
+				   "         ï¼£ï½ï½‹ï½… â–¡    _â–¡â–¡â–¡â–¡â–¡â–¡â–¡â–¡â–¡_    â–¡â–¡â–¡â–¡â–¡â–¡â–¡â–¡                  \r\n"
+				   "             â–¡   â–¡     ï¼…ï¼…ï¼…ï¼…ï¼…ï¼…ï¼…ï¼…ï¼…       â–¡â€”âˆ©âˆ©â€”â–¡          \r\n"
+				   "            â–¡    â–¡     â–¡â–¡â–¡â–¡â–¡â–¡â–¡â–¡â–¡       â”‚Mcdonaldâ”‚      ã€€ã€€ã€€ ã€€\r\n"
+				   "           â–¡     â–¡     â€»â€»â€»â€»â€»â€»â€»â€»â€»ã€€     â–¡â€”â€”â€”â€”â–¡          \r\n"
+				   "       â–¡â–¡â–¡â–¡â–¡â–¡      â–¡â–¡â–¡â–¡â–¡â–¡â–¡â–¡â–¡     â–¡â–¡â–¡â–¡â–¡â–¡â–¡â–¡ ");
 
 			pressany(0);
 			iflush();
@@ -435,13 +524,13 @@ static int select_menu()
 			if (weight > 100)
 			{
 				moveto(9, 30);
-				prints("Ì«ÖØÁËÀ²..·Ê¼¦~~ÄãÏë³ÅËÀ¼¦°¡£¿....ÍÛßÖ¡ğ¡ñ¡Á¡Á");
+				prints("å¤ªé‡äº†å•¦..è‚¥é¸¡~~ä½ æƒ³æ’‘æ­»é¸¡å•Šï¼Ÿ....å“‡å’§â—‹â—Ã—Ã—");
 				press_any_key();
 			}
 			if (weight > 150)
 			{
 				moveto(9, 30);
-				prints("¼¦³ÅÔÎÁË~~");
+				prints("é¸¡æ’‘æ™•äº†~~");
 				press_any_key();
 			}
 			if (weight > 200)
@@ -457,13 +546,13 @@ static int select_menu()
 			}
 			clrtobot(10);
 			moveto(10, 0);
-			prints("             ¡õ\r\n"
-				   "       [33;1m¡õ[m¡õ¡ğ\r\n"
-				   "       [37;42m¡ö¡ö[m\r\n"
-				   "       [32m¡õ¡õ[m\r\n"
-				   "       [32;40;1m¡õ¡õ[m\r\n"
-				   "       [31m ¡õ [m\r\n"
-				   "      [31m ¡õ¡õ[m   [32;1mË®¹û¾Æ±ùä¿ÁÜËÕ´ò[m   àÅ!ºÃºÈ!   ");
+			prints("             â–¡\r\n"
+				   "       [33;1mâ–¡[mâ–¡â—‹\r\n"
+				   "       [37;42mâ– â– [m\r\n"
+				   "       [32mâ–¡â–¡[m\r\n"
+				   "       [32;40;1mâ–¡â–¡[m\r\n"
+				   "       [31m â–¡ [m\r\n"
+				   "      [31m â–¡â–¡[m   [32;1mæ°´æœé…’å†°æ·‡æ·‹è‹æ‰“[m   å—¯!å¥½å–!   ");
 			pressany(1);
 			zfood--;
 			tiredstrong++;
@@ -472,7 +561,7 @@ static int select_menu()
 			if (weight > 100)
 			{
 				moveto(9, 30);
-				prints("Ì«ÖØÁËÀ²..·Ê¼¦~~");
+				prints("å¤ªé‡äº†å•¦..è‚¥é¸¡~~");
 				press_any_key();
 			}
 			if (weight > 200)
@@ -483,16 +572,16 @@ static int select_menu()
 		case '3':
 			clrtobot(10);
 			moveto(10, 0);
-			prints("[1;36m                              ¡õ¡õ¡õ¡õ¡õ[m\r\n"
-				   "[1;33m                             ¡º[37m¡õ¡õ¡õ¡õ[m\r\n"
-				   "[1;37m                               ¡õ¡õ¡õ¡õ[m\r\n"
-				   "[1;37m             ¡õ¡õ¡õ¡õ¡õ¡õ¡õ¡õ[32m¡ò[37m¡õ¡õ¡õ¡õ[m\r\n"
-				   "[37m             ¡õ¡õ¡õ¡õ¡õ¡õ¡õ¡õ¡õ[1;37m¡õ¡õ¡õ¡õ[m\r\n"
-				   "[37m             ¡õ¡õ¡õ¡õ¡õ¡õ¡õ¡õ¡õ[1;33m ¡õ[m\r\n"
-				   "[36m                  ¡õ¡õ¡õ¡õ¡õ¡õ[1;33m¡õ¡õ[m\r\n"
-				   "[1;36m                  ¡õ¡õ¡õ¡õ¡õ¡õ[m\r\n"
-				   "  [1;37m                ¡õ¡õ¡õ¡õ¡õ¡õ[m\r\n"
-				   "                  Ò®Ò®Ò®...±ã±ãÀ­¹â¹â...                              ");
+			prints("[1;36m                              â–¡â–¡â–¡â–¡â–¡[m\r\n"
+				   "[1;33m                             ã€[37mâ–¡â–¡â–¡â–¡[m\r\n"
+				   "[1;37m                               â–¡â–¡â–¡â–¡[m\r\n"
+				   "[1;37m             â–¡â–¡â–¡â–¡â–¡â–¡â–¡â–¡[32mâ—[37mâ–¡â–¡â–¡â–¡[m\r\n"
+				   "[37m             â–¡â–¡â–¡â–¡â–¡â–¡â–¡â–¡â–¡[1;37mâ–¡â–¡â–¡â–¡[m\r\n"
+				   "[37m             â–¡â–¡â–¡â–¡â–¡â–¡â–¡â–¡â–¡[1;33m â–¡[m\r\n"
+				   "[36m                  â–¡â–¡â–¡â–¡â–¡â–¡[1;33mâ–¡â–¡[m\r\n"
+				   "[1;36m                  â–¡â–¡â–¡â–¡â–¡â–¡[m\r\n"
+				   "  [1;37m                â–¡â–¡â–¡â–¡â–¡â–¡[m\r\n"
+				   "                  è€¶è€¶è€¶...ä¾¿ä¾¿æ‹‰å…‰å…‰...                              ");
 
 			pressany(2);
 			tiredstrong += 5;
@@ -511,13 +600,13 @@ static int select_menu()
 			moveto(20, 0);
 			if (money_withdraw(20) <= 0)
 			{
-				prints("ÌÇ¹û²»×ã!!");
+				prints("ç³–æœä¸è¶³!!");
 				press_any_key();
 				break;
 			}
 			food += 5;
-			prints("\r\nÊ³ÎïÓĞ [33;41m %d [m·İ", food);
-			prints("   Ê£ÏÂ [33;41m %d [mÌÇ", money_balance());
+			prints("\r\né£Ÿç‰©æœ‰ [33;41m %d [mä»½", food);
+			prints("   å‰©ä¸‹ [33;41m %d [mç³–", money_balance());
 			press_any_key();
 			break;
 		case '7':
@@ -525,13 +614,13 @@ static int select_menu()
 			moveto(20, 0);
 			if (money_withdraw(30) <= 0)
 			{
-				prints("ÌÇ¹û²»×ã!!");
+				prints("ç³–æœä¸è¶³!!");
 				press_any_key();
 				break;
 			}
 			zfood += 5;
-			prints("\r\nÁãÊ³ÓĞ [33;41m %d [m·İ", zfood);
-			prints("  Ê£ÏÂ [33;41m %d [mÌÇ", money_balance());
+			prints("\r\né›¶é£Ÿæœ‰ [33;41m %d [mä»½", zfood);
+			prints("  å‰©ä¸‹ [33;41m %d [mç³–", money_balance());
 			press_any_key();
 			break;
 		case '8':
@@ -540,10 +629,10 @@ static int select_menu()
 				clrtobot(10);
 				moveto(10, 0);
 				prints("\r\n"
-					   "               ¡õ¡õ¡õ¡õ\r\n"
-					   "               ¡õ¡õ¡õ¡õ\r\n"
-					   "               ¡õ¡õ¡õ¡õ\r\n"
-					   "                          Íµ³Ô½ûÒ©´ó²¹Íè.....");
+					   "               â–¡â–¡â–¡â–¡\r\n"
+					   "               â–¡â–¡â–¡â–¡\r\n"
+					   "               â–¡â–¡â–¡â–¡\r\n"
+					   "                          å·åƒç¦è¯å¤§è¡¥ä¸¸.....");
 				tiredstrong = 0;
 				happy += 3;
 				oo--;
@@ -552,7 +641,7 @@ static int select_menu()
 			}
 			clrtobot(20);
 			moveto(20, 4);
-			prints("Ã»´ó²¹ÍèÀ²!!");
+			prints("æ²¡å¤§è¡¥ä¸¸å•¦!!");
 			press_any_key();
 			break;
 		case '9':
@@ -560,7 +649,7 @@ static int select_menu()
 			{
 				clrtobot(20);
 				moveto(20, 4);
-				prints("Ì«Ğ¡ÁË...²»µÃ··ÊÛÎ´³ÉÄêĞ¡¼¦.....");
+				prints("å¤ªå°äº†...ä¸å¾—è´©å”®æœªæˆå¹´å°é¸¡.....");
 				press_any_key();
 				break;
 			}
@@ -574,7 +663,7 @@ static int select_menu()
 			{
 				clrtobot(20);
 				moveto(20, 4);
-				prints("ÌÇ¹û²»×ã!!");
+				prints("ç³–æœä¸è¶³!!");
 				press_any_key();
 				break;
 			}
@@ -589,10 +678,17 @@ static int select_menu()
 
 			clrline(22, 22);
 
-			if (get_data(22, 0, "°ïĞ¡¼¦È¡¸öºÃÃû×Ö£º", name_tmp, sizeof(name_tmp), DOECHO) > 0)
+			if (get_data(22, 1, "å¸®å°é¸¡å–ä¸ªå¥½åå­—: ", name_tmp, sizeof(name_tmp), CHICKEN_NAME_LEN / 2) > 0)
 			{
-				strncpy(chicken_name, name_tmp, sizeof(chicken_name) - 1);
-				chicken_name[sizeof(chicken_name) - 1] = '\0';
+				if ((ret = check_badwords(name_tmp, '*')) < 0)
+				{
+					log_error("check_badwords(name) error");
+				}
+				else if (ret == 0)
+				{
+					strncpy(chicken_name, name_tmp, sizeof(chicken_name) - 1);
+					chicken_name[sizeof(chicken_name) - 1] = '\0';
+				}
 			}
 			break;
 		case 'q':
@@ -608,7 +704,7 @@ static int select_menu()
 	return 0;
 }
 
-int death()
+int death(void)
 {
 	FILE *fp;
 	struct tm ptime;
@@ -620,15 +716,15 @@ int death()
 	clrtobot(5);
 	if ((fp = fopen(LOG_FILE, "a")) == NULL)
 	{
-		log_error("Error!!cannot open file '%s'!\n", LOG_FILE);
+		log_error("Error!!cannot open file '%s'!", LOG_FILE);
 		return -1;
 	}
-	fprintf(fp, "[32m%s[m ÔÚ [34;43m[%d/%d  %d:%02d][m  µÄĞ¡¼¦ [33m%s  [36m¹ÒÁË~~[m \r\n",
+	fprintf(fp, "[32m%s[m åœ¨ [34;43m[%d/%d  %d:%02d][m  çš„å°é¸¡ [33m%s  [36mæŒ‚äº†~~[m \r\n",
 			BBS_username, ptime.tm_mon + 1, ptime.tm_mday,
 			ptime.tm_hour, ptime.tm_min, chicken_name);
 	fclose(fp);
-	prints("ÎØ...Ğ¡¼¦¹ÒÁË....");
-	prints("\r\n±¿Ê·ÁË...¸Ï³öÏµÍ³...");
+	prints("å‘œ...å°é¸¡æŒ‚äº†....");
+	prints("\r\nç¬¨å²äº†...èµ¶å‡ºç³»ç»Ÿ...");
 	press_any_key();
 
 	unlink(fname);
@@ -643,23 +739,23 @@ int pressany(int i)
 	moveto(23, 0);
 	prints("[33;46;1m                           [34m%s[37m                         [0m", cstate[i]);
 	iflush();
-	ch = igetch_t(MIN(MAX_DELAY_TIME, 60));
+	ch = press_any_key_no_prompt(60);
 	moveto(23, 0);
 	clrtoeol();
 	iflush();
 	return ch;
 }
 
-int guess()
+int guess(void)
 {
 	int ch, com;
 
 	moveto(23, 0);
-	prints("[1]-¼ôµ¶ [2]-Ê¯Í· [3]-²¼£º");
+	prints("[1]-å‰ªåˆ€ [2]-çŸ³å¤´ [3]-å¸ƒ: ");
 	clrtoeol();
 	iflush();
 
-	ch = igetch_t(MIN(MAX_DELAY_TIME, 60));
+	ch = press_any_key_no_prompt(60);
 	if ((ch != '1') && (ch != '2') && (ch != '3'))
 	{
 		return -1; // error input
@@ -672,13 +768,13 @@ int guess()
 	switch (com)
 	{
 	case 0:
-		prints("Ğ¡¼¦:¼ôµ¶");
+		prints("å°é¸¡:å‰ªåˆ€");
 		break;
 	case 1:
-		prints("Ğ¡¼¦:Ê¯Í·");
+		prints("å°é¸¡:çŸ³å¤´");
 		break;
 	case 2:
-		prints("Ğ¡¼¦:²¼");
+		prints("å°é¸¡:å¸ƒ");
 		break;
 	}
 	clrtoeol();
@@ -688,7 +784,7 @@ int guess()
 	switch (ch)
 	{
 	case '1':
-		prints("±¿¼¦---¿´ÎÒ¼ñÀ´µÄµ¶---");
+		prints("ç¬¨é¸¡---çœ‹æˆ‘æ¡æ¥çš„åˆ€---");
 		if (com == 0)
 			tie();
 		else if (com == 1)
@@ -697,7 +793,7 @@ int guess()
 			win_c();
 		break;
 	case '2':
-		prints("´ô¼¦---ÔÒÄãÒ»¿éÊ¯Í·!!---");
+		prints("å‘†é¸¡---ç ¸ä½ ä¸€å—çŸ³å¤´!!---");
 		if (com == 0)
 			win_c();
 		else if (com == 1)
@@ -706,7 +802,7 @@ int guess()
 			lose();
 		break;
 	case '3':
-		prints("´À¼¦---ËÍÄãÒ»¶ÑÆÆ²¼!---");
+		prints("è ¢é¸¡---é€ä½ ä¸€å †ç ´å¸ƒ!---");
 		if (com == 0)
 			lose();
 		else if (com == 1)
@@ -721,45 +817,47 @@ int guess()
 	return 0;
 }
 
-int win_c()
+int win_c(void)
 {
 	winn++;
 	clrtobot(20);
 	moveto(20, 0);
-	prints("ÅĞ¶¨:Ğ¡¼¦ÊäÁË....    >_<~~~~~\r\n"
+	prints("åˆ¤å®š:å°é¸¡è¾“äº†....    >_<~~~~~\r\n"
 		   "\r\n"
 		   "                                 ");
 	return 0;
 }
-int tie()
+
+int tie(void)
 {
 	clrtobot(20);
 	moveto(20, 0);
-	prints("ÅĞ¶¨:Æ½ÊÖ                    -_-\r\n"
+	prints("åˆ¤å®š:å¹³æ‰‹                    -_-\r\n"
 		   "\r\n"
 		   "                                              ");
 	return 0;
 }
-int lose()
+
+int lose(void)
 {
 	losee++;
 	happy += 2;
 	clrtobot(20);
 	moveto(20, 0);
-	prints("Ğ¡¼¦Ó®ÂŞ                      ¡É¡É\r\n"
-		   "                               ¡õ       ");
+	prints("å°é¸¡èµ¢ç½—                      âˆ©âˆ©\r\n"
+		   "                               â–¡       ");
 	return 0;
 }
 
-int situ()
+int situ(void)
 {
 	clrtobot(16);
 	moveto(16, 0);
 	prints("           ");
 	moveto(17, 0);
-	prints("Äã:[44m %dÊ¤ %d¸º[m                   ", winn, losee);
+	prints("ä½ :[44m %dèƒœ %dè´Ÿ[m                   ", winn, losee);
 	moveto(18, 0);
-	prints("¼¦:[44m %dÊ¤ %d¸º[m                   ", losee, winn);
+	prints("é¸¡:[44m %dèƒœ %dè´Ÿ[m                   ", losee, winn);
 
 	if (winn >= losee)
 		pressany(4);
@@ -769,7 +867,7 @@ int situ()
 	return 0;
 }
 
-int sell()
+int sell(void)
 {
 	int sel = 0;
 	char ans[2];
@@ -790,8 +888,8 @@ int sell()
 
 	clrtobot(20);
 	moveto(20, 0);
-	prints("Ğ¡¼¦Öµ[33;45m$$ %d [mÌÇÌÇ", sel);
-	if (get_data(19, 0, "ÕæµÄÒªÂôµôĞ¡¼¦?[y/N]", ans, sizeof(ans), DOECHO) < 0)
+	prints("å°é¸¡å€¼[33;45m$$ %d [mç³–ç³–", sel);
+	if (get_data(19, 1, "çœŸçš„è¦å–æ‰å°é¸¡?[y/N]", ans, sizeof(ans), 1) < 0)
 	{
 		return -1; // input timeout
 	}
@@ -802,18 +900,18 @@ int sell()
 
 	if (money_deposit(sel) <= 0)
 	{
-		log_error("Cannot deposit money %d\n", sel);
+		log_error("Cannot deposit money %d", sel);
 		moveto(21, 0);
-		prints("ÎŞ·¨´æÇ®£¬·ÅÆú½»Ò×£¡");
+		prints("æ— æ³•å­˜é’±ï¼Œæ”¾å¼ƒäº¤æ˜“ï¼");
 		return -2;
 	}
 
 	if ((fp = fopen(LOG_FILE, "a")) == NULL)
 	{
-		log_error("Error!!cannot open file '%s'!\n", LOG_FILE);
+		log_error("Error!!cannot open file '%s'!", LOG_FILE);
 		return -2;
 	}
-	fprintf(fp, "[32m%s[m ÔÚ [34;43m[%d/%d  %d:%02d][m  °ÑĞ¡¼¦ [33m%s  [31mÒÔ [37;44m%d[m [31mÌÇ¹ûÂôÁË[m\r\n",
+	fprintf(fp, "[32m%s[m åœ¨ [34;43m[%d/%d  %d:%02d][m  æŠŠå°é¸¡ [33m%s  [31mä»¥ [37;44m%d[m [31mç³–æœå–äº†[m\r\n",
 			BBS_username, ptime.tm_mon + 1, ptime.tm_mday,
 			ptime.tm_hour, ptime.tm_min, chicken_name, sel);
 	fclose(fp);

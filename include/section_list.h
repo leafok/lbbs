@@ -1,31 +1,35 @@
-/***************************************************************************
-					   section_list.h  -  description
-							 -------------------
-	Copyright            : (C) 2004-2025 by Leaflet
-	Email                : leaflet@leafok.com
- ***************************************************************************/
-
-/***************************************************************************
- *                                                                         *
- *   This program is free software; you can redistribute it and/or modify  *
- *   it under the terms of the GNU General Public License as published by  *
- *   the Free Software Foundation; either version 3 of the License, or     *
- *   (at your option) any later version.                                   *
- *                                                                         *
- ***************************************************************************/
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/*
+ * section_list
+ *   - data models and basic operations of section and article
+ *
+ * Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
+ */
 
 #ifndef _SECTION_LIST_H_
 #define _SECTION_LIST_H_
 
 #include "bbs.h"
 #include "common.h"
+#include "menu.h"
 #include <time.h>
 
-#define BBS_article_title_max_len 80
-#define BBS_article_limit_per_section 50000
-#define BBS_article_limit_per_page 20
+#ifdef HAVE_SYSTEM_V
+#include <sys/sem.h>
+#else
+#include <semaphore.h>
+#endif
 
-#define ARTICLE_PER_BLOCK 1000
+enum section_list_constant_t
+{
+	BBS_article_title_max_len = 160,
+	BBS_article_limit_per_section = 50000,
+	BBS_article_limit_per_page = 20,
+
+	BBS_ontop_article_limit_per_section = 10,
+
+	BBS_article_count_per_block = 1000,
+};
 
 struct article_t
 {
@@ -34,6 +38,7 @@ struct article_t
 	int32_t sid;
 	int32_t cid;
 	int32_t uid;
+	int32_t attachment_count;
 	struct article_t *p_prior;		 // prior article
 	struct article_t *p_next;		 // next article
 	struct article_t *p_topic_prior; // same topic
@@ -69,10 +74,30 @@ struct section_list_t
 	ARTICLE *p_page_first_article[BBS_article_limit_per_section / BBS_article_limit_per_page];
 	int32_t page_count;
 	int32_t last_page_visible_article_count;
+	ARTICLE *p_ontop_articles[BBS_ontop_article_limit_per_section];
+	int32_t ontop_article_count;
+	MENU_SET ex_menu_set;
+	time_t ex_menu_tm;
 };
 typedef struct section_list_t SECTION_LIST;
 
-// article_block_count * ARTICLE_PER_BLOCK should be
+struct section_list_pool_t
+{
+	size_t shm_size;
+	SECTION_LIST sections[BBS_max_section];
+	int section_count;
+	int last_article_op_log_mid;
+#ifdef HAVE_SYSTEM_V
+	int semid;
+#endif
+	TRIE_NODE *p_trie_dict_section_by_name;
+	TRIE_NODE *p_trie_dict_section_by_sid;
+};
+typedef struct section_list_pool_t SECTION_LIST_POOL;
+
+extern SECTION_LIST_POOL *p_section_list_pool;
+
+// article_block_count * BBS_article_count_per_block should be
 // no less than BBS_article_limit_per_section * BBS_max_section,
 // in order to allocate enough memory for blocks
 extern int article_block_init(const char *filename, int block_count);
@@ -94,17 +119,32 @@ extern int article_count_of_topic(int32_t aid);
 extern int section_list_init(const char *filename);
 extern void section_list_cleanup(void);
 
+// The op-log watermark belongs to the instance, not to whichever loader process is alive: a loader
+// killed and relaunched must continue at the last applied MID instead of replaying from the boot
+// watermark. The loader is the only writer and a progress scalar needs no section lock.
+extern int section_list_last_article_op_log_mid(void);
+extern void section_list_set_last_article_op_log_mid(int mid);
+
 extern int set_section_list_shm_readonly(void);
 extern int detach_section_list_shm(void);
 
 extern SECTION_LIST *section_list_create(int32_t sid, const char *sname, const char *stitle, const char *master_list);
+extern int section_list_update(SECTION_LIST *p_section, const char *sname, const char *stitle, const char *master_list);
 extern void section_list_reset_articles(SECTION_LIST *p_section);
 extern SECTION_LIST *section_list_find_by_name(const char *sname);
 extern SECTION_LIST *section_list_find_by_sid(int32_t sid);
 extern int get_section_index(SECTION_LIST *p_section);
 
+// sname could be NULL, or pointer to char[] in size >= sizeof(SECTION_LIST.sname)
+// stitle could be NULL, or pointer to char[] in size >= sizeof(SECTION_LIST.stitle)
+// master_list could be NULL, or pointer to char[] in size >= sizeof(SECTION_LIST.master_list)
+extern int get_section_info(SECTION_LIST *p_section, char *sname, char *stitle, char *master_list);
+
 extern int section_list_append_article(SECTION_LIST *p_section, const ARTICLE *p_article_src);
 extern int section_list_set_article_visible(SECTION_LIST *p_section, int32_t aid, int8_t visible);
+
+extern int section_list_update_article_ontop(SECTION_LIST *p_section, ARTICLE *p_article);
+extern int section_list_page_article_count_with_ontop(SECTION_LIST *p_section, int32_t page_id);
 
 // *p_page, *p_offset will be set as page / offset of the article with aid in *p_section (including both visible and invisible articles)
 // *pp_next will be set as pointer to the next article of the article with aid

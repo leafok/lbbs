@@ -1,26 +1,117 @@
-# Changelog of LBBS - Classical terminal server of LeafOK BBS
+# LBBS Changelog - Classic Terminal Server for LeafOK BBS
 
-Copyright (C) 2004-2025 by Leaflet
+The Chinese version of this changelog is available at [ChangeLog.zh_CN.md](ChangeLog.zh_CN.md).
 
-Email : leaflet@leafok.com
+## 2026-12-22 v1.14
 
+### Major Features Added
 
-2025-06-15
-=================
-Major release with all fundamental features
+1. Private mail supports inbox/sent lists, reading, replying, composing and soft deletion.
+2. Articles gain attachment/article link pages listing approved attachment URLs and resident article jumps.
+3. Excerption directories use native list rendering.
+4. Add a user friend list with add/delete support.
+5. Add Telnet/SSH terminal registration.
+6. The editor supports deleting a marked block with `ESC D`.
 
-1. Post / modify / reply article with text editor
-2. Delete article by user self or admin
-3. New / viewed article status display
-4. SSH2 secure connection
+## 2026-12-14 v1.13
 
+### Major Features Added
 
-2025-05-31
-=================
-Initial release with major features ready
+1. A standalone `innbbsd` daemon brings back the BBS<->Usenet NNTP bridge.
 
-1. User login with accounts registered in Web
-2. Board category / list with user favour setting
-3. Article list per board with topic articles group selection
-4. Article reader with quick article / topic selecting
-5. Utilities, such as game, site shuttle, etc.
+## 2026-12-12 v1.12
+
+### Major Features Added
+
+1. A WebSocket transport lets the web page use the terminal through a reverse proxy.
+
+## 2026-12-10 v1.11
+
+### Major Features Added
+
+1. Editor add preview with ANSI color / LML render effects
+2. Editor add block mark (reverse video), block copy and paste
+3. Editor keeps the draft of a session that ends abnormally and offers it back in a new article
+
+## 2026-12-01 v1.10
+
+### Major Features Added
+
+1. Editor add ANSI color assistant with ESC F/B/R hotkeys
+
+## 2026-11-30 v1.9
+
+### Major Features Added
+
+1. The terminal screen follows the client window size in both telnet and SSH mode.
+2. Article display uses the largest pre-defined width that fits the current screen width.
+3. Editor and lists reload their data after a screen resize.
+4. BBSNET forwards client screen size changes to the remote site.
+
+## 2026-11-23 v1.8
+
+Fix some bugs
+
+## 2025-12-26 v1.7
+
+### Major Features Added
+
+1. Docker container deployment support
+2. Enhanced article management capabilities
+
+## 2025-11-21 v1.6
+
+Added support for running on MSYS2 / MinGW64 environments.
+
+## 2025-11-07 v1.5
+
+### Major Features Added
+
+1. Complete user list display
+2. Online user list display
+3. Detailed user information display for selected items
+4. User search by username
+5. Article search by author username
+6. Article search by title
+7. Bad words filtering system
+8. Variable/fixed width display selection for wide characters
+
+## 2025-10-15 v1.4
+
+### Major Features Added
+
+1. Personal favorite topics/bookmarks
+2. "Top 10 Hot Topics" menu
+3. User-selectable character encoding (UTF-8 or GBK)
+4. Full/partial line deletion support in text editor
+
+## 2025-07-01 v1.3
+
+1. UTF-8 encoding support (replacing GBK)
+2. Character set conversion support in BBSNET
+
+## 2025-06-28 v1.2
+
+### Major Features Added
+
+1. Pinned article display at top/bottom of section lists
+2. Excerpt/featured directories and articles display
+
+## 2025-06-15 v1.1
+
+Major release containing all fundamental features:
+
+1. Post, modify, and reply to articles using text editor
+2. Article deletion by users (self) or administrators
+3. New/viewed article status indicators
+4. SSH2 secure connection support
+
+## 2025-05-31 v1.0
+
+Initial release with core features:
+
+1. User login with web-registered accounts
+2. Board categories and lists with user favorites
+3. Article lists per board with topic grouping
+4. Article reader with quick article/topic navigation
+5. Utilities including games and site shuttle

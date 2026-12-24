@@ -1,18 +1,14 @@
-/***************************************************************************
-						  menu.c  -  description
-							 -------------------
-	Copyright            : (C) 2004-2025 by Leaflet
-	Email                : leaflet@leafok.com
- ***************************************************************************/
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/*
+ * menu
+ *   - configurable user interactive menu feature
+ *
+ * Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
+ */
 
-/***************************************************************************
- *                                                                         *
- *   This program is free software; you can redistribute it and/or modify  *
- *   it under the terms of the GNU General Public License as published by  *
- *   the Free Software Foundation; either version 3 of the License, or     *
- *   (at your option) any later version.                                   *
- *                                                                         *
- ***************************************************************************/
+#ifdef HAVE_CONFIG_H
+#include "config.h"
+#endif
 
 #include "bbs.h"
 #include "bbs_cmd.h"
@@ -22,28 +18,50 @@
 #include "log.h"
 #include "menu.h"
 #include "screen.h"
+#include "shm_name.h"
+#include "str_process.h"
 #include "user_priv.h"
 #include <ctype.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-#include <sys/ipc.h>
-#include <sys/shm.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
 
-#define MENU_SCREEN_PATH_PREFIX "var/MENU_SCR_"
-#define MENU_CONF_DELIM_WITH_SPACE " ,\t\r\n"
-#define MENU_CONF_DELIM_WITHOUT_SPACE "\r\n"
+enum _menu_constant_t
+{
+	MENU_SET_RESERVED_LENGTH = sizeof(int16_t) * 4,
+};
 
-#define MENU_SET_RESERVED_LENGTH (sizeof(int16_t) * 4)
+// The layout itself decides how long the mapping is: fstat() reports a shared memory
+// object rounded up to whole pages on macOS, which is longer than what was allocated.
+static size_t menu_shm_size(void)
+{
+	return MENU_SET_RESERVED_LENGTH +
+		   sizeof(MENU) * MAX_MENUS +
+		   sizeof(MENU_ITEM) * MAX_MENUITEMS +
+		   sizeof(MENU_SCREEN) * MAX_MENUS +
+		   MAX_MENU_SCR_BUF_LENGTH * MAX_MENUS;
+}
 
-MENU_SET *p_bbs_menu;
+static const char MENU_CONF_DELIM_WITH_SPACE[] = " ,\t\r\n";
+static const char MENU_CONF_DELIM_WITHOUT_SPACE[] = "\r\n";
+
+MENU_SET bbs_menu;
+MENU_SET top10_menu;
 
 int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 {
-	FILE *fin;
+	int fd;
+	size_t size;
+	void *p_shm;
+	FILE *fin = NULL;
 	int fin_line = 0;
+	int ret = 0;
 	char buffer[LINE_BUFFER_LEN];
 	char temp[LINE_BUFFER_LEN];
 	char *p = NULL;
@@ -56,62 +74,96 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 	MENU_ID menu_id;
 	MENU_ITEM_ID menu_item_id;
 	MENU_SCREEN_ID screen_id;
-	int proj_id;
-	key_t key;
-	size_t size;
+	char screen_name_variant[MAX_MENU_SCR_NAME_LENGTH + sizeof(MENU_SCREEN_VARIANT_SUFFIX)];
+	int64_t screen_id_variant;
+
+	if (p_menu_set == NULL || conf_file == NULL)
+	{
+		log_error("NULL pointer error");
+		return -1;
+	}
+
+	// A set that still holds a mapping from an earlier load has to give it back first, or the
+	// reset below orphans both the mapping and the shared memory object
+	if (p_menu_set->p_reserved != NULL)
+	{
+		unload_menu(p_menu_set);
+	}
+
+	// Initialize the data structure
+	memset(p_menu_set, 0, sizeof(*p_menu_set));
 
 	// Use trie_dict to search menu_id by menu name
 	p_menu_set->p_menu_name_dict = trie_dict_create();
 	if (p_menu_set->p_menu_name_dict == NULL)
 	{
-		log_error("trie_dict_create() error\n");
-		return -3;
+		log_error("trie_dict_create() error");
+		return -1;
 	}
 
 	// Use trie_dict to search screen_id by menu screen name
 	p_menu_set->p_menu_screen_dict = trie_dict_create();
 	if (p_menu_set->p_menu_screen_dict == NULL)
 	{
-		log_error("trie_dict_create() error\n");
-		return -3;
+		log_error("trie_dict_create() error");
+		return -1;
 	}
 
 	if ((fin = fopen(conf_file, "r")) == NULL)
 	{
-		log_error("Open %s failed", conf_file);
+		log_error("Open %s error: %d", conf_file, errno);
 		return -2;
 	}
 
 	// Allocate shared memory
-	proj_id = (int)(time(NULL) % getpid());
-	key = ftok(conf_file, proj_id);
-	if (key == -1)
+	size = menu_shm_size();
+
+	shm_name_set(p_menu_set->shm_name, sizeof(p_menu_set->shm_name), "MENU_SHM", conf_file);
+
+	if (shm_unlink(p_menu_set->shm_name) == -1 && errno != ENOENT)
 	{
-		log_error("ftok(%s %d) error (%d)\n", conf_file, proj_id, errno);
-		return -2;
+		log_error("shm_unlink(%s) error (%d)", p_menu_set->shm_name, errno);
+		ret = -2;
+		goto cleanup;
 	}
 
-	size = MENU_SET_RESERVED_LENGTH +
-		   sizeof(MENU) * MAX_MENUS +
-		   sizeof(MENU_ITEM) * MAX_MENUITEMS +
-		   sizeof(MENU_SCREEN) * MAX_MENUS +
-		   MAX_MENU_SCR_BUF_LENGTH * MAX_MENUS;
-	p_menu_set->shmid = shmget(key, size, IPC_CREAT | IPC_EXCL | 0600);
-	if (p_menu_set->shmid == -1)
+	if ((fd = shm_open(p_menu_set->shm_name, O_CREAT | O_EXCL | O_RDWR, 0600)) == -1)
 	{
-		log_error("shmget(size = %d) error (%d)\n", size, errno);
-		return -3;
+		log_error("shm_open(%s) error (%d)", p_menu_set->shm_name, errno);
+		ret = -2;
+		goto cleanup;
 	}
-	p_menu_set->p_reserved = shmat(p_menu_set->shmid, NULL, 0);
-	if (p_menu_set->p_reserved == (void *)-1)
+	if (ftruncate(fd, (off_t)size) == -1)
 	{
-		log_error("shmat() error (%d)\n", errno);
-		return -3;
+		log_error("ftruncate(size=%zu) error (%d)", size, errno);
+		close(fd);
+		ret = -2;
+		goto cleanup;
 	}
-	p_menu_set->p_menu_pool = p_menu_set->p_reserved + MENU_SET_RESERVED_LENGTH;
-	p_menu_set->p_menu_item_pool = p_menu_set->p_menu_pool + sizeof(MENU) * MAX_MENUS;
-	p_menu_set->p_menu_screen_pool = p_menu_set->p_menu_item_pool + sizeof(MENU_ITEM) * MAX_MENUITEMS;
-	p_menu_set->p_menu_screen_buf = p_menu_set->p_menu_screen_pool + sizeof(MENU_SCREEN) * MAX_MENUS;
+
+	p_shm = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0L);
+	if (p_shm == MAP_FAILED)
+	{
+		log_error("mmap() error (%d)", errno);
+		close(fd);
+		ret = -2;
+		goto cleanup;
+	}
+
+	if (close(fd) < 0)
+	{
+		log_error("close(fd) error (%d)", errno);
+		ret = -1;
+		goto cleanup;
+	}
+
+	p_menu_set->shm_size = size;
+	p_menu_set->p_reserved = p_shm;
+
+	p_menu_set->p_menu_pool = (char *)(p_menu_set->p_reserved) + MENU_SET_RESERVED_LENGTH;
+	p_menu_set->p_menu_item_pool = (char *)(p_menu_set->p_menu_pool) + sizeof(MENU) * MAX_MENUS;
+	p_menu_set->p_menu_screen_pool = (char *)(p_menu_set->p_menu_item_pool) + sizeof(MENU_ITEM) * MAX_MENUITEMS;
+	p_menu_set->p_menu_screen_buf = (char *)(p_menu_set->p_menu_screen_pool) + sizeof(MENU_SCREEN) * MAX_MENUS;
 	p_menu_set->p_menu_screen_buf_free = p_menu_set->p_menu_screen_buf;
 
 	p_menu_set->menu_count = 0;
@@ -119,6 +171,8 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 	p_menu_set->menu_screen_count = 0;
 	p_menu_set->choose_step = 0;
 	p_menu_set->menu_id_path[0] = 0;
+	p_menu_set->menu_item_pos[0] = 0;
+	p_menu_set->allow_exit = 0;
 
 	while (fgets(buffer, sizeof(buffer), fin))
 	{
@@ -143,14 +197,16 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 			{
 				if (p_menu != NULL)
 				{
-					log_error("Incomplete menu definition in menu config line %d\n", fin_line);
-					return -1;
+					log_error("Incomplete menu definition in menu config line %d", fin_line);
+					ret = -1;
+					goto cleanup;
 				}
 
 				if (p_menu_set->menu_count >= MAX_MENUS)
 				{
-					log_error("Menu count (%d) exceed limit (%d)\n", p_menu_set->menu_count, MAX_MENUS);
-					return -3;
+					log_error("Menu count (%d) exceed limit (%d)", p_menu_set->menu_count, MAX_MENUS);
+					ret = -3;
+					goto cleanup;
 				}
 				menu_id = (MENU_ID)p_menu_set->menu_count;
 				p_menu_set->menu_count++;
@@ -167,39 +223,43 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 				q = strtok_r(NULL, MENU_CONF_DELIM_WITH_SPACE, &saveptr);
 				if (q == NULL)
 				{
-					log_error("Error menu name in menu config line %d\n", fin_line);
-					return -1;
+					log_error("Error menu name in menu config line %d", fin_line);
+					ret = -1;
+					goto cleanup;
 				}
 				p = q;
-				while (isalnum(*q) || *q == '_' || *q == '-')
+				while (isalnum((unsigned char)*q) || *q == '_' || *q == '-')
 				{
 					q++;
 				}
 				if (*q != '\0')
 				{
-					log_error("Error menu name in menu config line %d\n", fin_line);
-					return -1;
+					log_error("Error menu name in menu config line %d", fin_line);
+					ret = -1;
+					goto cleanup;
 				}
 
 				if (q - p > sizeof(p_menu->name) - 1)
 				{
-					log_error("Too longer menu name in menu config line %d\n", fin_line);
-					return -1;
+					log_error("Too longer menu name in menu config line %d", fin_line);
+					ret = -1;
+					goto cleanup;
 				}
 				strncpy(p_menu->name, p, sizeof(p_menu->name) - 1);
 				p_menu->name[sizeof(p_menu->name) - 1] = '\0';
 
 				if (trie_dict_set(p_menu_set->p_menu_name_dict, p_menu->name, (int64_t)menu_id) != 1)
 				{
-					log_error("Error set menu dict [%s]\n", p_menu->name);
+					log_error("Error set menu dict [%s]", p_menu->name);
 				}
 
 				// Check syntax
 				q = strtok_r(NULL, MENU_CONF_DELIM_WITH_SPACE, &saveptr);
 				if (q != NULL)
 				{
-					log_error("Unknown extra content in menu config line %d\n", fin_line);
-					return -1;
+					log_error("Unknown extra content in menu config line %d", fin_line);
+					ret = -1;
+					goto cleanup;
 				}
 
 				while (fgets(buffer, sizeof(buffer), fin))
@@ -227,13 +287,15 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 						// BEGIN of menu item
 						if (p_menu->item_count >= MAX_ITEMS_PER_MENU)
 						{
-							log_error("Menuitem count per menu (%d) exceed limit (%d)\n", p_menu->item_count, MAX_ITEMS_PER_MENU);
-							return -1;
+							log_error("Menuitem count per menu (%d) exceed limit (%d)", p_menu->item_count, MAX_ITEMS_PER_MENU);
+							ret = -1;
+							goto cleanup;
 						}
 						if (p_menu_set->menu_item_count >= MAX_MENUITEMS)
 						{
-							log_error("Menuitem count (%d) exceed limit (%d)\n", p_menu_set->menu_item_count, MAX_MENUITEMS);
-							return -3;
+							log_error("Menuitem count (%d) exceed limit (%d)", p_menu_set->menu_item_count, MAX_MENUITEMS);
+							ret = -3;
+							goto cleanup;
 						}
 						menu_item_id = (MENU_ITEM_ID)p_menu_set->menu_item_count;
 						p_menu_set->menu_item_count++;
@@ -254,21 +316,23 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 						else
 						{
 							q = p;
-							while (isalnum(*q) || *q == '_' || *q == '-')
+							while (isalnum((unsigned char)*q) || *q == '_' || *q == '-')
 							{
 								q++;
 							}
 							if (*q != '\0')
 							{
-								log_error("Error menu item action in menu config line %d\n", fin_line);
-								return -1;
+								log_error("Error menu item action in menu config line %d", fin_line);
+								ret = -1;
+								goto cleanup;
 							}
 						}
 
 						if (q - p > sizeof(p_menu_item->action) - 1)
 						{
-							log_error("Too longer menu action in menu config line %d\n", fin_line);
-							return -1;
+							log_error("Too longer menu action in menu config line %d", fin_line);
+							ret = -1;
+							goto cleanup;
 						}
 						strncpy(p_menu_item->action, p, sizeof(p_menu_item->action) - 1);
 						p_menu_item->action[sizeof(p_menu_item->action) - 1] = '\0';
@@ -277,18 +341,20 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 						q = strtok_r(NULL, MENU_CONF_DELIM_WITH_SPACE, &saveptr);
 						if (q == NULL)
 						{
-							log_error("Error menu item row in menu config line %d\n", fin_line);
-							return -1;
+							log_error("Error menu item row in menu config line %d", fin_line);
+							ret = -1;
+							goto cleanup;
 						}
 						p = q;
-						while (isdigit(*q))
+						while (isdigit((unsigned char)*q))
 						{
 							q++;
 						}
 						if (*q != '\0')
 						{
-							log_error("Error menu item row in menu config line %d\n", fin_line);
-							return -1;
+							log_error("Error menu item row in menu config line %d", fin_line);
+							ret = -1;
+							goto cleanup;
 						}
 						p_menu_item->row = (int16_t)atoi(p);
 
@@ -296,18 +362,20 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 						q = strtok_r(NULL, MENU_CONF_DELIM_WITH_SPACE, &saveptr);
 						if (q == NULL)
 						{
-							log_error("Error menu item col in menu config line %d\n", fin_line);
-							return -1;
+							log_error("Error menu item col in menu config line %d", fin_line);
+							ret = -1;
+							goto cleanup;
 						}
 						p = q;
-						while (isdigit(*q))
+						while (isdigit((unsigned char)*q))
 						{
 							q++;
 						}
 						if (*q != '\0')
 						{
-							log_error("Error menu item col in menu config line %d\n", fin_line);
-							return -1;
+							log_error("Error menu item col in menu config line %d", fin_line);
+							ret = -1;
+							goto cleanup;
 						}
 						p_menu_item->col = (int16_t)atoi(p);
 
@@ -315,18 +383,20 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 						q = strtok_r(NULL, MENU_CONF_DELIM_WITH_SPACE, &saveptr);
 						if (q == NULL)
 						{
-							log_error("Error menu item priv in menu config line %d\n", fin_line);
-							return -1;
+							log_error("Error menu item priv in menu config line %d", fin_line);
+							ret = -1;
+							goto cleanup;
 						}
 						p = q;
-						while (isdigit(*q))
+						while (isdigit((unsigned char)*q))
 						{
 							q++;
 						}
 						if (*q != '\0')
 						{
-							log_error("Error menu item priv in menu config line %d\n", fin_line);
-							return -1;
+							log_error("Error menu item priv in menu config line %d", fin_line);
+							ret = -1;
+							goto cleanup;
 						}
 						p_menu_item->priv = atoi(p);
 
@@ -334,18 +404,20 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 						q = strtok_r(NULL, MENU_CONF_DELIM_WITH_SPACE, &saveptr);
 						if (q == NULL)
 						{
-							log_error("Error menu item level in menu config line %d\n", fin_line);
-							return -1;
+							log_error("Error menu item level in menu config line %d", fin_line);
+							ret = -1;
+							goto cleanup;
 						}
 						p = q;
-						while (isdigit(*q))
+						while (isdigit((unsigned char)*q))
 						{
 							q++;
 						}
 						if (*q != '\0')
 						{
-							log_error("Error menu item level in menu config line %d\n", fin_line);
-							return -1;
+							log_error("Error menu item level in menu config line %d", fin_line);
+							ret = -1;
+							goto cleanup;
 						}
 						p_menu_item->level = atoi(p);
 
@@ -353,8 +425,9 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 						q = strtok_r(NULL, MENU_CONF_DELIM_WITH_SPACE, &saveptr);
 						if (q == NULL || *q != '\"')
 						{
-							log_error("Error menu item name in menu config line %d\n", fin_line);
-							return -1;
+							log_error("Error menu item name in menu config line %d", fin_line);
+							ret = -1;
+							goto cleanup;
 						}
 						q++;
 						p = q;
@@ -373,15 +446,17 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 						}
 						if (*q != '\"' || *(q + 1) != '\0')
 						{
-							log_error("Error menu item name in menu config line %d\n", fin_line);
-							return -1;
+							log_error("Error menu item name in menu config line %d", fin_line);
+							ret = -1;
+							goto cleanup;
 						}
 						*q = '\0';
 
 						if (q - p > sizeof(p_menu_item->name) - 1)
 						{
-							log_error("Too longer menu name in menu config line %d\n", fin_line);
-							return -1;
+							log_error("Too longer menu name in menu config line %d", fin_line);
+							ret = -1;
+							goto cleanup;
 						}
 						strncpy(p_menu_item->name, p, sizeof(p_menu_item->name) - 1);
 						p_menu_item->name[sizeof(p_menu_item->name) - 1] = '\0';
@@ -390,8 +465,9 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 						q = strtok_r(NULL, MENU_CONF_DELIM_WITHOUT_SPACE, &saveptr);
 						if (q == NULL || (q = strchr(q, '\"')) == NULL)
 						{
-							log_error("Error menu item text in menu config line %d\n", fin_line);
-							return -1;
+							log_error("Error menu item text in menu config line %d", fin_line);
+							ret = -1;
+							goto cleanup;
 						}
 						q++;
 						p = q;
@@ -410,15 +486,17 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 						}
 						if (*q != '\"')
 						{
-							log_error("Error menu item text in menu config line %d\n", fin_line);
-							return -1;
+							log_error("Error menu item text in menu config line %d", fin_line);
+							ret = -1;
+							goto cleanup;
 						}
 						*q = '\0';
 
 						if (q - p > sizeof(p_menu_item->text) - 1)
 						{
-							log_error("Too longer menu item text in menu config line %d\n", fin_line);
-							return -1;
+							log_error("Too longer menu item text in menu config line %d", fin_line);
+							ret = -1;
+							goto cleanup;
 						}
 						strncpy(p_menu_item->text, p, sizeof(p_menu_item->text) - 1);
 						p_menu_item->text[sizeof(p_menu_item->text) - 1] = '\0';
@@ -427,8 +505,9 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 						q = strtok_r(q + 1, MENU_CONF_DELIM_WITH_SPACE, &saveptr);
 						if (q != NULL)
 						{
-							log_error("Unknown extra content in menu config line %d\n", fin_line);
-							return -1;
+							log_error("Unknown extra content in menu config line %d", fin_line);
+							ret = -1;
+							goto cleanup;
 						}
 					}
 					else if (strcmp(p, "title") == 0)
@@ -439,18 +518,20 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 						q = strtok_r(NULL, MENU_CONF_DELIM_WITH_SPACE, &saveptr);
 						if (q == NULL)
 						{
-							log_error("Error menu title row in menu config line %d\n", fin_line);
-							return -1;
+							log_error("Error menu title row in menu config line %d", fin_line);
+							ret = -1;
+							goto cleanup;
 						}
 						p = q;
-						while (isdigit(*q))
+						while (isdigit((unsigned char)*q))
 						{
 							q++;
 						}
 						if (*q != '\0')
 						{
-							log_error("Error menu title row in menu config line %d\n", fin_line);
-							return -1;
+							log_error("Error menu title row in menu config line %d", fin_line);
+							ret = -1;
+							goto cleanup;
 						}
 						p_menu->title.row = (int16_t)atoi(p);
 
@@ -458,18 +539,20 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 						q = strtok_r(NULL, MENU_CONF_DELIM_WITH_SPACE, &saveptr);
 						if (q == NULL)
 						{
-							log_error("Error menu title col in menu config line %d\n", fin_line);
-							return -1;
+							log_error("Error menu title col in menu config line %d", fin_line);
+							ret = -1;
+							goto cleanup;
 						}
 						p = q;
-						while (isdigit(*q))
+						while (isdigit((unsigned char)*q))
 						{
 							q++;
 						}
 						if (*q != '\0')
 						{
-							log_error("Error menu title col in menu config line %d\n", fin_line);
-							return -1;
+							log_error("Error menu title col in menu config line %d", fin_line);
+							ret = -1;
+							goto cleanup;
 						}
 						p_menu->title.col = (int16_t)atoi(p);
 
@@ -477,8 +560,9 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 						q = strtok_r(NULL, MENU_CONF_DELIM_WITHOUT_SPACE, &saveptr);
 						if (q == NULL || (q = strchr(q, '\"')) == NULL)
 						{
-							log_error("Error menu title text in menu config line %d\n", fin_line);
-							return -1;
+							log_error("Error menu title text in menu config line %d", fin_line);
+							ret = -1;
+							goto cleanup;
 						}
 						q++;
 						p = q;
@@ -497,15 +581,17 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 						}
 						if (*q != '\"')
 						{
-							log_error("Error menu title text in menu config line %d\n", fin_line);
-							return -1;
+							log_error("Error menu title text in menu config line %d", fin_line);
+							ret = -1;
+							goto cleanup;
 						}
 						*q = '\0';
 
 						if (q - p > sizeof(p_menu->title.text) - 1)
 						{
-							log_error("Too longer menu title text in menu config line %d\n", fin_line);
-							return -1;
+							log_error("Too longer menu title text in menu config line %d", fin_line);
+							ret = -1;
+							goto cleanup;
 						}
 						strncpy(p_menu->title.text, p, sizeof(p_menu->title.text) - 1);
 						p_menu->title.text[sizeof(p_menu->title.text) - 1] = '\0';
@@ -514,8 +600,9 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 						q = strtok_r(q + 1, MENU_CONF_DELIM_WITH_SPACE, &saveptr);
 						if (q != NULL)
 						{
-							log_error("Unknown extra content in menu config line %d\n", fin_line);
-							return -1;
+							log_error("Unknown extra content in menu config line %d", fin_line);
+							ret = -1;
+							goto cleanup;
 						}
 					}
 					else if (strcmp(p, "screen") == 0)
@@ -526,18 +613,20 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 						q = strtok_r(NULL, MENU_CONF_DELIM_WITH_SPACE, &saveptr);
 						if (q == NULL)
 						{
-							log_error("Error menu screen row in menu config line %d\n", fin_line);
-							return -1;
+							log_error("Error menu screen row in menu config line %d", fin_line);
+							ret = -1;
+							goto cleanup;
 						}
 						p = q;
-						while (isdigit(*q))
+						while (isdigit((unsigned char)*q))
 						{
 							q++;
 						}
 						if (*q != '\0')
 						{
-							log_error("Error menu screen row in menu config line %d\n", fin_line);
-							return -1;
+							log_error("Error menu screen row in menu config line %d", fin_line);
+							ret = -1;
+							goto cleanup;
 						}
 						p_menu->screen_row = (int16_t)atoi(p);
 
@@ -545,18 +634,20 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 						q = strtok_r(NULL, MENU_CONF_DELIM_WITH_SPACE, &saveptr);
 						if (q == NULL)
 						{
-							log_error("Error menu screen col in menu config line %d\n", fin_line);
-							return -1;
+							log_error("Error menu screen col in menu config line %d", fin_line);
+							ret = -1;
+							goto cleanup;
 						}
 						p = q;
-						while (isdigit(*q))
+						while (isdigit((unsigned char)*q))
 						{
 							q++;
 						}
 						if (*q != '\0')
 						{
-							log_error("Error menu screen col in menu config line %d\n", fin_line);
-							return -1;
+							log_error("Error menu screen col in menu config line %d", fin_line);
+							ret = -1;
+							goto cleanup;
 						}
 						p_menu->screen_col = (int16_t)atoi(p);
 
@@ -564,18 +655,20 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 						q = strtok_r(NULL, MENU_CONF_DELIM_WITH_SPACE, &saveptr);
 						if (q == NULL)
 						{
-							log_error("Error menu screen name in menu config line %d\n", fin_line);
-							return -1;
+							log_error("Error menu screen name in menu config line %d", fin_line);
+							ret = -1;
+							goto cleanup;
 						}
 						p = q;
-						while (isalnum(*q) || *q == '_' || *q == '-')
+						while (isalnum((unsigned char)*q) || *q == '_' || *q == '-')
 						{
 							q++;
 						}
 						if (*q != '\0')
 						{
-							log_error("Error menu screen name in menu config line %d\n", fin_line);
-							return -1;
+							log_error("Error menu screen name in menu config line %d", fin_line);
+							ret = -1;
+							goto cleanup;
 						}
 						strncpy(p_menu->screen_name, p, sizeof(p_menu->screen_name) - 1);
 						p_menu->screen_name[sizeof(p_menu->screen_name) - 1] = '\0';
@@ -584,8 +677,9 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 						q = strtok_r(NULL, MENU_CONF_DELIM_WITH_SPACE, &saveptr);
 						if (q != NULL)
 						{
-							log_error("Unknown extra content in menu config line %d\n", fin_line);
-							return -1;
+							log_error("Unknown extra content in menu config line %d", fin_line);
+							ret = -1;
+							goto cleanup;
 						}
 					}
 					else if (strcmp(p, "page") == 0)
@@ -594,18 +688,20 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 						q = strtok_r(NULL, MENU_CONF_DELIM_WITH_SPACE, &saveptr);
 						if (q == NULL)
 						{
-							log_error("Error menu page row in menu config line %d\n", fin_line);
-							return -1;
+							log_error("Error menu page row in menu config line %d", fin_line);
+							ret = -1;
+							goto cleanup;
 						}
 						p = q;
-						while (isdigit(*q))
+						while (isdigit((unsigned char)*q))
 						{
 							q++;
 						}
 						if (*q != '\0')
 						{
-							log_error("Error menu page row in menu config line %d\n", fin_line);
-							return -1;
+							log_error("Error menu page row in menu config line %d", fin_line);
+							ret = -1;
+							goto cleanup;
 						}
 						p_menu->page_row = (int16_t)atoi(p);
 
@@ -613,18 +709,20 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 						q = strtok_r(NULL, MENU_CONF_DELIM_WITH_SPACE, &saveptr);
 						if (q == NULL)
 						{
-							log_error("Error menu page col in menu config line %d\n", fin_line);
-							return -1;
+							log_error("Error menu page col in menu config line %d", fin_line);
+							ret = -1;
+							goto cleanup;
 						}
 						p = q;
-						while (isdigit(*q))
+						while (isdigit((unsigned char)*q))
 						{
 							q++;
 						}
 						if (*q != '\0')
 						{
-							log_error("Error menu page col in menu config line %d\n", fin_line);
-							return -1;
+							log_error("Error menu page col in menu config line %d", fin_line);
+							ret = -1;
+							goto cleanup;
 						}
 						p_menu->page_col = (int16_t)atoi(p);
 
@@ -632,18 +730,20 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 						q = strtok_r(NULL, MENU_CONF_DELIM_WITH_SPACE, &saveptr);
 						if (q == NULL)
 						{
-							log_error("Error menu page item limit in menu config line %d\n", fin_line);
-							return -1;
+							log_error("Error menu page item limit in menu config line %d", fin_line);
+							ret = -1;
+							goto cleanup;
 						}
 						p = q;
-						while (isdigit(*q))
+						while (isdigit((unsigned char)*q))
 						{
 							q++;
 						}
 						if (*q != '\0')
 						{
-							log_error("Error menu page item limit in menu config line %d\n", fin_line);
-							return -1;
+							log_error("Error menu page item limit in menu config line %d", fin_line);
+							ret = -1;
+							goto cleanup;
 						}
 						p_menu->page_item_limit = (int16_t)atoi(p);
 
@@ -651,8 +751,9 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 						q = strtok_r(NULL, MENU_CONF_DELIM_WITH_SPACE, &saveptr);
 						if (q != NULL)
 						{
-							log_error("Unknown extra content in menu config line %d\n", fin_line);
-							return -1;
+							log_error("Unknown extra content in menu config line %d", fin_line);
+							ret = -1;
+							goto cleanup;
 						}
 					}
 					else if (strcmp(p, "use_filter") == 0)
@@ -663,18 +764,20 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 						q = strtok_r(NULL, MENU_CONF_DELIM_WITH_SPACE, &saveptr);
 						if (q != NULL)
 						{
-							log_error("Unknown extra content in menu config line %d\n", fin_line);
-							return -1;
+							log_error("Unknown extra content in menu config line %d", fin_line);
+							ret = -1;
+							goto cleanup;
 						}
 					}
 				}
 			}
 			else // BEGIN of menu screen
 			{
-				if (p_menu_set->menu_item_count >= MAX_MENUS)
+				if (p_menu_set->menu_screen_count >= MAX_MENUS)
 				{
-					log_error("Menu screen count (%d) exceed limit (%d)\n", p_menu_set->menu_screen_count, MAX_MENUS);
-					return -3;
+					log_error("Menu screen count (%d) exceed limit (%d)", p_menu_set->menu_screen_count, MAX_MENUS);
+					ret = -3;
+					goto cleanup;
 				}
 				screen_id = (MENU_SCREEN_ID)p_menu_set->menu_screen_count;
 				p_menu_set->menu_screen_count++;
@@ -682,29 +785,31 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 				p_screen = get_menu_screen_by_id(p_menu_set, screen_id);
 
 				q = p;
-				while (isalnum(*q) || *q == '_' || *q == '-')
+				while (isalnum((unsigned char)*q) || *q == '_' || *q == '-')
 				{
 					q++;
 				}
 				if (*q != '\0')
 				{
-					log_error("Error menu screen name in menu config line %d\n", fin_line);
-					return -1;
+					log_error("Error menu screen name in menu config line %d", fin_line);
+					ret = -1;
+					goto cleanup;
 				}
 				strncpy(p_screen->name, p, sizeof(p_screen->name) - 1);
 				p_screen->name[sizeof(p_screen->name) - 1] = '\0';
 
 				if (trie_dict_set(p_menu_set->p_menu_screen_dict, p_screen->name, (int64_t)screen_id) != 1)
 				{
-					log_error("Error set menu screen dict [%s]\n", p_screen->name);
+					log_error("Error set menu screen dict [%s]", p_screen->name);
 				}
 
 				// Check syntax
 				q = strtok_r(NULL, MENU_CONF_DELIM_WITH_SPACE, &saveptr);
 				if (q != NULL)
 				{
-					log_error("Unknown extra content in menu config line %d\n", fin_line);
-					return -1;
+					log_error("Unknown extra content in menu config line %d", fin_line);
+					ret = -1;
+					goto cleanup;
 				}
 
 				p_screen->buf_offset = p_menu_set->p_menu_screen_buf_free - p_menu_set->p_menu_screen_buf;
@@ -724,8 +829,10 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 					{
 						if (p_menu_set->p_menu_screen_buf_free + 1 > q)
 						{
-							log_error("Menu screen buffer depleted (%p + 1 > %p)\n", p_menu_set->p_menu_screen_buf_free, q);
-							return -3;
+							log_error("Menu screen buffer depleted (%p + 1 > %p)",
+									  (void *)(p_menu_set->p_menu_screen_buf_free), (void *)q);
+							ret = -3;
+							goto cleanup;
 						}
 
 						*(p_menu_set->p_menu_screen_buf_free) = '\0';
@@ -737,8 +844,10 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 					// Clear line
 					if (p_menu_set->p_menu_screen_buf_free + strlen(CTRL_SEQ_CLR_LINE) > q)
 					{
-						log_error("Menu screen buffer depleted (%p + %d > %p)\n", p_menu_set->p_menu_screen_buf_free, q, strlen(CTRL_SEQ_CLR_LINE));
-						return -3;
+						log_error("Menu screen buffer depleted (%p + %zu > %p)",
+								  (void *)(p_menu_set->p_menu_screen_buf_free), strlen(CTRL_SEQ_CLR_LINE), (void *)q);
+						ret = -3;
+						goto cleanup;
 					}
 					p_menu_set->p_menu_screen_buf_free = stpcpy(p_menu_set->p_menu_screen_buf_free, CTRL_SEQ_CLR_LINE);
 
@@ -747,8 +856,10 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 					{
 						if (p_menu_set->p_menu_screen_buf_free + 2 > q)
 						{
-							log_error("Menu screen buffer depleted (%p + 2 > %p)\n", p_menu_set->p_menu_screen_buf_free, q);
-							return -3;
+							log_error("Menu screen buffer depleted (%p + 2 > %p)",
+									  (void *)(p_menu_set->p_menu_screen_buf_free), (void *)q);
+							ret = -3;
+							goto cleanup;
 						}
 
 						if (*p == '\n' && p > buffer && *(p - 1) != '\r')
@@ -765,17 +876,19 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 
 				if (p_screen->buf_length == -1)
 				{
-					log_error("End of menu screen [%s] not found\n", p_screen->name);
+					log_error("End of menu screen [%s] not found", p_screen->name);
 				}
 			}
 		}
 		else // Invalid prefix
 		{
-			log_error("Error in menu config line %d\n", fin_line);
-			return -1;
+			log_error("Error in menu config line %d", fin_line);
+			ret = -1;
+			goto cleanup;
 		}
 	}
 	fclose(fin);
+	fin = NULL;
 
 	for (menu_id = 0; menu_id < p_menu_set->menu_count; menu_id++)
 	{
@@ -783,8 +896,18 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 
 		if (trie_dict_get(p_menu_set->p_menu_screen_dict, p_menu->screen_name, (int64_t *)(&(p_menu->screen_id))) != 1)
 		{
-			log_error("Undefined menu screen [%s]\n", p);
+			log_error("Undefined menu screen [%s]", p_menu->screen_name);
 			return -1;
+		}
+
+		// A variable-width client measures by East Asian width, so it draws the "_eaw" sibling of
+		// the background when the config defines one; a menu without one keeps the base screen
+		p_menu->screen_id_eaw = p_menu->screen_id;
+		snprintf(screen_name_variant, sizeof(screen_name_variant), "%s%s",
+				 p_menu->screen_name, MENU_SCREEN_VARIANT_SUFFIX);
+		if (trie_dict_get(p_menu_set->p_menu_screen_dict, screen_name_variant, &screen_id_variant) == 1)
+		{
+			p_menu->screen_id_eaw = (MENU_SCREEN_ID)screen_id_variant;
 		}
 
 		// Set menu->filter_handler of each menu pointing to filter
@@ -792,7 +915,7 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 		{
 			if ((p_menu->filter_handler = get_cmd_handler(p_menu->name)) == NULL)
 			{
-				log_error("Undefined menu filter handler [%s]\n", p_menu->name);
+				log_error("Undefined menu filter handler [%s]", p_menu->name);
 				return -1;
 			}
 		}
@@ -807,7 +930,7 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 		{
 			if ((p_menu_item->action_cmd_handler = get_cmd_handler(p_menu_item->action)) == NULL)
 			{
-				log_error("Undefined menu action cmd handler [%s]\n", p_menu_item->action);
+				log_error("Undefined menu action cmd handler [%s]", p_menu_item->action);
 				return -1;
 			}
 		}
@@ -816,7 +939,7 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 		{
 			if (trie_dict_get(p_menu_set->p_menu_name_dict, p_menu_item->action, (int64_t *)&menu_id) != 1)
 			{
-				log_error("Undefined sub menu id [%s]\n", p_menu_item->action);
+				log_error("Undefined sub menu id [%s]", p_menu_item->action);
 				return -1;
 			}
 			p_menu_item->action_menu_id = menu_id;
@@ -829,6 +952,14 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 	*(((int16_t *)p_menu_set->p_reserved) + 2) = p_menu_set->menu_screen_count;
 
 	return 0;
+
+cleanup:
+	if (fin != NULL)
+	{
+		fclose(fin);
+	}
+
+	return ret;
 }
 
 int display_menu_cursor(MENU_SET *p_menu_set, int show)
@@ -843,7 +974,7 @@ int display_menu_cursor(MENU_SET *p_menu_set, int show)
 	p_menu = get_menu_by_id(p_menu_set, menu_id);
 	if (p_menu == NULL)
 	{
-		log_error("get_menu_by_id(%d) return NULL pointer\n", menu_id);
+		log_error("get_menu_by_id(%" PRIu64 ") return NULL pointer", menu_id);
 		return -1;
 	}
 
@@ -852,7 +983,7 @@ int display_menu_cursor(MENU_SET *p_menu_set, int show)
 	p_menu_item = get_menu_item_by_id(p_menu_set, menu_item_id);
 	if (p_menu_item == NULL)
 	{
-		log_error("get_menu_item_by_id(%d) return NULL pointer\n", menu_item_id);
+		log_error("get_menu_item_by_id(%" PRIu64 ") return NULL pointer", menu_item_id);
 		return -1;
 	}
 
@@ -873,12 +1004,13 @@ static int display_menu_current_page(MENU_SET *p_menu_set)
 	int16_t menu_item_pos;
 	int16_t page_id = 0;
 	MENU_SCREEN *p_menu_screen;
+	MENU_SCREEN_ID menu_screen_id;
 
 	menu_id = p_menu_set->menu_id_path[p_menu_set->choose_step];
 	p_menu = get_menu_by_id(p_menu_set, menu_id);
 	if (p_menu == NULL)
 	{
-		log_error("get_menu_by_id(%d) return NULL pointer\n", menu_id);
+		log_error("get_menu_by_id(%" PRIu64 ") return NULL pointer", menu_id);
 		return -1;
 	}
 
@@ -899,10 +1031,11 @@ static int display_menu_current_page(MENU_SET *p_menu_set)
 
 	if (p_menu->screen_show)
 	{
-		p_menu_screen = get_menu_screen_by_id(p_menu_set, p_menu->screen_id);
+		menu_screen_id = (UTF8_fixed_width == 0 ? p_menu->screen_id_eaw : p_menu->screen_id);
+		p_menu_screen = get_menu_screen_by_id(p_menu_set, menu_screen_id);
 		if (p_menu_screen == NULL)
 		{
-			log_error("get_menu_screen_by_id(%d) return NULL pointer\n", p_menu->screen_id);
+			log_error("get_menu_screen_by_id(%" PRIu64 ") return NULL pointer", menu_screen_id);
 			return -1;
 		}
 
@@ -974,13 +1107,22 @@ int display_menu(MENU_SET *p_menu_set)
 	p_menu = get_menu_by_id(p_menu_set, menu_id);
 	if (p_menu == NULL)
 	{
-		log_error("get_menu_by_id(%d) return NULL pointer\n", menu_id);
+		log_error("get_menu_by_id(%" PRIu64 ") return NULL pointer", menu_id);
 		if (p_menu_set->choose_step > 0)
 		{
 			p_menu_set->choose_step--;
 			return REDRAW;
 		}
-		return EXITBBS;
+		return EXITMENU;
+	}
+
+	if (p_menu->item_count <= 0) // empty menu
+	{
+		moveto(p_menu->screen_row, p_menu->screen_col);
+		clrtoeol();
+		prints("娌℃湁鍙�夐」");
+		press_any_key();
+		return -1;
 	}
 
 	menu_item_pos = p_menu_set->menu_item_pos[p_menu_set->choose_step];
@@ -988,8 +1130,8 @@ int display_menu(MENU_SET *p_menu_set)
 	p_menu_item = get_menu_item_by_id(p_menu_set, menu_item_id);
 	if (p_menu_item == NULL)
 	{
-		log_error("get_menu_item_by_id(%d) return NULL pointer\n", menu_item_id);
-		menu_item_pos = 0;
+		log_error("get_menu_item_by_id(%" PRIu64 ") return NULL pointer", menu_item_id);
+		return EXITMENU;
 	}
 
 	if (menu_item_pos > 0 &&
@@ -1054,7 +1196,7 @@ int display_menu(MENU_SET *p_menu_set)
 	{
 		moveto(p_menu->screen_row, p_menu->screen_col);
 		clrtoeol();
-		prints("没有可选项");
+		prints("娌℃湁鍙�夐」");
 		press_any_key();
 		return -1;
 	}
@@ -1077,11 +1219,12 @@ int menu_control(MENU_SET *p_menu_set, int key)
 	MENU_ITEM *p_menu_item;
 	int16_t menu_item_pos;
 	int16_t page_id;
+	int steps;
 	int require_page_change = 0;
 
 	if (p_menu_set->menu_count == 0)
 	{
-		log_error("Empty menu set\n");
+		log_error("Empty menu set");
 		return EXITBBS;
 	}
 
@@ -1089,7 +1232,7 @@ int menu_control(MENU_SET *p_menu_set, int key)
 	p_menu = get_menu_by_id(p_menu_set, menu_id);
 	if (p_menu == NULL)
 	{
-		log_error("get_menu_by_id(%d) return NULL pointer\n", menu_id);
+		log_error("get_menu_by_id(%" PRIu64 ") return NULL pointer", menu_id);
 		if (p_menu_set->choose_step > 0)
 		{
 			p_menu_set->choose_step--;
@@ -1100,7 +1243,7 @@ int menu_control(MENU_SET *p_menu_set, int key)
 
 	if (p_menu->item_count == 0)
 	{
-		log_error("Empty menu (%s)\n", p_menu->name);
+		log_debug("Empty menu (%s)", p_menu->name);
 		if (p_menu_set->choose_step > 0)
 		{
 			p_menu_set->choose_step--;
@@ -1116,7 +1259,7 @@ int menu_control(MENU_SET *p_menu_set, int key)
 	p_menu_item = get_menu_item_by_id(p_menu_set, menu_item_id);
 	if (p_menu_item == NULL)
 	{
-		log_error("get_menu_item_by_id(%d) return NULL pointer\n", menu_item_id);
+		log_error("get_menu_item_by_id(%" PRIu64 ") return NULL pointer", menu_item_id);
 		p_menu_set->menu_item_pos[p_menu_set->choose_step] = 0;
 		return REDRAW;
 	}
@@ -1124,13 +1267,18 @@ int menu_control(MENU_SET *p_menu_set, int key)
 	switch (key)
 	{
 	case CR:
-		igetch_reset();
 	case KEY_RIGHT:
 		if (p_menu_item->submenu)
 		{
 			if (strcmp(p_menu_item->action, "..") == 0)
 			{
 				return menu_control(p_menu_set, KEY_LEFT);
+			}
+			if (p_menu_set->choose_step >= MAX_MENU_DEPTH - 1)
+			{
+				// The path arrays keep one entry per level, so this level is the last one
+				log_error("Menu [%s] is nested past %d levels", p_menu->name, MAX_MENU_DEPTH);
+				return NOREDRAW;
 			}
 			p_menu_set->choose_step++;
 			p_menu_set->menu_id_path[p_menu_set->choose_step] = p_menu_item->action_menu_id;
@@ -1151,17 +1299,15 @@ int menu_control(MENU_SET *p_menu_set, int key)
 		if (p_menu_set->choose_step > 0)
 		{
 			p_menu_set->choose_step--;
-			if (p_menu_set->choose_step == 0)
-			{
-				return REDRAW;
-			}
-			if (display_menu(p_menu_set) != 0)
-			{
-				return menu_control(p_menu_set, KEY_LEFT);
-			}
+			return REDRAW;
 		}
 		else
 		{
+			if (p_menu_set->allow_exit)
+			{
+				return EXITMENU;
+			}
+
 			display_menu_cursor(p_menu_set, 0);
 			menu_item_pos = p_menu->item_count - 1;
 			while (menu_item_pos >= 0)
@@ -1170,7 +1316,7 @@ int menu_control(MENU_SET *p_menu_set, int key)
 				p_menu_item = get_menu_item_by_id(p_menu_set, menu_item_id);
 				if (p_menu_item == NULL)
 				{
-					log_error("get_menu_item_by_id(%d) return NULL pointer\n", menu_item_id);
+					log_error("get_menu_item_by_id(%" PRIu64 ") return NULL pointer", menu_item_id);
 					return -1;
 				}
 
@@ -1183,6 +1329,14 @@ int menu_control(MENU_SET *p_menu_set, int key)
 					break;
 				}
 			}
+
+			if (menu_item_pos < 0)
+			{
+				// No item of this menu is both public and displayed, and the stored position
+				// has to stay a valid index into the items of the menu
+				menu_item_pos = 0;
+			}
+
 			p_menu_set->menu_item_pos[p_menu_set->choose_step] = menu_item_pos;
 			display_menu_cursor(p_menu_set, 1);
 		}
@@ -1191,6 +1345,9 @@ int menu_control(MENU_SET *p_menu_set, int key)
 		require_page_change = 1;
 	case KEY_UP:
 		display_menu_cursor(p_menu_set, 0);
+		// One full turn of the items is enough: a menu with nothing displayed would otherwise
+		// wrap around for ever
+		steps = p_menu->item_count;
 		do
 		{
 			menu_item_pos--;
@@ -1203,14 +1360,18 @@ int menu_control(MENU_SET *p_menu_set, int key)
 			p_menu_item = get_menu_item_by_id(p_menu_set, menu_item_id);
 			if (p_menu_item == NULL)
 			{
-				log_error("get_menu_item_by_id(%d) return NULL pointer\n", menu_item_id);
+				log_error("get_menu_item_by_id(%" PRIu64 ") return NULL pointer", menu_item_id);
 				return -1;
 			}
 			if (require_page_change && p_menu_set->menu_item_page_id[menu_item_pos] != page_id)
 			{
 				require_page_change = 0;
 			}
-		} while (require_page_change || !p_menu_set->menu_item_display[menu_item_pos]);
+			if (!require_page_change && p_menu_set->menu_item_display[menu_item_pos])
+			{
+				break;
+			}
+		} while (--steps > 0);
 		p_menu_set->menu_item_pos[p_menu_set->choose_step] = menu_item_pos;
 		if (p_menu_set->menu_item_page_id[menu_item_pos] != page_id)
 		{
@@ -1222,6 +1383,9 @@ int menu_control(MENU_SET *p_menu_set, int key)
 		require_page_change = 1;
 	case KEY_DOWN:
 		display_menu_cursor(p_menu_set, 0);
+		// One full turn of the items is enough: a menu with nothing displayed would otherwise
+		// wrap around for ever
+		steps = p_menu->item_count;
 		do
 		{
 			menu_item_pos++;
@@ -1234,14 +1398,18 @@ int menu_control(MENU_SET *p_menu_set, int key)
 			p_menu_item = get_menu_item_by_id(p_menu_set, menu_item_id);
 			if (p_menu_item == NULL)
 			{
-				log_error("get_menu_item_by_id(%d) return NULL pointer\n", menu_item_id);
+				log_error("get_menu_item_by_id(%" PRIu64 ") return NULL pointer", menu_item_id);
 				return -1;
 			}
 			if (require_page_change && p_menu_set->menu_item_page_id[menu_item_pos] != page_id)
 			{
 				require_page_change = 0;
 			}
-		} while (require_page_change || !p_menu_set->menu_item_display[menu_item_pos]);
+			if (!require_page_change && p_menu_set->menu_item_display[menu_item_pos])
+			{
+				break;
+			}
+		} while (--steps > 0);
 		p_menu_set->menu_item_pos[p_menu_set->choose_step] = menu_item_pos;
 		if (p_menu_set->menu_item_page_id[menu_item_pos] != page_id)
 		{
@@ -1258,7 +1426,7 @@ int menu_control(MENU_SET *p_menu_set, int key)
 			p_menu_item = get_menu_item_by_id(p_menu_set, menu_item_id);
 			if (p_menu_item == NULL)
 			{
-				log_error("get_menu_item_by_id(%d) return NULL pointer\n", menu_item_id);
+				log_error("get_menu_item_by_id(%" PRIu64 ") return NULL pointer", menu_item_id);
 				return -1;
 			}
 
@@ -1285,7 +1453,7 @@ int menu_control(MENU_SET *p_menu_set, int key)
 			p_menu_item = get_menu_item_by_id(p_menu_set, menu_item_id);
 			if (p_menu_item == NULL)
 			{
-				log_error("get_menu_item_by_id(%d) return NULL pointer\n", menu_item_id);
+				log_error("get_menu_item_by_id(%" PRIu64 ") return NULL pointer", menu_item_id);
 				return -1;
 			}
 
@@ -1304,7 +1472,9 @@ int menu_control(MENU_SET *p_menu_set, int key)
 		display_menu_cursor(p_menu_set, 1);
 		break;
 	default:
-		if (isalnum(key))
+		// A hot key is one printable ASCII character, and the extended key codes are far past
+		// the range the ctype tables cover
+		if (key >= 32 && key <= 126 && isalnum(key))
 		{
 			for (menu_item_pos = 0; menu_item_pos < p_menu->item_count; menu_item_pos++)
 			{
@@ -1312,11 +1482,11 @@ int menu_control(MENU_SET *p_menu_set, int key)
 				p_menu_item = get_menu_item_by_id(p_menu_set, menu_item_id);
 				if (p_menu_item == NULL)
 				{
-					log_error("get_menu_item_by_id(%d) return NULL pointer\n", menu_item_id);
+					log_error("get_menu_item_by_id(%" PRIu64 ") return NULL pointer", menu_item_id);
 					return -1;
 				}
 
-				if (toupper(key) == toupper(p_menu_item->name[0]) && p_menu_set->menu_item_display[menu_item_pos])
+				if (toupper(key) == toupper((unsigned char) p_menu_item->name[0]) && p_menu_set->menu_item_display[menu_item_pos])
 				{
 					display_menu_cursor(p_menu_set, 0);
 					p_menu_set->menu_item_pos[p_menu_set->choose_step] = menu_item_pos;
@@ -1337,10 +1507,9 @@ int menu_control(MENU_SET *p_menu_set, int key)
 
 int unload_menu(MENU_SET *p_menu_set)
 {
-	int shmid;
-
 	if (p_menu_set == NULL)
 	{
+		log_error("NULL pointer error");
 		return -1;
 	}
 
@@ -1356,38 +1525,106 @@ int unload_menu(MENU_SET *p_menu_set)
 		p_menu_set->p_menu_screen_dict = NULL;
 	}
 
-	shmid = p_menu_set->shmid;
-
 	detach_menu_shm(p_menu_set);
 
-	if (shmctl(shmid, IPC_RMID, NULL) == -1)
+	if (shm_unlink(p_menu_set->shm_name) == -1 && errno != ENOENT)
 	{
-		log_error("shmctl(shmid=%d, IPC_RMID) error (%d)\n", shmid, errno);
+		log_error("shm_unlink(%s) error (%d)", p_menu_set->shm_name, errno);
+		return -2;
+	}
+
+	return 0;
+}
+
+int get_menu_shm_readonly(MENU_SET *p_menu_set)
+{
+	int fd;
+	void *p_shm;
+	struct stat sb;
+	size_t size;
+
+	if (p_menu_set == NULL)
+	{
+		log_error("NULL pointer error");
 		return -1;
 	}
+
+	if ((fd = shm_open(p_menu_set->shm_name, O_RDONLY, 0600)) == -1)
+	{
+		log_error("shm_open(%s) error (%d)", p_menu_set->shm_name, errno);
+		return -2;
+	}
+
+	if (fstat(fd, &sb) < 0)
+	{
+		log_error("fstat(fd) error (%d)", errno);
+		close(fd);
+		return -2;
+	}
+
+	size = menu_shm_size();
+	if ((size_t)sb.st_size < size)
+	{
+		log_error("shared memory(%s) size(%lld) error: less than %zu", p_menu_set->shm_name, (long long)sb.st_size, size);
+		close(fd);
+		return -2;
+	}
+
+	p_shm = mmap(NULL, size, PROT_READ, MAP_SHARED, fd, 0L);
+	if (p_shm == MAP_FAILED)
+	{
+		log_error("mmap() error (%d)", errno);
+		close(fd);
+		return -2;
+	}
+
+	if (close(fd) < 0)
+	{
+		log_error("close(fd) error (%d)", errno);
+		return -1;
+	}
+
+	p_menu_set->shm_size = size;
+	p_menu_set->p_reserved = p_shm;
+
+	p_menu_set->p_menu_pool = (char *)(p_menu_set->p_reserved) + MENU_SET_RESERVED_LENGTH;
+	p_menu_set->p_menu_item_pool = (char *)(p_menu_set->p_menu_pool) + sizeof(MENU) * MAX_MENUS;
+	p_menu_set->p_menu_screen_pool = (char *)(p_menu_set->p_menu_item_pool) + sizeof(MENU_ITEM) * MAX_MENUITEMS;
+	p_menu_set->p_menu_screen_buf = (char *)(p_menu_set->p_menu_screen_pool) + sizeof(MENU_SCREEN) * MAX_MENUS;
+	p_menu_set->p_menu_screen_buf_free = p_menu_set->p_menu_screen_buf;
+
+	p_menu_set->choose_step = 0;
+	p_menu_set->menu_id_path[0] = 0;
+	p_menu_set->menu_item_pos[0] = 0;
 
 	return 0;
 }
 
 int set_menu_shm_readonly(MENU_SET *p_menu_set)
 {
-	void *p_shm;
-
-	// Remap shared memory in read-only mode
-	p_shm = shmat(p_menu_set->shmid, p_menu_set->p_reserved, SHM_RDONLY | SHM_REMAP);
-	if (p_shm == (void *)-1)
+	if (p_menu_set == NULL)
 	{
-		log_error("shmat(menu_shm shmid = %d) error (%d)\n", p_menu_set->shmid, errno);
+		log_error("NULL pointer error");
 		return -1;
 	}
 
-	p_menu_set->p_reserved = p_shm;
+	if (p_menu_set->p_reserved != NULL && mprotect(p_menu_set->p_reserved, p_menu_set->shm_size, PROT_READ) < 0)
+	{
+		log_error("mprotect() error (%d)", errno);
+		return -2;
+	}
 
 	return 0;
 }
 
 int detach_menu_shm(MENU_SET *p_menu_set)
 {
+	if (p_menu_set == NULL)
+	{
+		log_error("NULL pointer error");
+		return -1;
+	}
+
 	p_menu_set->menu_count = 0;
 	p_menu_set->menu_item_count = 0;
 	p_menu_set->menu_screen_count = 0;
@@ -1402,10 +1639,10 @@ int detach_menu_shm(MENU_SET *p_menu_set)
 	p_menu_set->p_menu_name_dict = NULL;
 	p_menu_set->p_menu_screen_dict = NULL;
 
-	if (p_menu_set->p_reserved != NULL && shmdt(p_menu_set->p_reserved) == -1)
+	if (p_menu_set->p_reserved != NULL && munmap(p_menu_set->p_reserved, p_menu_set->shm_size) < 0)
 	{
-		log_error("shmdt() error (%d)\n", errno);
-		return -1;
+		log_error("munmap() error (%d)", errno);
+		return -2;
 	}
 
 	p_menu_set->p_reserved = NULL;

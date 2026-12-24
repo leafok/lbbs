@@ -1,42 +1,62 @@
-/***************************************************************************
-						  bbs_main.c  -  description
-							 -------------------
-	Copyright            : (C) 2004-2025 by Leaflet
-	Email                : leaflet@leafok.com
- ***************************************************************************/
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/*
+ * bbs_main
+ *   - entry and major procedures of user interactive access
+ *
+ * Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
+ */
 
-/***************************************************************************
- *                                                                         *
- *   This program is free software; you can redistribute it and/or modify  *
- *   it under the terms of the GNU General Public License as published by  *
- *   the Free Software Foundation; either version 3 of the License, or     *
- *   (at your option) any later version.                                   *
- *                                                                         *
- ***************************************************************************/
+#ifdef HAVE_CONFIG_H
+#include "config.h"
+#endif
 
+#include "article_favor.h"
 #include "article_view_log.h"
 #include "bbs.h"
 #include "bbs_cmd.h"
 #include "bbs_main.h"
+#include "bwf.h"
 #include "common.h"
 #include "database.h"
+#include "deny_reg.h"
 #include "editor.h"
 #include "io.h"
 #include "log.h"
 #include "login.h"
+#include "mail_unread.h"
 #include "menu.h"
 #include "screen.h"
 #include "section_list.h"
+#include "section_list_display.h"
+#include "str_process.h"
 #include "trie_dict.h"
+#include "user_friend.h"
+#include "user_register.h"
+#include "user_list.h"
 #include "user_priv.h"
+#include <ctype.h>
+#include <errno.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 
-int bbs_info()
+static void child_proc_sig_usr1_handler(int i)
 {
-	prints("ª∂”≠π‚¡Ÿ \033[1;33m%s \033[32m[%s]  \033[37m( %s )\r\n",
+	// Restart log
+	if (log_restart() < 0)
+	{
+		log_error("Restart logging failed");
+	}
+}
+
+int bbs_info(void)
+{
+	prints("\r\nÊ¨¢ËøéÂÖâ‰∏¥ \033[1;33m%s \033[32m[%s] \033[37m(%s)\033[m\r\n",
 		   BBS_name, BBS_server, APP_INFO);
 
 	return iflush();
@@ -44,212 +64,210 @@ int bbs_info()
 
 int bbs_welcome(void)
 {
-	char sql[SQL_BUFFER_LEN];
+	int u_online = 0;
+	int u_anonymous = 0;
+	int u_total = 0;
+	int u_login_count = 0;
 
-	u_int32_t u_online = 0;
-	u_int32_t u_anonymous = 0;
-	u_int32_t u_total = 0;
-	u_int32_t u_login_count = 0;
-
-	MYSQL *db;
-	MYSQL_RES *rs;
-	MYSQL_ROW row;
-
-	db = db_open();
-	if (db == NULL)
+	if (get_user_online_list_count(&u_online, &u_anonymous) < 0)
 	{
-		return -1;
+		log_error("get_user_online_list_count() error");
+		u_online = 0;
+	}
+	u_online += u_anonymous;
+	u_online++; // current user
+	if (BBS_priv.uid == 0)
+	{
+		u_anonymous++;
 	}
 
-	snprintf(sql, sizeof(sql),
-			 "SELECT COUNT(*) AS cc FROM "
-			 "(SELECT DISTINCT SID FROM user_online "
-			 "WHERE last_tm >= SUBDATE(NOW(), INTERVAL %d SECOND)) AS t1",
-			 BBS_user_off_line);
-	if (mysql_query(db, sql) != 0)
+	if (get_user_list_count(&u_total) < 0)
 	{
-		log_error("Query user_online error: %s\n", mysql_error(db));
-		mysql_close(db);
-		return -2;
+		log_error("get_user_list_count() error");
+		u_total = 0;
 	}
-	if ((rs = mysql_store_result(db)) == NULL)
-	{
-		log_error("Get user_online data failed\n");
-		mysql_close(db);
-		return -2;
-	}
-	if ((row = mysql_fetch_row(rs)))
-	{
-		u_online = (u_int32_t)atoi(row[0]);
-	}
-	mysql_free_result(rs);
 
-	snprintf(sql, sizeof(sql),
-			 "SELECT COUNT(*) AS cc FROM "
-			 "(SELECT DISTINCT SID FROM user_online "
-			 "WHERE UID = 0 AND last_tm >= SUBDATE(NOW(), INTERVAL %d SECOND)) AS t1",
-			 BBS_user_off_line);
-	if (mysql_query(db, sql) != 0)
+	if (get_user_login_count(&u_login_count) < 0)
 	{
-		log_error("Query user_online error: %s\n", mysql_error(db));
-		mysql_close(db);
-		return -2;
+		log_error("get_user_login_count() error");
+		u_login_count = 0;
 	}
-	if ((rs = mysql_store_result(db)) == NULL)
-	{
-		log_error("Get user_online data failed\n");
-		mysql_close(db);
-		return -2;
-	}
-	if ((row = mysql_fetch_row(rs)))
-	{
-		u_anonymous = (u_int32_t)atoi(row[0]);
-	}
-	mysql_free_result(rs);
-
-	snprintf(sql, sizeof(sql), "SELECT COUNT(UID) AS cc FROM user_list WHERE enable");
-	if (mysql_query(db, sql) != 0)
-	{
-		log_error("Query user_list error: %s\n", mysql_error(db));
-		mysql_close(db);
-		return -2;
-	}
-	if ((rs = mysql_store_result(db)) == NULL)
-	{
-		log_error("Get user_list data failed\n");
-		mysql_close(db);
-		return -2;
-	}
-	if ((row = mysql_fetch_row(rs)))
-	{
-		u_total = (u_int32_t)atoi(row[0]);
-	}
-	mysql_free_result(rs);
-
-	snprintf(sql, sizeof(sql), "SELECT ID FROM user_login_log ORDER BY ID LIMIT 1");
-	if (mysql_query(db, sql) != 0)
-	{
-		log_error("Query user_login_log error: %s\n", mysql_error(db));
-		mysql_close(db);
-		return -2;
-	}
-	if ((rs = mysql_store_result(db)) == NULL)
-	{
-		log_error("Get user_login_log data failed\n");
-		mysql_close(db);
-		return -2;
-	}
-	if ((row = mysql_fetch_row(rs)))
-	{
-		u_login_count = (u_int32_t)atoi(row[0]);
-	}
-	mysql_free_result(rs);
-
-	mysql_close(db);
-
-	// Count current user before login
-	u_online++;
-	u_anonymous++;
 
 	// Display logo
 	display_file(DATA_WELCOME, 2);
 
 	// Display welcome message
-	prints("\r\033[1;35mª∂”≠π‚¡Ÿ\033[33m °æ %s °ø \033[35mBBS\r\n"
-		   "\033[32mƒø«∞…œ’æ»À ˝ [\033[36m%d/%d\033[32m] "
-		   "ƒ‰√˚”ŒøÕ[\033[36m%d\033[32m] "
-		   "◊¢≤·”√ªß ˝[\033[36m%d/%d\033[32m]\r\n"
-		   "¥” [\033[36m%s\033[32m] ∆£¨¿€º∆∑√Œ »À¥Œ£∫[\033[36m%d\033[32m]\033[m\r\n",
+	prints("\r\033[1;35mÊ¨¢ËøéÂÖâ‰∏¥\033[33m „Äê %s „Äë \033[35mBBS\r\n"
+		   "\033[32mÁõÆÂâç‰∏äÁ´ô‰∫∫Êï∞ [\033[36m%d/%d\033[32m] "
+		   "ÂåøÂêçÊ∏∏ÂÆ¢[\033[36m%d\033[32m] "
+		   "Ê≥®ÂÜåÁî®Êà∑Êï∞[\033[36m%d/%d\033[32m]\r\n"
+		   "‰ªé [\033[36m%s\033[32m] Ëµ∑ÔºåÁ¥ØËÆ°ËÆøÈóÆ‰∫∫Ê¨°: [\033[36m%d\033[32m]\033[m\r\n",
 		   BBS_name, u_online, BBS_max_client, u_anonymous, u_total,
-		   BBS_max_user, BBS_start_dt, u_login_count);
+		   BBS_max_user_count, BBS_start_dt, u_login_count);
 
 	iflush();
 
 	return 0;
 }
 
-int bbs_logout(void)
+int bbs_logout_db(MYSQL *db)
 {
-	MYSQL *db;
+	int own_db = 0;
 
-	db = db_open();
 	if (db == NULL)
 	{
-		return -1;
+		db = db_open();
+		if (db == NULL)
+		{
+			return -1;
+		}
+		own_db = 1;
 	}
 
-	if (user_online_del(db) < 0)
+	if (user_online_exp(db) < 0)
 	{
+		if (own_db)
+		{
+			mysql_close(db);
+		}
 		return -2;
 	}
 
-	mysql_close(db);
+	if (own_db)
+	{
+		mysql_close(db);
+	}
 
 	display_file(DATA_GOODBYE, 1);
 
-	log_common("User logout\n");
+	log_common("User [%s] (uid=%d) logout, idle for %ld seconds since last input",
+			   BBS_username, BBS_priv.uid, time(NULL) - BBS_last_access_tm);
 
 	return 0;
 }
 
-int bbs_center()
+int bbs_session_cleanup_db(MYSQL *db)
+{
+	int own_db = 0;
+
+	if (db == NULL)
+	{
+		db = db_open();
+		if (db == NULL)
+		{
+			return -1;
+		}
+		own_db = 1;
+	}
+
+	if (user_online_del(db) < 0)
+	{
+		if (own_db)
+		{
+			mysql_close(db);
+		}
+		return -2;
+	}
+
+	if (own_db)
+	{
+		mysql_close(db);
+	}
+
+	return 0;
+}
+
+int bbs_center(void)
 {
 	int ch;
+	int loop;
 	time_t t_last_action;
 
 	BBS_last_access_tm = t_last_action = time(NULL);
+
+	if (user_online_update("MENU") < 0)
+	{
+		log_error("user_online_update(MENU) error");
+	}
 
 	clearscr();
 
 	show_top("", BBS_name, "");
 	show_active_board();
 	show_bottom("");
-	display_menu(p_bbs_menu);
+	display_menu(&bbs_menu);
 	iflush();
 
-	while (!SYS_server_exit)
+	for (loop = 1; !SYS_server_exit && loop;)
 	{
 		ch = igetch(100);
 
-		if (p_bbs_menu->choose_step == 0 && time(NULL) - t_last_action >= 10)
+		if (ch != KEY_NULL && ch != KEY_TIMEOUT)
 		{
-			t_last_action = time(NULL);
-
-			show_active_board();
-			show_bottom("");
-			display_menu_cursor(p_bbs_menu, 1);
-			iflush();
+			BBS_last_access_tm = time(NULL);
+			log_debug("Debug: BBS_last_access_tm is updated");
 		}
 
 		if (user_online_update("MENU") < 0)
 		{
-			log_error("user_online_update(MENU) error\n");
+			log_error("user_online_update(MENU) error");
+		}
+
+		if (bbs_menu.choose_step == 0 && time(NULL) - t_last_action >= 10)
+		{
+			t_last_action = time(NULL);
+
+			show_top("", BBS_name, "");
+			show_active_board();
+			show_bottom("");
+			display_menu_cursor(&bbs_menu, 1);
+			iflush();
 		}
 
 		switch (ch)
 		{
 		case KEY_NULL: // broken pipe
-			return 0;
+			log_debug("KEY_NULL");
+			loop = 0;
+			break;
 		case KEY_TIMEOUT:
-			if (time(NULL) - BBS_last_access_tm >= MAX_DELAY_TIME)
+			if (time(NULL) - BBS_last_access_tm >= BBS_max_user_idle_time)
 			{
-				return 0;
+				log_debug("User input timeout");
+				loop = 0;
+				break;
 			}
 			continue;
+		case KEY_RESIZE:
+			if (screen_wait_min_size() < 0)
+			{
+				loop = 0;
+				break;
+			}
+
+			t_last_action = time(NULL);
+			clearscr();
+			show_top("", BBS_name, "");
+			show_active_board();
+			show_bottom("");
+			display_menu(&bbs_menu);
+			iflush();
+			break;
 		case CR:
-			igetch_reset();
 		default:
-			switch (menu_control(p_bbs_menu, ch))
+			switch (menu_control(&bbs_menu, ch))
 			{
 			case EXITBBS:
-				return 0;
+			case EXITMENU:
+				loop = 0;
+				break;
 			case REDRAW:
 				t_last_action = time(NULL);
 				clearscr();
 				show_top("", BBS_name, "");
 				show_active_board();
 				show_bottom("");
-				display_menu(p_bbs_menu);
+				display_menu(&bbs_menu);
 				break;
 			case NOREDRAW:
 			case UNKNOWN_CMD:
@@ -258,15 +276,98 @@ int bbs_center()
 			}
 			iflush();
 		}
-
-		BBS_last_access_tm = time(NULL);
 	}
 
 	return 0;
 }
 
-int bbs_main()
+int bbs_charset_select(void)
 {
+	char msg[LINE_BUFFER_LEN];
+	int ch;
+
+	snprintf(msg, sizeof(msg),
+			 "\rChoose character set in 5 seconds, (U)UTF-8, (G)GBK [U]: ");
+
+	while (!SYS_server_exit)
+	{
+		ch = press_any_key_ex(msg, 5);
+		switch (toupper(ch))
+		{
+		case KEY_NULL:
+			return -1;
+		case KEY_TIMEOUT:
+		case CR:
+		case 'U':
+			break;
+		case 'G':
+			if (io_conv_init("GBK") < 0)
+			{
+				log_error("io_conv_init(%s) error", "GBK");
+				return -1;
+			}
+			break;
+		default:
+			continue;
+		}
+
+		break;
+	}
+
+	snprintf(msg, sizeof(msg),
+			 "\rËØ∑Âú®5ÁßíÂÜÖÈÄâÊã©ÂÆΩÂ≠óÁ¨¶ÊòæÁ§∫ËßÑÂàô, (V)ÂèòÂÆΩ, (F)ÂÆöÂÆΩ? [V]: ");
+
+	while (!SYS_server_exit)
+	{
+		ch = press_any_key_ex(msg, 5);
+		switch (toupper(ch))
+		{
+		case KEY_NULL:
+			return -1;
+		case KEY_TIMEOUT:
+		case CR:
+		case 'V':
+			UTF8_fixed_width = 0;
+			break;
+		case 'F':
+			UTF8_fixed_width = 1;
+			break;
+		default:
+			continue;
+		}
+
+		break;
+	}
+
+	return 0;
+}
+
+int bbs_main(void)
+{
+	struct sigaction act = {0};
+	char msg[LINE_BUFFER_LEN];
+	MYSQL *db = NULL;
+
+	// Set signal handler
+	act.sa_handler = SIG_IGN;
+	if (sigaction(SIGHUP, &act, NULL) == -1)
+	{
+		log_error("set signal action of SIGHUP error: %d", errno);
+		goto cleanup;
+	}
+	act.sa_handler = SIG_DFL;
+	if (sigaction(SIGCHLD, &act, NULL) == -1)
+	{
+		log_error("set signal action of SIGCHLD error: %d", errno);
+		goto cleanup;
+	}
+	act.sa_handler = child_proc_sig_usr1_handler;
+	if (sigaction(SIGUSR1, &act, NULL) == -1)
+	{
+		log_error("set signal action of SIGUSR1 error: %d", errno);
+		goto cleanup;
+	}
+
 	// Set data pools in shared memory readonly
 	if (set_trie_dict_shm_readonly() < 0)
 	{
@@ -280,14 +381,52 @@ int bbs_main()
 	{
 		goto cleanup;
 	}
-
-	// Load menu in shared memory
-	if (set_menu_shm_readonly(p_bbs_menu) < 0)
+	if (set_user_list_pool_shm_readonly() < 0)
+	{
+		goto cleanup;
+	}
+	if (set_mail_unread_pool_shm_readonly() < 0)
 	{
 		goto cleanup;
 	}
 
+	// Load menu in shared memory
+	if (set_menu_shm_readonly(&bbs_menu) < 0)
+	{
+		goto cleanup;
+	}
+
+	// Set default charset
+	if (io_conv_init(BBS_default_charset) < 0)
+	{
+		log_error("io_conv_init(%s) error", BBS_default_charset);
+		goto cleanup;
+	}
+
 	set_input_echo(0);
+
+	// Apply the initial terminal size reported before the session loop started
+	(void)io_screen_take_resize();
+
+	// Wait until the client reports a usable terminal size
+	if (screen_wait_min_size() < 0)
+	{
+		goto cleanup;
+	}
+
+	// Set user charset. A WebSocket terminal is UTF-8 by definition, and its user cannot
+	// answer the prompt before the first screen arrives
+	if (WS_v2)
+	{
+		// The browser renderer measures every character by its Unicode East Asian width, which
+		// is the telnet prompt's default (V, variable). Counting every non-ASCII character as
+		// two columns would put narrow ones (accents, Greek, em dashes) one column too wide
+		UTF8_fixed_width = 0;
+	}
+	else if (bbs_charset_select() < 0)
+	{
+		goto cleanup;
+	}
 
 	// System info
 	if (bbs_info() < 0)
@@ -301,31 +440,84 @@ int bbs_main()
 		goto cleanup;
 	}
 
+	// One connection covers authentication, post-login loads and the initial action update
+	if ((db = db_open()) == NULL)
+	{
+		log_error("db_open() error");
+		goto cleanup;
+	}
+
 	// User login
 	if (SSH_v2)
 	{
-		prints("\033[1m%s ª∂”≠ π”√ssh∑Ω Ω∑√Œ  \033[1;33m∞¥»Œ“‚º¸ºÃ–¯...\033[m", BBS_username);
-		iflush();
-		igetch_t(MAX_DELAY_TIME);
+		if (user_password_change_required())
+		{
+			user_change_temp_password();
+			goto cleanup;
+		}
+		if (BBS_register_pending)
+		{
+			BBS_register_pending = 0;
+			user_register();
+			goto cleanup;
+		}
+		snprintf(msg, sizeof(msg), "\033[1m%s Ê¨¢Ëøé‰ΩøÁî®sshÊñπÂºèËÆøÈóÆ \033[1;33mÊåâ‰ªªÊÑèÈîÆÁªßÁª≠...\033[m", BBS_username);
+		press_any_key_ex(msg, 60);
 	}
-	else if (bbs_login() < 0)
+	else if (bbs_login_db(db) < 0)
 	{
+		goto cleanup;
+	}
+	log_common("User [%s] (uid=%d) login from %s:%d",
+			   BBS_username, BBS_priv.uid, hostaddr_client, port_client);
+
+	// Check EULA update status
+	if (BBS_update_eula)
+	{
+		user_update_agreement();
+		goto cleanup;
+	}
+
+	// Load section aid locations
+	if (section_aid_locations_load(BBS_priv.uid) < 0)
+	{
+		log_error("article_view_log_load() error");
 		goto cleanup;
 	}
 
 	// Load article view log
-	if (article_view_log_load(BBS_priv.uid, &BBS_article_view_log, 0) < 0)
+	if (article_view_log_load_db(db, BBS_priv.uid, &BBS_article_view_log, 0) < 0)
 	{
-		log_error("article_view_log_load() error\n");
+		log_error("article_view_log_load() error");
 		goto cleanup;
 	}
 
-	// Init editor memory pool
-	if (editor_memory_pool_init() < 0)
+	// Load article favorite
+	if (article_favor_load_db(db, BBS_priv.uid, &BBS_article_favor, 0) < 0)
 	{
-		log_error("editor_memory_pool_init() error\n");
+		log_error("article_favor_load() error");
 		goto cleanup;
 	}
+
+	// Load user friends
+	if (user_friend_load_db(db, BBS_priv.uid, &BBS_user_friend, 0) < 0)
+	{
+		log_error("user_friend_load() error");
+		goto cleanup;
+	}
+
+	if (user_online_update_db(db, "MENU") < 0)
+	{
+		log_error("user_online_update_db(MENU) error");
+	}
+
+	mysql_close(db);
+	db = NULL;
+#if defined(__GLIBC__)
+	(void)malloc_trim(0);
+#endif
+
+	// Editor memory pools are initialized lazily by editor_data_load()
 
 	clearscr();
 
@@ -335,28 +527,71 @@ int bbs_main()
 	// Main
 	bbs_center();
 
+	// Logout and the saves before session cleanup share one connection
+	if ((db = db_open()) == NULL)
+	{
+		log_error("db_open() error");
+	}
+
 	// Logout
-	bbs_logout();
+	bbs_logout_db(db);
+
+	// Save section aid locations
+	if (section_aid_locations_save(BBS_priv.uid) < 0)
+	{
+		log_error("article_view_log_save() error");
+	}
 
 	// Save incremental article view log
-	if (article_view_log_save_inc(&BBS_article_view_log) < 0)
+	if (article_view_log_save_inc_db(db, &BBS_article_view_log) < 0)
 	{
-		log_error("article_view_log_save_inc() error\n");
+		log_error("article_view_log_save_inc() error");
+	}
+
+	// Save incremental article favorite
+	if (article_favor_save_inc_db(db, &BBS_article_favor) < 0)
+	{
+		log_error("article_favor_save_inc() error");
+	}
+
+	// Save incremental user friends
+	if (user_friend_save_inc_db(db, &BBS_user_friend) < 0)
+	{
+		log_error("user_friend_save_inc() error");
 	}
 
 cleanup:
+	// Cleanup session
+	bbs_session_cleanup_db(db);
+
+	if (db != NULL)
+	{
+		mysql_close(db);
+		db = NULL;
+	}
+
+	// Cleanup iconv
+	io_conv_cleanup();
+
 	// Cleanup editor memory pool
 	editor_memory_pool_cleanup();
 
 	// Unload article view log
 	article_view_log_unload(&BBS_article_view_log);
 
+	// Unload article favor
+	article_favor_unload(&BBS_article_favor);
+
+	// Unload user friends
+	user_friend_unload(&BBS_user_friend);
+
 	// Detach menu in shared memory
-	detach_menu_shm(p_bbs_menu);
-	free(p_bbs_menu);
-	p_bbs_menu = NULL;
+	detach_menu_shm(&bbs_menu);
+	detach_menu_shm(&top10_menu);
 
 	// Detach data pools shm
+	detach_mail_unread_pool_shm();
+	detach_user_list_pool_shm();
 	detach_section_list_shm();
 	detach_article_block_shm();
 	detach_trie_dict_shm();

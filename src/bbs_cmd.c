@@ -1,20 +1,17 @@
-/***************************************************************************
-						  bbs_cmd.c  -  description
-							 -------------------
-	Copyright            : (C) 2004-2025 by Leaflet
-	Email                : leaflet@leafok.com
- ***************************************************************************/
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/*
+ * bbs_cmd
+ *   - manager of menu command handler
+ *
+ * Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
+ */
 
-/***************************************************************************
- *                                                                         *
- *   This program is free software; you can redistribute it and/or modify  *
- *   it under the terms of the GNU General Public License as published by  *
- *   the Free Software Foundation; either version 3 of the License, or     *
- *   (at your option) any later version.                                   *
- *                                                                         *
- ***************************************************************************/
+#ifdef HAVE_CONFIG_H
+#include "config.h"
+#endif
 
 #include "bbs_cmd.h"
+#include "data_file_mgr.h"
 #include "menu_proc.h"
 #include "trie_dict.h"
 #include <string.h>
@@ -23,18 +20,36 @@ static const BBS_CMD bbs_cmd_list[] = {
 	{"LIST_SECTION", list_section},
 	{"RunMBEM", exec_mbem},
 	{"EXITBBS", exit_bbs},
+	{"EULA", eula},
 	{"LICENSE", license},
 	{"COPYRIGHT", copyright},
+	{"VERSION", version},
 	{"RELOADCONF", reload_bbs_conf},
+	{"DATAMGR", data_file_mgr},
 	{"SHUTDOWN", shutdown_bbs},
-	{"M_FAVOUR", favour_section_filter}
+	{"M_FAVOR_SECTION", favor_section_filter},
+	{"VIEW_EX_ARTICLE", view_ex_article},
+	{"LIST_EX_SECTION", list_ex_section},
+	{"TOP10", show_top10_menu},
+	{"LOCATE_ARTICLE", locate_article},
+	{"FAVOR_TOPIC", favor_topic},
+	{"LIST_USER", list_user},
+	{"LIST_ONLINE_USER", list_online_user},
+	{"LIST_FRIEND", list_friend},
+	{"SEARCH_USER", search_user},
+	{"EDIT_INTRO", edit_intro},
+	{"EDIT_SIGN", edit_sign},
+	{"MAIL_INBOX", mail_inbox},
+	{"MAIL_SENT", mail_sent},
+	{"MAIL_REPLY_ARTICLES", mail_reply_articles},
+	{"MAIL_COMPOSE", mail_compose},
 };
 
-static const int bbs_cmd_count = 8;
+static const int bbs_cmd_count = sizeof(bbs_cmd_list) / sizeof(BBS_CMD);
 
 static TRIE_NODE *p_bbs_cmd_dict;
 
-int load_cmd()
+int load_cmd(void)
 {
 	if (p_bbs_cmd_dict != NULL)
 	{
@@ -59,7 +74,7 @@ int load_cmd()
 	return 0;
 }
 
-void unload_cmd()
+void unload_cmd(void)
 {
 	trie_dict_destroy(p_bbs_cmd_dict);
 	p_bbs_cmd_dict = NULL;
