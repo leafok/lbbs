@@ -41,6 +41,9 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 
 static void child_proc_sig_usr1_handler(int i)
 {
@@ -510,6 +513,9 @@ int bbs_main(void)
 
 	mysql_close(db);
 	db = NULL;
+#if defined(__GLIBC__)
+	(void)malloc_trim(0);
+#endif
 
 	// Editor memory pools are initialized lazily by editor_data_load()
 
