@@ -214,7 +214,7 @@ int link_page_show(const TEXT_META *meta)
 	link_page_input[0] = '\0';
 	link_page_top_line = 0;
 
-	for (;;)
+	while (!SYS_server_exit)
 	{
 		ret = display_data_ex(buf, line_total, line_offsets, 0,
 							  link_page_key_handler, DATA_READER_HELP, &line_start);

@@ -1229,7 +1229,7 @@ static int mail_read_item(int box, MAIL_LIST *list, int *p_idx)
 
 	idx = *p_idx;
 
-	for (;;)
+	while (!SYS_server_exit)
 	{
 		moved = 0;
 		load_ret = mail_message_load(box, list->items[idx].mid, &msg);
@@ -1336,7 +1336,7 @@ static int mail_read_item(int box, MAIL_LIST *list, int *p_idx)
 
 		mail_message_free(&msg);
 
-		if (moved && !SYS_server_exit)
+		if (moved)
 		{
 			continue;
 		}
@@ -1346,8 +1346,10 @@ static int mail_read_item(int box, MAIL_LIST *list, int *p_idx)
 			result = 1;
 		}
 
-		return result;
+		break;
 	}
+
+	return result;
 }
 
 static int mail_lookup_recipient_by_uid(int32_t uid, int32_t *p_uid,

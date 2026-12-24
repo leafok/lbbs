@@ -108,7 +108,7 @@ int compose_editor_loop(EDITOR_DATA *p_editor_data, const char *send_prompt)
 		return COMPOSE_EDITOR_ABORT;
 	}
 
-	for (;;)
+	while (!SYS_server_exit)
 	{
 		editor_display(p_editor_data);
 
@@ -143,10 +143,7 @@ int compose_editor_loop(EDITOR_DATA *p_editor_data, const char *send_prompt)
 
 			break;
 		}
-
-		if (SYS_server_exit)
-		{
-			return COMPOSE_EDITOR_ABORT;
-		}
 	}
+
+	return COMPOSE_EDITOR_ABORT;
 }
