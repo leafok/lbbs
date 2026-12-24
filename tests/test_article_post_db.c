@@ -142,6 +142,16 @@ int get_data(int row, int col, char *prompt, char *buffer, int buffer_length, in
 	return (int)strlen(buffer);
 }
 
+int get_data_ex(int row, int col, char *prompt, char *buffer, int buffer_length,
+				int max_display_len, int *p_resized)
+{
+	if (p_resized != NULL)
+	{
+		*p_resized = 0;
+	}
+	return get_data(row, col, prompt, buffer, buffer_length, max_display_len);
+}
+
 static int key_script[16];
 static int key_script_len = 0;
 static int key_script_pos = 0;

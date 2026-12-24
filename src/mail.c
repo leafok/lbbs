@@ -1431,6 +1431,7 @@ static int mail_compose_to(int32_t to_uid, const MAIL_ITEM *p_reply, int box)
 	char esc_ip[IP_ADDR_LEN * 2 + 1];
 	long len_content;
 	long len;
+	int resized;
 	int32_t resolved_uid = 0;
 	int compose_ret;
 	int ch;
@@ -1621,6 +1622,11 @@ static int mail_compose_to(int32_t to_uid, const MAIL_ITEM *p_reply, int box)
 
 		while (!SYS_server_exit)
 		{
+			if (ch == KEY_RESIZE)
+			{
+				ch = 0;
+				break;
+			}
 			switch (toupper(ch))
 			{
 			case KEY_NULL:
@@ -1629,10 +1635,15 @@ static int mail_compose_to(int32_t to_uid, const MAIL_ITEM *p_reply, int box)
 			case CR:
 				break;
 			case 'T':
-				len = get_data(screen_rows, 1, "标题: ", title_input, sizeof(title_input), MAIL_TITLE_INPUT_MAX_LEN);
+				len = get_data_ex(screen_rows, 1, "标题: ", title_input, sizeof(title_input), MAIL_TITLE_INPUT_MAX_LEN, &resized);
 				if (len < 0)
 				{
 					goto cleanup;
+				}
+				if (resized)
+				{
+					ch = 'T';
+					break;
 				}
 				for (p = title_input; *p == ' '; p++)
 					;

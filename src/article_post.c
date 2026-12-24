@@ -48,6 +48,7 @@ int article_post(const SECTION_LIST *p_section, ARTICLE *p_article_new)
 	int reply_note = 1;
 	int compose_ret;
 	long len;
+	int resized;
 	int ch;
 	char *p, *q;
 	long ret = 0;
@@ -108,6 +109,11 @@ int article_post(const SECTION_LIST *p_section, ARTICLE *p_article_new)
 
 		while (!SYS_server_exit)
 		{
+			if (ch == KEY_RESIZE)
+			{
+				ch = 0;
+				break;
+			}
 			switch (toupper(ch))
 			{
 			case KEY_NULL:
@@ -116,7 +122,16 @@ int article_post(const SECTION_LIST *p_section, ARTICLE *p_article_new)
 			case CR:
 				break;
 			case 'T':
-				len = get_data(screen_rows, 1, "标题: ", title_input, sizeof(title_input), TITLE_INPUT_MAX_LEN);
+				len = get_data_ex(screen_rows, 1, "标题: ", title_input, sizeof(title_input), TITLE_INPUT_MAX_LEN, &resized);
+				if (len < 0)
+				{
+					goto cleanup;
+				}
+				if (resized)
+				{
+					ch = 'T';
+					break;
+				}
 				for (p = title_input; *p == ' '; p++)
 					;
 				for (q = title_input + len; q > p && *(q - 1) == ' '; q--)
@@ -657,6 +672,7 @@ int article_reply(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTIC
 	int cid = 0;
 	int compose_ret;
 	long len;
+	int resized;
 	int ch;
 	char *p, *q;
 	int eol;
@@ -829,6 +845,11 @@ int article_reply(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTIC
 
 		while (!SYS_server_exit)
 		{
+			if (ch == KEY_RESIZE)
+			{
+				ch = 0;
+				break;
+			}
 			switch (toupper(ch))
 			{
 			case KEY_NULL:
@@ -837,7 +858,16 @@ int article_reply(const SECTION_LIST *p_section, const ARTICLE *p_article, ARTIC
 			case CR:
 				break;
 			case 'T':
-				len = get_data(screen_rows, 1, "标题: ", title_input, sizeof(title_input), TITLE_INPUT_MAX_LEN);
+				len = get_data_ex(screen_rows, 1, "标题: ", title_input, sizeof(title_input), TITLE_INPUT_MAX_LEN, &resized);
+				if (len < 0)
+				{
+					goto cleanup;
+				}
+				if (resized)
+				{
+					ch = 'T';
+					break;
+				}
 				for (p = title_input; *p == ' '; p++)
 					;
 				for (q = title_input + len; q > p && *(q - 1) == ' '; q--)
