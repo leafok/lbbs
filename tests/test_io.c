@@ -1572,6 +1572,42 @@ static void test_ignore_invalid_input(void)
 	section_report(22);
 }
 
+static void test_resize_during_reset(void)
+{
+	int fd;
+	int rows_before;
+	int cols_before;
+	int new_rows;
+	int new_cols;
+
+	printf("Testing #24 ...\n");
+
+	if (igetch_pipe_open(&fd) < 0)
+	{
+		section_report(24);
+		return;
+	}
+
+	io_screen_take_resize();
+	rows_before = screen_rows;
+	cols_before = screen_cols;
+	new_rows = (rows_before == 40 ? 41 : 40);
+	new_cols = (cols_before == 100 ? 101 : 100);
+
+	check_int(io_screen_set_size(new_rows, new_cols), 1, "a resize is queued before the flush");
+	igetch_reset();
+	check_int(screen_rows, new_rows, "the flush applies the queued resize");
+	check_int(screen_cols, new_cols, "the flush applies the queued width");
+	check_int(io_screen_take_resize(), 1, "a resize seen during igetch_reset() is replayed once");
+	check_int(io_screen_take_resize(), 0, "the replayed resize is consumed once");
+
+	io_screen_set_size(rows_before, cols_before);
+	io_screen_take_resize();
+	igetch_pipe_teardown();
+
+	section_report(24);
+}
+
 static void test_igetch_extended_keys(void)
 {
 	static const struct
@@ -1709,6 +1745,7 @@ int main(void)
 	test_igetch_crlf_split();
 	test_ignore_invalid_input();
 	test_igetch_extended_keys();
+	test_resize_during_reset();
 
 	if (failed_count > 0)
 	{

@@ -79,6 +79,7 @@ int screen_cols = SCREEN_COLS;
 int KEY_ESC_arg = 0;
 
 static volatile sig_atomic_t screen_resize_pending = 0;
+static volatile sig_atomic_t screen_resize_force = 0;
 static int screen_size_too_small = 0;
 static int screen_client_rows = SCREEN_ROWS;
 static int screen_client_cols = SCREEN_COLS;
@@ -138,14 +139,15 @@ int io_screen_take_resize(void)
 {
 	int changed;
 
-	if (!screen_resize_pending)
+	if (!screen_resize_pending && !screen_resize_force)
 	{
 		return 0;
 	}
 
 	screen_resize_pending = 0;
+	changed = (int)screen_resize_force;
+	screen_resize_force = 0;
 
-	changed = 0;
 	if (screen_pending_rows != screen_rows || screen_pending_cols != screen_cols ||
 		screen_pending_too_small != screen_size_too_small)
 	{
@@ -2051,8 +2053,10 @@ void igetch_reset(void)
 
 	if (resize_seen)
 	{
-		// A resize arriving during the flush must still reach the next reader
+		// A resize arriving during the flush was already applied by igetch(); mark it
+		// so the next io_screen_take_resize() reports it instead of comparing equal sizes
 		screen_resize_pending = 1;
+		screen_resize_force = 1;
 	}
 }
 
