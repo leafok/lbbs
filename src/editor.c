@@ -2075,6 +2075,19 @@ static void editor_block_adjust(long *p_begin, long *p_end, long at_offset, long
 	}
 }
 
+// Apply a run of contiguous insertions once before the block range is read or painted.
+// A pending offset is -1 when there is no run waiting to be applied.
+static void editor_block_pending_flush(long *p_begin, long *p_end,
+									   long *p_at, long *p_delta)
+{
+	if (*p_at >= 0)
+	{
+		editor_block_adjust(p_begin, p_end, *p_at, *p_delta);
+		*p_at = -1;
+		*p_delta = 0;
+	}
+}
+
 // Display lines a stretch of text occupies once it is split the way the insert splits a data
 // line. A line feed at the very end closes the data line it ends, so the empty line it would
 // open in the next data line is not counted.
@@ -2590,6 +2603,8 @@ int editor_display(EDITOR_DATA *p_editor_data)
 	long block_begin = -1;
 	long block_end = -1;
 	long block_at;
+	long block_pending_at = -1;
+	long block_pending_delta = 0;
 	long paint_block_offset = 0;
 	long paint_block_line = -1;
 	int overwritten;
@@ -2681,6 +2696,8 @@ int editor_display(EDITOR_DATA *p_editor_data)
 				}
 				if (esc_action == EDITOR_ESC_RUN_BLOCK)
 				{
+					editor_block_pending_flush(&block_begin, &block_end,
+											   &block_pending_at, &block_pending_delta);
 					editor_block_command(esc_cmd, p_editor_data, &view, &block_begin, &block_end, msg);
 					esc_cmd = EDITOR_ESC_NONE;
 					// The marks changed what the text area shows: repaint it from the same top line
@@ -2768,6 +2785,11 @@ int editor_display(EDITOR_DATA *p_editor_data)
 					last_updated_line = display_line_in;
 					overwritten = 0;
 
+					if (block_begin >= 0 && key_insert && block_pending_at < 0)
+					{
+						block_at = editor_abs_offset(p_editor_data, display_line_in, offset_in);
+					}
+
 					if (!key_insert) // overwrite
 					{
 						if ((overwritten = editor_data_delete(p_editor_data, &display_line_out, &offset_out,
@@ -2782,8 +2804,22 @@ int editor_display(EDITOR_DATA *p_editor_data)
 													input_str, str_len, &last_updated_line);
 					if (block_begin >= 0)
 					{
-						block_at = editor_abs_offset(p_editor_data, display_line_in, offset_in);
-						editor_block_adjust(&block_begin, &block_end, block_at, str_len - overwritten);
+						if (key_insert)
+						{
+							if (insert_ret >= 0)
+							{
+								if (block_pending_at < 0)
+								{
+									block_pending_at = block_at;
+								}
+								block_pending_delta += str_len - overwritten;
+							}
+						}
+						else
+						{
+							block_at = editor_abs_offset(p_editor_data, display_line_in, offset_in);
+							editor_block_adjust(&block_begin, &block_end, block_at, str_len - overwritten);
+						}
 					}
 					if (insert_ret < 0)
 					{
@@ -2891,6 +2927,12 @@ int editor_display(EDITOR_DATA *p_editor_data)
 				else if (ch == KEY_DEL || ch == BACKSPACE || ch == Ctrl('K') || ch == Ctrl('Y')) // Del
 				{
 					editor_msg_reset(msg); // A block command's notice is one key old
+
+					if (block_begin >= 0)
+					{
+						editor_block_pending_flush(&block_begin, &block_end,
+												   &block_pending_at, &block_pending_delta);
+					}
 
 					// Refresh current action while user input
 					if (user_online_update(NULL) < 0)
@@ -3196,6 +3238,9 @@ int editor_display(EDITOR_DATA *p_editor_data)
 
 				ch = editor_igetch_t(BBS_max_user_idle_time);
 			}
+
+			editor_block_pending_flush(&block_begin, &block_end,
+									   &block_pending_at, &block_pending_delta);
 
 			if (view_bulk == 1)
 			{

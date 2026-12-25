@@ -6117,6 +6117,163 @@ static void test_block_edit(void)
 			  "#35 an insertion before the block moves the marks with the text");
 	editor_data_cleanup(p_ed);
 
+	// A whole run of queued insertions before the block shifts the marks by its total length
+	// before a following block command reads them
+	p_ed = editor_data_load("aaa\nbbb\nccc\n");
+	reset_keys();
+	reset_screen_log();
+	push_key(KEY_DOWN);
+	push_esc('h');
+	push_key(KEY_DOWN);
+	push_esc('t');
+	push_key(KEY_HOME);
+	push_keys("XYZ");
+	push_esc('c');
+	push_key(KEY_END);
+	push_esc('v');
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#35 editor_display() exits after a queued insertion before a block");
+	check_str(save_joined(p_ed, "#35 queued shift"), "XYZaaa\nbbb\nccc\nbbb\n",
+			  "#35 queued insertions before the block move the marks by their total length");
+	check_model(p_ed, "#35 after a queued insertion before a block");
+	editor_data_cleanup(p_ed);
+
+	// Pasting inside the marked block grows the block so the following delete removes the
+	// pasted text together with the original selection
+	p_ed = editor_data_load("abcdef");
+	reset_keys();
+	reset_screen_log();
+	push_key(KEY_RIGHT);
+	push_esc('h');
+	for (i = 0; i < 3; i++)
+	{
+		push_key(KEY_RIGHT);
+	}
+	push_esc('t');
+	push_esc('c');
+	push_key(KEY_LEFT);
+	push_esc('v');
+	push_esc('d');
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#35 editor_display() exits after pasting inside a block");
+	check_str(save_joined(p_ed, "#35 paste inside"), "aef",
+			  "#35 pasting inside a block grows the selection to include the pasted text");
+	check_model(p_ed, "#35 after pasting inside a block");
+	editor_data_cleanup(p_ed);
+
+	// The same growth counts a line feed in the pasted block as one byte
+	p_ed = editor_data_load("aaa\nbbb\nccc\n");
+	reset_keys();
+	reset_screen_log();
+	push_key(KEY_DOWN);
+	push_esc('h');
+	push_key(KEY_DOWN);
+	push_esc('t');
+	push_esc('c');
+	push_key(KEY_UP);
+	push_key(KEY_RIGHT);
+	push_esc('v');
+	push_esc('d');
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#35 editor_display() exits after pasting lines inside a block");
+	check_str(save_joined(p_ed, "#35 paste lines inside"), "aaa\nccc\n",
+			  "#35 pasting lines inside a block grows the selection by the pasted bytes");
+	check_model(p_ed, "#35 after pasting lines inside a block");
+	editor_data_cleanup(p_ed);
+
+	// A pending insertion before a Backspace in the same input burst is committed before the
+	// deletion adjusts the block, so the delete takes the right range afterwards
+	p_ed = editor_data_load("abcdef");
+	reset_keys();
+	reset_screen_log();
+	push_key(KEY_RIGHT);
+	push_key(KEY_RIGHT);
+	push_esc('h');
+	push_key(KEY_RIGHT);
+	push_key(KEY_RIGHT);
+	push_esc('t');
+	push_key(KEY_LEFT);
+	push_keys("X");
+	push_key(BACKSPACE);
+	push_esc('d');
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#35 editor_display() exits after typing then deleting inside a block");
+	check_str(save_joined(p_ed, "#35 pending delete"), "abef",
+			  "#35 the deletion sees the block shifted by the pending insertion");
+	check_model(p_ed, "#35 after typing then deleting inside a block");
+	editor_data_cleanup(p_ed);
+
+	// A pending insertion is flushed before the repaint that follows a movement key, so the
+	// highlighted range includes the inserted bytes without any block command in between
+	p_ed = editor_data_load("abc");
+	reset_keys();
+	reset_screen_log();
+	push_esc('h');
+	push_key(KEY_RIGHT);
+	push_key(KEY_RIGHT);
+	push_esc('t');
+	push_key(KEY_LEFT);
+	push_keys("X");
+	push_key(KEY_RIGHT);
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#35 editor_display() exits after an insertion followed by a movement");
+	check_str(save_joined(p_ed, "#35 movement after insertion"), "aXbc",
+			  "#35 the movement after an insertion keeps the text");
+	check_true(strstr(printed_all, "\033[7maXb\033[27m") != NULL,
+			   "#35 the repaint after the movement highlights the grown block");
+	check_model(p_ed, "#35 after an insertion followed by a movement");
+	editor_data_cleanup(p_ed);
+
+	// Overwrite mode with an active block still adjusts the selection immediately
+	p_ed = editor_data_load("abcd");
+	reset_keys();
+	reset_screen_log();
+	push_key(KEY_RIGHT);
+	push_esc('h');
+	push_key(KEY_RIGHT);
+	push_key(KEY_RIGHT);
+	push_esc('t');
+	push_key(KEY_LEFT);
+	push_key(KEY_INS);
+	push_key('X');
+	push_esc('c');
+	push_key(KEY_END);
+	push_esc('v');
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#35 editor_display() exits after overwriting inside a block");
+	check_str(save_joined(p_ed, "#35 overwrite block"), "abXdbX",
+			  "#35 overwriting inside a block keeps the selection over the replaced bytes");
+	check_model(p_ed, "#35 after overwriting inside a block");
+	editor_data_cleanup(p_ed);
+
+	// A refused insertion does not add its delta to a marked block
+	p_ed = load_cap_document(0, "ab");
+	check_true(p_ed != NULL, "#35 the full document for a refused insertion loads");
+	reset_keys();
+	reset_screen_log();
+	push_esc('h');
+	push_key(KEY_RIGHT);
+	push_key(KEY_RIGHT);
+	push_esc('t');
+	push_key(KEY_LEFT);
+	push_key(CR);
+	push_esc('d');
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#35 editor_display() exits after a refused insertion inside a block");
+	check_int(dl_total(p_ed), MAX_EDITOR_DATA_LINES,
+			  "#35 the refused insertion does not grow the marked block");
+	check_str(dl_text(p_ed, 0), "\n",
+			  "#35 the block deletion after a refused insertion removes only the marked text");
+	check_model(p_ed, "#35 after a refused insertion inside a block");
+	editor_data_cleanup(p_ed);
+
 	// A paste that would take the document past the display line cap is refused whole
 	for (i = 0; i < MAX_EDITOR_DATA_LINES - 1; i++)
 	{
