@@ -2733,6 +2733,20 @@ static void test_display_typing(void)
 	check_model(p_ed, "overwrite typing");
 	editor_data_cleanup(p_ed);
 
+	// Switching mode shares the leading UTF-8 byte between the two mode words: the partial
+	// redraw has to begin at the character boundary instead of a continuation byte
+	p_ed = editor_data_load("abcd");
+	reset_keys();
+	reset_screen_log();
+	push_key(KEY_INS);
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "editor_display() exits after switching to overwrite mode");
+	check_true(strncmp(status_row_text(), "[替换]", 8) == 0,
+			   "the status line redraws the overwrite mode field as whole characters");
+	check_model(p_ed, "after switching to overwrite mode");
+	editor_data_cleanup(p_ed);
+
 	// A multi-byte character arrives as its bytes and is stored as one character
 	use_fixed_width(1);
 	p_ed = editor_data_load("a");

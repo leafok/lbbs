@@ -1141,6 +1141,14 @@ static void editor_draw_status(EDITOR_DATA *p_editor_data, const char *p_msg, lo
 			first_diff++;
 		}
 
+		// Two different UTF-8 characters can share a leading byte, leaving the first
+		// difference inside the character. Back up to its lead byte so a partial redraw
+		// never starts a row with a continuation byte.
+		while (first_diff > 0 && ((unsigned char)buffer[first_diff] & 0xc0) == 0x80)
+		{
+			first_diff--;
+		}
+
 		if (first_diff == old_len && first_diff == new_len)
 		{
 			// nothing on the row changed, but the caller still expects the caret put back
