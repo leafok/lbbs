@@ -2149,6 +2149,9 @@ static void editor_block_command(int cmd, EDITOR_DATA *p_editor_data, EDITOR_VIE
 								&eol, &width, 0, p_editor_data->utf8_fixed_width);
 	abs_offset = editor_abs_offset(p_editor_data, line, offset_in);
 
+	// A command starts a new message; only a refusal or a completed delete writes one
+	editor_msg_reset(p_msg);
+
 	switch (cmd)
 	{
 	case EDITOR_ESC_BLOCK_BEGIN:

@@ -5906,6 +5906,26 @@ static void test_block_edit(void)
 			   "#35 the outside-block refusal is reported on the status bar");
 	editor_data_cleanup(p_ed);
 
+	// A later successful block command clears the previous refusal from the status bar
+	p_ed = editor_data_load("aaa\nbbb\nccc\n");
+	reset_keys();
+	reset_screen_log();
+	push_esc('h');
+	push_key(KEY_DOWN);
+	push_esc('t');
+	push_key(KEY_DOWN);
+	push_esc('d');
+	push_esc('c');
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#35 editor_display() exits after an error then a successful block command");
+	check_true(strstr(status_row_text(), "光标不在块内") == NULL,
+			   "#35 a successful block command clears the previous refusal");
+	check_true(strstr(status_row_text(), "Ctrl-X") != NULL,
+			   "#35 the status bar returns to the normal hint after the refusal is cleared");
+	check_model(p_ed, "#35 after a refused block delete followed by a successful copy");
+	editor_data_cleanup(p_ed);
+
 	// Copy that range and paste it at the end of the document
 	p_ed = editor_data_load("aaa\nbbb\nccc\n");
 	reset_keys();
