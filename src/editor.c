@@ -2602,7 +2602,7 @@ int editor_display(EDITOR_DATA *p_editor_data)
 	int view_bulk = 0;
 	long block_begin = -1;
 	long block_end = -1;
-	long block_at;
+	long block_at = 0;
 	long block_pending_at = -1;
 	long block_pending_delta = 0;
 	long paint_block_offset = 0;
