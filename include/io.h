@@ -159,7 +159,8 @@ extern void igetch_reset(void);
 // ESC. KEY_ESC itself for ESC ESC, 0 for a plain ESC.
 extern int KEY_ESC_arg;
 
-extern int io_buf_conv(iconv_t cd, char *p_buf, int *p_buf_len, int *p_buf_offset, char *p_conv, size_t conv_size, int *p_conv_len);
+// legacy_gbk: map U+30FB to U+00B7 and U+2015 to U+2014 before UTF-8 to GBK output
+extern int io_buf_conv(iconv_t cd, char *p_buf, int *p_buf_len, int *p_buf_offset, char *p_conv, size_t conv_size, int *p_conv_len, int legacy_gbk);
 
 // A write that produced no bytes has to answer the same question in io.c and in the bbsnet relay:
 // is the peer gone, or is the transport merely refusing more data for now. An SSH channel that is

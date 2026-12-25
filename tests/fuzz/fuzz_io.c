@@ -73,7 +73,8 @@ static void fuzz_conv(const uint8_t *data, size_t size)
 	{
 		int prev_off = in_off;
 		int prev_conv = conv_len;
-		int ret = io_buf_conv(cd, in_buf, &in_len, &in_off, out_buf, conv_size, &conv_len);
+		int ret = io_buf_conv(cd, in_buf, &in_len, &in_off, out_buf, conv_size, &conv_len,
+							  cd == cd_list[1]);
 
 		if (ret != 0 || in_len < 0 || in_len > (int)size || in_off < 0 || in_off > in_len ||
 			conv_len < 0 || (size_t)conv_len > conv_size)

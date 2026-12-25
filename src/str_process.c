@@ -21,6 +21,7 @@
 #include <wchar.h>
 
 int UTF8_fixed_width = 1;
+int UTF8_gbk_output = 0;
 
 int str_tz_colon(const char *tz, char *out, size_t out_len)
 {
@@ -118,6 +119,11 @@ int str_rewrite_reply_title(const char *title, char *out, size_t out_len)
 // characters count 2 and combining characters count 0.
 int str_char_width(int utf8_fixed_width, wchar_t wc)
 {
+	if (!utf8_fixed_width && UTF8_gbk_output && wc == 0x30fb)
+	{
+		return 1;
+	}
+
 	return (utf8_fixed_width ? 2 : wcwidth(wc));
 }
 

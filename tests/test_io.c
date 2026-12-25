@@ -93,17 +93,17 @@ static void test_null(void)
 		return;
 	}
 
-	ret = io_buf_conv(cd, NULL, &in_len, &in_off, out, sizeof(out), &out_len);
+	ret = io_buf_conv(cd, NULL, &in_len, &in_off, out, sizeof(out), &out_len, 0);
 	check_int(ret, -1, "io_buf_conv() rejects a NULL p_buf");
-	ret = io_buf_conv(cd, in, NULL, &in_off, out, sizeof(out), &out_len);
+	ret = io_buf_conv(cd, in, NULL, &in_off, out, sizeof(out), &out_len, 0);
 	check_int(ret, -1, "io_buf_conv() rejects a NULL p_buf_len");
-	ret = io_buf_conv(cd, in, &in_len, NULL, out, sizeof(out), &out_len);
+	ret = io_buf_conv(cd, in, &in_len, NULL, out, sizeof(out), &out_len, 0);
 	check_int(ret, -1, "io_buf_conv() rejects a NULL p_buf_offset");
-	ret = io_buf_conv(cd, in, &in_len, &in_off, NULL, sizeof(out), &out_len);
+	ret = io_buf_conv(cd, in, &in_len, &in_off, NULL, sizeof(out), &out_len, 0);
 	check_int(ret, -1, "io_buf_conv() rejects a NULL p_conv");
-	ret = io_buf_conv(cd, in, &in_len, &in_off, out, sizeof(out), NULL);
+	ret = io_buf_conv(cd, in, &in_len, &in_off, out, sizeof(out), NULL, 0);
 	check_int(ret, -1, "io_buf_conv() rejects a NULL p_conv_len");
-	ret = io_buf_conv((iconv_t)(-1), in, &in_len, &in_off, out, sizeof(out), &out_len);
+	ret = io_buf_conv((iconv_t)(-1), in, &in_len, &in_off, out, sizeof(out), &out_len, 0);
 	check_int(ret, -1, "io_buf_conv() rejects an unusable iconv handle");
 
 	iconv_close(cd);
@@ -131,7 +131,7 @@ static void test_ascii_identity(void)
 	}
 
 	memset(out, 0, sizeof(out));
-	ret = io_buf_conv(cd, in, &in_len, &in_off, out, sizeof(out), &out_len);
+	ret = io_buf_conv(cd, in, &in_len, &in_off, out, sizeof(out), &out_len, 0);
 	check_int(ret, 0, "UTF-8 to UTF-8 identity conversion");
 	check_str(out, "hello", "the ASCII payload passes through unchanged");
 	check_int(out_len, 5, "five bytes produced");
@@ -166,7 +166,7 @@ static void test_wide_utf8(void)
 	}
 
 	memset(out, 0, sizeof(out));
-	ret = io_buf_conv(cd, in, &in_len, &in_off, out, sizeof(out), &out_len);
+	ret = io_buf_conv(cd, in, &in_len, &in_off, out, sizeof(out), &out_len, 0);
 	check_int(ret, 0, "UTF-8 to GBK conversion succeeded");
 	check_true(out_len >= 2, "each CJK codepoint takes at least two GBK bytes");
 	check_int(in_off, 0, "the full UTF-8 sequence is consumed and the offset resets");
@@ -198,7 +198,7 @@ static void test_incomplete_tail(void)
 	}
 
 	memset(out, 0, sizeof(out));
-	ret = io_buf_conv(cd, in, &in_len, &in_off, out, sizeof(out), &out_len);
+	ret = io_buf_conv(cd, in, &in_len, &in_off, out, sizeof(out), &out_len, 0);
 	check_int(ret, 0, "io_buf_conv() returns 0 on an incomplete tail");
 	check_true(in_len < 4, "the incomplete tail shrinks p_buf_len so a caller can compact");
 	check_true(in_len > 0, "at least the truncated head byte is retained");
@@ -236,7 +236,7 @@ static void test_control_pair(void)
 	in_len = 3;
 	memset(out, 0, sizeof(out));
 
-	ret = io_buf_conv(cd, in, &in_len, &in_off, out, sizeof(out), &out_len);
+	ret = io_buf_conv(cd, in, &in_len, &in_off, out, sizeof(out), &out_len, 0);
 	check_int(ret, 0, "a control pair followed by ordinary ASCII converts cleanly");
 	check_true(out[0] == (char)KEY_CONTROL, "the KEY_CONTROL byte is passed through");
 	check_true(out[1] == 'A', "the byte after KEY_CONTROL is passed through unconverted");
@@ -742,7 +742,7 @@ static void test_conv_output_full(void)
 	in_off = 0;
 	out_len = (int)sizeof(out) - free_at_entry;
 
-	ret = io_buf_conv(cd, in, &in_len, &in_off, out, sizeof(out), &out_len);
+	ret = io_buf_conv(cd, in, &in_len, &in_off, out, sizeof(out), &out_len, 0);
 	check_int(ret, 0, "io_buf_conv() stops at a full output buffer instead of failing");
 	check_int(out_len, (int)sizeof(out), "the free space is filled to capacity");
 	check_int(in_off, free_at_entry, "the source is consumed only as far as the output allowed");
@@ -755,7 +755,7 @@ static void test_conv_output_full(void)
 	while (in_off < in_len && rounds < 32)
 	{
 		out_len = 0;
-		ret = io_buf_conv(cd, in, &in_len, &in_off, out, sizeof(out), &out_len);
+		ret = io_buf_conv(cd, in, &in_len, &in_off, out, sizeof(out), &out_len, 0);
 		check_int(ret, 0, "a resumed call converts the next buffer-full of input");
 		if (out_len > 0)
 		{
@@ -980,7 +980,7 @@ static void test_control_pair_atomicity(void)
 	memset(joined, 0, sizeof(joined));
 
 	// Three bytes of room: "ab" is copied, and the pair must not be started in the one byte left
-	ret = io_buf_conv(cd, in, &in_len, &in_off, out, 3, &out_len);
+	ret = io_buf_conv(cd, in, &in_len, &in_off, out, 3, &out_len, 0);
 	check_int(ret, 0, "io_buf_conv() stops before a control pair instead of splitting it");
 	check_int(out_len, 2, "only the bytes ahead of the marker are in p_conv");
 	check_int(in_off, 2, "the marker is left in the source for the next call");
@@ -992,7 +992,7 @@ static void test_control_pair_atomicity(void)
 	// A resumed call with one byte left in p_conv must not start the pair either: this is the case the
 	// pair-start guard exists for, and without it the marker goes out on its own. conv_size counts the
 	// whole buffer, so three bytes of room with two already used leaves one.
-	ret = io_buf_conv(cd, in, &in_len, &in_off, out, 3, &out_len);
+	ret = io_buf_conv(cd, in, &in_len, &in_off, out, 3, &out_len, 0);
 	check_int(ret, 0, "one byte of room does not start a control pair");
 	check_int(out_len, 2, "p_conv kept exactly the bytes from before");
 	check_int(in_off, 2, "the marker is still waiting in the source");
@@ -1001,7 +1001,7 @@ static void test_control_pair_atomicity(void)
 	out_len = 0;
 	memset(out, 0, sizeof(out));
 
-	ret = io_buf_conv(cd, in, &in_len, &in_off, out, sizeof(out), &out_len);
+	ret = io_buf_conv(cd, in, &in_len, &in_off, out, sizeof(out), &out_len, 0);
 	check_int(ret, 0, "the resumed call converts the rest");
 	check_int(out_len, 2, "the marker and its payload come out together");
 	check_true(out[0] == (char)0xff && out[1] == 'c', "the pair keeps its order");
@@ -1047,7 +1047,7 @@ static void test_buffer_geometry(void)
 	out_len = (int)sizeof(out) + 1;
 	memset(out, 0, sizeof(out));
 
-	ret = io_buf_conv(cd, in, &in_len, &in_off, out, sizeof(out), &out_len);
+	ret = io_buf_conv(cd, in, &in_len, &in_off, out, sizeof(out), &out_len, 0);
 	check_int(ret, -1, "io_buf_conv() rejects conv_len past conv_size");
 	check_int(out_len, (int)sizeof(out) + 1, "the rejected call left the lengths untouched");
 
@@ -1056,7 +1056,7 @@ static void test_buffer_geometry(void)
 	in_off = 3;
 	out_len = 0;
 
-	ret = io_buf_conv(cd, in, &in_len, &in_off, out, sizeof(out), &out_len);
+	ret = io_buf_conv(cd, in, &in_len, &in_off, out, sizeof(out), &out_len, 0);
 	check_int(ret, -1, "io_buf_conv() rejects buf_offset past buf_len");
 
 	// and a consistent call still converts
@@ -1065,7 +1065,7 @@ static void test_buffer_geometry(void)
 	out_len = 0;
 	memset(out, 0, sizeof(out));
 
-	ret = io_buf_conv(cd, in, &in_len, &in_off, out, sizeof(out), &out_len);
+	ret = io_buf_conv(cd, in, &in_len, &in_off, out, sizeof(out), &out_len, 0);
 	check_int(ret, 0, "io_buf_conv() still converts a consistent buffer pair");
 	check_str(out, "abc", "the consistent call converted the payload");
 
@@ -1559,7 +1559,7 @@ static void test_ignore_invalid_input(void)
 	in[3] = 0xff;
 
 	memset(out, 0, sizeof(out));
-	ret = io_buf_conv(cd, (char *)in, &in_len, &in_off, out, sizeof(out), &out_len);
+	ret = io_buf_conv(cd, (char *)in, &in_len, &in_off, out, sizeof(out), &out_len, 0);
 	check_int(ret, 0, "io_buf_conv() succeeds on invalid input with //IGNORE");
 	check_int(out_len, 2, "the valid bytes before the invalid ones are converted");
 	check_true(out[0] == 0x00 && out[1] == 'P', "the converted bytes are the valid prefix");
@@ -1709,6 +1709,130 @@ static void test_igetch_extended_keys(void)
 	section_report(23);
 }
 
+// Legacy GBK output maps U+30FB (KATAKANA MIDDLE DOT) to U+00B7 so glibc's
+// GBK//TRANSLIT emits A1 A4 for Cterm instead of turning the character into '?'
+static void test_gbk_legacy_output(void)
+{
+	char in[32];
+	char out[32];
+	int in_len;
+	int in_off;
+	int out_len;
+	int ret;
+	iconv_t cd;
+
+	printf("Testing #25 ...\n");
+
+	cd = iconv_open("GBK//TRANSLIT", "UTF-8");
+	if (cd == (iconv_t)(-1))
+	{
+		printf("SKIP: no UTF-8 to GBK//TRANSLIT iconv\n");
+		section_report(25);
+
+		return;
+	}
+
+	// The whole three-byte sequence is mapped to GBK A1 A4 when legacy_gbk is enabled
+	memcpy(in, "\xe3\x83\xbb", 4);
+	in_len = 3;
+	in_off = 0;
+	out_len = 0;
+	memset(out, 0, sizeof(out));
+	iconv(cd, NULL, NULL, NULL, NULL);
+	ret = io_buf_conv(cd, in, &in_len, &in_off, out, sizeof(out), &out_len, 1);
+	check_int(ret, 0, "legacy GBK output maps U+30FB");
+	check_int(out_len, 2, "U+30FB becomes two GBK bytes");
+	check_true((unsigned char)out[0] == 0xa1 && (unsigned char)out[1] == 0xa4,
+			   "U+30FB maps to the GBK middle dot A1 A4");
+	check_int(in_len, 0, "the mapped sequence is consumed");
+	check_int(in_off, 0, "the mapped sequence resets the input offset");
+
+	// The mapping applies inside a longer run, not just at offset zero
+	memcpy(in, "a\xe3\x83\xbb" "b", 6);
+	in_len = 5;
+	in_off = 0;
+	out_len = 0;
+	memset(out, 0, sizeof(out));
+	iconv(cd, NULL, NULL, NULL, NULL);
+	ret = io_buf_conv(cd, in, &in_len, &in_off, out, sizeof(out), &out_len, 1);
+	check_int(ret, 0, "legacy GBK output maps U+30FB inside a run");
+	check_int(out_len, 4, "the surrounding ASCII joins the mapped character");
+	check_true(out[0] == 'a' && (unsigned char)out[1] == 0xa1 &&
+			   (unsigned char)out[2] == 0xa4 && out[3] == 'b',
+			   "only U+30FB is rewritten inside a mixed run");
+
+	// U+2015 is encodable in GBK at A844, but legacy GB2312 terminals expect A1AA
+	memcpy(in, "\xe2\x80\x95", 4);
+	in_len = 3;
+	in_off = 0;
+	out_len = 0;
+	memset(out, 0, sizeof(out));
+	iconv(cd, NULL, NULL, NULL, NULL);
+	ret = io_buf_conv(cd, in, &in_len, &in_off, out, sizeof(out), &out_len, 1);
+	check_int(ret, 0, "legacy GBK output maps U+2015");
+	check_int(out_len, 2, "U+2015 becomes two GBK bytes");
+	check_true((unsigned char)out[0] == 0xa1 && (unsigned char)out[1] == 0xaa,
+			   "U+2015 maps to the GB2312/legacy horizontal bar A1 AA");
+	check_int(in_len, 0, "the mapped U+2015 sequence is consumed");
+
+	// Without the legacy flag the old iconv transliteration remains in force
+	memcpy(in, "\xe3\x83\xbb", 4);
+	in_len = 3;
+	in_off = 0;
+	out_len = 0;
+	memset(out, 0, sizeof(out));
+	iconv(cd, NULL, NULL, NULL, NULL);
+	ret = io_buf_conv(cd, in, &in_len, &in_off, out, sizeof(out), &out_len, 0);
+	check_int(ret, 0, "non-legacy output still converts U+30FB");
+	check_int(out_len, 1, "non-legacy transliteration emits one byte");
+	check_true(out[0] == '?', "non-legacy U+30FB remains the transliterated question mark");
+
+	// A sequence split across two source buffers is mapped once its tail arrives
+	memcpy(in, "\xe6\xb5\x8b\xe3\x83", 6);
+	in_len = 5;
+	in_off = 0;
+	out_len = 0;
+	memset(out, 0, sizeof(out));
+	iconv(cd, NULL, NULL, NULL, NULL);
+	ret = io_buf_conv(cd, in, &in_len, &in_off, out, sizeof(out), &out_len, 1);
+	check_int(ret, 0, "a split U+30FB leaves the incomplete tail for the next call");
+	check_int(out_len, 2, "the complete character before the split is converted");
+	check_int(in_len, 2, "the incomplete UTF-8 tail stays in the source");
+	check_int(in_off, 0, "the incomplete tail is compacted to the source start");
+	check_true((unsigned char)in[0] == 0xe3 && (unsigned char)in[1] == 0x83,
+			   "the incomplete tail keeps its original bytes");
+
+	in[in_len++] = (char)0xbb;
+	out_len = 0;
+	memset(out, 0, sizeof(out));
+	iconv(cd, NULL, NULL, NULL, NULL);
+	ret = io_buf_conv(cd, in, &in_len, &in_off, out, sizeof(out), &out_len, 1);
+	check_int(ret, 0, "the completed split U+30FB maps on the next call");
+	check_int(out_len, 2, "the completed split character becomes two GBK bytes");
+	check_true((unsigned char)out[0] == 0xa1 && (unsigned char)out[1] == 0xa4,
+			   "the completed split maps to GBK A1 A4");
+	check_int(in_len, 0, "the completed split sequence is consumed");
+
+	// KEY_CONTROL pairs pass through without being scanned as UTF-8
+	in[0] = (char)KEY_CONTROL;
+	in[1] = 'A';
+	memcpy(in + 2, "\xe3\x83\xbb", 3);
+	in_len = 5;
+	in_off = 0;
+	out_len = 0;
+	memset(out, 0, sizeof(out));
+	iconv(cd, NULL, NULL, NULL, NULL);
+	ret = io_buf_conv(cd, in, &in_len, &in_off, out, sizeof(out), &out_len, 1);
+	check_int(ret, 0, "legacy GBK output keeps a control pair intact");
+	check_int(out_len, 4, "the control pair plus the mapped sequence produce four bytes");
+	check_true((unsigned char)out[0] == KEY_CONTROL && out[1] == 'A' &&
+			   (unsigned char)out[2] == 0xa1 && (unsigned char)out[3] == 0xa4,
+			   "the control pair precedes the mapped middle dot");
+
+	iconv_close(cd);
+	section_report(25);
+}
+
 int main(void)
 {
 	if (log_begin("~test_io.log", "~test_io_error.log") < 0)
@@ -1744,6 +1868,7 @@ int main(void)
 	test_telnet_negotiate_transport();
 	test_igetch_crlf_split();
 	test_ignore_invalid_input();
+	test_gbk_legacy_output();
 	test_igetch_extended_keys();
 	test_resize_during_reset();
 

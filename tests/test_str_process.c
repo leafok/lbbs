@@ -232,6 +232,34 @@ static void test_width_modes(void)
 	}
 }
 
+static void test_gbk_output_width(void)
+{
+	const char *middle_dot = "\u6e3a\u5c0f\u30fb\u6d4b\u8bd5"; // 渺小・测试
+	const char *nick = "Leaf\u30fb\u91cd\u51fa\u6c5f\u6e56"; // Leaf・重出江湖
+	const char *split_src = "A\u30fbB";
+	int eol;
+	int display_len;
+
+	UTF8_gbk_output = 0;
+	check_int(str_char_width(0, L'\u30fb'), 2, "#11 U+30FB is two columns in UTF-8 mode");
+	check_int(str_length_mode(middle_dot, 0, 0), 10, "#11 UTF-8 output measures U+30FB as two");
+	check_int(str_length_mode(nick, 0, 0), 14, "#11 UTF-8 output nickname width");
+	check_int(split_line_mode(split_src, 2, &eol, &display_len, 0, 0), 1,
+			  "#11 UTF-8 wrapping stops before the wide middle dot");
+
+	UTF8_gbk_output = 1;
+	check_int(str_char_width(0, L'\u30fb'), 1, "#11 GBK output maps U+30FB to a narrow middle dot");
+	check_int(str_length_mode(middle_dot, 0, 0), 9, "#11 GBK output counts the mapped middle dot once");
+	check_int(str_length_mode(nick, 0, 0), 13, "#11 GBK output nickname width shrinks by one");
+	check_int(split_line_mode(split_src, 2, &eol, &display_len, 0, 0), 4,
+			  "#11 GBK wrapping includes A and the mapped middle dot");
+	check_int(display_len, 2, "#11 GBK wrapped segment is two columns");
+	check_int(str_length_mode(middle_dot, 0, 1), 10,
+			  "#11 explicit fixed-width mode still counts every multi-byte character as two");
+
+	UTF8_gbk_output = 0;
+}
+
 static void test_split_capacity(void)
 {
 	// a plain line, no wrapping
@@ -730,6 +758,10 @@ int main(int argc, char *argv[])
 	printf("Testing #10: reply title prefix collapse ...\n");
 	test_rewrite_reply_title();
 	printf("Completed testing #10: %d of %d checks passed\n", check_count - failed_count, check_count);
+
+	printf("Testing #11: GBK output middle-dot width ...\n");
+	test_gbk_output_width();
+	printf("Completed testing #11: %d of %d checks passed\n", check_count - failed_count, check_count);
 
 	log_end();
 

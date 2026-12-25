@@ -348,6 +348,7 @@ static unsigned int stdout_dropped_calls = 0;
 
 static iconv_t stdin_cd = (iconv_t)(-1);
 static iconv_t stdout_cd = (iconv_t)(-1);
+static int stdout_legacy_gbk = 0;
 
 int io_init(void)
 {
@@ -808,7 +809,7 @@ int iflush(void)
 				{
 					if (stdout_buf_offset < stdout_buf_len)
 					{
-						ret = io_buf_conv(stdout_cd, stdout_buf, &stdout_buf_len, &stdout_buf_offset, stdout_conv, sizeof(stdout_conv), &stdout_conv_len);
+						ret = io_buf_conv(stdout_cd, stdout_buf, &stdout_buf_len, &stdout_buf_offset, stdout_conv, sizeof(stdout_conv), &stdout_conv_len, stdout_legacy_gbk);
 						if (ret < 0)
 						{
 							log_error("io_buf_conv(stdout, %d, %d, %d) error (conv_size=%zu)", stdout_buf_len,
@@ -1383,7 +1384,7 @@ int igetch(int timeout)
 
 		if (stdin_cd != IO_ICONV_IDENTITY && stdin_buf_offset < stdin_buf_len)
 		{
-			ret = io_buf_conv(stdin_cd, stdin_buf, &stdin_buf_len, &stdin_buf_offset, stdin_conv, sizeof(stdin_conv), &stdin_conv_len);
+			ret = io_buf_conv(stdin_cd, stdin_buf, &stdin_buf_len, &stdin_buf_offset, stdin_conv, sizeof(stdin_conv), &stdin_conv_len, 0);
 			if (ret < 0)
 			{
 				log_error("io_buf_conv(stdin, %d, %d, %d) error", stdin_buf_len, stdin_buf_offset, stdin_conv_len);
@@ -2060,7 +2061,52 @@ void igetch_reset(void)
 	}
 }
 
-int io_buf_conv(iconv_t cd, char *p_buf, int *p_buf_len, int *p_buf_offset, char *p_conv, size_t conv_size, int *p_conv_len)
+// Two GB2312/GBK mappings differ. glibc's GBK//TRANSLIT cannot encode U+30FB and
+// turns it into '?'; map it to U+00B7 (C2 B7) so legacy terminals get A1A4. U+2015
+// is encodable in GBK but at A844; map it to U+2014 so legacy terminals get A1AA.
+// Rewrite the unread region in place; a sequence split at the end of the buffer is
+// left for iconv's EINVAL tail and mapped when the rest arrives.
+static void io_buf_conv_legacy_gbk_map(char *p_buf, int *p_buf_len, int buf_offset)
+{
+	char *in = p_buf + buf_offset;
+	char *out = in;
+	char *end = p_buf + *p_buf_len;
+
+	while (in < end)
+	{
+		if ((unsigned char)*in == KEY_CONTROL)
+		{
+			*out++ = *in++;
+			if (in < end)
+			{
+				*out++ = *in++;
+			}
+		}
+		else if (end - in >= 3 && (unsigned char)in[0] == 0xe3 &&
+				 (unsigned char)in[1] == 0x83 && (unsigned char)in[2] == 0xbb)
+		{
+			*out++ = (char)0xc2;
+			*out++ = (char)0xb7;
+			in += 3;
+		}
+		else if (end - in >= 3 && (unsigned char)in[0] == 0xe2 &&
+				 (unsigned char)in[1] == 0x80 && (unsigned char)in[2] == 0x95)
+		{
+			*out++ = (char)0xe2;
+			*out++ = (char)0x80;
+			*out++ = (char)0x94;
+			in += 3;
+		}
+		else
+		{
+			*out++ = *in++;
+		}
+	}
+
+	*p_buf_len = (int)(out - p_buf);
+}
+
+int io_buf_conv(iconv_t cd, char *p_buf, int *p_buf_len, int *p_buf_offset, char *p_conv, size_t conv_size, int *p_conv_len, int legacy_gbk)
 {
 	char *in_buf;
 	char *out_buf;
@@ -2086,6 +2132,11 @@ int io_buf_conv(iconv_t cd, char *p_buf, int *p_buf_len, int *p_buf_offset, char
 				  *p_buf_len, *p_buf_offset, *p_conv_len, conv_size);
 
 		return -1;
+	}
+
+	if (legacy_gbk)
+	{
+		io_buf_conv_legacy_gbk_map(p_buf, p_buf_len, *p_buf_offset);
 	}
 
 	in_buf = p_buf + *p_buf_offset;
@@ -2235,6 +2286,7 @@ int io_conv_init(const char *charset)
 
 	strncpy(stdio_charset, charset, sizeof(stdio_charset) - 1);
 	stdio_charset[sizeof(stdio_charset) - 1] = '\0';
+	stdout_legacy_gbk = (strcasecmp(stdio_charset, "GBK") == 0);
 
 	if (strcasecmp(stdio_charset, BBS_default_charset) == 0)
 	{
@@ -2278,6 +2330,7 @@ int io_conv_cleanup(void)
 		iconv_close(stdout_cd);
 	}
 	stdout_cd = (iconv_t)(-1);
+	stdout_legacy_gbk = 0;
 
 	return 0;
 }

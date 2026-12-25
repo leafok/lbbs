@@ -2648,6 +2648,56 @@ static void test_aid_locations_io(void)
 	p_section_list_pool = NULL;
 }
 
+static void test_gbk_middle_dot_alignment(void)
+{
+	ARTICLE a;
+	const ARTICLE *pa[1];
+	int ontop[1] = {0};
+	int saved_fixed = UTF8_fixed_width;
+	int saved_gbk = UTF8_gbk_output;
+	const char *p_title;
+	char prefix[SCREEN_COLS_MAX * 4 + 1];
+	size_t n;
+
+	printf("Testing #11: GBK middle-dot nickname alignment ...\n");
+	display_reset();
+	memset(&a, 0, sizeof(a));
+	a.aid = 10;
+	a.tid = 0;
+	a.uid = 7;
+	a.visible = 1;
+	snprintf(a.username, sizeof(a.username), "me");
+	snprintf(a.nickname, sizeof(a.nickname), "Leaf\u30fb\u91cd\u51fa\u6c5f\u6e56");
+	snprintf(a.title, sizeof(a.title), "Root Title");
+	a.sub_dt = time(NULL);
+	pa[0] = &a;
+	favor_check_ret = 0;
+	view_check_ret = 0;
+	UTF8_fixed_width = 0;
+	UTF8_gbk_output = 1;
+
+	check_int(section_list_draw_items(pa, 1, 1, ontop), 0, "draw item with GBK middle dot");
+	p_title = strstr(drawn_rows[4], "Root Title");
+	check_int(p_title != NULL, 1, "the GBK middle-dot row is drawn");
+	if (p_title != NULL)
+	{
+		n = (size_t)(p_title - drawn_rows[4]);
+		if (n > sizeof(prefix) - 1)
+		{
+			n = sizeof(prefix) - 1;
+		}
+		memcpy(prefix, drawn_rows[4], n);
+		prefix[n] = '\0';
+		check_int(str_length_mode(prefix, 1, 0), 43,
+				  "the GBK middle-dot row puts the title after the two-column bullet");
+		check_int(str_length_mode(prefix, 1, 1), 45,
+				  "the narrow mapped glyph leaves one extra pad column over fixed-width measure");
+	}
+
+	UTF8_fixed_width = saved_fixed;
+	UTF8_gbk_output = saved_gbk;
+}
+
 int main(int argc, char *argv[])
 {
 	(void)argc;
@@ -2677,6 +2727,7 @@ int main(int argc, char *argv[])
 	test_display_commands();
 	test_ex_article_navigation();
 	test_aid_locations_io();
+	test_gbk_middle_dot_alignment();
 
 	if (failed_count > 0)
 	{

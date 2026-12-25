@@ -339,6 +339,10 @@ int bbs_charset_select(void)
 		break;
 	}
 
+	// GBK output maps U+30FB to U+00B7 (A1 A4), which a variable-width terminal
+	// draws one column wide instead of U+30FB's two columns.
+	UTF8_gbk_output = (strcasecmp(stdio_charset, "GBK") == 0);
+
 	return 0;
 }
 

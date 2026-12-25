@@ -238,12 +238,13 @@ int io_telnet_input_filter(unsigned char *buf, int len)
 static int io_buf_conv_calls;
 
 int io_buf_conv(iconv_t cd, char *p_buf, int *p_buf_len, int *p_buf_offset,
-				char *p_conv, size_t conv_size, int *p_conv_len)
+				char *p_conv, size_t conv_size, int *p_conv_len, int legacy_gbk)
 {
 	size_t len;
 
 	(void)cd;
 	(void)p_buf_offset;
+	(void)legacy_gbk;
 
 	io_buf_conv_calls++;
 	len = (size_t)*p_buf_len < conv_size - 1 ? (size_t)*p_buf_len : conv_size - 1;

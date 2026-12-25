@@ -545,6 +545,8 @@ static int bbsnet_connect(int n)
 	long long resize_tm = 0;
 	int client_rows;
 	int client_cols;
+	int input_legacy_gbk = 0;
+	int output_legacy_gbk = 0;
 
 	io_screen_get_client_size(&client_rows, &client_cols);
 
@@ -1083,6 +1085,9 @@ static int bbsnet_connect(int n)
 	}
 	else
 	{
+		input_legacy_gbk = (strcasecmp(bbsnet_conf[n].charset, "GBK") == 0);
+		output_legacy_gbk = (strcasecmp(stdio_charset, "GBK") == 0);
+
 		snprintf(tocode, sizeof(tocode), "%s%s", bbsnet_conf[n].charset,
 				 (strcasecmp(stdio_charset, bbsnet_conf[n].charset) == 0 ? "" : "//IGNORE"));
 		input_cd = iconv_open(tocode, stdio_charset);
@@ -1457,7 +1462,8 @@ static int bbsnet_connect(int n)
 			{
 				if (input_buf_offset < input_buf_len)
 				{
-					ret = io_buf_conv(input_cd, input_buf, &input_buf_len, &input_buf_offset, input_conv, sizeof(input_conv), &input_conv_len);
+					ret = io_buf_conv(input_cd, input_buf, &input_buf_len, &input_buf_offset, input_conv, sizeof(input_conv), &input_conv_len,
+									  input_legacy_gbk);
 					if (ret < 0)
 					{
 						log_error("io_buf_conv(input, %d, %d, %d) error", input_buf_len, input_buf_offset, input_conv_len);
@@ -1648,7 +1654,8 @@ static int bbsnet_connect(int n)
 			{
 				if (output_buf_offset < output_buf_len)
 				{
-					ret = io_buf_conv(output_cd, output_buf, &output_buf_len, &output_buf_offset, output_conv, sizeof(output_conv), &output_conv_len);
+					ret = io_buf_conv(output_cd, output_buf, &output_buf_len, &output_buf_offset, output_conv, sizeof(output_conv), &output_conv_len,
+									  output_legacy_gbk);
 					if (ret < 0)
 					{
 						log_error("io_buf_conv(output, %d, %d, %d) error", output_buf_len, output_buf_offset, output_conv_len);

@@ -20,6 +20,10 @@ enum str_process_constant_t
 
 extern int UTF8_fixed_width;
 
+// Non-zero when the session output charset is GBK. In variable-width mode U+30FB is
+// emitted as U+00B7 (GBK A1 A4), so it measures one column instead of wcwidth()'s two.
+extern int UTF8_gbk_output;
+
 // Layout that is stored and later shown to other processes is measured in this mode: a fixed-width
 // measure counts every non-ASCII character as two columns, which is the largest value wcwidth() can
 // return, so any reader's own measure of the same text is equal or narrower and a stored line can
