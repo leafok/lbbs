@@ -1775,7 +1775,8 @@ static void test_gbk_legacy_output(void)
 			   "U+2015 maps to the GB2312/legacy horizontal bar A1 AA");
 	check_int(in_len, 0, "the mapped U+2015 sequence is consumed");
 
-	// Without the legacy flag the old iconv transliteration remains in force
+	// Without the legacy flag the input is left for iconv's own transliteration, whose
+	// output for U+30FB differs between iconv implementations
 	memcpy(in, "\xe3\x83\xbb", 4);
 	in_len = 3;
 	in_off = 0;
@@ -1784,8 +1785,10 @@ static void test_gbk_legacy_output(void)
 	iconv(cd, NULL, NULL, NULL, NULL);
 	ret = io_buf_conv(cd, in, &in_len, &in_off, out, sizeof(out), &out_len, 0);
 	check_int(ret, 0, "non-legacy output still converts U+30FB");
-	check_int(out_len, 1, "non-legacy transliteration emits one byte");
-	check_true(out[0] == '?', "non-legacy U+30FB remains the transliterated question mark");
+	check_true(out_len > 0, "non-legacy transliteration emits output");
+	check_true((unsigned char)in[0] == 0xe3 && (unsigned char)in[1] == 0x83 &&
+			   (unsigned char)in[2] == 0xbb,
+			   "non-legacy output leaves the internal UTF-8 unchanged");
 
 	// A sequence split across two source buffers is mapped once its tail arrives
 	memcpy(in, "\xe6\xb5\x8b\xe3\x83", 6);
