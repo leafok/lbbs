@@ -2255,7 +2255,7 @@ static void editor_block_command(int cmd, EDITOR_DATA *p_editor_data, EDITOR_VIE
 	}
 
 	case EDITOR_ESC_BLOCK_COPY:
-		if (*p_begin < 0 || *p_end <= *p_begin)
+		if (*p_begin < 0 || *p_end < *p_begin)
 		{
 			log_debug("Copy refused: no block marked");
 			break;
@@ -2730,7 +2730,7 @@ int editor_display(EDITOR_DATA *p_editor_data)
 						}
 
 						// Expect additional bytes of input
-						ch = igetch(100);						 // 0.1 second
+						ch = editor_igetch(100);				 // 0.1 second
 						if (ch == KEY_NULL || ch == KEY_TIMEOUT) // Ignore received bytes if no futher input
 						{
 							log_debug("Ignore %d bytes of incomplete UTF8 character", str_len);

@@ -5944,6 +5944,48 @@ static void test_block_edit(void)
 	check_model(p_ed, "#35 after pasting the block");
 	editor_data_cleanup(p_ed);
 
+	// A pasted block with multi-byte characters reads its continuation bytes from the paste
+	// queue too, not from the terminal; copy, delete and paste back the block with only the
+	// exit key queued behind it
+	use_fixed_width(1);
+	p_ed = editor_data_load("卡车ab\n测试cd\n");
+	reset_keys();
+	reset_screen_log();
+	push_esc('h');
+	push_key(KEY_DOWN);
+	push_esc('t');
+	push_esc('c');
+	push_esc('d');
+	push_esc('v');
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#35 editor_display() exits after pasting a multi-byte block back");
+	check_str(save_joined(p_ed, "#35 multi-byte block paste"), "卡车ab\n测试cd\n",
+			  "#35 the multi-byte block is pasted back unchanged after being deleted");
+	check_model(p_ed, "#35 after pasting a multi-byte block back");
+	restore_fixed_width();
+	editor_data_cleanup(p_ed);
+
+	// A zero-length block copy clears the previous clipboard, so a following paste does nothing
+	p_ed = editor_data_load("abc");
+	reset_keys();
+	reset_screen_log();
+	push_esc('h');
+	push_key(KEY_RIGHT);
+	push_esc('t');
+	push_esc('c');
+	push_esc('h');
+	push_esc('t');
+	push_esc('c');
+	push_esc('v');
+	push_key(Ctrl('W'));
+	ret = editor_display(p_ed);
+	check_int(ret, Ctrl('W'), "#35 editor_display() exits after copying an empty block");
+	check_str(save_joined(p_ed, "#35 empty block copy"), "abc",
+			  "#35 copying an empty block clears the previous clipboard");
+	check_model(p_ed, "#35 after copying an empty block");
+	editor_data_cleanup(p_ed);
+
 	// The clipboard is process state, not editor state: a block copied while editing one text
 	// pastes into the next editor call of the same session
 	p_ed = editor_data_load("one\ntwo\n");
