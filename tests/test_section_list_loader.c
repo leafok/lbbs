@@ -11,6 +11,7 @@
 #endif
 
 #include "article_view_log.h"
+#include "backend_phpbb_section.h"
 #include "bbs.h"
 #include "bbs_cmd.h"
 #include "log.h"
@@ -1101,8 +1102,10 @@ static void test_locate_article_in_section(void)
 	int offset = -1;
 	int article_count = -1;
 	int ret;
+	int saved_backend = BBS_backend;
 
 	printf("Testing #17 ...\n");
+	BBS_backend = BBS_backend_leafok;
 
 	p_section = create_test_section(1700, "Locate");
 	base = article_block_last_aid() + 10;
@@ -1161,6 +1164,436 @@ static void test_locate_article_in_section(void)
 
 	ret = locate_article_in_section(p_section, p_reply2, 0, 1, &page_id, &offset, &article_count);
 	check_int(ret, 0, "hidden current article matches no visible page slot");
+
+	ret = locate_article_in_section(p_section, p_root, 1, BBS_article_limit_per_section, &page_id, &offset, &article_count);
+	check_int(ret, 1, "locate forward by huge step reaches last visible reply");
+	check_int(offset, 2, "last visible reply offset");
+	ret = locate_article_in_section(p_section, p_reply3, -1, BBS_article_limit_per_section, &page_id, &offset, &article_count);
+	check_int(ret, 1, "locate backward by huge step reaches first visible article");
+	check_int(offset, 0, "first visible article offset");
+
+	BBS_backend = BBS_backend_phpbb;
+	ret = locate_article_in_section(p_section, p_root, 1, 1, &page_id, &offset, &article_count);
+	check_int(ret, 1, "phpbb locate forward one reply");
+	check_int(offset, 1, "phpbb forward lands on the first visible reply");
+	ret = locate_article_in_section(p_section, p_root, 1, 2, &page_id, &offset, &article_count);
+	check_int(ret, 1, "phpbb locate forward two visible replies skips the hidden one");
+	check_int(offset, 2, "phpbb second visible reply is at offset 2");
+	ret = locate_article_in_section(p_section, p_reply3, -1, 1, &page_id, &offset, &article_count);
+	check_int(ret, 1, "phpbb locate backward one visible reply");
+	check_int(offset, 1, "phpbb backward from the last reply reaches reply 1");
+	ret = locate_article_in_section(p_section, p_reply3, 1, 1, &page_id, &offset, &article_count);
+	check_int(ret, 0, "phpbb locate past the last reply finds nothing");
+	ret = locate_article_in_section(p_section, p_root, 1, BBS_article_limit_per_section, &page_id, &offset, &article_count);
+	check_int(ret, 1, "phpbb locate forward by huge step reaches last visible reply");
+	check_int(offset, 2, "phpbb last visible reply offset");
+	BBS_backend = saved_backend;
+
+	section_report(17);
+}
+
+static void test_topic_chain_reparent_and_reroot(void)
+{
+	SECTION_LIST *p_section;
+	SECTION_LIST *p_reroot;
+	SECTION_LIST *p_src;
+	SECTION_LIST *p_dst;
+	const ARTICLE *p_root_a;
+	const ARTICLE *p_root_b;
+	const ARTICLE *p_reply_a;
+	const ARTICLE *p_reply_b;
+	const ARTICLE *p_old_root;
+	const ARTICLE *p_new_root;
+	const ARTICLE *p_new_reply;
+	const ARTICLE *p_reply_new;
+	int32_t base;
+	int32_t base2;
+	int32_t base3;
+	int page_id = -1;
+	int offset = -1;
+	int article_count = 0;
+	int ret;
+	int saved_backend = BBS_backend;
+
+	printf("Testing #17b ...\n");
+	BBS_backend = BBS_backend_phpbb;
+
+	// Move an AID that falls between the root and an existing reply into the topic.
+	p_section = create_test_section(1701, "Reparent");
+	base = article_block_last_aid() + 10;
+
+	check_int(append_article(p_section, base, 101, "tester", "Root A", 1, 0), 0, "append reparent root A");
+	check_int(append_article(p_section, base + 1, 101, "tester", "Root B", 1, 0), 0, "append reparent root B");
+	check_int(append_reply(p_section, base + 2, base, 102, "other", "Reply A", 1), 0, "append reparent reply A");
+	check_int(append_reply(p_section, base + 3, base + 1, 102, "other", "Reply B", 1), 0, "append reparent reply B");
+
+	section_list_rw_lock(p_section);
+	ret = backend_phpbb_move_article(p_section, p_section, base + 2, base + 1);
+	section_list_rw_unlock(p_section);
+	check_int(ret, 0, "reparent reply A under root B");
+
+	p_root_a = article_block_find_by_aid(base);
+	p_root_b = article_block_find_by_aid(base + 1);
+	p_reply_a = article_block_find_by_aid(base + 2);
+	p_reply_b = article_block_find_by_aid(base + 3);
+	check_true(p_root_a && p_root_b && p_reply_a && p_reply_b, "reparent fixture articles resolve");
+	if (p_root_a && p_root_b && p_reply_a && p_reply_b)
+	{
+		check_int(p_root_a->tid, 0, "root A stays root");
+		check_int(p_root_b->tid, 0, "root B stays root");
+		check_int(p_reply_a->tid, base + 1, "moved reply tid points to new root");
+		check_int(p_reply_b->tid, base + 1, "existing reply tid unchanged");
+		check_true(p_root_a->p_topic_next == p_root_a, "root A topic is now empty");
+		check_true(p_root_b->p_topic_next == p_reply_b &&
+					   p_reply_b->p_topic_next == p_reply_a &&
+					   p_reply_a->p_topic_next == p_root_b,
+				   "moved reply appended at tail of new topic circle");
+		check_int(p_section->topic_count, 2, "reparent keeps topic count");
+		check_int(p_section->visible_article_count, 4, "reparent keeps visible article count");
+	}
+
+	// Logical next/previous navigation must use AID order, not circle order.
+	ret = locate_article_in_section(p_section, p_root_b, 1, 1, &page_id, &offset, &article_count);
+	check_int(ret, 1, "locate next from root B finds moved lower AID");
+	check_int(offset, 2, "next from root B is the moved reply offset");
+	ret = locate_article_in_section(p_section, p_reply_a, 1, 1, &page_id, &offset, &article_count);
+	check_int(ret, 1, "locate next from moved reply follows aid order");
+	check_int(offset, 3, "next from moved reply is reply B");
+	ret = locate_article_in_section(p_section, p_reply_b, -1, 1, &page_id, &offset, &article_count);
+	check_int(ret, 1, "locate previous from reply B follows aid order");
+	check_int(offset, 2, "previous from reply B is the moved reply");
+	ret = locate_article_in_section(p_section, p_reply_a, -1, 1, &page_id, &offset, &article_count);
+	check_int(ret, 1, "locate previous from moved reply reaches root B");
+	check_int(offset, 1, "root B offset");
+	ret = locate_article_in_section(p_section, p_root_b, -1, 1, &page_id, &offset, &article_count);
+	check_int(ret, 0, "locate before smallest topic aid finds nothing");
+
+	// Reroot: old root chain becomes independent and remains hidden when deleted.
+	p_reroot = create_test_section(1702, "Reroot");
+	base2 = article_block_last_aid() + 10;
+	check_int(append_article(p_reroot, base2, 101, "tester", "Old Root", 1, 0), 0, "append reroot old root");
+	check_int(append_reply(p_reroot, base2 + 1, base2, 102, "other", "New Root", 1), 0, "append reroot new root");
+	check_int(append_reply(p_reroot, base2 + 2, base2, 102, "other", "Kept Reply", 1), 0, "append reroot kept reply");
+
+	section_list_rw_lock(p_reroot);
+	ret = backend_phpbb_reroot_topic(p_reroot, base2 + 1);
+	section_list_rw_unlock(p_reroot);
+	check_int(ret, 0, "reroot returns success");
+
+	p_old_root = article_block_find_by_aid(base2);
+	p_new_root = article_block_find_by_aid(base2 + 1);
+	p_new_reply = article_block_find_by_aid(base2 + 2);
+	check_true(p_old_root && p_new_root && p_new_reply, "reroot fixture articles resolve");
+	if (p_old_root && p_new_root && p_new_reply)
+	{
+		check_int(p_old_root->tid, 0, "reroot keeps old root as root");
+		check_int(p_new_root->tid, 0, "reroot makes new root tid 0");
+		check_int(p_new_reply->tid, base2 + 1, "reroot rebinds kept reply tid");
+		check_true(p_old_root->p_topic_next == p_old_root, "old reroot chain contains only old root");
+		check_true(p_new_root->p_topic_next == p_new_reply &&
+					   p_new_reply->p_topic_next == p_new_root,
+				   "new reroot chain links root and reply");
+		check_int(p_reroot->topic_count, 2, "reroot splits one topic into two");
+		check_int(p_reroot->visible_topic_count, 2, "reroot counts both visible roots");
+
+		section_list_rw_lock(p_reroot);
+		(void) section_list_set_article_visible(p_reroot, base2, 0);
+		section_list_rw_unlock(p_reroot);
+		check_int(p_old_root->visible, 0, "old root becomes hidden");
+		check_int(p_new_reply->visible, 1, "hiding old root keeps new topic reply visible");
+		check_int(p_reroot->visible_topic_count, 1, "hiding old root leaves one visible topic");
+		check_int(p_reroot->visible_article_count, 2, "hiding old root leaves new topic articles visible");
+	}
+
+	// Cross-section move: older AID lands in a later-AID destination section.
+	p_src = create_test_section(1703, "MoveSrc");
+	p_dst = create_test_section(1704, "MoveDst");
+	base3 = article_block_last_aid() + 10;
+	check_int(append_article(p_src, base3, 101, "tester", "Move Source Root", 1, 0), 0, "append cross source root");
+	check_int(append_reply(p_src, base3 + 1, base3, 102, "other", "Moved Reply", 1), 0, "append cross moved reply");
+	check_int(append_article(p_dst, base3 + 2, 101, "tester", "Move Dest Root", 1, 0), 0, "append cross dest root");
+	check_int(append_reply(p_dst, base3 + 3, base3 + 2, 102, "other", "Dest Reply", 1), 0, "append cross dest reply");
+
+	section_list_rw_lock(p_src);
+	section_list_rw_lock(p_dst);
+	ret = backend_phpbb_move_article(p_src, p_dst, base3 + 1, base3 + 2);
+	section_list_rw_unlock(p_dst);
+	section_list_rw_unlock(p_src);
+	check_int(ret, 0, "cross-section move reply succeeds");
+	p_reply_a = article_block_find_by_aid(base3 + 1);
+	p_root_b = article_block_find_by_aid(base3 + 2);
+	check_true(p_reply_a && p_root_b, "cross-section fixture articles resolve");
+	if (p_reply_a && p_root_b)
+	{
+		check_int(p_reply_a->tid, base3 + 2, "cross-section moved reply tid points to dest root");
+		check_int(p_reply_a->sid, p_dst->sid, "cross-section moved reply sid updated");
+		check_true(p_root_b->p_topic_next->aid == base3 + 3 &&
+					   p_root_b->p_topic_next->p_topic_next == p_reply_a &&
+					   p_reply_a->p_topic_next == p_root_b,
+				   "cross-section moved reply appended to dest topic circle");
+	}
+	check_int(p_src->article_count, 1, "source section loses moved article");
+	check_int(p_src->visible_article_count, 1, "source visible count decremented");
+	check_int(p_dst->article_count, 3, "dest section gains moved article");
+	check_int(p_dst->visible_article_count, 3, "dest visible count incremented");
+	check_int(p_dst->topic_count, 1, "dest topic count unchanged for moved reply");
+	ret = locate_article_in_section(p_dst, p_root_b, -1, 1, &page_id, &offset, &article_count);
+	check_int(ret, 1, "dest locate previous finds moved lower AID");
+	check_int(offset, 0, "moved lower AID is first visible row in dest section");
+	ret = locate_article_in_section(p_dst, p_root_b, 1, 1, &page_id, &offset, &article_count);
+	check_int(ret, 1, "dest locate next finds existing higher AID reply");
+	check_int(offset, 2, "existing higher AID reply is later row");
+	ret = locate_article_in_section(p_dst, p_root_b, -1, BBS_article_limit_per_section, &page_id, &offset, &article_count);
+	check_int(ret, 1, "first topic article uses tid=0 root not smaller moved reply");
+	check_int(offset, 1, "topic root offset for first topic article");
+	ret = locate_article_in_section(p_dst, article_block_find_by_aid(base3 + 3), -1, BBS_article_limit_per_section,
+									&page_id, &offset, &article_count);
+	check_int(ret, 1, "first topic article from reply reaches root");
+	check_int(offset, 1, "root offset from reply first topic article");
+
+	// Appending a later AID to a topic whose root is not the smallest AID must
+	// keep the topic circle sorted by AID as well.
+	check_int(append_reply(p_dst, base3 + 4, base3 + 2, 103, "third", "Newest Reply", 1), 0,
+			  "append reply to topic with non-minimum root");
+	p_reply_new = article_block_find_by_aid(base3 + 4);
+	p_reply_b = article_block_find_by_aid(base3 + 3);
+	check_true(p_reply_new && p_reply_b, "non-min-root append fixture resolves");
+	if (p_reply_new && p_reply_b)
+	{
+		check_int(p_reply_new->tid, base3 + 2, "appended reply tid points to dest root");
+		check_true(p_root_b->p_topic_next == p_reply_b &&
+					   p_reply_b->p_topic_next == p_reply_a &&
+					   p_reply_a->p_topic_next == p_reply_new &&
+					   p_reply_new->p_topic_next == p_root_b,
+				   "appended reply inserted at topic tail before root");
+		ret = locate_article_in_section(p_dst, p_root_b, 1, BBS_article_limit_per_section,
+										&page_id, &offset, &article_count);
+		check_int(ret, 1, "last topic article is the visible article before tid=0 root");
+		check_int(offset, 3, "article before root in topic ring offset");
+		ret = locate_article_in_section(p_dst, p_reply_new, 1, BBS_article_limit_per_section,
+										&page_id, &offset, &article_count);
+		check_int(ret, 1, "last topic article is independent of current article");
+		check_int(offset, 3, "last topic article offset from newest reply");
+	}
+	check_int(p_dst->article_count, 4, "dest article count includes appended reply");
+
+	// Reroot when the sorted topic root is not the minimum AID.
+	p_reroot = create_test_section(1705, "RerootNonMin");
+	base3 = article_block_last_aid() + 10;
+	check_int(append_article(p_reroot, base3, 101, "tester", "Old Topic A", 1, 0), 0, "append nonmin topic A root");
+	check_int(append_reply(p_reroot, base3 + 1, base3, 102, "other", "Moved Older Reply", 1), 0, "append nonmin moved reply");
+	check_int(append_article(p_reroot, base3 + 2, 101, "tester", "Old Root B", 1, 0), 0, "append nonmin root B");
+	check_int(append_reply(p_reroot, base3 + 3, base3 + 2, 102, "other", "Visible Middle Reply", 1), 0, "append nonmin middle reply");
+	check_int(append_reply(p_reroot, base3 + 4, base3 + 2, 102, "other", "New Root B", 1), 0, "append nonmin new root B");
+	section_list_rw_lock(p_reroot);
+	ret = backend_phpbb_move_article(p_reroot, p_reroot, base3 + 1, base3 + 2);
+	section_list_rw_unlock(p_reroot);
+	check_int(ret, 0, "reparent older reply under nonmin root");
+	section_list_rw_lock(p_reroot);
+	ret = backend_phpbb_reroot_topic(p_reroot, base3 + 4);
+	section_list_rw_unlock(p_reroot);
+	check_int(ret, 0, "reroot non-minimum-root topic");
+	p_old_root = article_block_find_by_aid(base3 + 2);
+	p_new_root = article_block_find_by_aid(base3 + 4);
+	p_new_reply = article_block_find_by_aid(base3 + 1);
+	p_reply_b = article_block_find_by_aid(base3 + 3);
+	check_true(p_old_root && p_new_root && p_new_reply && p_reply_b, "non-min reroot fixture resolves");
+	if (p_old_root && p_new_root && p_new_reply && p_reply_b)
+	{
+		check_int(p_old_root->tid, 0, "non-min old root stays root");
+		check_int(p_new_root->tid, 0, "non-min new root tid 0");
+		check_int(p_new_reply->tid, base3 + 4, "older reply rebound to new root");
+		check_int(p_reply_b->tid, base3 + 4, "visible middle reply rebound to new root");
+		check_int(p_reply_b->visible, 1, "visible reply stays visible after old root detach");
+		check_true(p_old_root->p_topic_next == p_old_root, "non-min old chain has old root only");
+		section_list_rw_lock(p_reroot);
+		(void) section_list_set_article_visible(p_reroot, base3 + 2, 0);
+		section_list_rw_unlock(p_reroot);
+		check_int(p_reply_b->visible, 1, "hiding old root keeps middle reply visible");
+		check_int(p_new_reply->visible, 1, "hiding old root keeps older reply visible");
+		ret = locate_article_in_section(p_reroot, p_new_reply, -1, BBS_article_limit_per_section,
+										&page_id, &offset, &article_count);
+		check_int(ret, 1, "first article from older reply reaches tid=0 root");
+		check_int(offset, 3, "tid=0 root offset even when its AID is larger");
+	}
+
+	// Move a whole older topic into a section whose current head has a larger AID.
+	p_src = create_test_section(1706, "TopicMoveSrc");
+	p_dst = create_test_section(1707, "TopicMoveDst");
+	base3 = article_block_last_aid() + 10;
+	check_int(append_article(p_src, base3, 101, "tester", "Moved Topic Root", 1, 0), 0, "append moved topic root");
+	check_int(append_reply(p_src, base3 + 1, base3, 102, "other", "Moved Topic Reply", 1), 0, "append moved topic reply");
+	check_int(append_article(p_dst, base3 + 2, 101, "tester", "Dest Head Root", 1, 0), 0, "append dest head root");
+	section_list_rw_lock(p_src);
+	section_list_rw_lock(p_dst);
+	ret = section_list_move_topic(p_src, p_dst, base3);
+	section_list_rw_unlock(p_dst);
+	section_list_rw_unlock(p_src);
+	check_int(ret, 2, "move_topic moves whole older topic before dest head");
+	check_int(p_src->article_count, 0, "source topic section becomes empty");
+	check_int(p_dst->article_count, 3, "dest topic section gains both articles");
+	check_true(p_dst->p_page_first_article[0] != NULL &&
+				   p_dst->p_page_first_article[0]->aid == base3,
+			   "dest page head pointer updated to earlier moved article");
+	check_int(p_dst->visible_article_count, 3, "dest visible count after topic move");
+	ret = locate_article_in_section(p_dst, article_block_find_by_aid(base3 + 1), -1, 1,
+									&page_id, &offset, &article_count);
+	check_int(ret, 1, "dest locate previous after topic move");
+	check_int(offset, 0, "moved topic root offset");
+	ret = locate_article_in_section(p_dst, article_block_find_by_aid(base3), 1, 1,
+									&page_id, &offset, &article_count);
+	check_int(ret, 1, "dest locate next after topic move");
+	check_int(offset, 1, "moved reply offset");
+
+	// Promote a non-first reply to be the topic root without splitting the circle.
+	p_src = create_test_section(1708, "Promote");
+	base3 = article_block_last_aid() + 10;
+	check_int(append_article(p_src, base3, 101, "tester", "Promote Root", 1, 0), 0, "append promote root");
+	check_int(append_reply(p_src, base3 + 1, base3, 102, "other", "Promote Candidate", 1), 0, "append promote candidate");
+	check_int(append_reply(p_src, base3 + 2, base3, 102, "other", "Promote Tail", 1), 0, "append promote tail");
+	section_list_rw_lock(p_src);
+	ret = backend_phpbb_promote_topic_root(p_src, base3 + 1);
+	section_list_rw_unlock(p_src);
+	check_int(ret, 0, "promote non-first article to topic root");
+	p_old_root = article_block_find_by_aid(base3);
+	p_new_root = article_block_find_by_aid(base3 + 1);
+	p_new_reply = article_block_find_by_aid(base3 + 2);
+	check_true(p_old_root && p_new_root && p_new_reply, "promote fixture resolves");
+	if (p_old_root && p_new_root && p_new_reply)
+	{
+		check_int(p_new_root->tid, 0, "promoted article tid becomes 0");
+		check_int(p_old_root->tid, base3 + 1, "old root tid points to new root");
+		check_int(p_new_reply->tid, base3 + 1, "other reply tid points to new root");
+		check_true(p_old_root->p_topic_next == p_new_root &&
+					   p_new_root->p_topic_next == p_new_reply &&
+					   p_new_reply->p_topic_next == p_old_root,
+				   "promote keeps topic circle links unchanged");
+		check_int(p_src->topic_count, 1, "promote keeps one topic");
+		check_int(p_src->visible_topic_count, 1, "promote keeps visible topic count");
+		check_int(p_src->visible_article_count, 3, "promote keeps visible article count");
+		ret = locate_article_in_section(p_src, p_new_reply, -1, BBS_article_limit_per_section,
+										&page_id, &offset, &article_count);
+		check_int(ret, 1, "first topic article after promote uses new tid=0 root");
+		check_int(offset, 1, "promoted root offset");
+	}
+	section_list_rw_lock(p_src);
+	ret = backend_phpbb_promote_topic_root(p_src, base3 + 1);
+	section_list_rw_unlock(p_src);
+	check_int(ret, 0, "promoting current root is a no-op");
+
+	// Merge two topic chains into one root (used when restoring an old first post).
+	p_src = create_test_section(1709, "MergeTopics");
+	base3 = article_block_last_aid() + 10;
+	check_int(append_article(p_src, base3, 101, "tester", "Merge Root A", 1, 0), 0, "append merge root A");
+	check_int(append_reply(p_src, base3 + 1, base3, 102, "other", "Merge Reply A", 1), 0, "append merge reply A");
+	check_int(append_article(p_src, base3 + 2, 101, "tester", "Merge Root B", 1, 0), 0, "append merge root B");
+	check_int(append_reply(p_src, base3 + 3, base3 + 2, 102, "other", "Merge Reply B", 1), 0, "append merge reply B");
+	section_list_rw_lock(p_src);
+	ret = backend_phpbb_merge_topics(p_src, base3, base3 + 2);
+	section_list_rw_unlock(p_src);
+	check_int(ret, 0, "merge topics returns success");
+	p_old_root = article_block_find_by_aid(base3);
+	p_root_b = article_block_find_by_aid(base3 + 2);
+	p_reply_a = article_block_find_by_aid(base3 + 1);
+	p_reply_b = article_block_find_by_aid(base3 + 3);
+	check_true(p_old_root && p_root_b && p_reply_a && p_reply_b, "merge topics fixture resolves");
+	if (p_old_root && p_root_b && p_reply_a && p_reply_b)
+	{
+		check_int(p_old_root->tid, 0, "merge topics keeps destination root");
+		check_int(p_root_b->tid, base3, "merge topics rebinds source root tid");
+		check_int(p_reply_a->tid, base3, "merge topics keeps destination reply tid");
+		check_int(p_reply_b->tid, base3, "merge topics rebinds source reply tid");
+		check_true(p_old_root->p_topic_next == p_reply_a &&
+					   p_reply_a->p_topic_next == p_root_b &&
+					   p_root_b->p_topic_next == p_reply_b &&
+					   p_reply_b->p_topic_next == p_old_root,
+				   "merge topics splices both circles before destination root");
+		check_int(p_src->topic_count, 1, "merge topics decreases topic count");
+		check_int(p_src->visible_topic_count, 1, "merge topics decreases visible topic count");
+		check_int(p_src->visible_article_count, 4, "merge topics keeps visible articles");
+		ret = locate_article_in_section(p_src, p_reply_b, -1, BBS_article_limit_per_section,
+										&page_id, &offset, &article_count);
+		check_int(ret, 1, "first topic article after merge is destination root");
+		check_int(offset, 0, "destination root offset after merge");
+		ret = locate_article_in_section(p_src, p_reply_a, 1, BBS_article_limit_per_section,
+										&page_id, &offset, &article_count);
+		check_int(ret, 1, "last topic article after merge is source tail");
+		check_int(offset, 3, "source tail offset after merge");
+	}
+	BBS_backend = saved_backend;
+
+	section_report(17);
+}
+
+static void test_topic_move_nonmonotonic_page_anchor(void)
+{
+	SECTION_LIST *p_src;
+	SECTION_LIST *p_dst;
+	const ARTICLE *p_older_root;
+	const ARTICLE *p_new_root;
+	int32_t base;
+	int32_t new_root_aid;
+	int dst_article_count;
+	int dst_append_ok = 1;
+	int i;
+	int ret;
+	int saved_backend = BBS_backend;
+
+	printf("Testing #17c ...\n");
+	BBS_backend = BBS_backend_phpbb;
+
+	p_src = create_test_section(1710, "MoveAnchorSrc");
+	p_dst = create_test_section(1711, "MoveAnchorDst");
+	base = article_block_last_aid() + 10;
+	dst_article_count = BBS_article_limit_per_page * 2 + 5;
+	new_root_aid = base + dst_article_count + 1;
+
+	check_int(append_article(p_src, base, 101, "tester", "Older Root", 1, 0), 0,
+			  "append older root for non-monotonic move");
+	for (i = 1; i <= dst_article_count; i++)
+	{
+		if (append_article(p_dst, base + i, 101, "tester", "Dest Article", 1, 0) != 0)
+		{
+			dst_append_ok = 0;
+			break;
+		}
+	}
+	check_int(dst_append_ok, 1, "append destination articles across pages");
+	check_int(append_article(p_src, new_root_aid, 101, "tester", "Newer Root", 1, 0), 0,
+			  "append newer root for non-monotonic move");
+
+	section_list_rw_lock(p_src);
+	ret = backend_phpbb_move_article(p_src, p_src, base, new_root_aid);
+	section_list_rw_unlock(p_src);
+	check_int(ret, 0, "merge older root as reply under newer root");
+
+	p_older_root = article_block_find_by_aid(base);
+	p_new_root = article_block_find_by_aid(new_root_aid);
+	check_true(p_older_root != NULL && p_new_root != NULL &&
+				   p_older_root->tid == new_root_aid && p_new_root->tid == 0,
+			   "non-monotonic topic root and reply links");
+
+	section_list_rw_lock(p_src);
+	section_list_rw_lock(p_dst);
+	ret = section_list_move_topic(p_src, p_dst, new_root_aid);
+	section_list_rw_unlock(p_dst);
+	section_list_rw_unlock(p_src);
+	check_int(ret, 2, "move topic with older reply across sections");
+
+	check_int(p_src->article_count, 0, "non-monotonic move empties source section");
+	check_int(p_dst->article_count, dst_article_count + 2, "non-monotonic move adds both topic articles");
+	check_int(p_dst->page_count, 3, "non-monotonic move keeps three destination pages");
+	check_true(p_dst->p_page_first_article[0] != NULL &&
+				   p_dst->p_page_first_article[0]->aid == base,
+			   "page 0 head is the older moved reply");
+	check_true(p_dst->p_page_first_article[1] != NULL &&
+				   p_dst->p_page_first_article[1]->aid == base + BBS_article_limit_per_page,
+			   "page 1 head recalculated after lower AID insertion");
+	check_true(p_dst->p_page_first_article[2] != NULL &&
+				   p_dst->p_page_first_article[2]->aid == base + BBS_article_limit_per_page * 2,
+			   "page 2 head recalculated after lower AID insertion");
+	check_int(p_dst->last_page_visible_article_count, 7, "last page visible count after non-monotonic move");
+	BBS_backend = saved_backend;
 
 	section_report(17);
 }
@@ -1225,6 +1658,8 @@ int main(void)
 	test_block_relative_scans();
 	test_published_empty_tail();
 	test_locate_article_in_section();
+	test_topic_chain_reparent_and_reroot();
+	test_topic_move_nonmonotonic_page_anchor();
 	test_get_section_ex_menu_set();
 
 	cleanup_shm();

@@ -10,7 +10,10 @@
 #include "config.h"
 #endif
 
+#include "article_favor.h"
+#include "article_view_log.h"
 #include "bbs.h"
+#include "backend_leafok_login.h"
 #include "common.h"
 #include "database.h"
 #include "io.h"
@@ -19,6 +22,7 @@
 #include "login.h"
 #include "mail_unread.h"
 #include "screen.h"
+#include "user_friend.h"
 #include "user_priv.h"
 #include <mysql.h>
 #include <stdarg.h>
@@ -34,8 +38,62 @@ static const char MAIL_UNREAD_SHM_FILE[] = "~test_login_db_mail_unread.dat";
 #define db_open() test_db
 #define mysql_close(conn) ((void)(conn))
 #include <login.c>
+#include <backend_leafok_login.c>
 #undef db_open
 #undef mysql_close
+
+ARTICLE_VIEW_LOG BBS_article_view_log;
+ARTICLE_FAVOR BBS_article_favor;
+USER_FRIEND BBS_user_friend;
+int BBS_register_pending = 0;
+
+int article_view_log_load_db(MYSQL *db, int uid, ARTICLE_VIEW_LOG *p_view_log, int keep_inc)
+{
+	(void)db;
+	(void)uid;
+	(void)p_view_log;
+	(void)keep_inc;
+	return 0;
+}
+
+int article_view_log_save_inc_db(MYSQL *db, const ARTICLE_VIEW_LOG *p_view_log)
+{
+	(void)db;
+	(void)p_view_log;
+	return 0;
+}
+
+int article_favor_load_db(MYSQL *db, int uid, ARTICLE_FAVOR *p_favor, int keep_inc)
+{
+	(void)db;
+	(void)uid;
+	(void)p_favor;
+	(void)keep_inc;
+	return 0;
+}
+
+int article_favor_save_inc_db(MYSQL *db, const ARTICLE_FAVOR *p_favor)
+{
+	(void)db;
+	(void)p_favor;
+	return 0;
+}
+
+int user_friend_load_db(MYSQL *db, int uid, USER_FRIEND *p_friend, int keep_inc)
+{
+	(void)db;
+	(void)uid;
+	(void)p_friend;
+	(void)keep_inc;
+	return 0;
+}
+
+int user_friend_save_inc_db(MYSQL *db, const USER_FRIEND *p_friend)
+{
+	(void)db;
+	(void)p_friend;
+	return 0;
+}
 
 static int user_register_calls = 0;
 static int user_register_ret = 0;

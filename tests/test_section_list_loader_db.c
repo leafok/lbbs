@@ -36,7 +36,7 @@ static MYSQL *test_db = NULL;
 #define db_open() test_db
 #define mysql_close(conn) ((void)(conn))
 #include <section_list.c>
-#include <section_list_loader.c>
+#include <backend_leafok_loader.c>
 #undef db_open
 #undef mysql_close
 

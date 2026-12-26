@@ -8,11 +8,15 @@ unit_TESTS = test_trie_dict test_file_loader test_section_list test_lml test_art
 			 test_article_del_db test_user_info_update_db test_user_info_display test_article_favor_display \
 			 test_menu_proc test_bbsd_cli test_article_post_db test_login_db test_screen test_user_list_display \
 			 test_user_friend test_user_friend_db test_user_friend_display test_user_register_db test_section_list_loader_db test_user_list_db test_chicken \
-			 test_text_meta test_mail_unread_db
+			 test_text_meta test_mail_unread_db test_backend_phpbb_text \
+			 test_backend_dispatch test_backend_phpbb_article test_backend_phpbb_login \
+			 test_backend_phpbb_client test_backend_phpbb_loader \
+			 test_backend_leafok_section test_backend_leafok_article \
+			 test_backend_leafok_login test_backend_leafok_loader
 
 TESTS = $(unit_TESTS)
-EXTRA_DIST = e2e_schema.sql
-check_PROGRAMS = $(unit_TESTS)
+EXTRA_DIST = e2e_schema.sql fake_mysql.h
+check_PROGRAMS = $(unit_TESTS) test_backend_phpbb
 
 SRC = ${top_srcdir}/src
 INNBBSD = ${top_srcdir}/utils/innbbsd
@@ -56,12 +60,12 @@ test_str_process_SOURCES = ${SRC}/log.c ${SRC}/str_process.c test_str_process.c
 test_user_stat_SOURCES = ${SRC}/bbs.c ${SRC}/common.c ${SRC}/database.c ${SRC}/log.c ${SRC}/section_list.c test_user_stat.c \
 						 ${SRC}/trie_dict.c ${SRC}/user_list.c ${SRC}/user_priv.c ${SRC}/user_stat.c
 test_menu_SOURCES = ${SRC}/log.c ${SRC}/menu.c test_menu.c ${SRC}/trie_dict.c ${SRC}/user_priv.c
-test_editor_SOURCES = ${SRC}/editor.c ${SRC}/lml.c ${SRC}/log.c ${SRC}/memory_pool.c ${SRC}/str_process.c test_editor.c \
+test_editor_SOURCES = ${SRC}/backend_text.c ${SRC}/editor.c ${SRC}/lml.c ${SRC}/log.c ${SRC}/memory_pool.c ${SRC}/str_process.c ${top_srcdir}/utils/phpbb/backend_phpbb_text.c test_editor.c \
 					  ${SRC}/text_meta.c ${SRC}/trie_dict.c
 # test_data_file_mgr.c takes data_file_mgr.c in as source for its file table, so the module is
 # not compiled a second time here; the editor, its pools and the screen stubs carry the rest
 test_data_file_mgr_CPPFLAGS = -I${top_srcdir}/src
-test_data_file_mgr_SOURCES = ${SRC}/common.c ${SRC}/editor.c ${SRC}/log.c ${SRC}/memory_pool.c ${SRC}/str_process.c test_data_file_mgr.c
+test_data_file_mgr_SOURCES = ${SRC}/backend_text.c ${SRC}/common.c ${SRC}/editor.c ${SRC}/log.c ${SRC}/memory_pool.c ${SRC}/str_process.c ${top_srcdir}/utils/phpbb/backend_phpbb_text.c test_data_file_mgr.c
 test_article_cache_SOURCES = ${SRC}/article_cache.c ${SRC}/lml.c ${SRC}/log.c ${SRC}/str_process.c test_article_cache.c ${SRC}/text_meta.c ${SRC}/trie_dict.c
 test_common_SOURCES = ${SRC}/common.c test_common.c
 test_bbs_cmd_SOURCES = ${SRC}/bbs_cmd.c ${SRC}/common.c ${SRC}/log.c test_bbs_cmd.c ${SRC}/trie_dict.c
@@ -72,8 +76,8 @@ test_log_SOURCES = ${SRC}/log.c test_log.c
 # published-empty-tail fixture has to drive by hand because no append leaves that state behind any
 # more; the module is not compiled a second time here.
 test_section_list_loader_CPPFLAGS = -I${top_srcdir}/src
-test_section_list_loader_SOURCES = ${SRC}/article_cache.c ${SRC}/bbs.c ${SRC}/common.c ${SRC}/database.c ${SRC}/ip_mask.c ${SRC}/log.c \
-								   ${SRC}/lml.c ${SRC}/mail_unread.c ${SRC}/section_list_loader.c ${SRC}/str_process.c ${SRC}/text_meta.c \
+test_section_list_loader_SOURCES = ${SRC}/article_cache.c ${SRC}/article_store.c ${top_srcdir}/utils/phpbb/backend_phpbb_client.c ${top_srcdir}/utils/phpbb/backend_phpbb_text.c ${SRC}/backend_article.c ${top_srcdir}/utils/phpbb/backend_phpbb_article.c ${top_srcdir}/utils/leafok/backend_leafok_article.c ${SRC}/backend_loader.c ${SRC}/bbs.c ${SRC}/common.c ${SRC}/database.c ${SRC}/ip_mask.c ${SRC}/log.c \
+								   ${SRC}/lml.c ${SRC}/mail_unread.c ${top_srcdir}/utils/phpbb/backend_phpbb_loader.c ${top_srcdir}/utils/phpbb/backend_phpbb_section.c ${top_srcdir}/utils/leafok/backend_leafok_loader.c ${top_srcdir}/utils/leafok/backend_leafok_section.c ${SRC}/section_list_loader.c ${SRC}/str_process.c ${SRC}/text_meta.c \
 								   test_section_list_loader.c ${SRC}/trie_dict.c ${SRC}/user_list.c ${SRC}/user_priv.c ${SRC}/user_stat.c
 test_user_list_SOURCES = ${SRC}/bbs.c ${SRC}/common.c ${SRC}/database.c ${SRC}/log.c ${SRC}/section_list.c test_user_list.c \
 						 ${SRC}/trie_dict.c ${SRC}/user_list.c ${SRC}/user_priv.c ${SRC}/user_stat.c
@@ -86,7 +90,7 @@ test_bbs_net_SOURCES = ${SRC}/base64.c ${SRC}/log.c ${SRC}/str_process.c ${SRC}/
 # helpers; the constants the list is built from come from the real modules below and everything
 # that would write to a terminal or read a live index is stubbed in the test.
 test_section_list_display_CPPFLAGS = -I${top_srcdir}/src
-test_section_list_display_SOURCES = ${SRC}/bbs.c ${SRC}/common.c ${SRC}/log.c ${SRC}/str_process.c \
+test_section_list_display_SOURCES = ${SRC}/backend_feature.c ${SRC}/bbs.c ${SRC}/common.c ${SRC}/log.c ${SRC}/str_process.c \
 									${SRC}/user_priv.c test_section_list_display.c
 # test_database.c covers the network waits a connection is given before it is opened. It needs the
 # real client library but no server: the two peers it reaches are a loopback listener this test owns
@@ -107,7 +111,7 @@ test_article_op_db_CPPFLAGS = -I${top_srcdir}/src
 test_article_op_db_SOURCES = ${SRC}/database.c ${SRC}/hash_dict.c ${SRC}/log.c ${SRC}/lru_cache.c ${SRC}/memory_pool.c \
 							 ${SRC}/user_priv.c test_article_op_db.c
 test_article_del_db_CPPFLAGS = -I${top_srcdir}/src
-test_article_del_db_SOURCES = ${SRC}/bbs.c ${SRC}/common.c ${SRC}/database.c ${SRC}/log.c ${SRC}/user_priv.c test_article_del_db.c
+test_article_del_db_SOURCES = ${SRC}/article_store.c ${SRC}/backend_article.c ${SRC}/bbs.c ${top_srcdir}/utils/phpbb/backend_phpbb_client.c ${top_srcdir}/utils/phpbb/backend_phpbb_article.c ${top_srcdir}/utils/phpbb/backend_phpbb_text.c ${SRC}/common.c ${SRC}/database.c ${SRC}/log.c ${SRC}/str_process.c ${SRC}/user_priv.c test_article_del_db.c
 test_user_info_update_db_CPPFLAGS = -I${top_srcdir}/src
 test_user_info_update_db_SOURCES = ${SRC}/bbs.c ${SRC}/common.c ${SRC}/database.c ${SRC}/log.c ${SRC}/user_priv.c \
 								   test_user_info_update_db.c
@@ -115,14 +119,27 @@ test_user_info_display_SOURCES = ${SRC}/common.c ${SRC}/log.c ${SRC}/user_info_d
 test_article_favor_display_CPPFLAGS = -I${top_srcdir}/src
 test_article_favor_display_SOURCES = ${SRC}/common.c ${SRC}/log.c test_article_favor_display.c
 test_menu_proc_CPPFLAGS = -I${top_srcdir}/src
-test_menu_proc_SOURCES = ${SRC}/bbs.c ${SRC}/common.c ${SRC}/log.c ${SRC}/user_priv.c test_menu_proc.c
+test_menu_proc_SOURCES = ${SRC}/backend_feature.c ${SRC}/bbs.c ${SRC}/common.c ${SRC}/log.c ${SRC}/user_priv.c test_menu_proc.c
 test_bbsd_cli_CPPFLAGS = -DTOP_BUILDDIR=\"$(abs_top_builddir)\"
 test_bbsd_cli_SOURCES = test_bbsd_cli.c
+# Manual phpBB connector integration test; skipped unless LBBS_PHPBB_ROOT and LBBS_PHPBB_WORKER are set.
+test_backend_phpbb_SOURCES = ${top_srcdir}/utils/phpbb/backend_phpbb_client.c ${top_srcdir}/utils/phpbb/test_backend_phpbb.c
+test_backend_phpbb_text_SOURCES = ${top_srcdir}/utils/phpbb/backend_phpbb_text.c test_backend_phpbb_text.c
+test_backend_dispatch_SOURCES = ${SRC}/backend_article.c ${SRC}/backend_feature.c ${SRC}/backend_loader.c \
+								${SRC}/backend_session.c ${SRC}/backend_text.c test_backend_dispatch.c
+test_backend_phpbb_article_SOURCES = ${top_srcdir}/utils/phpbb/backend_phpbb_article.c test_backend_phpbb_article.c
+test_backend_phpbb_login_SOURCES = test_backend_phpbb_login.c
+test_backend_phpbb_client_SOURCES = ${top_srcdir}/utils/phpbb/backend_phpbb_client.c test_backend_phpbb_client.c
+test_backend_phpbb_loader_SOURCES = ${SRC}/ip_mask.c test_backend_phpbb_loader.c
+test_backend_leafok_section_SOURCES = test_backend_leafok_section.c
+test_backend_leafok_article_SOURCES = test_backend_leafok_article.c
+test_backend_leafok_login_SOURCES = test_backend_leafok_login.c
+test_backend_leafok_loader_SOURCES = test_backend_leafok_loader.c
 test_article_post_db_CPPFLAGS = -I${top_srcdir}/src
-test_article_post_db_SOURCES = ${SRC}/article_store.c ${SRC}/bbs.c ${SRC}/common.c ${SRC}/compose.c ${SRC}/database.c ${SRC}/log.c \
+test_article_post_db_SOURCES = ${SRC}/article_store.c ${SRC}/backend_article.c ${SRC}/backend_text.c ${top_srcdir}/utils/phpbb/backend_phpbb_client.c ${top_srcdir}/utils/phpbb/backend_phpbb_article.c ${top_srcdir}/utils/phpbb/backend_phpbb_text.c ${SRC}/bbs.c ${SRC}/common.c ${SRC}/compose.c ${SRC}/database.c ${SRC}/log.c \
 							   ${SRC}/str_process.c ${SRC}/user_priv.c test_article_post_db.c
 test_login_db_CPPFLAGS = -I${top_srcdir}/src
-test_login_db_SOURCES = ${SRC}/bbs.c ${SRC}/common.c ${SRC}/database.c ${SRC}/ip_mask.c ${SRC}/log.c \
+test_login_db_SOURCES = ${SRC}/backend_session.c ${SRC}/bbs.c ${top_srcdir}/utils/phpbb/backend_phpbb_client.c ${top_srcdir}/utils/phpbb/backend_phpbb_login.c ${SRC}/common.c ${SRC}/database.c ${SRC}/ip_mask.c ${SRC}/log.c \
 						${SRC}/mail_unread.c ${SRC}/user_priv.c test_login_db.c
 test_screen_CPPFLAGS = -I${top_srcdir}/src
 test_screen_SOURCES = ${SRC}/screen.c ${SRC}/str_process.c ${SRC}/lml.c ${SRC}/text_meta.c test_screen.c ${SRC}/trie_dict.c
@@ -148,7 +165,7 @@ test_user_friend_display_SOURCES = ${SRC}/str_process.c ${SRC}/user_list_view.c 
 test_user_register_db_CPPFLAGS = -I${top_srcdir}/src
 test_user_register_db_SOURCES = ${SRC}/database.c ${SRC}/deny_reg.c ${SRC}/log.c ${SRC}/str_process.c test_user_register_db.c
 
-AM_CFLAGS = -I${top_srcdir}/include -I${top_srcdir}/utils/game -I${INNBBSD} \
+AM_CFLAGS = -I${top_srcdir}/include -I${top_srcdir}/utils/game -I${top_srcdir}/utils/leafok -I${top_srcdir}/utils/phpbb -I${INNBBSD} \
 			-std=c17 -Wall -Werror -Wformat -Wpedantic -Wformat-security -Wconversion \
 			-Wdeprecated -finline-functions
 LIBS = ${LIBSSH_LIBS} ${MYSQLCLIENT_LIBS} ${SYSTEMD_LIBS} ${LIBPCRE2_LIBS} ${ICONV_LIBS} -ldl

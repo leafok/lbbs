@@ -59,6 +59,7 @@ static int stub_handler(void *param)
 }
 
 int list_section(void *param) { return stub_handler(param); }
+int feature_unavailable(void *param) { return stub_handler(param); }
 int exec_mbem(void *param) { return stub_handler(param); }
 int exit_bbs(void *param) { return stub_handler(param); }
 int eula(void *param) { return stub_handler(param); }
@@ -123,6 +124,8 @@ static void test_lookup(void)
 
 	// Every registered command resolves to the handler named in bbs_cmd_list
 	check_ptr(get_cmd_handler("LIST_SECTION"), (bbs_cmd_handler)list_section, "\"LIST_SECTION\" maps to list_section");
+	check_ptr(get_cmd_handler("UNAVAILABLE"), (bbs_cmd_handler)feature_unavailable,
+			  "\"UNAVAILABLE\" maps to feature_unavailable");
 	check_ptr(get_cmd_handler("RunMBEM"), (bbs_cmd_handler)exec_mbem, "\"RunMBEM\" maps to exec_mbem");
 	check_ptr(get_cmd_handler("EXITBBS"), (bbs_cmd_handler)exit_bbs, "\"EXITBBS\" maps to exit_bbs");
 	check_ptr(get_cmd_handler("EULA"), (bbs_cmd_handler)eula, "\"EULA\" maps to eula");

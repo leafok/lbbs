@@ -34,6 +34,12 @@ int BBS_editor_scroll_region;
 char BBS_start_dt[BBS_start_dt_max_len + 1];
 int BBS_sys_id;
 
+int BBS_backend;
+char BBS_phpbb_worker[BBS_backend_path_max_len];
+char BBS_phpbb_root[BBS_backend_path_max_len];
+int BBS_phpbb_batch_limit;
+int BBS_section_list_load_interval;
+
 char NEWS_server[NEWS_server_max_len + 1];
 in_port_t NEWS_port;
 in_port_t INND_port;

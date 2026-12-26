@@ -745,6 +745,50 @@ int main(int argc, char *argv[])
 		CHECK(shutdown_bbs(NULL) == REDRAW && kill_count == 1, "shutdown signal failure still returns REDRAW");
 	}
 
+	printf("Testing #8: phpBB unavailable features ...\n");
+	BBS_backend = BBS_backend_phpbb;
+	reset_state();
+	memset(&item, 0, sizeof(item));
+	item.priv = 5;
+	item.level = P_USER;
+	setpriv(&BBS_priv, 5, S_LIST, 1);
+	CHECK(favor_section_filter(&item) == 0, "favorite filter hides sections in phpBB mode");
+	{
+		static const struct
+		{
+			const char *name;
+			int (*fn)(void *);
+		} cases[] = {
+			{"view_ex_article", view_ex_article},
+			{"list_ex_section", list_ex_section},
+			{"show_top10_menu", show_top10_menu},
+			{"favor_topic", favor_topic},
+			{"list_user", list_user},
+			{"list_online_user", list_online_user},
+			{"list_friend", list_friend},
+			{"search_user", search_user},
+			{"edit_intro", edit_intro},
+			{"edit_sign", edit_sign},
+			{"mail_inbox", mail_inbox},
+			{"mail_sent", mail_sent},
+			{"mail_reply_articles", mail_reply_articles},
+			{"mail_compose", mail_compose},
+		};
+		size_t i;
+
+		for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
+		{
+			reset_state();
+			CHECK(cases[i].fn(NULL) == REDRAW && press_count == 1 && strstr(print_buf, "不可用") != NULL,
+				  "phpBB mode reports the feature unavailable");
+			if (!(press_count == 1 && strstr(print_buf, "不可用") != NULL))
+			{
+				printf("  case: %s\n", cases[i].name);
+			}
+		}
+	}
+	BBS_backend = BBS_backend_leafok;
+
 	printf("menu_proc: %d of %d checks passed\n", check_count - failed_count, check_count);
 
 	log_end();

@@ -1,0 +1,566 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/*
+ * test_backend_phpbb_client
+ *   - tester for phpBB worker protocol client with a fake persistent worker
+ *
+ * Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
+ */
+
+#ifdef HAVE_CONFIG_H
+#include "config.h"
+#endif
+
+#include "backend_phpbb_client.h"
+#include "bbs.h"
+#include "common.h"
+#include "log.h"
+#include <fcntl.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+char BBS_phpbb_worker[BBS_backend_path_max_len];
+char BBS_phpbb_root[BBS_backend_path_max_len];
+
+static const char FAKE_WORKER_SCRIPT[] =
+	"#!/bin/sh\n"
+	"LOG=\"$FAKE_WORKER_LOG\"\n"
+	"CTL=\"$FAKE_WORKER_CTL\"\n"
+	"printf 'ROOT=%s\\n' \"$LBBS_PHPBB_ROOT\" >> \"$LOG\"\n"
+	"while IFS= read -r line; do\n"
+	"  printf 'REQ=%s\\n' \"$line\" >> \"$LOG\"\n"
+	"  mode=normal\n"
+	"  if [ -n \"$CTL\" ] && [ -f \"$CTL\" ]; then\n"
+	"    IFS= read -r mode < \"$CTL\"\n"
+	"  fi\n"
+	"  case \"$mode\" in\n"
+	"    fail)\n"
+	"      printf '%s\\n' '{\"type\":\"end\",\"ok\":false,\"error\":\"auth_failed\",\"error_message\":\"bad login\"}'\n"
+	"      continue\n"
+	"      ;;\n"
+	"    exit)\n"
+	"      exit 7\n"
+	"      ;;\n"
+	"  esac\n"
+	"  case \"$line\" in\n"
+	"    *'\"action\":\"ping\"'*)\n"
+	"      printf '%s\\n' '{\"type\":\"end\",\"ok\":true,\"worker_version\":\"1.2.3\",\"phpbb_version\":\"3.3.14\",\"table_prefix\":\"phpbb_\",\"lbbs_change_log\":true}'\n"
+	"      ;;\n"
+	"    *'\"action\":\"auth\"'*)\n"
+	"      printf '%s\\n' '{\"type\":\"end\",\"ok\":true,\"uid\":42,\"username\":\"alice\",\"email\":\"alice@example.com\",\"timezone\":\"Asia/Shanghai\",\"user_type\":0,\"group_id\":2,\"user_posts\":9}'\n"
+	"      ;;\n"
+	"    *'\"action\":\"boards\"'*)\n"
+	"      printf '%s\\n' '{\"type\":\"board\",\"board_id\":2,\"parent_id\":1,\"forum_type\":1,\"status\":1,\"article_count\":5,\"can_read\":1,\"can_post\":1,\"can_reply\":0,\"can_moderate\":1,\"name\":\"Forum \\\"A\\\" \\u4e2d\"}'\n"
+	"      printf '%s\\n' '{\"type\":\"end\",\"ok\":true}'\n"
+	"      ;;\n"
+	"    *'\"action\":\"snapshot\"'*)\n"
+	"      printf '%s\\n' '{\"type\":\"article\",\"article_id\":10,\"thread_id\":10,\"board_id\":2,\"parent_post_id\":10,\"change_id\":0,\"sub_dt\":1700000000,\"poster_id\":7,\"visible\":1,\"lock\":0,\"ontop\":0,\"transship\":0,\"post_visibility\":1,\"topic_visibility\":1,\"action\":\"\",\"entity\":\"post\",\"revision\":\"r1\",\"title\":\"Hello\",\"author\":\"bob\",\"sub_ip\":\"1.2.3.4\",\"bbcode_uid\":\"u1\",\"content\":\"line1\\nline2 \\\"q\\\" \\u4e2d\"}'\n"
+	"      printf '%s\\n' '{\"type\":\"end\",\"ok\":true,\"next_cursor\":\"101\",\"has_more\":1,\"count\":1}'\n"
+	"      ;;\n"
+	"    *'\"action\":\"changes\"'*)\n"
+	"      printf '%s\\n' '{\"type\":\"change\",\"object_id\":11,\"article_id\":99,\"thread_id\":10,\"board_id\":2,\"parent_id\":10,\"change_id\":77,\"sub_dt\":0,\"poster_id\":0,\"visible\":0,\"lock\":0,\"ontop\":0,\"action\":\"delete\",\"entity\":\"post\",\"title\":\"\",\"author\":\"\",\"sub_ip\":\"\",\"revision\":\"r2\"}'\n"
+	"      printf '%s\\n' '{\"type\":\"board\",\"board_id\":99}'\n"
+	"      printf '%s\\n' '{\"type\":\"end\",\"ok\":true,\"next_cursor\":\"205\",\"has_more\":0,\"count\":2}'\n"
+	"      ;;\n"
+	"    *'\"action\":\"cursor\"'*)\n"
+	"      printf '%s\\n' '{\"type\":\"end\",\"ok\":true,\"cursor\":\"777\"}'\n"
+	"      ;;\n"
+	"    *'\"action\":\"online\"'*)\n"
+	"      printf '%s\\n' '{\"type\":\"end\",\"ok\":true,\"session_id\":\"sess123\"}'\n"
+	"      ;;\n"
+	"    *'\"action\":\"offline\"'*)\n"
+	"      printf '%s\\n' '{\"type\":\"end\",\"ok\":true}'\n"
+	"      ;;\n"
+	"    *'\"action\":\"reply\"'*|*'\"action\":\"post\"'*|*'\"action\":\"edit\"'*|*'\"action\":\"delete\"'*)\n"
+	"      printf '%s\\n' '{\"type\":\"end\",\"ok\":true,\"post_id\":321,\"topic_id\":55,\"forum_id\":2,\"revision\":\"rev9\",\"redirect\":\"/viewtopic.php?t=55\"}'\n"
+	"      ;;\n"
+	"    *'\"action\":\"fetch\"'*)\n"
+	"      printf '%s\\n' '{\"type\":\"end\",\"ok\":true,\"post_id\":321,\"topic_id\":55,\"forum_id\":2,\"poster_id\":7,\"subject\":\"Subj\",\"revision\":\"revA\",\"message\":\"body\\n\\u4e2d\\\"\"}'\n"
+	"      ;;\n"
+	"    *)\n"
+	"      printf '%s\\n' '{\"type\":\"end\",\"ok\":false,\"error\":\"unknown_action\",\"error_message\":\"unexpected\"}'\n"
+	"      ;;\n"
+	"  esac\n"
+	"done\n";
+
+static int check_count = 0;
+static int failed_count = 0;
+static char script_path[64];
+static char log_path[64];
+static char ctl_path[64];
+static char log_buf[16384];
+
+static void check_int(long actual, long expected, const char *what)
+{
+	check_count++;
+	if (actual != expected)
+	{
+		failed_count++;
+		printf("FAILED: %s = %ld, expected %ld\n", what, actual, expected);
+	}
+}
+
+static void check_str(const char *actual, const char *expected, const char *what)
+{
+	check_count++;
+	if (strcmp(actual, expected) != 0)
+	{
+		failed_count++;
+		printf("FAILED: %s = [%s], expected [%s]\n", what, actual, expected);
+	}
+}
+
+static void check_contains(const char *hay, const char *needle, const char *what)
+{
+	check_count++;
+	if (strstr(hay, needle) == NULL)
+	{
+		failed_count++;
+		printf("FAILED: %s: log does not contain [%s]\n", what, needle);
+	}
+}
+
+static void check_not_contains(const char *hay, const char *needle, const char *what)
+{
+	check_count++;
+	if (strstr(hay, needle) != NULL)
+	{
+		failed_count++;
+		printf("FAILED: %s: log unexpectedly contains [%s]\n", what, needle);
+	}
+}
+
+static void read_log(void)
+{
+	FILE *fp;
+	size_t n;
+
+	fp = fopen(log_path, "r");
+	if (fp == NULL)
+	{
+		log_buf[0] = '\0';
+		return;
+	}
+	n = fread(log_buf, 1, sizeof(log_buf) - 1, fp);
+	log_buf[n] = '\0';
+	fclose(fp);
+}
+
+static void clear_log(void)
+{
+	FILE *fp = fopen(log_path, "w");
+	if (fp != NULL)
+	{
+		fclose(fp);
+	}
+}
+
+static void write_ctl(const char *mode)
+{
+	FILE *fp = fopen(ctl_path, "w");
+	if (fp == NULL)
+	{
+		printf("cannot write control file\n");
+		return;
+	}
+	fprintf(fp, "%s\n", mode);
+	fclose(fp);
+}
+
+int log_printf(enum log_level_t log_level, const char *app_file, int app_line, const char *format, ...)
+{
+	(void)log_level;
+	(void)app_file;
+	(void)app_line;
+	(void)format;
+	return 0;
+}
+
+static int collect_board_cb(void *ctx, const BBS_BACKEND_BOARD *board)
+{
+	BBS_BACKEND_BOARD *out = ctx;
+	*out = *board;
+	return 0;
+}
+
+static int abort_board_cb(void *ctx, const BBS_BACKEND_BOARD *board)
+{
+	(void)ctx;
+	(void)board;
+	return 1;
+}
+
+typedef struct article_collect_t
+{
+	BBS_BACKEND_ARTICLE articles[4];
+	char content[4][256];
+	int count;
+} ARTICLE_COLLECT;
+
+static int collect_article_cb(void *ctx, const BBS_BACKEND_ARTICLE *article)
+{
+	ARTICLE_COLLECT *out = ctx;
+	int idx = out->count;
+
+	if (idx < 4)
+	{
+		out->articles[idx] = *article;
+		if (article->content != NULL)
+		{
+			snprintf(out->content[idx], sizeof(out->content[idx]), "%s", article->content);
+			out->articles[idx].content = out->content[idx];
+		}
+		else
+		{
+			out->content[idx][0] = '\0';
+			out->articles[idx].content = NULL;
+		}
+	}
+	out->count++;
+	return 0;
+}
+
+int main(void)
+{
+	char tmpl_script[] = "/tmp/lbbs_fake_worker_XXXXXX";
+	char tmpl_log[] = "/tmp/lbbs_fake_worker_log_XXXXXX";
+	char tmpl_ctl[] = "/tmp/lbbs_fake_worker_ctl_XXXXXX";
+	char err[512];
+	char cursor[64];
+	char out_session[64];
+	BBS_BACKEND_PHPBB *backend;
+	BBS_BACKEND_PHPBB *shared;
+	BBS_BACKEND_PING ping;
+	BBS_BACKEND_USER user;
+	BBS_BACKEND_BOARD board;
+	BBS_BACKEND_REPLY reply;
+	BBS_BACKEND_POST post;
+	ARTICLE_COLLECT collected;
+	int fd;
+	int has_more;
+	int count;
+	int out_count;
+
+	printf("Testing #1: client creation and ping ...\n");
+	fd = mkstemp(tmpl_script);
+	if (fd < 0)
+	{
+		printf("mkstemp script failed\n");
+		return 1;
+	}
+	close(fd);
+	strncpy(script_path, tmpl_script, sizeof(script_path) - 1);
+	fd = mkstemp(tmpl_log);
+	if (fd < 0)
+	{
+		printf("mkstemp log failed\n");
+		return 1;
+	}
+	close(fd);
+	strncpy(log_path, tmpl_log, sizeof(log_path) - 1);
+	fd = mkstemp(tmpl_ctl);
+	if (fd < 0)
+	{
+		printf("mkstemp ctl failed\n");
+		return 1;
+	}
+	close(fd);
+	strncpy(ctl_path, tmpl_ctl, sizeof(ctl_path) - 1);
+	{
+		FILE *fp = fopen(script_path, "w");
+		if (fp == NULL)
+		{
+			printf("write script failed\n");
+			return 1;
+		}
+		fputs(FAKE_WORKER_SCRIPT, fp);
+		fclose(fp);
+	}
+	chmod(script_path, 0700);
+	write_ctl("normal");
+	setenv("LBBS_PHP_CLI", "/bin/sh", 1);
+	setenv("FAKE_WORKER_LOG", log_path, 1);
+	setenv("FAKE_WORKER_CTL", ctl_path, 1);
+
+	check_int(bbs_backend_phpbb_create(NULL, NULL) == NULL, 1, "NULL worker path rejected");
+	check_int(bbs_backend_phpbb_create("", NULL) == NULL, 1, "empty worker path rejected");
+	backend = bbs_backend_phpbb_create(script_path, "/tmp/fake_root");
+	check_int(backend != NULL, 1, "backend created");
+	if (backend == NULL)
+	{
+		return 1;
+	}
+
+	clear_log();
+	memset(&ping, 0, sizeof(ping));
+	check_int(bbs_backend_phpbb_ping(backend, &ping, err, sizeof(err)), 0, "ping succeeds");
+	check_str(ping.worker_version, "1.2.3", "worker version parsed");
+	check_str(ping.phpbb_version, "3.3.14", "phpbb version parsed");
+	check_str(ping.table_prefix, "phpbb_", "table prefix parsed");
+	check_int(ping.change_log_exists, 1, "change log flag parsed");
+	read_log();
+	check_contains(log_buf, "ROOT=/tmp/fake_root", "worker root environment passed");
+	check_contains(log_buf, "REQ={\"action\":\"ping\"}", "ping request serialized");
+
+	check_int(bbs_backend_phpbb_ping(backend, NULL, err, sizeof(err)), -1, "NULL ping output rejected");
+	check_str(err, "invalid_arg: ping is NULL", "NULL ping error reported");
+
+	clear_log();
+	check_int(bbs_backend_phpbb_ping(backend, &ping, err, sizeof(err)), 0, "second ping succeeds");
+	read_log();
+	check_not_contains(log_buf, "ROOT=", "persistent worker is not restarted for second ping");
+
+	write_ctl("fail");
+	clear_log();
+	check_int(bbs_backend_phpbb_ping(backend, &ping, err, sizeof(err)), -1, "worker error end record fails call");
+	check_str(err, "auth_failed: bad login", "worker error code and message reported");
+	read_log();
+	check_contains(log_buf, "REQ=", "failed request reached worker");
+	write_ctl("normal");
+	clear_log();
+	check_int(bbs_backend_phpbb_ping(backend, &ping, err, sizeof(err)), 0, "worker continues after error record");
+	read_log();
+	check_not_contains(log_buf, "ROOT=", "error record does not restart persistent worker");
+
+	printf("Testing #2: auth and JSON escaping ...\n");
+	clear_log();
+	memset(&user, 0, sizeof(user));
+	check_int(bbs_backend_phpbb_auth(backend, "u\"ser", "p\\w\n", "10.0.0.5", &user, err, sizeof(err)), 0,
+			  "auth succeeds");
+	check_int(user.uid, 42, "uid parsed");
+	check_str(user.username, "alice", "username parsed");
+	check_str(user.email, "alice@example.com", "email parsed");
+	check_str(user.timezone, "Asia/Shanghai", "timezone parsed");
+	check_int(user.user_type, 0, "user_type parsed");
+	check_int(user.group_id, 2, "group_id parsed");
+	check_int(user.user_posts, 9, "user_posts parsed");
+	read_log();
+	check_contains(log_buf, "\"username\":\"u\\\"ser\"", "username quote escaped");
+	check_contains(log_buf, "\"password\":\"p\\\\w\\n\"", "password backslash and newline escaped");
+	check_contains(log_buf, "\"client_ip\":\"10.0.0.5\"", "auth client ip serialized");
+	check_int(bbs_backend_phpbb_auth(NULL, "u", "p", "ip", &user, err, sizeof(err)), -1, "NULL backend rejected");
+	check_int(bbs_backend_phpbb_auth(backend, NULL, "p", "ip", &user, err, sizeof(err)), -1, "NULL username rejected");
+	check_int(bbs_backend_phpbb_auth(backend, "u", "p", "ip", NULL, err, sizeof(err)), -1, "NULL user output rejected");
+
+	printf("Testing #3: boards and callback abort ...\n");
+	clear_log();
+	memset(&board, 0, sizeof(board));
+	out_count = -1;
+	check_int(bbs_backend_phpbb_boards(backend, 0, "10.0.0.5", collect_board_cb, &board, &out_count,
+									  err, sizeof(err)), 0, "boards succeeds");
+	check_int(out_count, 1, "board count returned");
+	check_int(board.board_id, 2, "board id parsed");
+	check_int(board.parent_id, 1, "board parent parsed");
+	check_int(board.type, 1, "board forum type parsed");
+	check_int(board.status, 1, "board status parsed");
+	check_int(board.article_count, 5, "board article count parsed");
+	check_int(board.can_read, 1, "board can_read parsed");
+	check_int(board.can_post, 1, "board can_post parsed");
+	check_int(board.can_reply, 0, "board can_reply parsed");
+	check_int(board.can_moderate, 1, "board can_moderate parsed");
+	check_str(board.name, "Forum \"A\" 中", "board name unescaped");
+	read_log();
+	check_contains(log_buf, "\"action\":\"boards\",\"uid\":0,\"client_ip\":\"10.0.0.5\"", "boards request serialized");
+
+	check_int(bbs_backend_phpbb_boards(backend, 0, "10.0.0.5", abort_board_cb, NULL, NULL,
+									  err, sizeof(err)), -1, "callback abort fails boards");
+	check_str(err, "callback_aborted: record callback aborted", "callback abort error reported");
+	clear_log();
+	check_int(bbs_backend_phpbb_boards(backend, 0, "10.0.0.5", collect_board_cb, &board, &out_count,
+									  err, sizeof(err)), 0, "boards recovers after callback abort");
+	read_log();
+	check_contains(log_buf, "ROOT=", "worker restarted after callback abort");
+
+	printf("Testing #4: snapshot and changes ...\n");
+	clear_log();
+	memset(&collected, 0, sizeof(collected));
+	strncpy(cursor, "unused", sizeof(cursor) - 1);
+	has_more = -1;
+	count = -1;
+	check_int(bbs_backend_phpbb_snapshot(backend, "5", 2000, collect_article_cb, &collected,
+										 cursor, sizeof(cursor), &has_more, &count, err, sizeof(err)), 0,
+			  "snapshot succeeds");
+	check_int(count, 1, "snapshot record count");
+	check_int(has_more, 1, "snapshot has_more parsed");
+	check_str(cursor, "101", "snapshot next_cursor parsed");
+	check_int(collected.count, 1, "snapshot callback invoked once");
+	check_str(collected.articles[0].record_type, "article", "snapshot record type");
+	check_int(collected.articles[0].article_id, 10, "snapshot article id parsed");
+	check_int(collected.articles[0].thread_id, 10, "snapshot thread id parsed");
+	check_int(collected.articles[0].board_id, 2, "snapshot board id parsed");
+	check_int(collected.articles[0].parent_post_id, 10, "snapshot parent id parsed");
+	check_int(collected.articles[0].sub_dt, 1700000000L, "snapshot time parsed");
+	check_int(collected.articles[0].poster_id, 7, "snapshot poster id parsed");
+	check_str(collected.articles[0].revision, "r1", "snapshot revision parsed");
+	check_str(collected.articles[0].title, "Hello", "snapshot title parsed");
+	check_str(collected.articles[0].author, "bob", "snapshot author parsed");
+	check_str(collected.articles[0].sub_ip, "1.2.3.4", "snapshot ip parsed");
+	check_str(collected.articles[0].bbcode_uid, "u1", "snapshot uid parsed");
+	check_str(collected.content[0], "line1\nline2 \"q\" 中", "snapshot content unescaped");
+	read_log();
+	check_contains(log_buf, "\"action\":\"snapshot\",\"cursor\":\"5\",\"limit\":1000", "snapshot limit clamped");
+
+	clear_log();
+	memset(&collected, 0, sizeof(collected));
+	check_int(bbs_backend_phpbb_snapshot(backend, NULL, 0, NULL, NULL,
+										 cursor, sizeof(cursor), &has_more, &count, err, sizeof(err)), 0,
+			  "snapshot with defaults succeeds");
+	check_int(count, 1, "snapshot count is still reported without callback");
+	read_log();
+	check_contains(log_buf, "\"cursor\":\"0\",\"limit\":1000", "snapshot defaults cursor and limit");
+
+	clear_log();
+	memset(&collected, 0, sizeof(collected));
+	check_int(bbs_backend_phpbb_changes(backend, "101", 12, collect_article_cb, &collected,
+										cursor, sizeof(cursor), &has_more, &count, err, sizeof(err)), 0,
+			  "changes succeeds");
+	check_int(collected.count, 2, "changes callback invoked for each parsed line");
+	check_int(count, 2, "changes record count");
+	check_int(has_more, 0, "changes has_more parsed");
+	check_str(cursor, "205", "changes next_cursor parsed");
+	check_str(collected.articles[0].record_type, "change", "change record type");
+	check_int(collected.articles[0].article_id, 11, "change object_id overrides article_id");
+	check_int(collected.articles[0].parent_post_id, 10, "change parent_id parsed");
+	check_int(collected.articles[0].change_id, 77, "change id parsed");
+	check_str(collected.articles[0].action, "delete", "change action parsed");
+	check_str(collected.articles[0].entity, "post", "change entity parsed");
+	check_int(collected.articles[0].visible, 0, "change visible parsed");
+	check_int(collected.articles[0].content == NULL, 1, "missing content yields NULL");
+	check_str(collected.articles[1].record_type, "board", "non-article line passed through parser");
+	read_log();
+	check_contains(log_buf, "\"action\":\"changes\",\"cursor\":\"101\",\"limit\":12", "changes request serialized");
+
+	printf("Testing #5: cursor and online status ...\n");
+	clear_log();
+	check_int(bbs_backend_phpbb_cursor(backend, cursor, sizeof(cursor), err, sizeof(err)), 0, "cursor succeeds");
+	check_str(cursor, "777", "cursor value parsed");
+	read_log();
+	check_contains(log_buf, "\"action\":\"cursor\"", "cursor request serialized");
+	check_int(bbs_backend_phpbb_cursor(backend, NULL, sizeof(cursor), err, sizeof(err)), -1, "NULL cursor rejected");
+	check_str(err, "invalid_arg: cursor buffer is NULL", "NULL cursor error reported");
+
+	clear_log();
+	strncpy(out_session, "old", sizeof(out_session) - 1);
+	check_int(bbs_backend_phpbb_online_update(backend, 42, "sess0", "f1 \"x\"", 3, 123456, "10.0.0.8",
+											 out_session, sizeof(out_session), err, sizeof(err)), 0,
+			  "online update succeeds");
+	check_str(out_session, "sess123", "online session id parsed");
+	read_log();
+	check_contains(log_buf, "\"action\":\"online\",\"uid\":42,\"session_id\":\"sess0\",\"current_action\":\"f1 \\\"x\\\"\",\"forum_id\":3,\"start_time\":123456,\"client_ip\":\"10.0.0.8\"",
+				   "online update request serialized");
+	check_int(bbs_backend_phpbb_online_update(backend, 42, "", "", 0, 0, NULL,
+											 out_session, sizeof(out_session), err, sizeof(err)), -1,
+			  "NULL online client ip rejected");
+
+	clear_log();
+	check_int(bbs_backend_phpbb_online_delete(backend, 42, "sess123", "10.0.0.8", err, sizeof(err)), 0,
+			  "online delete succeeds");
+	read_log();
+	check_contains(log_buf, "\"action\":\"offline\",\"uid\":42,\"session_id\":\"sess123\",\"client_ip\":\"10.0.0.8\"",
+				   "online delete request serialized");
+	check_int(bbs_backend_phpbb_online_delete(backend, 42, "sess123", NULL, err, sizeof(err)), -1,
+			  "NULL offline client ip rejected");
+
+	printf("Testing #6: write operations and fetch ...\n");
+	clear_log();
+	memset(&reply, 0, sizeof(reply));
+	check_int(bbs_backend_phpbb_reply(backend, 42, 55, "Subj", "Body", "10.0.0.5", &reply, err, sizeof(err)), 0,
+			  "reply succeeds");
+	check_int(reply.post_id, 321, "reply post id parsed");
+	check_int(reply.topic_id, 55, "reply topic id parsed");
+	check_int(reply.forum_id, 2, "reply forum id parsed");
+	check_str(reply.revision, "rev9", "reply revision parsed");
+	check_str(reply.redirect, "/viewtopic.php?t=55", "reply redirect parsed");
+	read_log();
+	check_contains(log_buf, "\"action\":\"reply\",\"uid\":42,\"topic_id\":55,\"subject\":\"Subj\",\"message\":\"Body\",\"client_ip\":\"10.0.0.5\"",
+				   "reply request serialized");
+
+	clear_log();
+	check_int(bbs_backend_phpbb_reply_post(backend, 42, 77, "Subj", "Body", "10.0.0.5", &reply, err, sizeof(err)), 0,
+			  "reply_post succeeds");
+	read_log();
+	check_contains(log_buf, "\"action\":\"reply\",\"uid\":42,\"post_id\":77", "reply_post targets post id");
+	check_not_contains(log_buf, "\"topic_id\":", "reply_post omits topic id");
+
+	clear_log();
+	check_int(bbs_backend_phpbb_post(backend, 42, 2, "New", "Topic", "10.0.0.5", &reply, err, sizeof(err)), 0,
+			  "post succeeds");
+	read_log();
+	check_contains(log_buf, "\"action\":\"post\",\"uid\":42,\"forum_id\":2", "post targets forum id");
+
+	clear_log();
+	check_int(bbs_backend_phpbb_edit(backend, 42, 88, "Old", "Changed", "10.0.0.5", &reply, err, sizeof(err)), 0,
+			  "edit succeeds");
+	read_log();
+	check_contains(log_buf, "\"action\":\"edit\",\"uid\":42,\"post_id\":88", "edit targets post id");
+
+	clear_log();
+	check_int(bbs_backend_phpbb_delete(backend, 42, 99, "spam \"x\"", "10.0.0.5", &reply, err, sizeof(err)), 0,
+			  "delete succeeds");
+	read_log();
+	check_contains(log_buf, "\"action\":\"delete\",\"uid\":42,\"post_id\":99,\"subject\":\"\",\"message\":\"\",\"reason\":\"spam \\\"x\\\"\"",
+				   "delete request includes escaped reason");
+
+	memset(&post, 0, sizeof(post));
+	check_int(bbs_backend_phpbb_reply(backend, 42, 55, "Subj", NULL, "10.0.0.5", &reply, err, sizeof(err)), -1,
+			  "NULL message rejected");
+	check_str(err, "invalid_arg: NULL argument", "NULL message error reported");
+	check_int(bbs_backend_phpbb_reply(backend, 42, 55, "Subj", "Body", NULL, &reply, err, sizeof(err)), -1,
+			  "NULL client ip rejected");
+	check_int(bbs_backend_phpbb_reply(backend, 42, 55, "Subj", "Body", "ip", NULL, err, sizeof(err)), -1,
+			  "NULL reply output rejected");
+	check_int(bbs_backend_phpbb_fetch(backend, 0, &post, err, sizeof(err)), -1, "zero fetch post id rejected");
+	check_int(bbs_backend_phpbb_fetch(backend, 321, NULL, err, sizeof(err)), -1, "NULL fetch output rejected");
+
+	clear_log();
+	memset(&post, 0, sizeof(post));
+	check_int(bbs_backend_phpbb_fetch(backend, 321, &post, err, sizeof(err)), 0, "fetch succeeds");
+	check_int(post.post_id, 321, "fetch post id retained");
+	check_int(post.topic_id, 55, "fetch topic id parsed");
+	check_int(post.forum_id, 2, "fetch forum id parsed");
+	check_int(post.poster_id, 7, "fetch poster id parsed");
+	check_str(post.subject, "Subj", "fetch subject parsed");
+	check_str(post.revision, "revA", "fetch revision parsed");
+	check_str(post.content != NULL ? post.content : "", "body\n中\"", "fetch message unescaped");
+	free(post.content);
+	read_log();
+	check_contains(log_buf, "\"action\":\"fetch\",\"post_id\":321", "fetch request serialized");
+
+	printf("Testing #7: worker exit, restart and shared backend ...\n");
+	write_ctl("exit");
+	check_int(bbs_backend_phpbb_ping(backend, &ping, err, sizeof(err)), -1, "worker exit fails call");
+	check_int(strstr(err, "worker_exit") != NULL, 1, "worker exit error reported");
+	write_ctl("normal");
+	clear_log();
+	check_int(bbs_backend_phpbb_ping(backend, &ping, err, sizeof(err)), 0, "ping restarts exited worker");
+	read_log();
+	check_contains(log_buf, "ROOT=/tmp/fake_root", "restarted worker receives root environment");
+
+	bbs_backend_phpbb_destroy(backend);
+	bbs_backend_phpbb_destroy(NULL);
+
+	strncpy(BBS_phpbb_worker, script_path, sizeof(BBS_phpbb_worker) - 1);
+	strncpy(BBS_phpbb_root, "/tmp/shared_root", sizeof(BBS_phpbb_root) - 1);
+	write_ctl("normal");
+	clear_log();
+	shared = bbs_backend_phpbb_get_shared();
+	check_int(shared != NULL, 1, "shared backend created");
+	check_int(bbs_backend_phpbb_get_shared() == shared, 1, "shared backend reused");
+	check_int(bbs_backend_phpbb_ping(shared, &ping, err, sizeof(err)), 0, "shared backend ping succeeds");
+	read_log();
+	check_contains(log_buf, "ROOT=/tmp/shared_root", "shared backend passes root");
+	bbs_backend_phpbb_cleanup_shared();
+	bbs_backend_phpbb_cleanup_shared();
+	BBS_phpbb_worker[0] = '\0';
+	check_int(bbs_backend_phpbb_get_shared() == NULL, 1, "shared backend rejects empty worker path");
+
+	unlink(script_path);
+	unlink(log_path);
+	unlink(ctl_path);
+
+	printf("backend_phpbb_client: %d of %d checks passed\n", check_count - failed_count, check_count);
+	return failed_count == 0 ? 0 : 1;
+}

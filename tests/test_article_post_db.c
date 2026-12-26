@@ -48,8 +48,26 @@ static MYSQL *test_db_open(void)
 #define db_open() test_db_open()
 #define mysql_close(conn) ((void)(conn))
 #include <article_post.c>
+#include <backend_leafok_article.c>
 #undef db_open
 #undef mysql_close
+#include <backend_leafok_section.c>
+#include <backend_phpbb_section.c>
+
+// Section topology helpers are not exercised by the article post tests.
+ARTICLE *article_block_find_by_aid(int32_t aid)
+{
+	(void)aid;
+	return NULL;
+}
+
+int section_list_move_topic(SECTION_LIST *p_section_src, SECTION_LIST *p_section_dest, int32_t aid)
+{
+	(void)p_section_src;
+	(void)p_section_dest;
+	(void)aid;
+	return -1;
+}
 
 int screen_rows = 24;
 int screen_cols = 80;
