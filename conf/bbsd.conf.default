@@ -14,6 +14,17 @@ bbs_max_client 1000 # Keep it as low as possible for better performance
 bbs_max_client_per_ip 2
 bbs_start_dt 2003-12-31
 bbs_sys_id 1
+
+# Backend: leafok (default leafok_bbs MySQL schema) or phpbb (lbbs-connector-phpbb)
+backend leafok
+# phpBB backend paths (absolute paths, no spaces; used when backend phpbb)
+# phpbb_worker /path/to/lbbs-connector-phpbb/bin/lbbs-worker.php
+# phpbb_root /path/to/phpBB3
+phpbb_batch_limit 1000 # Records per phpBB snapshot/changes request (1-1000)
+
+section_list_load_interval 1 # Loader poll interval in seconds (1-3600)
+
+# db_* settings are used by the leafok backend; phpBB reads its config.php
 db_use_tls 0 # TLS over DB connection costs additional memory significantly
 db_host localhost
 db_username user

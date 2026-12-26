@@ -10,6 +10,8 @@
 
 强烈建议先完成 Web 版本的配置步骤，并确保这些功能正常工作。终端注册还依赖第 6.1 节所述的 leafok_bbs 邮件队列发送进程。
 
+如果要连接现有 phpBB 论坛而不是 leafok_bbs，可跳过 leafok_bbs 数据库初始化与邮件队列步骤，在完成通用的编译与安装步骤后按第 8.1 节配置。
+
 ## 1. 通用要求
 
 - gcc >= 13.3
@@ -91,15 +93,21 @@ cp utils/conf/db_conn.conf.php.default utils/conf/db_conn.conf.php
 
 ### bbsd.conf
 需要调整的关键设置：
-- `db_host`, `db_username`, `db_password`, `db_database`: MySQL 连接详情
+- `backend`: 后端实现，`leafok`（默认；也接受别名 `mysql`）或 `phpbb`
+- `db_host`, `db_username`, `db_password`, `db_database`: `leafok` 后端的 MySQL 连接详情；`backend phpbb` 从 phpBB 的 `config.php` 读取数据库设置
+- `phpbb_worker`, `phpbb_root`: phpBB 后端路径（见第 8.1 节）
+- `phpbb_batch_limit`: 每次 phpBB 快照/变更请求读取的记录数，`1`-`1000`（默认 `1000`）
+- `section_list_load_interval`: loader 轮询间隔（秒），`1`-`3600`（默认 `1`）
 - `bbs_server`, `bbs_port`, `bbs_ssh_port`: 网络设置
 - `bbs_ws_port`: 浏览器终端的 WebSocket 监听端口；`0` 表示不开放
 - `bbs_name`: 您的 BBS 名称
 - `bbs_max_client`: 最大并发连接数（根据服务器容量调整）
 
 ### db_conn.conf.php
-设置数据库连接参数：
+供第 8 节的 leafok_bbs 工具脚本使用；`bbsd` 不读取此文件。设置：
 - `$DB_hostname`, `$DB_username`, `$DB_password`, `$DB_database`
+
+`backend phpbb` 不需要此文件。
 
 ### bbsnet.conf & badwords.conf
 根据您的 BBS 策略进行审查和自定义。
@@ -118,9 +126,13 @@ cp utils/conf/db_conn.conf.php.default utils/conf/db_conn.conf.php
 * * * * * www-data /usr/bin/php /path/to/leafok_bbs/manage/send_mail_queue.php >/dev/null 2>&1
 ```
 
+此步骤仅在使用默认 `leafok` 后端时需要。使用 `backend phpbb` 时，帐号在 phpBB Web 端注册，终端注册已禁用。
+
 ## 7. 复制 MySQL CA 证书
 
 将 MySQL 服务器的 CA 证书文件复制到 `$LBBS_HOME_DIR/conf/ca_cert.pem`。
+
+仅当 LBBS 直接连接 leafok_bbs MySQL 数据库时需要。使用 `backend phpbb` 时，数据库连接由 PHP 按 phpBB 的 `config.php` 建立。
 
 ## 7.1 （可选）浏览器终端（WebSocket）
 
@@ -162,13 +174,71 @@ Debian/Ubuntu 用 `a2enmod proxy proxy_wstunnel headers` 启用同样的模块�
 
 ## 8. 生成菜单配置文件
 
-运行以下脚本以生成包含版块数据的菜单配置文件：
+使用默认 `leafok` 后端时，运行以下脚本以生成包含版块数据的菜单配置文件：
 
 ```bash
 sudo -u bbs php $LBBS_HOME_DIR/utils/bin/gen_section_menu.php
 sudo -u bbs php $LBBS_HOME_DIR/utils/bin/gen_ex_list.php
 sudo -u bbs php $LBBS_HOME_DIR/utils/bin/gen_top.php
 ```
+
+使用 `backend phpbb` 时，跳过上述三个脚本，按第 8.1 节用 `gen_section_menu_phpbb.php` 生成菜单。
+
+## 8.1 （可选）使用现有 phpBB 论坛作为后端
+
+phpBB 后端 POC 可让 LBBS 直接基于现有 phpBB 3.3.x 论坛提供服务，无需迁移数据，phpBB 数据库仍是唯一数据源。phpBB 扩展和常驻 CLI worker 位于独立的 `lbbs-connector-phpbb` 仓库（GPL-2.0-only）；LBBS 本身仍为 GPL-3.0-or-later，通过 JSON 行协议与 worker 通信。
+
+要求：
+
+- 已安装并可正常运行的 phpBB 3.3.x；
+- PHP CLI 具备 phpBB 所需扩展，菜单生成器还需要 `mbstring`；
+- 运行 `bbsd` 的 Unix 用户必须能够读取 worker 与 phpBB 文件（包括 `config.php`）并连接 phpBB 数据库；
+- `bbsd` 进程的 `PATH` 中可以找到 `php`。
+
+### 安装 connector 扩展
+
+将 `lbbs-connector-phpbb` 检出目录或发布包放到 `/path/to/lbbs-connector-phpbb`，然后在 phpBB 中启用扩展：
+
+```bash
+mkdir -p /path/to/phpBB3/ext/lbbs
+ln -s /path/to/lbbs-connector-phpbb/ext/lbbs/connector /path/to/phpBB3/ext/lbbs/connector
+cd /path/to/phpBB3
+php bin/phpbbcli.php extension:enable lbbs/connector
+php bin/phpbbcli.php cache:purge
+```
+
+如果无法使用符号链接，可将 `ext/lbbs/connector` 复制到 `/path/to/phpBB3/ext/lbbs/connector`。启用扩展会创建 `phpbb_lbbs_change_log` 表，并注册钩子记录供 LBBS 同步的帖子与主题变更。
+
+### 配置 bbsd.conf
+
+使用不含空格的绝对路径：
+
+```
+backend phpbb
+phpbb_worker /path/to/lbbs-connector-phpbb/bin/lbbs-worker.php
+phpbb_root /path/to/phpBB3
+phpbb_batch_limit 1000
+section_list_load_interval 1
+```
+
+`phpbb_root` 会以 `LBBS_PHPBB_ROOT` 环境变量传给 worker。`phpbb_batch_limit` 设置 loader 每次 worker 调用读取的快照或变更日志记录数（`1`-`1000`，默认 `1000`）。`section_list_load_interval` 设置 loader 轮询间隔（秒，`1`-`3600`，默认 `1`）。
+
+### 生成菜单配置
+
+phpBB 菜单生成器会随其它工具脚本一起安装为 `$LBBS_HOME_DIR/utils/bin/gen_section_menu_phpbb.php`。以 `bbs` 用户运行：
+
+```bash
+sudo -u bbs env \
+  LBBS_PHPBB_ROOT=/path/to/phpBB3 \
+  LBBS_PHPBB_WORKER=/path/to/lbbs-connector-phpbb/bin/lbbs-worker.php \
+  php $LBBS_HOME_DIR/utils/bin/gen_section_menu_phpbb.php
+```
+
+生成器需要 `mbstring`。未设置 `LBBS_PHPBB_WORKER` 时，它会查找 LBBS 同级目录下的 `../lbbs-connector-phpbb/bin/lbbs-worker.php`。它会按 phpBB 分类和版块重建主选单与版块列表（`sname` 为 `f<forum_id>`），保留与后端无关的静态菜单，并将 phpBB 模式下不可用的顶层入口标记为 `@UNAVAILABLE`。新增、重命名、删除 phpBB 版块或调整权限后需重新运行。
+
+phpBB 模式的行为与限制见 [README.zh_CN.md](README.zh_CN.md#phpbb-后端poc)。
+
+之后继续第 9、10 节创建 SSH 密钥并启动 `bbsd`。
 
 ## 9. 创建 SSH2 证书
 

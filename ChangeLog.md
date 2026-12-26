@@ -2,6 +2,14 @@
 
 The Chinese version of this changelog is available at [ChangeLog.zh_CN.md](ChangeLog.zh_CN.md).
 
+## 2026-12-26 v1.15
+
+### Major Features Added
+
+1. Add a pluggable backend layer for article, loader, login, session and feature operations, keeping the original leafok_bbs MySQL implementation as the `leafok` backend.
+2. Add a POC phpBB backend (`backend phpbb`) driven by the separate `lbbs-connector-phpbb` phpBB extension and persistent CLI worker, with the phpBB database kept as the single source of truth.
+3. Support phpBB terminal login and SSH authentication, online-status updates, forum sections, the initial article snapshot and change-log polling, plus posting, replying, editing and deletion through phpBB APIs.
+
 ## 2026-12-22 v1.14
 
 ### Major Features Added

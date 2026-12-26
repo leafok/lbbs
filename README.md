@@ -31,6 +31,21 @@ The terminal server reads the same database as the web site, and keeps the artic
 10. systemd service, logrotate drop-in and Docker deployment.
 11. A WebSocket listener for a browser terminal (`bbs_ws_port`, closed until set), served through the site's `/wss` path; the page ships with leafok_bbs under `term/`.
 
+## phpBB Backend (POC)
+
+LBBS can also serve an existing phpBB 3.3.x board without migrating its data. The phpBB database remains the single source of truth; a separate `lbbs-connector-phpbb` extension and persistent CLI worker expose it to LBBS through the `backend phpbb` setting. See Section 8.1 of [INSTALL.md](INSTALL.md) for installation and configuration.
+
+### Behaviour and limitations
+
+- Users sign in with their phpBB account over Telnet or SSH; `guest` is available. Terminal registration (`new`) and profile editing are disabled and direct users to the phpBB Web site.
+- Section/article browsing, the initial snapshot and change-log based incremental updates (including first-post reroot, split/merge and topic moves), posting, replying, editing and deleting are supported through phpBB APIs with the phpBB user's permissions and the terminal client IP.
+- Online status is written to phpBB's sessions table and user last-active time.
+- LBBS-native features unavailable in phpBB mode return "该功能在当前后台模式下不可用" (unavailable in the current backend mode): favorites, private mail, user list, user search, friends, profile editing, excerption and Top 10. The generated menu marks the corresponding top-menu entries.
+- phpBB post text/BBCode is converted for display in LBBS. Writes are sent to phpBB as entered; LBBS does not translate LML to BBCode.
+- Each loader or session process starts its own persistent worker on demand and stops it when the parent exits; there is no shared worker daemon or thread pool in this POC.
+- `phpbb_lbbs_change_log` rows are appended by the extension and are not pruned automatically in this POC.
+- After a bulk import or large data change in phpBB, run `ANALYZE TABLE <prefix>posts, <prefix>topics, <prefix>users, <prefix>forums;` so MySQL has fresh statistics for the loader's initial snapshot query.
+
 ## System Requirements
 
 1. GNU C Compiler (version 13.3 or higher)

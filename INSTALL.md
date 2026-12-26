@@ -10,6 +10,8 @@ Follow the instructions in [leafok_bbs](https://github.com/leafok/leafok_bbs) RE
 
 It is highly recommended to complete the web version configuration steps first and ensure those features work properly. Terminal registration also depends on the leafok_bbs mail queue worker described in Section 6.1.
 
+If you are connecting an existing phpBB board instead of leafok_bbs, skip the leafok_bbs database initialization and mail-queue setup and follow Section 8.1 after the common build and install steps.
+
 ## 1. Common Requirements
 
 - gcc >= 13.3
@@ -91,15 +93,21 @@ Then edit each file to match your environment:
 
 ### bbsd.conf
 Key settings to adjust:
-- `db_host`, `db_username`, `db_password`, `db_database`: MySQL connection details
+- `backend`: backend implementation, `leafok` (default; `mysql` is accepted as an alias) or `phpbb`
+- `db_host`, `db_username`, `db_password`, `db_database`: MySQL connection details for the `leafok` backend; `backend phpbb` reads its database settings from phpBB's `config.php`
+- `phpbb_worker`, `phpbb_root`: phpBB backend paths (see Section 8.1)
+- `phpbb_batch_limit`: records per phpBB snapshot/change request, `1`-`1000` (default `1000`)
+- `section_list_load_interval`: loader poll interval in seconds, `1`-`3600` (default `1`)
 - `bbs_server`, `bbs_port`, `bbs_ssh_port`: Network settings
 - `bbs_ws_port`: WebSocket listener for the browser terminal; `0` keeps it closed
 - `bbs_name`: Your BBS name
 - `bbs_max_client`: Maximum concurrent connections (adjust based on server capacity)
 
 ### db_conn.conf.php
-Set the database connection parameters:
+Used by the leafok_bbs utility scripts in Section 8; `bbsd` does not read this file. Set:
 - `$DB_hostname`, `$DB_username`, `$DB_password`, `$DB_database`
+
+This file is not required for `backend phpbb`.
 
 ### bbsnet.conf & badwords.conf
 Review and customize as needed for your BBS policies.
@@ -119,9 +127,13 @@ Run leafok_bbs `manage/send_mail_queue.php` periodically as the web server user,
 * * * * * www-data /usr/bin/php /path/to/leafok_bbs/manage/send_mail_queue.php >/dev/null 2>&1
 ```
 
+This is only needed with the default `leafok` backend. With `backend phpbb`, accounts are registered on the phpBB Web site and terminal registration is disabled.
+
 ## 7. Copy MySQL CA Certificate
 
 Copy the MySQL server's CA certificate file to `$LBBS_HOME_DIR/conf/ca_cert.pem`.
+
+This is only needed when LBBS connects to the leafok_bbs MySQL database directly. With `backend phpbb`, database connections are made by PHP from phpBB's `config.php`.
 
 ## 7.1 (Optional) Browser Terminal over WebSocket
 
@@ -168,13 +180,71 @@ this mode.
 
 ## 8. Generate Menu Configuration Files
 
-Run the following scripts to generate menu configuration files with section data:
+With the default `leafok` backend, run the following scripts to generate menu configuration files with section data:
 
 ```bash
 sudo -u bbs php $LBBS_HOME_DIR/utils/bin/gen_section_menu.php
 sudo -u bbs php $LBBS_HOME_DIR/utils/bin/gen_ex_list.php
 sudo -u bbs php $LBBS_HOME_DIR/utils/bin/gen_top.php
 ```
+
+With `backend phpbb`, skip these three scripts and generate the menu with `gen_section_menu_phpbb.php` as described in Section 8.1.
+
+## 8.1 (Optional) Use an Existing phpBB Board as the Backend
+
+The POC phpBB backend lets LBBS serve an existing phpBB 3.3.x board without migrating its data. The phpBB database remains the single source of truth. The phpBB extension and persistent CLI worker live in the separate `lbbs-connector-phpbb` repository (GPL-2.0-only); LBBS itself remains GPL-3.0-or-later and communicates with the worker over its JSON line protocol.
+
+Requirements:
+
+- a working phpBB 3.3.x installation;
+- PHP CLI with the same extensions as phpBB, plus `mbstring` for the menu generator;
+- the Unix user running `bbsd` must be able to read the worker and phpBB files (including `config.php`) and connect to the phpBB database;
+- `php` must be in the `PATH` of the `bbsd` process.
+
+### Install the connector extension
+
+Place the `lbbs-connector-phpbb` checkout or release at `/path/to/lbbs-connector-phpbb`, then enable its extension in phpBB:
+
+```bash
+mkdir -p /path/to/phpBB3/ext/lbbs
+ln -s /path/to/lbbs-connector-phpbb/ext/lbbs/connector /path/to/phpBB3/ext/lbbs/connector
+cd /path/to/phpBB3
+php bin/phpbbcli.php extension:enable lbbs/connector
+php bin/phpbbcli.php cache:purge
+```
+
+If symbolic links are not practical, copy `ext/lbbs/connector` to `/path/to/phpBB3/ext/lbbs/connector` instead. Enabling the extension creates the `phpbb_lbbs_change_log` table and registers hooks that record post and topic mutations for LBBS.
+
+### Configure bbsd.conf
+
+Use absolute paths without spaces:
+
+```
+backend phpbb
+phpbb_worker /path/to/lbbs-connector-phpbb/bin/lbbs-worker.php
+phpbb_root /path/to/phpBB3
+phpbb_batch_limit 1000
+section_list_load_interval 1
+```
+
+`phpbb_root` is passed to the worker as `LBBS_PHPBB_ROOT`. `phpbb_batch_limit` sets how many snapshot or change-log records the loader requests per worker call (`1`-`1000`, default `1000`). `section_list_load_interval` sets the loader polling interval in seconds (`1`-`3600`, default `1`).
+
+### Generate the menu configuration
+
+The phpBB menu generator is installed with the other utilities as `$LBBS_HOME_DIR/utils/bin/gen_section_menu_phpbb.php`. Run it as the `bbs` user:
+
+```bash
+sudo -u bbs env \
+  LBBS_PHPBB_ROOT=/path/to/phpBB3 \
+  LBBS_PHPBB_WORKER=/path/to/lbbs-connector-phpbb/bin/lbbs-worker.php \
+  php $LBBS_HOME_DIR/utils/bin/gen_section_menu_phpbb.php
+```
+
+The generator requires `mbstring`. If `LBBS_PHPBB_WORKER` is omitted, it looks for `../lbbs-connector-phpbb/bin/lbbs-worker.php` next to the LBBS directory. It rebuilds the top menu and forum lists from phpBB categories and forums (`sname` is `f<forum_id>`), keeps the backend-independent static menus, and marks phpBB-unavailable top-level entries with `@UNAVAILABLE`. Re-run it after adding, renaming or removing phpBB forums or changing their permissions.
+
+See [README.md](README.md#phpbb-backend-poc) for the behaviour and limitations of phpBB mode.
+
+Then continue with Steps 9 and 10 to create SSH keys and start `bbsd`.
 
 ## 9. Create SSH2 Certificates
 

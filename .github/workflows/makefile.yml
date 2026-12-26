@@ -5,7 +5,7 @@ on:
     branches:
       - "main"
       - "v*.*"
-      - "innbbsd"
+      - "POC_connector"
   pull_request:
     branches:
       - "main"

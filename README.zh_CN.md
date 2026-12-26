@@ -31,6 +31,21 @@
 10. 支持 systemd 服务、logrotate 配置片段与 Docker 部署。
 11. 面向浏览器的 WebSocket 终端（`bbs_ws_port`，未配置时不开放），经站点的 `/wss` 路径接入；页面随 leafok_bbs 的 `term/` 目录提供。
 
+## phpBB 后端（POC）
+
+LBBS 也可以直接基于现有 phpBB 3.3.x 论坛提供服务，无需迁移数据：phpBB 数据库仍是唯一数据源，独立的 `lbbs-connector-phpbb` 扩展与常驻 CLI worker 通过 `backend phpbb` 配置向 LBBS 提供数据。安装与配置见 [INSTALL.zh_CN.md](INSTALL.zh_CN.md) 第 8.1 节。
+
+### 行为与限制
+
+- 用户通过 Telnet 或 SSH 使用 phpBB 帐号登录，可使用 `guest`。终端注册（`new`）与资料修改已禁用，并提示用户前往 phpBB Web 端操作。
+- 支持版块/文章浏览，以及初始快照及基于变更日志的增量更新（包括首帖重新定根、拆分/合并与主题移动），并通过 phpBB API 按 phpBB 用户权限及终端客户端 IP 进行发帖、回复、修改和删除。
+- 在线状态写入 phpBB 的会话表与用户最后活动时间。
+- phpBB 模式下不可用的 LBBS 原生功能会提示“该功能在当前后台模式下不可用”：收藏夹、站内信件、用户列表、用户搜索、好友、资料修改、精华区和十大热门话题。生成的菜单会标记对应的顶层入口。
+- phpBB 的帖子文本/BBCode 会转换后显示在 LBBS 中；写入内容按输入原样提交给 phpBB，LBBS 不做 LML 到 BBCode 的转换。
+- 每个 loader 或会话进程按需启动自己的常驻 worker，并在父进程退出时结束；此 POC 尚无共享 worker 守护进程/线程池。
+- 扩展会向 `phpbb_lbbs_change_log` 追加记录，此 POC 不会自动清理。
+- 在 phpBB 中批量导入或大量修改数据后，执行 `ANALYZE TABLE <prefix>posts, <prefix>topics, <prefix>users, <prefix>forums;`，以保证 MySQL 对 loader 初始快照查询有最新统计信息。
+
 ## 系统需求
 
 1. GNU C 编译器 (版本 13.3 或更高)
