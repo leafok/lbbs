@@ -1591,7 +1591,7 @@ int section_list_move_topic(SECTION_LIST *p_section_src, SECTION_LIST *p_section
 
 	dest_article_count_old = p_section_dest->article_count;
 	move_counter = 0;
-	first_inserted_aid_dest = p_article->aid;
+	first_inserted_aid_dest = 0;
 
 	do
 	{
@@ -1656,6 +1656,11 @@ int section_list_move_topic(SECTION_LIST *p_section_src, SECTION_LIST *p_section
 				}
 			}
 
+			if (p_section_dest->p_article_head == p_article)
+			{
+				p_section_dest->p_page_first_article[0] = p_article;
+			}
+
 			p_article->p_prior = p_next->p_prior;
 			p_article->p_next = p_next;
 			p_next->p_prior->p_next = p_article;
@@ -1691,6 +1696,11 @@ int section_list_move_topic(SECTION_LIST *p_section_src, SECTION_LIST *p_section
 			p_section_dest->last_page_visible_article_count = (p_article->visible ? 1 : 0);
 		}
 
+		if (first_inserted_aid_dest == 0 || p_article->aid < first_inserted_aid_dest)
+		{
+			first_inserted_aid_dest = p_article->aid;
+		}
+
 		p_article = p_article->p_topic_next;
 
 		move_counter++;
@@ -1703,7 +1713,7 @@ int section_list_move_topic(SECTION_LIST *p_section_src, SECTION_LIST *p_section
 						  p_section_dest->sid, first_inserted_aid_dest);
 			}
 
-			first_inserted_aid_dest = p_article->aid;
+			first_inserted_aid_dest = 0;
 		}
 	} while (p_article->aid != aid);
 
@@ -1720,7 +1730,7 @@ int section_list_move_topic(SECTION_LIST *p_section_src, SECTION_LIST *p_section
 				  p_section_src->sid, last_unaffected_aid_src, aid);
 	}
 
-	if (move_counter % CALCULATE_PAGE_THRESHOLD != 0)
+	if (first_inserted_aid_dest > 0)
 	{
 		// Re-calculate pages of desc section
 		if (section_list_calculate_page(p_section_dest, first_inserted_aid_dest) < 0)

@@ -10,6 +10,7 @@
 #include "config.h"
 #endif
 
+#include "backend.h"
 #include "bbs.h"
 #include "common.h"
 #include "editor.h"
@@ -1888,9 +1889,11 @@ static void editor_render_line(const EDITOR_DATA *p_editor_data, const EDITOR_VI
 static void editor_preview(const EDITOR_DATA *p_editor_data, const EDITOR_VIEW *p_view)
 {
 	char *p_src = NULL;
+	char *p_lml = NULL;
 	char *p_render = NULL;
 	long *p_offsets = NULL;
 	long src_len = 0;
+	size_t lml_buf_size;
 	long first_line;
 	long cut;
 	long rendered_top = 0;
@@ -1907,11 +1910,13 @@ static void editor_preview(const EDITOR_DATA *p_editor_data, const EDITOR_VIEW *
 		src_len += p_editor_data->display_line_lengths[i];
 	}
 
+	lml_buf_size = (size_t)src_len * 2 + 64;
 	p_src = malloc((size_t)src_len + 1);
+	p_lml = malloc(lml_buf_size);
 	p_render = malloc(ARTICLE_CONTENT_MAX_LEN);
 	p_offsets = malloc(sizeof(long) * MAX_SPLIT_FILE_LINES);
 
-	if (p_src == NULL || p_render == NULL || p_offsets == NULL)
+	if (p_src == NULL || p_lml == NULL || p_render == NULL || p_offsets == NULL)
 	{
 		log_error("editor_preview() out of memory");
 		goto cleanup;
@@ -1951,8 +1956,20 @@ static void editor_preview(const EDITOR_DATA *p_editor_data, const EDITOR_VIEW *
 	{
 		saved = p_src[cut];
 		p_src[cut] = '\0';
-		rendered_top = lml_render(p_src, p_render, ARTICLE_CONTENT_MAX_LEN, screen_cols, 0);
+		if (bbs_backend_content_to_lml(p_src, p_lml, lml_buf_size) < 0)
+		{
+			p_src[cut] = saved;
+			log_error("editor_preview() content_to_lml error");
+			goto cleanup;
+		}
+		rendered_top = lml_render(p_lml, p_render, ARTICLE_CONTENT_MAX_LEN, screen_cols, 0);
 		p_src[cut] = saved;
+	}
+
+	if (bbs_backend_content_to_lml(p_src, p_lml, lml_buf_size) < 0)
+	{
+		log_error("editor_preview() content_to_lml error");
+		goto cleanup;
 	}
 
 	// A full first page ends with a line feed on the region's bottom margin, which would scroll
@@ -1964,7 +1981,7 @@ static void editor_preview(const EDITOR_DATA *p_editor_data, const EDITOR_VIEW *
 
 	for (;;)
 	{
-		if (lml_render(p_src, p_render, ARTICLE_CONTENT_MAX_LEN, screen_cols, 0) < 0)
+		if (lml_render(p_lml, p_render, ARTICLE_CONTENT_MAX_LEN, screen_cols, 0) < 0)
 		{
 			log_error("editor_preview() lml_render error");
 			break;
@@ -2007,7 +2024,7 @@ static void editor_preview(const EDITOR_DATA *p_editor_data, const EDITOR_VIEW *
 			TEXT_META meta;
 
 			text_meta_init(&meta);
-			text_meta_extract_articles(&meta, p_src);
+			text_meta_extract_articles(&meta, p_lml);
 			link_page_show(&meta);
 			ret = KEY_RESIZE;
 		}
@@ -2027,6 +2044,7 @@ cleanup:
 
 	free(p_offsets);
 	free(p_render);
+	free(p_lml);
 	free(p_src);
 }
 

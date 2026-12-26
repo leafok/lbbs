@@ -12,12 +12,12 @@
 
 #include "article_favor.h"
 #include "article_view_log.h"
+#include "backend.h"
 #include "bbs.h"
 #include "bbs_cmd.h"
 #include "bbs_main.h"
 #include "bwf.h"
 #include "common.h"
-#include "database.h"
 #include "deny_reg.h"
 #include "editor.h"
 #include "io.h"
@@ -106,73 +106,6 @@ int bbs_welcome(void)
 		   BBS_max_user_count, BBS_start_dt, u_login_count);
 
 	iflush();
-
-	return 0;
-}
-
-int bbs_logout_db(MYSQL *db)
-{
-	int own_db = 0;
-
-	if (db == NULL)
-	{
-		db = db_open();
-		if (db == NULL)
-		{
-			return -1;
-		}
-		own_db = 1;
-	}
-
-	if (user_online_exp(db) < 0)
-	{
-		if (own_db)
-		{
-			mysql_close(db);
-		}
-		return -2;
-	}
-
-	if (own_db)
-	{
-		mysql_close(db);
-	}
-
-	display_file(DATA_GOODBYE, 1);
-
-	log_common("User [%s] (uid=%d) logout, idle for %ld seconds since last input",
-			   BBS_username, BBS_priv.uid, time(NULL) - BBS_last_access_tm);
-
-	return 0;
-}
-
-int bbs_session_cleanup_db(MYSQL *db)
-{
-	int own_db = 0;
-
-	if (db == NULL)
-	{
-		db = db_open();
-		if (db == NULL)
-		{
-			return -1;
-		}
-		own_db = 1;
-	}
-
-	if (user_online_del(db) < 0)
-	{
-		if (own_db)
-		{
-			mysql_close(db);
-		}
-		return -2;
-	}
-
-	if (own_db)
-	{
-		mysql_close(db);
-	}
 
 	return 0;
 }
@@ -349,8 +282,6 @@ int bbs_charset_select(void)
 int bbs_main(void)
 {
 	struct sigaction act = {0};
-	char msg[LINE_BUFFER_LEN];
-	MYSQL *db = NULL;
 
 	// Set signal handler
 	act.sa_handler = SIG_IGN;
@@ -445,30 +376,7 @@ int bbs_main(void)
 	}
 
 	// One connection covers authentication, post-login loads and the initial action update
-	if ((db = db_open()) == NULL)
-	{
-		log_error("db_open() error");
-		goto cleanup;
-	}
-
-	// User login
-	if (SSH_v2)
-	{
-		if (user_password_change_required())
-		{
-			user_change_temp_password();
-			goto cleanup;
-		}
-		if (BBS_register_pending)
-		{
-			BBS_register_pending = 0;
-			user_register();
-			goto cleanup;
-		}
-		snprintf(msg, sizeof(msg), "\033[1m%s 欢迎使用ssh方式访问 \033[1;33m按任意键继续...\033[m", BBS_username);
-		press_any_key_ex(msg, 60);
-	}
-	else if (bbs_login_db(db) < 0)
+	if (bbs_backend_login() < 0)
 	{
 		goto cleanup;
 	}
@@ -478,7 +386,7 @@ int bbs_main(void)
 	// Check EULA update status
 	if (BBS_update_eula)
 	{
-		user_update_agreement();
+		bbs_backend_update_agreement();
 		goto cleanup;
 	}
 
@@ -489,34 +397,10 @@ int bbs_main(void)
 		goto cleanup;
 	}
 
-	// Load article view log
-	if (article_view_log_load_db(db, BBS_priv.uid, &BBS_article_view_log, 0) < 0)
+	if (bbs_backend_session_load() < 0)
 	{
-		log_error("article_view_log_load() error");
 		goto cleanup;
 	}
-
-	// Load article favorite
-	if (article_favor_load_db(db, BBS_priv.uid, &BBS_article_favor, 0) < 0)
-	{
-		log_error("article_favor_load() error");
-		goto cleanup;
-	}
-
-	// Load user friends
-	if (user_friend_load_db(db, BBS_priv.uid, &BBS_user_friend, 0) < 0)
-	{
-		log_error("user_friend_load() error");
-		goto cleanup;
-	}
-
-	if (user_online_update_db(db, "MENU") < 0)
-	{
-		log_error("user_online_update_db(MENU) error");
-	}
-
-	mysql_close(db);
-	db = NULL;
 #if defined(__GLIBC__)
 	(void)malloc_trim(0);
 #endif
@@ -531,14 +415,8 @@ int bbs_main(void)
 	// Main
 	bbs_center();
 
-	// Logout and the saves before session cleanup share one connection
-	if ((db = db_open()) == NULL)
-	{
-		log_error("db_open() error");
-	}
-
-	// Logout
-	bbs_logout_db(db);
+	// Logout and the saves before session cleanup
+	bbs_backend_session_save();
 
 	// Save section aid locations
 	if (section_aid_locations_save(BBS_priv.uid) < 0)
@@ -546,33 +424,13 @@ int bbs_main(void)
 		log_error("article_view_log_save() error");
 	}
 
-	// Save incremental article view log
-	if (article_view_log_save_inc_db(db, &BBS_article_view_log) < 0)
-	{
-		log_error("article_view_log_save_inc() error");
-	}
-
-	// Save incremental article favorite
-	if (article_favor_save_inc_db(db, &BBS_article_favor) < 0)
-	{
-		log_error("article_favor_save_inc() error");
-	}
-
-	// Save incremental user friends
-	if (user_friend_save_inc_db(db, &BBS_user_friend) < 0)
-	{
-		log_error("user_friend_save_inc() error");
-	}
+	display_file(DATA_GOODBYE, 1);
+	log_common("User [%s] (uid=%d) logout, idle for %ld seconds since last input",
+			   BBS_username, BBS_priv.uid, time(NULL) - BBS_last_access_tm);
 
 cleanup:
 	// Cleanup session
-	bbs_session_cleanup_db(db);
-
-	if (db != NULL)
-	{
-		mysql_close(db);
-		db = NULL;
-	}
+	bbs_backend_session_cleanup();
 
 	// Cleanup iconv
 	io_conv_cleanup();

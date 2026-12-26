@@ -16,6 +16,7 @@
 #include "article_post.h"
 #include "article_view_log.h"
 #include "article_del.h"
+#include "backend.h"
 #include "common.h"
 #include "io.h"
 #include "log.h"
@@ -1415,7 +1416,11 @@ int section_list_display(const char *sname, int32_t aid)
 			}
 			break;
 		case QUERY_USER:
-			if ((ret = query_user_info_by_uid(p_articles[selected_index]->uid, &user_info, user_intro, sizeof(user_intro))) < 0)
+			if (!bbs_backend_feature_available(BBS_BACKEND_FEATURE_USER_LIST))
+			{
+				feature_unavailable(NULL);
+			}
+			else if ((ret = query_user_info_by_uid(p_articles[selected_index]->uid, &user_info, user_intro, sizeof(user_intro))) < 0)
 			{
 				log_error("query_user_info_by_uid(uid=%d) error", p_articles[selected_index]->uid);
 				return -2;
@@ -1438,6 +1443,11 @@ int section_list_display(const char *sname, int32_t aid)
 			}
 			break;
 		case SET_FAVOR_ARTICLE:
+			if (!bbs_backend_feature_available(BBS_BACKEND_FEATURE_FAVOR))
+			{
+				feature_unavailable(NULL);
+				break;
+			}
 			ret = article_favor_set(p_articles[selected_index]->tid == 0
 										? p_articles[selected_index]->aid
 										: p_articles[selected_index]->tid,
@@ -1460,6 +1470,11 @@ int section_list_display(const char *sname, int32_t aid)
 			}
 			break;
 		case UNSET_FAVOR_ARTICLE:
+			if (!bbs_backend_feature_available(BBS_BACKEND_FEATURE_FAVOR))
+			{
+				feature_unavailable(NULL);
+				break;
+			}
 			ret = article_favor_set(p_articles[selected_index]->tid == 0
 										? p_articles[selected_index]->aid
 										: p_articles[selected_index]->tid,
@@ -1471,6 +1486,11 @@ int section_list_display(const char *sname, int32_t aid)
 			}
 			break;
 		case SET_EXCERPTION_ARTICLE:
+			if (!bbs_backend_feature_available(BBS_BACKEND_FEATURE_EXCERPTION))
+			{
+				feature_unavailable(NULL);
+				break;
+			}
 			if (checkpriv(&BBS_priv, p_section->sid, S_POST | S_MAN_S))
 			{
 				excerption_toggle = (article_excerption_of(p_articles[selected_index]) ? 0 : 1);
@@ -1733,7 +1753,14 @@ int section_list_display(const char *sname, int32_t aid)
 			}
 			break;
 		case SEARCH_USER:
-			user_list_search();
+			if (bbs_backend_feature_available(BBS_BACKEND_FEATURE_USER_SEARCH))
+			{
+				user_list_search();
+			}
+			else
+			{
+				feature_unavailable(NULL);
+			}
 			if (section_list_draw_screen(sname, stitle, master_list, display_nickname) < 0)
 			{
 				log_error("section_list_draw_screen() error");
@@ -1750,7 +1777,11 @@ int section_list_display(const char *sname, int32_t aid)
 			}
 			break;
 		case VIEW_EX_DIR:
-			if (section_list_ex_dir_display(p_section) < 0)
+			if (!bbs_backend_feature_available(BBS_BACKEND_FEATURE_EXCERPTION))
+			{
+				feature_unavailable(NULL);
+			}
+			else if (section_list_ex_dir_display(p_section) < 0)
 			{
 				log_error("section_list_ex_dir_display(sid=%d) error", p_section->sid);
 			}

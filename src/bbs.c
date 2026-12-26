@@ -48,7 +48,12 @@ int INND_timeout = INND_timeout_default;
 int INND_peer_idle = INND_peer_idle_default;
 int INND_max_article = INND_max_article_default;
 
-const int BBS_section_list_load_interval = 1; // second
+int BBS_backend = BBS_backend_leafok;
+char BBS_phpbb_worker[BBS_backend_path_max_len] = "";
+char BBS_phpbb_root[BBS_backend_path_max_len] = "";
+int BBS_phpbb_batch_limit = BBS_phpbb_batch_limit_default;
+
+int BBS_section_list_load_interval = 1; // second
 
 // User
 const int BBS_user_list_load_interval = 60;		  // 1 minute

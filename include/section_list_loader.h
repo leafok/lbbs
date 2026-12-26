@@ -23,24 +23,6 @@ enum section_list_loader_constant_t
 
 extern int section_list_loader_pid;
 
-extern int load_section_config_from_db(int update_gen_ex);
-
-// Input global_lock = 0 : lock / unlock corresponding section per article
-//                     1 : lock / unlock all sections per invocation
-// Return on success : 0 when the load is complete (count is returned through p_article_count)
-//                     APPEND_ARTICLES_RETRY when the next call can continue loading
-//           failure : lock / unlock error (-1)
-//                   : unknown section found (ERR_UNKNOWN_SECTION)
-extern int append_articles_from_db(int32_t start_aid, int global_lock, int article_count_limit,
-								   int *p_article_count);
-
-extern int set_last_article_op_log_from_db(void);
-
-// Return on success : count of appended articles (>= 0)
-//           failure : lock / unlock error (-1)
-//                   : unknown section found (ERR_UNKNOWN_SECTION)
-extern int apply_article_op_log_from_db(int op_count_limit);
-
 extern int section_list_loader_launch(void);
 
 // Return on success : 0

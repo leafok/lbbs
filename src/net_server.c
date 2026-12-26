@@ -10,11 +10,11 @@
 #include "config.h"
 #endif
 
+#include "backend.h"
 #include "bbs.h"
 #include "bbs_main.h"
 #include "bwf.h"
 #include "common.h"
-#include "database.h"
 #include "deny_reg.h"
 #include "file_loader.h"
 #include "hash_dict.h"
@@ -123,7 +123,6 @@ static ssh_bind sshbind;
 
 static HASH_DICT *hash_dict_pid_sockaddr = NULL;
 static HASH_DICT *hash_dict_sockaddr_count = NULL;
-static MYSQL *ssh_auth_db = NULL;
 
 static const char SFTP_SERVER_PATH[] = "/usr/lib/sftp-server";
 
@@ -140,37 +139,7 @@ static int auth_password(ssh_session session, const char *user,
 	}
 	else
 	{
-		if (ssh_auth_db == NULL)
-		{
-			ssh_auth_db = db_open();
-		}
-		if (ssh_auth_db == NULL)
-		{
-			ret = -1;
-		}
-		else if (strcmp(user, "guest") == 0)
-		{
-			ret = load_guest_info_db(ssh_auth_db);
-		}
-		else
-		{
-			ret = check_user_db(ssh_auth_db, user, password);
-			if (ret == 3) // Temporary password must be changed before login
-			{
-				ret = 0;
-			}
-			else if (ret == 2) // Enforce update user agreement
-			{
-				BBS_update_eula = 1;
-				ret = 0;
-			}
-		}
-
-		if (ret < 0 && ssh_auth_db != NULL)
-		{
-			mysql_close(ssh_auth_db);
-			ssh_auth_db = NULL;
-		}
+		ret = bbs_backend_ssh_auth(user, password);
 	}
 
 	if (ret == 0)
@@ -490,11 +459,7 @@ static int fork_server(void)
 			goto cleanup;
 		}
 
-		if (ssh_auth_db != NULL)
-		{
-			mysql_close(ssh_auth_db);
-			ssh_auth_db = NULL;
-		}
+		bbs_backend_ssh_cleanup();
 
 		ssh_set_channel_callbacks(SSH_channel, &channel_cb);
 
@@ -597,11 +562,7 @@ cleanup:
 	// Child process exit
 	SYS_server_exit = 1;
 
-	if (ssh_auth_db != NULL)
-	{
-		mysql_close(ssh_auth_db);
-		ssh_auth_db = NULL;
-	}
+	bbs_backend_ssh_cleanup();
 
 	if (SSH_v2)
 	{
@@ -1133,9 +1094,9 @@ int net_server(const char *hostaddr, in_port_t port[])
 			}
 
 			// Load section config and gen_ex
-			if (load_section_config_from_db(1) < 0)
+			if (bbs_backend_loader_load_sections(1) < 0)
 			{
-				log_error("load_section_config_from_db(1) error");
+				log_error("bbs_backend_loader_load_sections(1) error");
 			}
 
 			// Notify child processes to reload configuration

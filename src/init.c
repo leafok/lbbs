@@ -340,6 +340,55 @@ int load_conf(const char *conf_file)
 			strncpy(DB_timezone, q, sizeof(DB_timezone) - 1);
 			DB_timezone[sizeof(DB_timezone) - 1] = '\0';
 		}
+		else if (strcasecmp(p, "backend") == 0)
+		{
+			if (strcasecmp(q, "leafok") == 0 || strcasecmp(q, "mysql") == 0)
+			{
+				BBS_backend = BBS_backend_leafok;
+			}
+			else if (strcasecmp(q, "phpbb") == 0)
+			{
+				BBS_backend = BBS_backend_phpbb;
+			}
+			else
+			{
+				log_error("Ignore config backend with incorrect value %s", q);
+			}
+		}
+		else if (strcasecmp(p, "phpbb_worker") == 0)
+		{
+			strncpy(BBS_phpbb_worker, q, sizeof(BBS_phpbb_worker) - 1);
+			BBS_phpbb_worker[sizeof(BBS_phpbb_worker) - 1] = '\0';
+		}
+		else if (strcasecmp(p, "phpbb_root") == 0)
+		{
+			strncpy(BBS_phpbb_root, q, sizeof(BBS_phpbb_root) - 1);
+			BBS_phpbb_root[sizeof(BBS_phpbb_root) - 1] = '\0';
+		}
+		else if (strcasecmp(p, "phpbb_batch_limit") == 0)
+		{
+			v = atoi(q);
+			if (v < 1 || v > 1000)
+			{
+				log_error("Ignore config phpbb_batch_limit with incorrect value %d", v);
+			}
+			else
+			{
+				BBS_phpbb_batch_limit = v;
+			}
+		}
+		else if (strcasecmp(p, "section_list_load_interval") == 0)
+		{
+			v = atoi(q);
+			if (v < 1 || v > 3600)
+			{
+				log_error("Ignore config section_list_load_interval with incorrect value %d", v);
+			}
+			else
+			{
+				BBS_section_list_load_interval = v;
+			}
+		}
 		else
 		{
 			log_error("Unknown config %s = %s", p, q);

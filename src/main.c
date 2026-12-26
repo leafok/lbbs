@@ -11,6 +11,7 @@
 #endif
 
 #include "article_cache.h"
+#include "backend.h"
 #include "bbs.h"
 #include "bwf.h"
 #include "common.h"
@@ -187,9 +188,6 @@ int main(int argc, char *argv[])
 	char file_path_temp[FILE_PATH_LEN];
 	FILE *fp;
 	int ret;
-	int last_aid;
-	int start_aid;
-	int appended_count;
 	struct sigaction act = {0};
 	int i;
 	int j;
@@ -457,65 +455,26 @@ int main(int argc, char *argv[])
 		log_error("user_list_pool_init(%s) error", VAR_USER_LIST_SHM);
 		goto cleanup;
 	}
-	if (user_list_pool_reload(0) < 0)
-	{
-		log_error("user_list_pool_reload(all_user) error");
-		goto cleanup;
-	}
-	if (user_list_pool_reload(1) < 0)
-	{
-		log_error("user_list_pool_reload(online_user) error");
-		goto cleanup;
-	}
 	if (mail_unread_pool_init(VAR_MAIL_UNREAD_SHM) < 0)
 	{
 		log_error("mail_unread_pool_init(%s) error", VAR_MAIL_UNREAD_SHM);
 		goto cleanup;
 	}
 
-	// Load section config and gen_ex
-	if ((ret = load_section_config_from_db(1)) < 0)
+	// Load section config and article data
+	if (bbs_backend_loader_init() < 0)
 	{
-		log_error("load_section_config_from_db(update_gen_ex = 1) error (%d), refusing to start", ret);
+		log_error("bbs_backend_loader_init() error");
 		goto cleanup;
 	}
-
-	// The boot seed is what keeps a restarted loader from walking the whole op log, so name the watermark
-	// it picked and call out the consequence when it could not be read.
-	if ((ret = set_last_article_op_log_from_db()) < 0)
+	if ((ret = bbs_backend_loader_load_sections(1)) < 0)
 	{
-		log_error("set_last_article_op_log_from_db() error (%d): the op-log watermark stays at 0, "
-				  "the section list loader will replay bbs_article_op from the beginning",
-				  ret);
+		log_error("bbs_backend_loader_load_sections(update_gen_ex = 1) error (%d), refusing to start", ret);
+		goto cleanup;
 	}
-	else
+	if ((ret = bbs_backend_loader_initial_sync()) < 0)
 	{
-		log_common("Op-log watermark seeded to %d", ret);
-	}
-	last_aid = 0;
-
-	// Load section articles
-	do
-	{
-		start_aid = last_aid + 1;
-
-		if ((ret = append_articles_from_db(start_aid, 1, LOAD_ARTICLE_COUNT_LIMIT, &appended_count)) < 0)
-		{
-			log_error("append_articles_from_db(start_aid = %d, global_lock = 1, limit = %d) error (%d), refusing to start",
-					  start_aid, LOAD_ARTICLE_COUNT_LIMIT, ret);
-			goto cleanup;
-		}
-
-		last_aid = article_block_last_aid();
-	} while (ret == APPEND_ARTICLES_RETRY);
-
-	// An article pool with no block yet reports -1, which here means nothing was loaded
-	ret = article_block_article_count();
-	log_common("Initially load %d articles, last_aid = %d", (ret < 0 ? 0 : ret), article_block_last_aid());
-
-	if ((ret = user_stat_update()) < 0)
-	{
-		log_error("user_stat_update() error");
+		log_error("bbs_backend_loader_initial_sync() error (%d), refusing to start", ret);
 		goto cleanup;
 	}
 
@@ -642,6 +601,9 @@ cleanup:
 	// Cleanup compiled filters
 	bwf_cleanup();
 	deny_reg_cleanup();
+
+	// Cleanup backend loader state
+	bbs_backend_loader_cleanup();
 
 	// Cleanup data pools
 	section_list_cleanup();

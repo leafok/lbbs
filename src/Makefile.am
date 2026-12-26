@@ -8,7 +8,10 @@ bbsd_SOURCES = ${srcdir}/../include/*.h article_cache.c base64.c article_del.c a
 			   compose.c editor.c file_loader.c hash_dict.c init.c io.c ip_mask.c lml.c log.c link_page.c login.c lru_cache.c mail.c mail_unread.c memory_pool.c menu.c main.c \
 			   menu_proc.c net_server.c screen.c section_list.c section_list_display.c section_list_loader.c str_process.c \
 			   text_meta.c trie_dict.c user_friend.c user_friend_display.c user_list.c user_info_display.c user_info_update.c user_list_display.c user_list_view.c user_priv.c user_stat.c ws.c \
-			   user_register.c xor_id_list.c
+			   user_register.c xor_id_list.c backend_article.c backend_feature.c backend_loader.c backend_session.c backend_text.c \
+			   ../utils/leafok/backend_leafok_article.c ../utils/leafok/backend_leafok_loader.c ../utils/leafok/backend_leafok_login.c ../utils/leafok/backend_leafok_section.c \
+			   ../utils/phpbb/backend_phpbb_client.c ../utils/phpbb/backend_phpbb_article.c ../utils/phpbb/backend_phpbb_loader.c ../utils/phpbb/backend_phpbb_login.c \
+			   ../utils/phpbb/backend_phpbb_section.c ../utils/phpbb/backend_phpbb_text.c
 
 if STATIC_LINK
 bbsd_LDADD = libbbs.la ../utils/game/libgame.la
@@ -16,7 +19,7 @@ endif
 
 bbsd_LDFLAGS=-export-dynamic
 
-AM_CFLAGS = -I${srcdir}/../include -I${srcdir}/../utils/game \
+AM_CFLAGS = -I${srcdir}/../include -I${srcdir}/../utils/game -I${srcdir}/../utils/leafok -I${srcdir}/../utils/phpbb \
 			-std=c17 -Wall -Werror -Wformat -Wpedantic -Wformat-security -Wconversion \
 			-Wdeprecated -finline-functions
 LIBS = ${LIBSSH_LIBS} ${MYSQLCLIENT_LIBS} ${SYSTEMD_LIBS} ${LIBPCRE2_LIBS} ${ICONV_LIBS} ${UTIL_LIBS} -ldl

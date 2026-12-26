@@ -13,6 +13,7 @@
 #include "article_cache.h"
 #include "article_favor_display.h"
 #include "article_view_log.h"
+#include "backend.h"
 #include "bbs.h"
 #include "bbs_cmd.h"
 #include "bbs_net.h"
@@ -44,6 +45,18 @@
 int list_section(void *param)
 {
 	section_list_display(param, 0);
+
+	return REDRAW;
+}
+
+int feature_unavailable(void *param)
+{
+	(void)param;
+
+	clearscr();
+	moveto(1, 1);
+	prints("该功能在当前后台模式下不可用");
+	press_any_key();
 
 	return REDRAW;
 }
@@ -201,6 +214,11 @@ int favor_section_filter(void *param)
 {
 	MENU_ITEM *p_menu_item = param;
 
+	if (!bbs_backend_feature_available(BBS_BACKEND_FEATURE_FAVOR))
+	{
+		return 0;
+	}
+
 	return (is_favor(&BBS_priv, p_menu_item->priv) && checklevel2(&BBS_priv, p_menu_item->level));
 }
 
@@ -225,13 +243,19 @@ int view_ex_article(void *param)
 {
 	ARTICLE_CACHE cache;
 	ARTICLE *p_article;
-	int32_t aid = atoi(param);
+	int32_t aid;
 	long line_top = 0;
 	long line_top_total = 1;
 	long line_start;
 	int width;
 	int ret;
 
+	if (!bbs_backend_feature_available(BBS_BACKEND_FEATURE_EXCERPTION))
+	{
+		return feature_unavailable(NULL);
+	}
+
+	aid = atoi(param);
 	p_article = article_block_find_by_aid(aid);
 	if (p_article == NULL)
 	{
@@ -304,6 +328,11 @@ int list_ex_section(void *param)
 {
 	SECTION_LIST *p_section;
 
+	if (!bbs_backend_feature_available(BBS_BACKEND_FEATURE_EXCERPTION))
+	{
+		return feature_unavailable(NULL);
+	}
+
 	p_section = section_list_find_by_name(param);
 	if (p_section == NULL)
 	{
@@ -324,6 +353,11 @@ int show_top10_menu(void *param)
 	static int show_top10 = 0;
 	int ch = 0;
 	int loop;
+
+	if (!bbs_backend_feature_available(BBS_BACKEND_FEATURE_TOP10))
+	{
+		return feature_unavailable(NULL);
+	}
 
 	if (show_top10)
 	{
@@ -426,6 +460,11 @@ int locate_article(void *param)
 
 int favor_topic(void *param)
 {
+	if (!bbs_backend_feature_available(BBS_BACKEND_FEATURE_FAVOR))
+	{
+		return feature_unavailable(NULL);
+	}
+
 	if (article_favor_display(&BBS_article_favor) < 0)
 	{
 		log_error("article_favor_display() error");
@@ -436,6 +475,11 @@ int favor_topic(void *param)
 
 int list_user(void *param)
 {
+	if (!bbs_backend_feature_available(BBS_BACKEND_FEATURE_USER_LIST))
+	{
+		return feature_unavailable(NULL);
+	}
+
 	if (user_list_display(0) < 0)
 	{
 		log_error("user_list_display(all_user) error");
@@ -446,6 +490,11 @@ int list_user(void *param)
 
 int list_online_user(void *param)
 {
+	if (!bbs_backend_feature_available(BBS_BACKEND_FEATURE_USER_LIST))
+	{
+		return feature_unavailable(NULL);
+	}
+
 	if (user_list_display(1) < 0)
 	{
 		log_error("user_list_display(online_user) error");
@@ -457,6 +506,11 @@ int list_online_user(void *param)
 int list_friend(void *param)
 {
 	(void)param;
+
+	if (!bbs_backend_feature_available(BBS_BACKEND_FEATURE_FRIEND))
+	{
+		return feature_unavailable(NULL);
+	}
 
 	if (user_friend_display(&BBS_user_friend) < 0)
 	{
@@ -470,6 +524,11 @@ int search_user(void *param)
 {
 	(void)param;
 
+	if (!bbs_backend_feature_available(BBS_BACKEND_FEATURE_USER_SEARCH))
+	{
+		return feature_unavailable(NULL);
+	}
+
 	if (user_list_search() < 0)
 	{
 		log_error("user_list_search() error");
@@ -480,6 +539,11 @@ int search_user(void *param)
 
 int edit_intro(void *param)
 {
+	if (!bbs_backend_feature_available(BBS_BACKEND_FEATURE_PROFILE_EDIT))
+	{
+		return feature_unavailable(NULL);
+	}
+
 	if (user_intro_edit(BBS_priv.uid) < 0)
 	{
 		log_error("user_intro_edit(%d) error", BBS_priv.uid);
@@ -490,6 +554,11 @@ int edit_intro(void *param)
 
 int edit_sign(void *param)
 {
+	if (!bbs_backend_feature_available(BBS_BACKEND_FEATURE_PROFILE_EDIT))
+	{
+		return feature_unavailable(NULL);
+	}
+
 	if (user_sign_edit(BBS_priv.uid) < 0)
 	{
 		log_error("user_sign_edit(%d) error", BBS_priv.uid);
@@ -501,6 +570,10 @@ int edit_sign(void *param)
 int mail_inbox(void *param)
 {
 	(void)param;
+	if (!bbs_backend_feature_available(BBS_BACKEND_FEATURE_MAIL))
+	{
+		return feature_unavailable(NULL);
+	}
 	if (mail_inbox_view() < 0)
 	{
 		log_error("mail_inbox_view() error");
@@ -512,6 +585,10 @@ int mail_inbox(void *param)
 int mail_sent(void *param)
 {
 	(void)param;
+	if (!bbs_backend_feature_available(BBS_BACKEND_FEATURE_MAIL))
+	{
+		return feature_unavailable(NULL);
+	}
 	if (mail_sent_view() < 0)
 	{
 		log_error("mail_sent_view() error");
@@ -523,6 +600,10 @@ int mail_sent(void *param)
 int mail_reply_articles(void *param)
 {
 	(void)param;
+	if (!bbs_backend_feature_available(BBS_BACKEND_FEATURE_MAIL))
+	{
+		return feature_unavailable(NULL);
+	}
 	if (mail_reply_articles_view() < 0)
 	{
 		log_error("mail_reply_articles_view() error");
@@ -534,6 +615,10 @@ int mail_reply_articles(void *param)
 int mail_compose(void *param)
 {
 	(void)param;
+	if (!bbs_backend_feature_available(BBS_BACKEND_FEATURE_MAIL))
+	{
+		return feature_unavailable(NULL);
+	}
 	if (mail_compose_view() < 0)
 	{
 		log_error("mail_compose_view() error");

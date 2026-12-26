@@ -65,10 +65,21 @@ enum bbs_const_t
 
     INND_out_mode_post = 0,
     INND_out_mode_ihave = 1,
+
+    BBS_backend_leafok = 0,
+    BBS_backend_phpbb = 1,
+    BBS_backend_path_max_len = 4096,
+    BBS_phpbb_batch_limit_default = 1000,
 };
 
+// Backend
+extern int BBS_backend;
+extern char BBS_phpbb_worker[BBS_backend_path_max_len];
+extern char BBS_phpbb_root[BBS_backend_path_max_len];
+extern int BBS_phpbb_batch_limit;
+
 // BBS
-extern const int BBS_section_list_load_interval;
+extern int BBS_section_list_load_interval;
 
 extern char BBS_id[BBS_id_max_len + 1];
 extern char BBS_name[BBS_name_max_len + 1];
