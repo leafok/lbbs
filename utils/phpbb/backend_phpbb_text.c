@@ -80,6 +80,27 @@ static void phpbb_text_append_char(PHPBB_TEXT_CTX *ctx, char c)
 	phpbb_text_append_n(ctx, &c, 1);
 }
 
+static void phpbb_text_copy(char *dst, size_t dst_size, const char *src)
+{
+	size_t n;
+
+	if (dst_size == 0)
+	{
+		return;
+	}
+	if (src == NULL)
+	{
+		src = "";
+	}
+	n = strlen(src);
+	if (n >= dst_size)
+	{
+		n = dst_size - 1;
+	}
+	memcpy(dst, src, n);
+	dst[n] = '\0';
+}
+
 static size_t phpbb_text_encode_utf8(uint32_t cp, char *out)
 {
 	if (cp < 0x80u)
@@ -318,14 +339,14 @@ static void phpbb_frame_push(PHPBB_TEXT_CTX *ctx, const char *name, const char *
 	}
 	frame = &ctx->frames[ctx->depth++];
 	memset(frame, 0, sizeof(*frame));
-	strncpy(frame->name, name, sizeof(frame->name) - 1);
-	strncpy(frame->close_lml, close_lml != NULL ? close_lml : "", sizeof(frame->close_lml) - 1);
+	phpbb_text_copy(frame->name, sizeof(frame->name), name);
+	phpbb_text_copy(frame->close_lml, sizeof(frame->close_lml), close_lml);
 	frame->kind = kind;
 	frame->open_start = open_start;
 	frame->content_start = ctx->o;
 	if (target != NULL)
 	{
-		strncpy(frame->target, target, sizeof(frame->target) - 1);
+		phpbb_text_copy(frame->target, sizeof(frame->target), target);
 	}
 }
 
@@ -421,8 +442,7 @@ static int phpbb_color_lookup(const char *param, char *out, size_t out_size)
 	{
 		return 0;
 	}
-	strncpy(value, param, sizeof(value) - 1);
-	value[sizeof(value) - 1] = '\0';
+	phpbb_text_copy(value, sizeof(value), param);
 	phpbb_text_trim(value);
 	phpbb_text_unquote(value);
 	for (i = 0; i < sizeof(value); i++)
