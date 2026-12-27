@@ -653,15 +653,14 @@ int main(void)
 	prepare_list_rc = 0;
 	raw_list_rc = 0;
 	publish_list_rc = 0;
-	fake_list = NULL;
-	reset_calls();
-	check_int(user_list_reload(), -1, "reload without shadow list fails");
-	check_str(calls, "get_new_list", "reload without shadow skips load");
-	fake_list = calloc(1, sizeof(*fake_list));
-	if (fake_list == NULL)
 	{
-		printf("allocation failed\n");
-		return 1;
+		USER_LIST *saved_list = fake_list;
+
+		fake_list = NULL;
+		reset_calls();
+		check_int(user_list_reload(), -1, "reload without shadow list fails");
+		check_str(calls, "get_new_list", "reload without shadow skips load");
+		fake_list = saved_list;
 	}
 	reset_calls();
 	check_int(user_list_reload(), 0, "common user list reload succeeds");
@@ -700,15 +699,14 @@ int main(void)
 	raw_online_login_count = 66;
 	publish_online_rc = 0;
 	publish_online_login_count = -1;
-	fake_online = NULL;
-	reset_calls();
-	check_int(user_online_list_reload(), -1, "online reload without shadow list fails");
-	check_str(calls, "get_new_online_list", "online reload without shadow skips load");
-	fake_online = calloc(1, sizeof(*fake_online));
-	if (fake_online == NULL)
 	{
-		printf("allocation failed\n");
-		return 1;
+		USER_ONLINE_LIST *saved_online = fake_online;
+
+		fake_online = NULL;
+		reset_calls();
+		check_int(user_online_list_reload(), -1, "online reload without shadow list fails");
+		check_str(calls, "get_new_online_list", "online reload without shadow skips load");
+		fake_online = saved_online;
 	}
 	reset_calls();
 	check_int(user_online_list_reload(), 0, "common online list reload succeeds");
