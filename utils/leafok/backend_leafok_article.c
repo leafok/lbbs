@@ -553,7 +553,13 @@ cleanup:
 
 int backend_leafok_attachment_url(int32_t file_aid, char *buf, size_t buf_size)
 {
-	int n;
+	static const char prefix[] = "https://";
+	static const char suffix[] = "/bbs/dl_file.php?aid=";
+	char aid_str[16];
+	int aid_len;
+	size_t server_len;
+	size_t total_len;
+	size_t pos = 0;
 
 	if (buf == NULL || buf_size == 0)
 	{
@@ -561,12 +567,28 @@ int backend_leafok_attachment_url(int32_t file_aid, char *buf, size_t buf_size)
 		return -1;
 	}
 	buf[0] = '\0';
-	n = snprintf(buf, buf_size, "https://%s/bbs/dl_file.php?aid=%d", BBS_server, (int)file_aid);
-	if (n < 0 || (size_t)n >= buf_size)
+	aid_len = snprintf(aid_str, sizeof(aid_str), "%d", (int)file_aid);
+	if (aid_len < 0 || (size_t)aid_len >= sizeof(aid_str))
+	{
+		log_error("Attachment id format error");
+		return -1;
+	}
+	server_len = strnlen(BBS_server, sizeof(BBS_server));
+	total_len = (sizeof(prefix) - 1) + server_len + (sizeof(suffix) - 1) + (size_t)aid_len;
+	if (total_len >= buf_size)
 	{
 		log_error("Attachment URL buffer too small");
 		buf[0] = '\0';
 		return -1;
 	}
+	memcpy(buf + pos, prefix, sizeof(prefix) - 1);
+	pos += sizeof(prefix) - 1;
+	memcpy(buf + pos, BBS_server, server_len);
+	pos += server_len;
+	memcpy(buf + pos, suffix, sizeof(suffix) - 1);
+	pos += sizeof(suffix) - 1;
+	memcpy(buf + pos, aid_str, (size_t)aid_len);
+	pos += (size_t)aid_len;
+	buf[pos] = '\0';
 	return 0;
 }
