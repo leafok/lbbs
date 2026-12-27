@@ -215,7 +215,7 @@ function menu_title($count, $sname, $class_title, $name)
 		. '诚征版主中';
 }
 
-$out = $base . "\n";
+$out = '';
 $out .= <<<MENU
 #---------------------------------------------------------------------
 %menu TOPMENU
@@ -262,6 +262,7 @@ screen      10, 0, S_TALK
 
 MENU;
 
+$out .= $base . "\n";
 $out .= "#---------------------------------------------------------------------\n";
 $out .= "%menu M_EGROUP\n";
 $out .= "title       0, 0, \"[栏目列表]\"\n";
