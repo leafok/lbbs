@@ -587,6 +587,16 @@ int main(void)
 	read_log();
 	check_contains(log_buf, "\"action\":\"online\",\"uid\":42,\"session_id\":\"sess0\",\"current_action\":\"f1 \\\"x\\\"\",\"forum_id\":3,\"start_time\":123456,\"client_ip\":\"10.0.0.8\"",
 				   "online update request serialized");
+	clear_log();
+	snprintf(out_session, sizeof(out_session), "sess0");
+	check_int(bbs_backend_phpbb_online_update(backend, 42, out_session, "MENU", 0, 123457, "10.0.0.8",
+											  out_session, sizeof(out_session), err, sizeof(err)),
+			  0,
+			  "online update accepts aliased session buffer");
+	check_str(out_session, "sess123", "aliased online session id parsed");
+	read_log();
+	check_contains(log_buf, "\"action\":\"online\",\"uid\":42,\"session_id\":\"sess0\",\"current_action\":\"MENU\"",
+				   "aliased online update sends incoming session id");
 	check_int(bbs_backend_phpbb_online_update(backend, 42, "", "", 0, 0, NULL,
 											  out_session, sizeof(out_session), err, sizeof(err)),
 			  -1,

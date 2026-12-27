@@ -1890,10 +1890,6 @@ int bbs_backend_phpbb_online_update(BBS_BACKEND_PHPBB *backend, int32_t uid,
 		set_err(err, err_len, "invalid_arg", "client_ip is NULL");
 		return -1;
 	}
-	if (out_session_id != NULL && out_session_id_len > 0)
-	{
-		out_session_id[0] = '\0';
-	}
 	if (build_action_request(&req, "online") < 0 ||
 		sbuf_append_field_int(&req, "uid", uid) < 0 ||
 		sbuf_append_field_string(&req, "session_id", session_id != NULL ? session_id : "") < 0 ||
@@ -1906,6 +1902,10 @@ int bbs_backend_phpbb_online_update(BBS_BACKEND_PHPBB *backend, int32_t uid,
 		free(req.data);
 		set_err(err, err_len, "oom", "out of memory");
 		return -1;
+	}
+	if (out_session_id != NULL && out_session_id_len > 0)
+	{
+		out_session_id[0] = '\0';
 	}
 	if (run_worker(backend, req.data, NULL, NULL, end, sizeof(end), err, err_len) != 0)
 	{
