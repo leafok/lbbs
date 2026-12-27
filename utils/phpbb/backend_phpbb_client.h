@@ -18,6 +18,8 @@ enum backend_phpbb_constant_t
 	BBS_BACKEND_TITLE_MAX_LEN = 256,
 	BBS_BACKEND_AUTHOR_MAX_LEN = 128,
 	BBS_BACKEND_IP_MAX_LEN = 64,
+	BBS_BACKEND_SESSION_ID_MAX_LEN = 64,
+	BBS_BACKEND_ACTION_MAX_LEN = 32,
 	BBS_BACKEND_REVISION_MAX_LEN = 160,
 	BBS_BACKEND_USERNAME_MAX_LEN = 64,
 	BBS_BACKEND_EMAIL_MAX_LEN = 128,
@@ -54,6 +56,27 @@ typedef struct bbs_backend_board_t
 	int can_moderate;
 	char name[BBS_BACKEND_NAME_MAX_LEN];
 } BBS_BACKEND_BOARD;
+
+typedef struct bbs_backend_online_user_t
+{
+	int32_t uid;
+	char username[BBS_BACKEND_USERNAME_MAX_LEN];
+	char session_id[BBS_BACKEND_SESSION_ID_MAX_LEN];
+	char ip[BBS_BACKEND_IP_MAX_LEN];
+	char current_action[BBS_BACKEND_ACTION_MAX_LEN];
+	int64_t login_tm;
+	int64_t last_tm;
+} BBS_BACKEND_ONLINE_USER;
+
+typedef struct bbs_backend_user_list_item_t
+{
+	int32_t uid;
+	char username[BBS_BACKEND_USERNAME_MAX_LEN];
+	int64_t signup_dt;
+	int64_t last_login_dt;
+	int64_t birthday;
+	int32_t exp;
+} BBS_BACKEND_USER_LIST_ITEM;
 
 typedef struct bbs_backend_attachment_t
 {
@@ -121,6 +144,8 @@ typedef struct bbs_backend_post_t
 
 typedef int (*bbs_backend_board_cb)(void *ctx, const BBS_BACKEND_BOARD *board);
 typedef int (*bbs_backend_article_cb)(void *ctx, const BBS_BACKEND_ARTICLE *article);
+typedef int (*bbs_backend_online_user_cb)(void *ctx, const BBS_BACKEND_ONLINE_USER *user);
+typedef int (*bbs_backend_user_list_item_cb)(void *ctx, const BBS_BACKEND_USER_LIST_ITEM *user);
 
 typedef struct bbs_backend_phpbb BBS_BACKEND_PHPBB;
 
@@ -158,6 +183,13 @@ extern int bbs_backend_phpbb_online_update(BBS_BACKEND_PHPBB *backend, int32_t u
 extern int bbs_backend_phpbb_online_delete(BBS_BACKEND_PHPBB *backend, int32_t uid,
 										   const char *session_id, const char *client_ip,
 										   char *err, size_t err_len);
+extern int bbs_backend_phpbb_online_list(BBS_BACKEND_PHPBB *backend,
+										 bbs_backend_online_user_cb cb, void *ctx,
+										 int *user_count, int *guest_count,
+										 char *err, size_t err_len);
+extern int bbs_backend_phpbb_user_list(BBS_BACKEND_PHPBB *backend,
+									   bbs_backend_user_list_item_cb cb, void *ctx,
+									   int *user_count, char *err, size_t err_len);
 extern int bbs_backend_phpbb_view_log_load(BBS_BACKEND_PHPBB *backend, int32_t uid,
 										   int32_t **aids, int *count,
 										   char *err, size_t err_len);

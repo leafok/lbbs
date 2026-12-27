@@ -226,7 +226,7 @@ screen      10, 0, S_MAIN
 !M_FAVOR    0, 0, 0, 0,    "FAVOR",     "(F) 【 我的收藏夹 】"
 !M_BOARD    0, 0, 1, {$top_menu_level},    "Board",     "(B) 【 所有讨论区 】"
 @UNAVAILABLE 0, 0, 0, 1,   "Mail",      "(M) 【 处理信件区 】"
-@UNAVAILABLE 0, 0, 0, 1,   "Talk",      "(T) 【 谈天说地区 】"
+!M_TALK     0, 0, 0, 1,    "Talk",      "(T) 【 谈天说地区 】"
 !M_SERVICE  0, 0, 0, 1,    "Service",   "(S) 【 特别服务区 】"
 @UNAVAILABLE 0, 0, 0, 1,   "Info",      "(I) 【 工  具  箱 】"
 !M_SYSINFO  0, 0, 0, 0,    "Config",    "(C) 【 系统资讯区 】"
@@ -244,6 +244,20 @@ screen      10, 0, S_FAVOR
 @UNAVAILABLE 11, 5, 0, 0, "HotTopic",   "(H) 【 十大热门话题 】"
 @FAVOR_TOPIC 0, 0, 0, 1,  "Topic",   "(T) 【 我收藏的主题 】"
 !..          0, 0, 0, 0,  "Back",   "(B) 【  返回上一级  】"
+%
+
+MENU;
+
+$out .= <<<MENU
+#---------------------------------------------------------------------
+%menu M_TALK
+title       0, 0, "谈天说地区"
+screen      10, 0, S_TALK
+@LIST_ONLINE_USER  11, 5, 0, 1,  "OnlineUser", "(O) 【 线上使用者 】"
+@LIST_USER         0, 0, 0, 1,   "UserList",   "(U) 【 已注册用户 】"
+@UNAVAILABLE       0, 0, 0, 1,   "FriendList", "(F) 【  我的好友  】"
+@UNAVAILABLE       0, 0, 0, 1,   "SearchUser", "(S) 【  查询用户  】"
+!..                0, 0, 0, 0,   "Back",       "(B) 【 返回上一级 】"
 %
 
 MENU;

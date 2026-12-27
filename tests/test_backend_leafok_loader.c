@@ -928,23 +928,24 @@ int mail_unread_load_incremental(MYSQL *db, int32_t *p_watermark)
 	return mail_inc_rc;
 }
 
-int user_list_pool_reload(int online_user)
+int user_list_reload(void)
 {
-	if (online_user)
-	{
-		user_reload_online_calls++;
-		if (user_reload_seq_len < 8)
-		{
-			user_reload_seq[user_reload_seq_len++] = 1;
-		}
-		return user_reload_online_rc;
-	}
 	user_reload_all_calls++;
 	if (user_reload_seq_len < 8)
 	{
 		user_reload_seq[user_reload_seq_len++] = 0;
 	}
 	return user_reload_all_rc;
+}
+
+int user_online_list_reload(void)
+{
+	user_reload_online_calls++;
+	if (user_reload_seq_len < 8)
+	{
+		user_reload_seq[user_reload_seq_len++] = 1;
+	}
+	return user_reload_online_rc;
 }
 
 int user_stat_update(void)

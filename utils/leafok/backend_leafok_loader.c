@@ -1052,14 +1052,14 @@ int backend_leafok_loader_initial_sync(void)
 	int32_t start_aid;
 	int appended_count;
 
-	if (user_list_pool_reload(0) < 0)
+	if (user_list_reload() < 0)
 	{
-		log_error("user_list_pool_reload(all_user) error");
+		log_error("user_list_reload() error");
 		return -1;
 	}
-	if (user_list_pool_reload(1) < 0)
+	if (user_online_list_reload() < 0)
 	{
-		log_error("user_list_pool_reload(online_user) error");
+		log_error("user_online_list_reload() error");
 		return -1;
 	}
 
@@ -1190,9 +1190,9 @@ int backend_leafok_loader_poll(void)
 	// Reload user list
 	if (time(NULL) - tm_user_list_reload >= BBS_user_list_load_interval)
 	{
-		if (user_list_pool_reload(0) < 0)
+		if (user_list_reload() < 0)
 		{
-			log_error("user_list_pool_reload(all_user) error");
+			log_error("user_list_reload() error");
 		}
 
 		if (user_stat_update() < 0)
@@ -1206,9 +1206,9 @@ int backend_leafok_loader_poll(void)
 	// Reload user online list
 	if (time(NULL) - tm_user_online_list_reload >= BBS_user_online_list_load_interval)
 	{
-		if (user_list_pool_reload(1) < 0)
+		if (user_online_list_reload() < 0)
 		{
-			log_error("user_list_pool_reload(online_user) error");
+			log_error("user_online_list_reload() error");
 		}
 
 		tm_user_online_list_reload = time(NULL);

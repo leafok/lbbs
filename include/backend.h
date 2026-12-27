@@ -11,6 +11,7 @@
 
 #include "bbs.h"
 #include "section_list.h"
+#include "user_list.h"
 #include <stddef.h>
 
 enum bbs_backend_result_t
@@ -56,6 +57,7 @@ enum bbs_backend_feature_t
 	BBS_BACKEND_FEATURE_PROFILE_EDIT,
 	BBS_BACKEND_FEATURE_EXCERPTION,
 	BBS_BACKEND_FEATURE_TOP10,
+	BBS_BACKEND_FEATURE_USER_ONLINE,
 };
 
 extern int bbs_backend_article_content(const ARTICLE *p_article, char *buf, size_t buf_size,
@@ -69,6 +71,9 @@ extern int bbs_backend_feature_available(int feature);
 extern int bbs_backend_content_to_lml(const char *content, char *buf, size_t buf_size);
 extern int bbs_backend_locate_article_aid(const SECTION_LIST *p_section, const ARTICLE *p_article_cur,
 										  int direction, int step, int32_t *p_aid);
+
+extern int bbs_backend_user_list_load(USER_LIST *p_list);
+extern int bbs_backend_user_online_list_load(USER_ONLINE_LIST *p_online_list, int *p_login_count);
 
 extern int bbs_backend_loader_init(void);
 extern void bbs_backend_loader_cleanup(void);

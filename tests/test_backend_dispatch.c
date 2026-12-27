@@ -15,14 +15,19 @@
 #include "backend_leafok_loader.h"
 #include "backend_leafok_login.h"
 #include "backend_leafok_section.h"
+#include "backend_leafok_user_list.h"
 #include "backend_phpbb_article.h"
 #include "backend_phpbb_loader.h"
 #include "backend_phpbb_login.h"
 #include "backend_phpbb_section.h"
 #include "backend_phpbb_text.h"
+#include "backend_phpbb_user_list.h"
 #include "bbs.h"
 #include "login.h"
+#include "log.h"
+#include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 int BBS_backend = BBS_backend_leafok;
@@ -36,6 +41,106 @@ static char calls[256];
 static int call_len = 0;
 static int check_count = 0;
 static int failed_count = 0;
+
+static int raw_list_rc = 0;
+static int raw_online_rc = 0;
+static int raw_online_login_count = 0;
+static int raw_seen_login_count = -1;
+static int prepare_list_rc = 0;
+static int prepare_online_rc = 0;
+static int publish_list_rc = 0;
+static int publish_online_rc = 0;
+static int publish_online_login_count = -1;
+static USER_LIST *fake_list = NULL;
+static USER_ONLINE_LIST *fake_online = NULL;
+
+static void record_call(const char *name);
+
+int log_printf(enum log_level_t log_level, const char *app_file, int app_line, const char *format, ...)
+{
+	(void)log_level;
+	(void)app_file;
+	(void)app_line;
+	(void)format;
+	return 0;
+}
+
+int backend_leafok_user_list_load(USER_LIST *p_list)
+{
+	(void)p_list;
+	record_call("leafok_user_list_load");
+	return raw_list_rc;
+}
+
+int backend_phpbb_user_list_load(USER_LIST *p_list)
+{
+	(void)p_list;
+	record_call("phpbb_user_list_load");
+	return raw_list_rc;
+}
+
+int backend_leafok_user_online_list_load(USER_ONLINE_LIST *p_online_list, int *p_login_count)
+{
+	(void)p_online_list;
+	record_call("leafok_user_online_list_load");
+	if (p_login_count != NULL)
+	{
+		raw_seen_login_count = *p_login_count;
+		*p_login_count = raw_online_login_count;
+	}
+	return raw_online_rc;
+}
+
+int backend_phpbb_user_online_list_load(USER_ONLINE_LIST *p_online_list, int *p_login_count)
+{
+	(void)p_online_list;
+	record_call("phpbb_user_online_list_load");
+	if (p_login_count != NULL)
+	{
+		raw_seen_login_count = *p_login_count;
+		*p_login_count = raw_online_login_count;
+	}
+	return raw_online_rc;
+}
+
+int user_list_prepare(USER_LIST *p_list)
+{
+	(void)p_list;
+	record_call("user_list_prepare");
+	return prepare_list_rc;
+}
+
+int user_online_list_prepare(USER_ONLINE_LIST *p_online_list)
+{
+	(void)p_online_list;
+	record_call("user_online_list_prepare");
+	return prepare_online_rc;
+}
+
+USER_LIST *user_list_pool_get_new_list(void)
+{
+	record_call("get_new_list");
+	return fake_list;
+}
+
+USER_ONLINE_LIST *user_list_pool_get_new_online_list(void)
+{
+	record_call("get_new_online_list");
+	return fake_online;
+}
+
+int user_list_pool_publish_list(void)
+{
+	record_call("publish_list");
+	return publish_list_rc;
+}
+
+int user_list_pool_publish_online_list(const int *p_login_count)
+{
+	record_call("publish_online_list");
+	publish_online_login_count = (p_login_count != NULL ? *p_login_count : -1);
+	return publish_online_rc;
+}
 
 static void reset_calls(void)
 {
@@ -468,11 +573,14 @@ int main(void)
 	printf("Testing #4: feature and content conversion ...\n");
 	BBS_backend = BBS_backend_leafok;
 	check_int(bbs_backend_feature_available(BBS_BACKEND_FEATURE_FAVOR), 1, "leafok favorite available");
+	check_int(bbs_backend_feature_available(BBS_BACKEND_FEATURE_USER_ONLINE), 1, "leafok online list available");
+	check_int(bbs_backend_feature_available(BBS_BACKEND_FEATURE_USER_LIST), 1, "leafok user list available");
 	check_int(bbs_backend_feature_available(BBS_BACKEND_FEATURE_MAIL), 1, "leafok feature available");
 	BBS_backend = BBS_backend_phpbb;
 	check_int(bbs_backend_feature_available(BBS_BACKEND_FEATURE_FAVOR), 1, "phpbb favorite available");
+	check_int(bbs_backend_feature_available(BBS_BACKEND_FEATURE_USER_ONLINE), 1, "phpbb online list available");
+	check_int(bbs_backend_feature_available(BBS_BACKEND_FEATURE_USER_LIST), 1, "phpbb user list available");
 	check_int(bbs_backend_feature_available(BBS_BACKEND_FEATURE_MAIL), 0, "phpbb feature unavailable");
-	check_int(bbs_backend_feature_available(BBS_BACKEND_FEATURE_USER_LIST), 0, "phpbb user list unavailable");
 	check_int(bbs_backend_feature_available(BBS_BACKEND_FEATURE_FRIEND), 0, "phpbb friend unavailable");
 	check_int(bbs_backend_feature_available(BBS_BACKEND_FEATURE_USER_SEARCH), 0, "phpbb user search unavailable");
 	check_int(bbs_backend_feature_available(BBS_BACKEND_FEATURE_PROFILE_EDIT), 0, "phpbb profile edit unavailable");
@@ -495,6 +603,136 @@ int main(void)
 	check_int(bbs_backend_content_to_lml("hi", buf, sizeof(buf)), 0, "phpbb content conversion returns 0");
 	check_str(buf, "hi", "phpbb content conversion output");
 	check_str(calls, "phpbb_bbcode_to_lml", "phpbb conversion target");
+
+	printf("Testing #5: user list dispatch and common wrappers ...\n");
+	fake_list = calloc(1, sizeof(*fake_list));
+	fake_online = calloc(1, sizeof(*fake_online));
+	if (fake_list == NULL || fake_online == NULL)
+	{
+		printf("allocation failed\n");
+		return 1;
+	}
+	for (i = 0; i < 2; i++)
+	{
+		int login_count = 7;
+
+		BBS_backend = i;
+		reset_calls();
+		raw_list_rc = 5;
+		check_int(bbs_backend_user_list_load(fake_list), 5, "raw user list dispatch return");
+		check_str(calls, i == 0 ? "leafok_user_list_load" : "phpbb_user_list_load", "raw user list target");
+		reset_calls();
+		raw_online_rc = 6;
+		raw_online_login_count = 33;
+		raw_seen_login_count = -1;
+		check_int(bbs_backend_user_online_list_load(fake_online, &login_count), 6, "raw online dispatch return");
+		check_str(calls, i == 0 ? "leafok_user_online_list_load" : "phpbb_user_online_list_load", "raw online target");
+		check_int(login_count, 33, "raw online login count forwarded");
+	}
+
+	BBS_backend = BBS_backend_leafok;
+	raw_list_rc = 0;
+	prepare_list_rc = 0;
+	reset_calls();
+	check_int(user_list_load(fake_list), 0, "common user list load succeeds");
+	check_str(calls, "leafok_user_list_load,user_list_prepare", "common user list load order");
+	raw_list_rc = -2;
+	prepare_list_rc = 0;
+	reset_calls();
+	check_int(user_list_load(fake_list), -2, "raw user list failure propagates");
+	check_str(calls, "leafok_user_list_load", "raw failure skips prepare");
+	raw_list_rc = 4;
+	reset_calls();
+	check_int(user_list_load(fake_list), -1, "positive raw user list failure maps to -1");
+	raw_list_rc = 0;
+	prepare_list_rc = -1;
+	reset_calls();
+	check_int(user_list_load(fake_list), -2, "prepare failure maps to -2");
+	check_str(calls, "leafok_user_list_load,user_list_prepare", "prepare failure after raw load");
+
+	prepare_list_rc = 0;
+	raw_list_rc = 0;
+	publish_list_rc = 0;
+	fake_list = NULL;
+	reset_calls();
+	check_int(user_list_reload(), -1, "reload without shadow list fails");
+	check_str(calls, "get_new_list", "reload without shadow skips load");
+	fake_list = calloc(1, sizeof(*fake_list));
+	if (fake_list == NULL)
+	{
+		printf("allocation failed\n");
+		return 1;
+	}
+	reset_calls();
+	check_int(user_list_reload(), 0, "common user list reload succeeds");
+	check_str(calls, "get_new_list,leafok_user_list_load,user_list_prepare,publish_list", "common user list reload order");
+	raw_list_rc = -2;
+	reset_calls();
+	check_int(user_list_reload(), -2, "common user list reload propagates load failure");
+	check_str(calls, "get_new_list,leafok_user_list_load", "failed reload skips prepare and publish");
+	raw_list_rc = 0;
+
+	{
+		int login_count = 99;
+
+		raw_online_rc = 0;
+		raw_online_login_count = 55;
+		raw_seen_login_count = -1;
+		prepare_online_rc = 0;
+		reset_calls();
+		check_int(user_online_list_load(fake_online, &login_count), 0, "common online list load succeeds");
+		check_str(calls, "leafok_user_online_list_load,user_online_list_prepare", "common online load order");
+		check_int(raw_seen_login_count, 0, "online load clears login count before backend call");
+		check_int(login_count, 55, "online load publishes backend login count");
+		raw_online_rc = -2;
+		reset_calls();
+		check_int(user_online_list_load(fake_online, &login_count), -2, "raw online failure propagates");
+		check_str(calls, "leafok_user_online_list_load", "raw online failure skips prepare");
+		raw_online_rc = 0;
+		prepare_online_rc = -1;
+		reset_calls();
+		check_int(user_online_list_load(fake_online, &login_count), -2, "online prepare failure maps to -2");
+		check_int(user_online_list_load(fake_online, NULL), -2, "online load allows NULL login pointer");
+	}
+
+	prepare_online_rc = 0;
+	raw_online_rc = 0;
+	raw_online_login_count = 66;
+	publish_online_rc = 0;
+	publish_online_login_count = -1;
+	fake_online = NULL;
+	reset_calls();
+	check_int(user_online_list_reload(), -1, "online reload without shadow list fails");
+	check_str(calls, "get_new_online_list", "online reload without shadow skips load");
+	fake_online = calloc(1, sizeof(*fake_online));
+	if (fake_online == NULL)
+	{
+		printf("allocation failed\n");
+		return 1;
+	}
+	reset_calls();
+	check_int(user_online_list_reload(), 0, "common online list reload succeeds");
+	check_str(calls, "get_new_online_list,leafok_user_online_list_load,user_online_list_prepare,publish_online_list",
+			  "common online list reload order");
+	check_int(publish_online_login_count, 66, "online reload publishes login count");
+	raw_online_rc = -2;
+	reset_calls();
+	check_int(user_online_list_reload(), -2, "common online reload propagates load failure");
+	check_str(calls, "get_new_online_list,leafok_user_online_list_load", "failed online reload skips publish");
+	raw_online_rc = 0;
+
+	reset_calls();
+	check_int(user_list_pool_reload(0), 0, "pool reload full list succeeds");
+	check_str(calls, "get_new_list,leafok_user_list_load,user_list_prepare,publish_list", "pool reload full target");
+	reset_calls();
+	check_int(user_list_pool_reload(1), 0, "pool reload online list succeeds");
+	check_str(calls, "get_new_online_list,leafok_user_online_list_load,user_online_list_prepare,publish_online_list",
+			  "pool reload online target");
+
+	free(fake_list);
+	free(fake_online);
+	fake_list = NULL;
+	fake_online = NULL;
 
 	printf("backend_dispatch: %d of %d checks passed\n", check_count - failed_count, check_count);
 	return failed_count == 0 ? 0 : 1;

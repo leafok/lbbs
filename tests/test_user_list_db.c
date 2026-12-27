@@ -10,6 +10,7 @@
 #include "config.h"
 #endif
 
+#include "backend.h"
 #include "bbs.h"
 #include "common.h"
 #include "database.h"
@@ -29,8 +30,23 @@ static MYSQL *test_db = NULL;
 #define db_open() test_db
 #define mysql_close(conn) ((void)(conn))
 #include <user_list.c>
+#include <backend_leafok_user_list.c>
 #undef db_open
 #undef mysql_close
+#include <backend_user_list.c>
+
+int backend_phpbb_user_list_load(USER_LIST *p_list)
+{
+	(void)p_list;
+	return -1;
+}
+
+int backend_phpbb_user_online_list_load(USER_ONLINE_LIST *p_online_list, int *p_login_count)
+{
+	(void)p_online_list;
+	(void)p_login_count;
+	return -1;
+}
 
 static const char USER_SHM_FILE[] = "~test_ul_db_user.dat";
 static const char TRIE_SHM_FILE[] = "~test_ul_db_trie.dat";
@@ -205,11 +221,10 @@ int main(int argc, char *argv[])
 	CHECK(user_list_pool_init(USER_SHM_FILE) == -1, "double pool init is refused");
 	reset_db(db);
 
-	CHECK(user_list_load(NULL, &(p_user_list_pool->user_list[1])) == -1, "NULL db is rejected by load");
-	CHECK(user_list_load(db, NULL) == -1, "NULL list is rejected by load");
-	CHECK(user_online_list_load(NULL, &(p_user_list_pool->user_online_list[1])) == -1, "NULL db is rejected by online load");
-	CHECK(user_online_list_load(db, NULL) == -1, "NULL list is rejected by online load");
-	CHECK(user_login_count_load(NULL) == -1, "NULL db is rejected by login count load");
+	CHECK(user_list_load(NULL) == -1, "NULL list is rejected by load");
+	CHECK(user_online_list_load(NULL, &login_cnt) == -1, "NULL list is rejected by online load");
+	CHECK(backend_leafok_user_list_load(NULL) == -1, "NULL list is rejected by leafok load");
+	CHECK(backend_leafok_user_online_list_load(NULL, NULL) == -1, "NULL list is rejected by leafok online load");
 
 	CHECK(user_list_pool_reload(0) == 0, "user list reload succeeds");
 	CHECK(get_user_list_count(&cnt) == 0 && cnt == 5, "five enabled users are loaded");
@@ -315,7 +330,111 @@ int main(int argc, char *argv[])
 	CHECK(user_list_pool_reload(1) == 0 && get_user_login_count(&login_cnt) == 0 && login_cnt == 0,
 		  "empty login log resets the login count");
 
-	printf("Testing #5: database failure paths ...\n");
+	printf("Testing #5: external online list publishing ...\n");
+	{
+		USER_ONLINE_LIST *src = calloc(1, sizeof(*src));
+		CHECK(src != NULL, "allocate source online list");
+		if (src != NULL)
+		{
+			src->guest_count = 7;
+			src->user_count = 6;
+
+			src->users[0].user_info.uid = 3;
+			strcpy(src->users[0].user_info.username, "carol");
+			strcpy(src->users[0].user_info.nickname, "Caz");
+			src->users[0].user_info.intro = "stale";
+			memset(src->users[0].session_id, 'S', sizeof(src->users[0].session_id));
+			memset(src->users[0].ip, 'I', sizeof(src->users[0].ip));
+			strcpy(src->users[0].current_action, "VIEW_ARTICLE");
+			src->users[0].login_tm = 111;
+			src->users[0].last_tm = 222;
+
+			src->users[1].user_info.uid = 1;
+			strcpy(src->users[1].user_info.username, "alice");
+			strcpy(src->users[1].session_id, "s-alice");
+			strcpy(src->users[1].ip, "2.2.2.2");
+			src->users[1].login_tm = 10;
+			src->users[1].last_tm = 50;
+
+			src->users[2].user_info.uid = 0;
+			strcpy(src->users[2].session_id, "s-guest");
+			strcpy(src->users[2].current_action, "LOGIN");
+
+			src->users[3].user_info.uid = 2;
+			strcpy(src->users[3].user_info.username, "bob");
+			strcpy(src->users[3].session_id, "s-unknown");
+			strcpy(src->users[3].current_action, "NOT_REAL");
+
+			src->users[4].user_info.uid = 5;
+			strcpy(src->users[4].user_info.username, "alicia");
+			strcpy(src->users[4].session_id, "s-alicia");
+			strcpy(src->users[4].ip, "3.3.3.3");
+			strcpy(src->users[4].current_action, "LOGIN");
+			src->users[4].login_tm = 40;
+			src->users[4].last_tm = 100;
+
+			src->users[5].user_info.uid = 6;
+			strcpy(src->users[5].session_id, "s-long-action");
+			memset(src->users[5].current_action, 'A', sizeof(src->users[5].current_action));
+
+			CHECK(user_list_pool_replace_online(NULL) == -1, "NULL source is rejected");
+			src->user_count = -1;
+			CHECK(user_list_pool_replace_online(src) == -1, "negative user count is rejected");
+			src->user_count = BBS_max_user_online_count + 1;
+			CHECK(user_list_pool_replace_online(src) == -1, "oversized user count is rejected");
+			src->user_count = 6;
+			src->guest_count = -1;
+			CHECK(user_list_pool_replace_online(src) == -1, "negative guest count is rejected");
+			src->guest_count = 7;
+
+			CHECK(user_list_pool_replace_online(src) == 0, "external online list publish succeeds");
+			CHECK(get_user_online_list_count(&cnt, &guest_cnt) == 0 && cnt == 3 && guest_cnt == 7,
+				  "invalid rows are skipped and guest count is preserved");
+			CHECK(query_user_online_list(0, 20, online_users, &user_count, &page_count) == 0 &&
+					  user_count == 3 && page_count == 1,
+				  "published online list is queryable");
+
+			CHECK(online_users[0].id == 0 && online_users[0].user_info.id == 0 &&
+					  online_users[0].user_info.uid == 3 &&
+					  strcmp(online_users[0].user_info.username, "carol") == 0 &&
+					  strcmp(online_users[0].user_info.nickname, "Caz") == 0 &&
+					  online_users[0].user_info.intro != NULL && online_users[0].user_info.intro[0] == '\0' &&
+					  strcmp(online_users[0].current_action, "VIEW_ARTICLE") == 0 &&
+					  online_users[0].current_action_title != NULL &&
+					  strcmp(online_users[0].current_action_title, "阅读文章") == 0 &&
+					  online_users[0].login_tm == 111 && online_users[0].last_tm == 222,
+				  "published row keeps user fields and resolves action title");
+			CHECK(strlen(online_users[0].session_id) == BBS_session_id_length &&
+					  strlen(online_users[0].ip) == IP_ADDR_LEN - 1,
+				  "session id and ip are truncated with NUL termination");
+			CHECK(online_users[1].id == 1 && online_users[1].user_info.uid == 1 &&
+					  strcmp(online_users[1].current_action, "") == 0 &&
+					  online_users[1].current_action_title != NULL &&
+					  online_users[1].current_action_title[0] == '\0',
+				  "empty action gets an empty title");
+			CHECK(online_users[2].id == 2 && online_users[2].user_info.uid == 5 &&
+					  online_users[2].user_info.id == 2 &&
+					  strcmp(online_users[2].session_id, "s-alicia") == 0 &&
+					  strcmp(online_users[2].ip, "3.3.3.3") == 0 &&
+					  strcmp(online_users[2].current_action_title, "进入大厅") == 0,
+				  "valid rows after skipped rows are compacted");
+			CHECK(query_user_online_info_by_uid(5, online_users, &user_count, 0) == 1 && user_count == 1 &&
+					  strcmp(online_users[0].session_id, "s-alicia") == 0 &&
+					  online_users[0].id == 2,
+				  "published uid index finds the published row");
+			CHECK(query_user_online_info_by_uid(2, online_users, &user_count, 0) == 0,
+				  "skipped uid is not present in the index");
+
+			src->user_count = 0;
+			src->guest_count = 0;
+			CHECK(user_list_pool_replace_online(src) == 0, "empty online list publish succeeds");
+			CHECK(get_user_online_list_count(&cnt, &guest_cnt) == 0 && cnt == 0 && guest_cnt == 0,
+				  "empty online list clears counts");
+			free(src);
+		}
+	}
+
+	printf("Testing #6: database failure paths ...\n");
 	test_db = NULL;
 	CHECK(user_list_pool_reload(0) == -1, "reload without connection returns -1");
 	test_db = db;
@@ -334,6 +453,15 @@ int main(int argc, char *argv[])
 
 	cleanup_trie_and_pool();
 	CHECK(user_list_pool_reload(0) == -1, "reload after cleanup returns -1");
+	{
+		USER_ONLINE_LIST *empty_src = calloc(1, sizeof(*empty_src));
+		CHECK(empty_src != NULL, "allocate empty source online list");
+		if (empty_src != NULL)
+		{
+			CHECK(user_list_pool_replace_online(empty_src) == -1, "replace after cleanup returns -1");
+			free(empty_src);
+		}
+	}
 
 	mysql_close(db);
 

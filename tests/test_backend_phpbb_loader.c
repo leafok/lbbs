@@ -40,6 +40,8 @@ char BBS_phpbb_root[BBS_backend_path_max_len];
 char BBS_phpbb_daemon[BBS_backend_path_max_len];
 int BBS_phpbb_batch_limit = BBS_phpbb_batch_limit_default;
 int BBS_phpbb_worker_count = BBS_phpbb_worker_count_default;
+const int BBS_user_list_load_interval = 60;
+const int BBS_user_online_list_load_interval = 5;
 const char VAR_ARTICLE_CACHE_DIR[] = "var/articles";
 
 #define MAX_FAKE_SECTIONS 8
@@ -79,6 +81,16 @@ static char boards_last_ip[64];
 static int cursor_fail = 0;
 static int cursor_calls = 0;
 static char cursor_value[64];
+
+static int user_list_reload_calls = 0;
+static int user_online_list_reload_calls = 0;
+static int user_list_reload_rc = 0;
+static int user_online_list_reload_rc = 0;
+static int reload_seq[8];
+static int reload_seq_len = 0;
+static BBS_BACKEND_PHPBB *user_list_backend_override = NULL;
+static int user_list_backend_set_calls = 0;
+static int log_count = 0;
 
 static BBS_BACKEND_BOARD board_script[8];
 static int board_script_count = 0;
@@ -205,6 +217,7 @@ int log_printf(enum log_level_t log_level, const char *app_file, int app_line, c
 	(void)app_file;
 	(void)app_line;
 	(void)format;
+	log_count++;
 	return 0;
 }
 
@@ -408,6 +421,15 @@ static void reset_fake(void)
 	strncpy(cursor_value, "0", sizeof(cursor_value) - 1);
 	memset(board_script, 0, sizeof(board_script));
 	board_script_count = 0;
+	user_list_reload_calls = 0;
+	user_online_list_reload_calls = 0;
+	user_list_reload_rc = 0;
+	user_online_list_reload_rc = 0;
+	memset(reload_seq, 0, sizeof(reload_seq));
+	reload_seq_len = 0;
+	user_list_backend_override = NULL;
+	user_list_backend_set_calls = 0;
+	log_count = 0;
 	snapshot_calls = 0;
 	snapshot_fail_at = 0;
 	memset(snapshot_cursor_log, 0, sizeof(snapshot_cursor_log));
@@ -481,6 +503,8 @@ static void reset_fake(void)
 		merge_src_log[i] = 0;
 	}
 	phpbb_loader_backend = NULL;
+	tm_user_list_reload = 0;
+	tm_user_online_list_reload = 0;
 	snprintf(phpbb_changes_cursor, sizeof(phpbb_changes_cursor), "0");
 }
 
@@ -641,6 +665,32 @@ int bbs_backend_phpbb_cursor(BBS_BACKEND_PHPBB *backend, char *cursor, size_t cu
 		snprintf(cursor, cursor_len, "%s", cursor_value);
 	}
 	return 0;
+}
+
+void backend_phpbb_user_list_set_backend(BBS_BACKEND_PHPBB *backend)
+{
+	user_list_backend_override = backend;
+	user_list_backend_set_calls++;
+}
+
+int user_list_reload(void)
+{
+	user_list_reload_calls++;
+	if (reload_seq_len < 8)
+	{
+		reload_seq[reload_seq_len++] = 0;
+	}
+	return user_list_reload_rc;
+}
+
+int user_online_list_reload(void)
+{
+	user_online_list_reload_calls++;
+	if (reload_seq_len < 8)
+	{
+		reload_seq[reload_seq_len++] = 1;
+	}
+	return user_online_list_reload_rc;
 }
 
 // ---- section list stubs ----
@@ -1798,6 +1848,104 @@ static void test_attachments(void)
 	}
 }
 
+static void test_user_list_refresh(void)
+{
+	time_t t_old;
+	int logs_before;
+
+	printf("Testing #6: user list refresh ...\n");
+	reset_fake();
+	phpbb_loader_backend = &test_backend;
+	cursor_value[0] = '\0';
+	snprintf(cursor_value, sizeof(cursor_value), "9");
+	check_int(backend_phpbb_loader_initial_sync(), 0, "initial_sync refreshes user lists");
+	check_int(user_list_reload_calls, 1, "initial_sync fetches full user list");
+	check_int(user_online_list_reload_calls, 1, "initial_sync fetches online user list");
+	check_int(reload_seq_len, 2, "initial_sync performs two list reloads");
+	check_int(reload_seq[0], 0, "initial_sync reloads full user list first");
+	check_int(reload_seq[1], 1, "initial_sync reloads online user list second");
+	check_true(tm_user_list_reload != 0, "initial_sync starts full user list timer");
+	check_true(tm_user_online_list_reload != 0, "initial_sync starts online list timer");
+
+	check_int(backend_phpbb_loader_poll(), BBS_BACKEND_LOADER_POLL_OK, "poll succeeds within interval");
+	check_int(user_list_reload_calls, 1, "poll skips full user list within interval");
+	check_int(user_online_list_reload_calls, 1, "poll skips online list within interval");
+
+	t_old = time(NULL) - BBS_user_list_load_interval - 1;
+	tm_user_list_reload = t_old;
+	tm_user_online_list_reload = t_old;
+	reload_seq_len = 0;
+	check_int(backend_phpbb_loader_poll(), BBS_BACKEND_LOADER_POLL_OK, "poll succeeds after intervals");
+	check_int(user_list_reload_calls, 2, "poll fetches full user list after interval");
+	check_int(user_online_list_reload_calls, 2, "poll fetches online list after interval");
+	check_int(reload_seq_len, 2, "poll performs two list reloads");
+	check_int(reload_seq[0], 0, "poll reloads full user list first");
+	check_int(reload_seq[1], 1, "poll reloads online user list second");
+	check_true(tm_user_list_reload > t_old, "poll advances full user list timer");
+	check_true(tm_user_online_list_reload > t_old, "poll advances online list timer");
+
+	tm_user_list_reload = time(NULL) - BBS_user_list_load_interval - 1;
+	tm_user_online_list_reload = time(NULL);
+	reload_seq_len = 0;
+	check_int(backend_phpbb_loader_poll(), BBS_BACKEND_LOADER_POLL_OK, "poll succeeds with only full timer due");
+	check_int(user_list_reload_calls, 3, "poll fetches due full user list only");
+	check_int(user_online_list_reload_calls, 2, "poll skips fresh online list");
+	check_int(reload_seq_len, 1, "only full list timer fires");
+	check_int(reload_seq[0], 0, "full user list timed refresh target");
+
+	tm_user_list_reload = time(NULL);
+	tm_user_online_list_reload = time(NULL) - BBS_user_online_list_load_interval - 1;
+	reload_seq_len = 0;
+	check_int(backend_phpbb_loader_poll(), BBS_BACKEND_LOADER_POLL_OK, "poll succeeds with only online timer due");
+	check_int(user_list_reload_calls, 3, "poll skips fresh full user list");
+	check_int(user_online_list_reload_calls, 3, "poll fetches due online list only");
+	check_int(reload_seq_len, 1, "only online list timer fires");
+	check_int(reload_seq[0], 1, "online user list timed refresh target");
+
+	tm_user_list_reload = time(NULL) - BBS_user_list_load_interval - 1;
+	tm_user_online_list_reload = time(NULL) - BBS_user_online_list_load_interval - 1;
+	user_list_reload_rc = -1;
+	user_online_list_reload_rc = -1;
+	logs_before = log_count;
+	check_int(backend_phpbb_loader_poll(), BBS_BACKEND_LOADER_POLL_OK, "list refresh failure does not fail poll");
+	check_int(user_list_reload_calls, 4, "failed full user list refresh attempted");
+	check_int(user_online_list_reload_calls, 4, "failed online list refresh attempted");
+	check_true(log_count >= logs_before + 2, "list refresh failures are logged");
+	user_list_reload_rc = 0;
+	user_online_list_reload_rc = 0;
+
+	reset_fake();
+	phpbb_loader_backend = &test_backend;
+	user_list_reload_rc = -1;
+	user_online_list_reload_rc = -1;
+	check_int(backend_phpbb_loader_initial_sync(), 0, "initial_sync tolerates list refresh failures");
+	check_int(user_list_reload_calls, 1, "failed initial full user list refresh attempted");
+	check_int(user_online_list_reload_calls, 1, "failed initial online list refresh attempted");
+	check_true(tm_user_list_reload != 0 && tm_user_online_list_reload != 0,
+			   "initial_sync starts timers even after list failure");
+	check_true(log_count >= 2, "initial list refresh failures are logged");
+
+	reset_fake();
+	phpbb_loader_backend = &test_backend;
+	check_int(backend_phpbb_loader_init(), 0, "loader init after fork is idempotent");
+	check_int(tm_user_list_reload == 0, 1, "loader init resets child full list timer");
+	check_int(tm_user_online_list_reload == 0, 1, "loader init resets child online timer");
+	check_true(user_list_backend_override == &test_backend, "loader init republishes backend override");
+	check_int(backend_phpbb_loader_poll(), BBS_BACKEND_LOADER_POLL_OK, "poll succeeds after child init");
+	check_int(user_list_reload_calls, 1, "child poll fetches full user list immediately");
+	check_int(user_online_list_reload_calls, 1, "child poll fetches online list immediately");
+
+	user_list_reload_rc = -1;
+	user_online_list_reload_rc = -1;
+	changes_fail_at = changes_calls + 1;
+	tm_user_list_reload = time(NULL) - BBS_user_list_load_interval - 1;
+	tm_user_online_list_reload = time(NULL) - BBS_user_online_list_load_interval - 1;
+	check_int(backend_phpbb_loader_poll(), BBS_BACKEND_LOADER_POLL_ERROR,
+			  "poll still maps changes failure");
+	check_int(user_list_reload_calls, 2, "changes failure still allows due full list refresh");
+	check_int(user_online_list_reload_calls, 2, "changes failure still allows due online refresh");
+}
+
 static void test_wrappers(void)
 {
 	printf("Testing #5: loader entry point wrappers ...\n");
@@ -1810,8 +1958,10 @@ static void test_wrappers(void)
 	check_int(backend_phpbb_loader_init(), 0, "loader init succeeds");
 	check_int(create_calls, 1, "create called once");
 	check_true(phpbb_loader_backend == &test_backend, "loader backend retained");
+	check_true(user_list_backend_override == &test_backend, "loader init sets user list backend override");
 	check_int(backend_phpbb_loader_init(), 0, "second init is idempotent");
 	check_int(create_calls, 1, "second init does not recreate backend");
+	check_true(user_list_backend_override == &test_backend, "second init keeps user list backend override");
 
 	reset_fake();
 	add_board(2, 1, 1, 1, 1, 1, 0, "Forum");
@@ -1864,9 +2014,14 @@ static void test_wrappers(void)
 
 	reset_fake();
 	check_int(backend_phpbb_loader_init(), 0, "init before cleanup");
+	tm_user_list_reload = time(NULL);
+	tm_user_online_list_reload = time(NULL);
 	backend_phpbb_loader_cleanup();
 	check_int(destroy_calls, 1, "cleanup destroys backend");
 	check_true(phpbb_loader_backend == NULL, "cleanup clears backend pointer");
+	check_true(user_list_backend_override == NULL, "cleanup clears user list backend override");
+	check_int(tm_user_list_reload == 0 ? 1 : 0, 1, "cleanup resets full list timer");
+	check_int(tm_user_online_list_reload == 0 ? 1 : 0, 1, "cleanup resets online list timer");
 	backend_phpbb_loader_cleanup();
 	check_int(destroy_calls, 1, "second cleanup does not destroy again");
 }
@@ -1898,6 +2053,7 @@ int main(void)
 	test_attachments();
 	test_reparent_branches();
 	test_wrappers();
+	test_user_list_refresh();
 
 	printf("backend_phpbb_loader: %d of %d checks passed\n", check_count - failed_count, check_count);
 	return failed_count == 0 ? 0 : 1;

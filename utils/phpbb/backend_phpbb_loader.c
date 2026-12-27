@@ -13,20 +13,25 @@
 #include "backend_phpbb_loader.h"
 #include "backend_phpbb_section.h"
 #include "backend_phpbb_text.h"
+#include "backend_phpbb_user_list.h"
 #include "article_cache.h"
 #include "bbs.h"
 #include "common.h"
 #include "ip_mask.h"
 #include "log.h"
 #include "section_list.h"
+#include "user_list.h"
 #include "user_priv.h"
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 static char phpbb_changes_cursor[64] = "0";
 static BBS_BACKEND_PHPBB *phpbb_loader_backend = NULL;
+static time_t tm_user_list_reload = 0;
+static time_t tm_user_online_list_reload = 0;
 
 typedef struct _pending_reparent_t
 {
@@ -854,8 +859,11 @@ int phpbb_loader_poll_changes(BBS_BACKEND_PHPBB *backend, int batch_limit)
 
 int backend_phpbb_loader_init(void)
 {
+	tm_user_list_reload = 0;
+	tm_user_online_list_reload = 0;
 	if (phpbb_loader_backend != NULL)
 	{
+		backend_phpbb_user_list_set_backend(phpbb_loader_backend);
 		return 0;
 	}
 	phpbb_loader_backend = bbs_backend_phpbb_create(BBS_phpbb_worker, BBS_phpbb_root, BBS_phpbb_daemon);
@@ -864,11 +872,15 @@ int backend_phpbb_loader_init(void)
 		log_error("bbs_backend_phpbb_create(%s) error", BBS_phpbb_worker);
 		return -1;
 	}
+	backend_phpbb_user_list_set_backend(phpbb_loader_backend);
 	return 0;
 }
 
 void backend_phpbb_loader_cleanup(void)
 {
+	tm_user_list_reload = 0;
+	tm_user_online_list_reload = 0;
+	backend_phpbb_user_list_set_backend(NULL);
 	if (phpbb_loader_backend != NULL)
 	{
 		bbs_backend_phpbb_destroy(phpbb_loader_backend);
@@ -888,20 +900,58 @@ int backend_phpbb_loader_load_sections(int update_gen_ex)
 
 int backend_phpbb_loader_initial_sync(void)
 {
+	int ret;
+
 	if (phpbb_loader_backend == NULL && backend_phpbb_loader_init() < 0)
 	{
 		return -1;
 	}
-	return phpbb_loader_initial_snapshot(phpbb_loader_backend, BBS_phpbb_batch_limit);
+	ret = phpbb_loader_initial_snapshot(phpbb_loader_backend, BBS_phpbb_batch_limit);
+	if (ret < 0)
+	{
+		return ret;
+	}
+	tm_user_list_reload = time(NULL);
+	if (user_list_reload() < 0)
+	{
+		log_error("phpbb_loader: initial user list refresh failed");
+	}
+	tm_user_online_list_reload = time(NULL);
+	if (user_online_list_reload() < 0)
+	{
+		log_error("phpbb_loader: initial online list refresh failed");
+	}
+	return 0;
 }
 
 int backend_phpbb_loader_poll(void)
 {
+	int ret;
+	time_t now;
+
 	if (phpbb_loader_backend == NULL && backend_phpbb_loader_init() < 0)
 	{
 		return BBS_BACKEND_LOADER_POLL_ERROR;
 	}
-	return phpbb_loader_poll_changes(phpbb_loader_backend, BBS_phpbb_batch_limit) < 0
-			   ? BBS_BACKEND_LOADER_POLL_ERROR
-			   : BBS_BACKEND_LOADER_POLL_OK;
+	ret = phpbb_loader_poll_changes(phpbb_loader_backend, BBS_phpbb_batch_limit);
+	now = time(NULL);
+	if (tm_user_list_reload == 0 ||
+		now - tm_user_list_reload >= BBS_user_list_load_interval)
+	{
+		if (user_list_reload() < 0)
+		{
+			log_error("phpbb_loader: user list refresh failed");
+		}
+		tm_user_list_reload = now;
+	}
+	if (tm_user_online_list_reload == 0 ||
+		now - tm_user_online_list_reload >= BBS_user_online_list_load_interval)
+	{
+		if (user_online_list_reload() < 0)
+		{
+			log_error("phpbb_loader: online list refresh failed");
+		}
+		tm_user_online_list_reload = now;
+	}
+	return ret < 0 ? BBS_BACKEND_LOADER_POLL_ERROR : BBS_BACKEND_LOADER_POLL_OK;
 }

@@ -762,8 +762,6 @@ int main(int argc, char *argv[])
 			{"view_ex_article", view_ex_article},
 			{"list_ex_section", list_ex_section},
 			{"show_top10_menu", show_top10_menu},
-			{"list_user", list_user},
-			{"list_online_user", list_online_user},
 			{"list_friend", list_friend},
 			{"search_user", search_user},
 			{"edit_intro", edit_intro},
@@ -786,6 +784,14 @@ int main(int argc, char *argv[])
 			}
 		}
 	}
+	reset_state();
+	CHECK(list_online_user(NULL) == REDRAW && user_list_display_count == 1 &&
+			  user_list_display_online == 1 && press_count == 0,
+		  "phpBB mode opens the online user list");
+	reset_state();
+	CHECK(list_user(NULL) == REDRAW && user_list_display_count == 1 &&
+			  user_list_display_online == 0 && press_count == 0,
+		  "phpBB mode opens the registered user list");
 	reset_state();
 	CHECK(favor_topic(NULL) == REDRAW && favor_display_count == 1,
 		  "phpBB mode opens the favorite topic list");

@@ -60,6 +60,16 @@ static int failed_count = 0;
 	} while (0)
 
 // External stubs
+int user_list_reload(void)
+{
+	return 0;
+}
+
+int user_online_list_reload(void)
+{
+	return 0;
+}
+
 ARTICLE_VIEW_LOG BBS_article_view_log;
 MENU_SET bbs_menu;
 MENU_SET top10_menu;

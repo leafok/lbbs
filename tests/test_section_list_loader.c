@@ -12,6 +12,7 @@
 
 #include "article_view_log.h"
 #include "backend_phpbb_section.h"
+#include "backend_phpbb_user_list.h"
 #include "bbs.h"
 #include "bbs_cmd.h"
 #include "log.h"
@@ -41,6 +42,21 @@ static const char USER_LIST_SHM_FILE[] = "~test_sll_user_list.dat";
 
 static int check_count = 0;
 static int failed_count = 0;
+
+void backend_phpbb_user_list_set_backend(BBS_BACKEND_PHPBB *backend)
+{
+	(void)backend;
+}
+
+int user_list_reload(void)
+{
+	return 0;
+}
+
+int user_online_list_reload(void)
+{
+	return 0;
+}
 
 // Stub: always return "not viewed" so scan_unread_article_in_section works predictably
 int article_view_log_is_viewed(int32_t aid, const ARTICLE_VIEW_LOG *p_view_log)

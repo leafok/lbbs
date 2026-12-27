@@ -27,7 +27,7 @@ char BBS_phpbb_root[BBS_backend_path_max_len];
 char BBS_phpbb_daemon[BBS_backend_path_max_len];
 int BBS_phpbb_worker_count = BBS_phpbb_worker_count_default;
 
-static const char FAKE_WORKER_SCRIPT[] =
+static const char FAKE_WORKER_SCRIPT_HEAD[] =
 	"#!/bin/sh\n"
 	"LOG=\"$FAKE_WORKER_LOG\"\n"
 	"CTL=\"$FAKE_WORKER_CTL\"\n"
@@ -73,12 +73,24 @@ static const char FAKE_WORKER_SCRIPT[] =
 	"    *'\"action\":\"cursor\"'*)\n"
 	"      printf '%s\\n' '{\"type\":\"end\",\"ok\":true,\"cursor\":\"777\"}'\n"
 	"      ;;\n"
+	"    *'\"action\":\"user_list\"'*)\n"
+	"      printf '%s\\n' '{\"type\":\"user\",\"uid\":42,\"username\":\"alice\",\"signup_dt\":1700000001,\"last_login_dt\":1700000002,\"birthday\":1700000003,\"exp\":7}'\n"
+	"      printf '%s\\n' '{\"type\":\"user\",\"uid\":43,\"username\":\"bob \\u4e2d\",\"signup_dt\":1700000101,\"last_login_dt\":1700000102,\"birthday\":0,\"exp\":0}'\n"
+	"      printf '%s\\n' '{\"type\":\"end\",\"ok\":true,\"count\":2,\"user_count\":2}'\n"
+	"      ;;\n"
+	"    *'\"action\":\"online_list\"'*)\n"
+	"      printf '%s\\n' '{\"type\":\"online_user\",\"uid\":42,\"username\":\"alice\",\"session_id\":\"sess-a\",\"ip\":\"203.0.113.7\",\"current_action\":\"VIEW_ARTICLE\",\"login_tm\":1700000100,\"last_tm\":1700000200}'\n"
+	"      printf '%s\\n' '{\"type\":\"online_user\",\"uid\":43,\"username\":\"bob \\u4e2d\",\"session_id\":\"sess-b\",\"ip\":\"198.51.100.9\",\"current_action\":\"MENU\",\"login_tm\":1700000300,\"last_tm\":1700000400}'\n"
+	"      printf '%s\\n' '{\"type\":\"end\",\"ok\":true,\"user_count\":2,\"guest_count\":5}'\n"
+	"      ;;\n"
 	"    *'\"action\":\"online\"'*)\n"
 	"      printf '%s\\n' '{\"type\":\"end\",\"ok\":true,\"session_id\":\"sess123\"}'\n"
 	"      ;;\n"
 	"    *'\"action\":\"offline\"'*)\n"
 	"      printf '%s\\n' '{\"type\":\"end\",\"ok\":true}'\n"
-	"      ;;\n"
+	"      ;;\n";
+
+static const char FAKE_WORKER_SCRIPT_TAIL[] =
 	"    *'\"action\":\"view_log\"'*)\n"
 	"      printf '%s\\n' '{\"type\":\"view\",\"aid\":10}'\n"
 	"      printf '%s\\n' '{\"type\":\"view\",\"aid\":20}'\n"
@@ -216,6 +228,58 @@ static int abort_board_cb(void *ctx, const BBS_BACKEND_BOARD *board)
 	return 1;
 }
 
+typedef struct online_collect_t
+{
+	BBS_BACKEND_ONLINE_USER users[4];
+	int count;
+} ONLINE_COLLECT;
+
+static int collect_online_cb(void *ctx, const BBS_BACKEND_ONLINE_USER *user)
+{
+	ONLINE_COLLECT *out = ctx;
+	int idx = out->count;
+
+	if (idx < 4)
+	{
+		out->users[idx] = *user;
+	}
+	out->count++;
+	return 0;
+}
+
+static int abort_online_cb(void *ctx, const BBS_BACKEND_ONLINE_USER *user)
+{
+	(void)ctx;
+	(void)user;
+	return 1;
+}
+
+typedef struct user_collect_t
+{
+	BBS_BACKEND_USER_LIST_ITEM users[4];
+	int count;
+} USER_COLLECT;
+
+static int collect_user_cb(void *ctx, const BBS_BACKEND_USER_LIST_ITEM *user)
+{
+	USER_COLLECT *out = ctx;
+	int idx = out->count;
+
+	if (idx < 4)
+	{
+		out->users[idx] = *user;
+	}
+	out->count++;
+	return 0;
+}
+
+static int abort_user_cb(void *ctx, const BBS_BACKEND_USER_LIST_ITEM *user)
+{
+	(void)ctx;
+	(void)user;
+	return 1;
+}
+
 typedef struct article_collect_t
 {
 	BBS_BACKEND_ARTICLE articles[4];
@@ -300,7 +364,8 @@ int main(void)
 			printf("write script failed\n");
 			return 1;
 		}
-		fputs(FAKE_WORKER_SCRIPT, fp);
+		fputs(FAKE_WORKER_SCRIPT_HEAD, fp);
+		fputs(FAKE_WORKER_SCRIPT_TAIL, fp);
 		fclose(fp);
 	}
 	chmod(script_path, 0700);
@@ -535,6 +600,106 @@ int main(void)
 				   "online delete request serialized");
 	check_int(bbs_backend_phpbb_online_delete(backend, 42, "sess123", NULL, err, sizeof(err)), -1,
 			  "NULL offline client ip rejected");
+
+	{
+		USER_COLLECT uc;
+		int listed_count = -1;
+
+		clear_log();
+		memset(&uc, 0, sizeof(uc));
+		check_int(bbs_backend_phpbb_user_list(backend, collect_user_cb, &uc,
+											  &listed_count, err, sizeof(err)),
+				  0, "user list succeeds");
+		check_int(listed_count, 2, "user list count");
+		check_int(uc.count, 2, "user list callback invoked per user");
+		check_int(uc.users[0].uid, 42, "user list first uid");
+		check_str(uc.users[0].username, "alice", "user list first username");
+		check_int(uc.users[0].signup_dt, 1700000001L, "user list first signup time");
+		check_int(uc.users[0].last_login_dt, 1700000002L, "user list first last login time");
+		check_int(uc.users[0].birthday, 1700000003L, "user list first birthday");
+		check_int(uc.users[0].exp, 7, "user list first exp");
+		check_int(uc.users[1].uid, 43, "user list second uid");
+		check_str(uc.users[1].username, "bob \u4e2d", "user list second username unescaped");
+		check_int(uc.users[1].signup_dt, 1700000101L, "user list second signup time");
+		check_int(uc.users[1].last_login_dt, 1700000102L, "user list second last login time");
+		check_int(uc.users[1].birthday, 0, "user list second birthday");
+		check_int(uc.users[1].exp, 0, "user list second exp");
+		read_log();
+		check_contains(log_buf, "REQ={\"action\":\"user_list\"}", "user list request serialized");
+
+		listed_count = -1;
+		check_int(bbs_backend_phpbb_user_list(backend, NULL, NULL,
+											  &listed_count, err, sizeof(err)),
+				  0, "user list without callback succeeds");
+		check_int(listed_count, 2, "user list count reported without callback");
+
+		check_int(bbs_backend_phpbb_user_list(backend, abort_user_cb, NULL,
+											  &listed_count, err, sizeof(err)),
+				  -1, "callback abort fails user list");
+		check_str(err, "callback_aborted: record callback aborted", "user list callback abort error reported");
+
+		clear_log();
+		memset(&uc, 0, sizeof(uc));
+		check_int(bbs_backend_phpbb_user_list(backend, collect_user_cb, &uc,
+											  NULL, err, sizeof(err)),
+				  0, "user list recovers after callback abort");
+		check_int(uc.count, 2, "user list callback count after recovery");
+		read_log();
+		check_contains(log_buf, "ROOT=", "worker restarted after user list callback abort");
+	}
+
+	{
+		ONLINE_COLLECT oc;
+		int online_count = -1;
+		int guest_count = -1;
+
+		clear_log();
+		memset(&oc, 0, sizeof(oc));
+		check_int(bbs_backend_phpbb_online_list(backend, collect_online_cb, &oc,
+												&online_count, &guest_count, err, sizeof(err)),
+				  0, "online list succeeds");
+		check_int(online_count, 2, "online list user count");
+		check_int(guest_count, 5, "online list guest count");
+		check_int(oc.count, 2, "online list callback invoked per user");
+		check_int(oc.users[0].uid, 42, "online list first uid");
+		check_str(oc.users[0].username, "alice", "online list first username");
+		check_str(oc.users[0].session_id, "sess-a", "online list first session id");
+		check_str(oc.users[0].ip, "203.0.113.7", "online list first ip");
+		check_str(oc.users[0].current_action, "VIEW_ARTICLE", "online list first action");
+		check_int(oc.users[0].login_tm, 1700000100L, "online list first login time");
+		check_int(oc.users[0].last_tm, 1700000200L, "online list first last time");
+		check_int(oc.users[1].uid, 43, "online list second uid");
+		check_str(oc.users[1].username, "bob \u4e2d", "online list second username unescaped");
+		check_str(oc.users[1].session_id, "sess-b", "online list second session id");
+		check_str(oc.users[1].ip, "198.51.100.9", "online list second ip");
+		check_str(oc.users[1].current_action, "MENU", "online list second action");
+		check_int(oc.users[1].login_tm, 1700000300L, "online list second login time");
+		check_int(oc.users[1].last_tm, 1700000400L, "online list second last time");
+		read_log();
+		check_contains(log_buf, "REQ={\"action\":\"online_list\"}", "online list request serialized");
+
+		online_count = -1;
+		guest_count = -1;
+		check_int(bbs_backend_phpbb_online_list(backend, NULL, NULL,
+												&online_count, &guest_count, err, sizeof(err)),
+				  0, "online list without callback succeeds");
+		check_int(online_count, 2, "online list count reported without callback");
+		check_int(guest_count, 5, "online list guest count reported without callback");
+
+		check_int(bbs_backend_phpbb_online_list(backend, abort_online_cb, NULL,
+												&online_count, &guest_count, err, sizeof(err)),
+				  -1, "callback abort fails online list");
+		check_str(err, "callback_aborted: record callback aborted", "online list callback abort error reported");
+
+		clear_log();
+		memset(&oc, 0, sizeof(oc));
+		check_int(bbs_backend_phpbb_online_list(backend, collect_online_cb, &oc,
+												NULL, NULL, err, sizeof(err)),
+				  0, "online list recovers after callback abort");
+		check_int(oc.count, 2, "online list callback count after recovery");
+		read_log();
+		check_contains(log_buf, "ROOT=", "worker restarted after online list callback abort");
+	}
 
 	{
 		int32_t *view_aids = NULL;

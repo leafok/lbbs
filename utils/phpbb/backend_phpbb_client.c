@@ -1951,6 +1951,142 @@ int bbs_backend_phpbb_online_delete(BBS_BACKEND_PHPBB *backend, int32_t uid,
 	return 0;
 }
 
+typedef struct _online_list_ctx_t
+{
+	bbs_backend_online_user_cb cb;
+	void *ctx;
+	int count;
+} ONLINE_LIST_CTX;
+
+static int online_user_line_cb(void *ctx, const char *line)
+{
+	ONLINE_LIST_CTX *oc = ctx;
+	BBS_BACKEND_ONLINE_USER user;
+	char type_buf[16];
+
+	if (!json_get(line, "type", type_buf, sizeof(type_buf)) || strcmp(type_buf, "online_user") != 0)
+	{
+		return 0;
+	}
+	memset(&user, 0, sizeof(user));
+	(void)json_get_int(line, "uid", &user.uid);
+	(void)json_get(line, "username", user.username, sizeof(user.username));
+	(void)json_get(line, "session_id", user.session_id, sizeof(user.session_id));
+	(void)json_get(line, "ip", user.ip, sizeof(user.ip));
+	(void)json_get(line, "current_action", user.current_action, sizeof(user.current_action));
+	(void)json_get_int64(line, "login_tm", &user.login_tm);
+	(void)json_get_int64(line, "last_tm", &user.last_tm);
+	oc->count++;
+	if (oc->cb != NULL && oc->cb(oc->ctx, &user) != 0)
+	{
+		return 1;
+	}
+	return 0;
+}
+
+int bbs_backend_phpbb_online_list(BBS_BACKEND_PHPBB *backend,
+								  bbs_backend_online_user_cb cb, void *ctx,
+								  int *user_count, int *guest_count,
+								  char *err, size_t err_len)
+{
+	SBUF req = {0};
+	char end[1024];
+	ONLINE_LIST_CTX oc;
+
+	memset(&oc, 0, sizeof(oc));
+	oc.cb = cb;
+	oc.ctx = ctx;
+
+	if (build_action_request(&req, "online_list") < 0 || sbuf_close(&req) < 0)
+	{
+		free(req.data);
+		set_err(err, err_len, "oom", "out of memory");
+		return -1;
+	}
+	if (run_worker(backend, req.data, online_user_line_cb, &oc, end, sizeof(end), err, err_len) != 0)
+	{
+		free(req.data);
+		return -1;
+	}
+	free(req.data);
+
+	if (user_count != NULL)
+	{
+		*user_count = oc.count;
+	}
+	if (guest_count != NULL)
+	{
+		int g = 0;
+		(void)json_get_int(end, "guest_count", &g);
+		*guest_count = g;
+	}
+	return 0;
+}
+
+typedef struct _user_list_ctx_t
+{
+	bbs_backend_user_list_item_cb cb;
+	void *ctx;
+	int count;
+} USER_LIST_CTX;
+
+static int user_list_line_cb(void *ctx, const char *line)
+{
+	USER_LIST_CTX *uc = ctx;
+	BBS_BACKEND_USER_LIST_ITEM user;
+	char type_buf[16];
+
+	if (!json_get(line, "type", type_buf, sizeof(type_buf)) || strcmp(type_buf, "user") != 0)
+	{
+		return 0;
+	}
+	memset(&user, 0, sizeof(user));
+	(void)json_get_int(line, "uid", &user.uid);
+	(void)json_get(line, "username", user.username, sizeof(user.username));
+	(void)json_get_int64(line, "signup_dt", &user.signup_dt);
+	(void)json_get_int64(line, "last_login_dt", &user.last_login_dt);
+	(void)json_get_int64(line, "birthday", &user.birthday);
+	(void)json_get_int(line, "exp", &user.exp);
+	uc->count++;
+	if (uc->cb != NULL && uc->cb(uc->ctx, &user) != 0)
+	{
+		return 1;
+	}
+	return 0;
+}
+
+int bbs_backend_phpbb_user_list(BBS_BACKEND_PHPBB *backend,
+								bbs_backend_user_list_item_cb cb, void *ctx,
+								int *user_count, char *err, size_t err_len)
+{
+	SBUF req = {0};
+	char end[1024];
+	USER_LIST_CTX uc;
+
+	memset(&uc, 0, sizeof(uc));
+	uc.cb = cb;
+	uc.ctx = ctx;
+
+	if (build_action_request(&req, "user_list") < 0 || sbuf_close(&req) < 0)
+	{
+		free(req.data);
+		set_err(err, err_len, "oom", "out of memory");
+		return -1;
+	}
+	if (run_worker(backend, req.data, user_list_line_cb, &uc, end, sizeof(end), err, err_len) != 0)
+	{
+		free(req.data);
+		return -1;
+	}
+	free(req.data);
+
+	if (user_count != NULL)
+	{
+		*user_count = uc.count;
+	}
+	return 0;
+}
+
 typedef struct _view_log_ctx_t
 {
 	int32_t *aids;

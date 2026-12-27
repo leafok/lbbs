@@ -490,7 +490,7 @@ int list_user(void *param)
 
 int list_online_user(void *param)
 {
-	if (!bbs_backend_feature_available(BBS_BACKEND_FEATURE_USER_LIST))
+	if (!bbs_backend_feature_available(BBS_BACKEND_FEATURE_USER_ONLINE))
 	{
 		return feature_unavailable(NULL);
 	}
