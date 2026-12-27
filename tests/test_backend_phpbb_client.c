@@ -352,7 +352,8 @@ int main(void)
 	memset(&board, 0, sizeof(board));
 	out_count = -1;
 	check_int(bbs_backend_phpbb_boards(backend, 0, "10.0.0.5", collect_board_cb, &board, &out_count,
-									  err, sizeof(err)), 0, "boards succeeds");
+									   err, sizeof(err)),
+			  0, "boards succeeds");
 	check_int(out_count, 1, "board count returned");
 	check_int(board.board_id, 2, "board id parsed");
 	check_int(board.parent_id, 1, "board parent parsed");
@@ -368,11 +369,13 @@ int main(void)
 	check_contains(log_buf, "\"action\":\"boards\",\"uid\":0,\"client_ip\":\"10.0.0.5\"", "boards request serialized");
 
 	check_int(bbs_backend_phpbb_boards(backend, 0, "10.0.0.5", abort_board_cb, NULL, NULL,
-									  err, sizeof(err)), -1, "callback abort fails boards");
+									   err, sizeof(err)),
+			  -1, "callback abort fails boards");
 	check_str(err, "callback_aborted: record callback aborted", "callback abort error reported");
 	clear_log();
 	check_int(bbs_backend_phpbb_boards(backend, 0, "10.0.0.5", collect_board_cb, &board, &out_count,
-									  err, sizeof(err)), 0, "boards recovers after callback abort");
+									   err, sizeof(err)),
+			  0, "boards recovers after callback abort");
 	read_log();
 	check_contains(log_buf, "ROOT=", "worker restarted after callback abort");
 
@@ -383,7 +386,8 @@ int main(void)
 	has_more = -1;
 	count = -1;
 	check_int(bbs_backend_phpbb_snapshot(backend, "5", 2000, collect_article_cb, &collected,
-										 cursor, sizeof(cursor), &has_more, &count, err, sizeof(err)), 0,
+										 cursor, sizeof(cursor), &has_more, &count, err, sizeof(err)),
+			  0,
 			  "snapshot succeeds");
 	check_int(count, 1, "snapshot record count");
 	check_int(has_more, 1, "snapshot has_more parsed");
@@ -408,7 +412,8 @@ int main(void)
 	clear_log();
 	memset(&collected, 0, sizeof(collected));
 	check_int(bbs_backend_phpbb_snapshot(backend, NULL, 0, NULL, NULL,
-										 cursor, sizeof(cursor), &has_more, &count, err, sizeof(err)), 0,
+										 cursor, sizeof(cursor), &has_more, &count, err, sizeof(err)),
+			  0,
 			  "snapshot with defaults succeeds");
 	check_int(count, 1, "snapshot count is still reported without callback");
 	read_log();
@@ -417,7 +422,8 @@ int main(void)
 	clear_log();
 	memset(&collected, 0, sizeof(collected));
 	check_int(bbs_backend_phpbb_changes(backend, "101", 12, collect_article_cb, &collected,
-										cursor, sizeof(cursor), &has_more, &count, err, sizeof(err)), 0,
+										cursor, sizeof(cursor), &has_more, &count, err, sizeof(err)),
+			  0,
 			  "changes succeeds");
 	check_int(collected.count, 2, "changes callback invoked for each parsed line");
 	check_int(count, 2, "changes record count");
@@ -447,14 +453,16 @@ int main(void)
 	clear_log();
 	strncpy(out_session, "old", sizeof(out_session) - 1);
 	check_int(bbs_backend_phpbb_online_update(backend, 42, "sess0", "f1 \"x\"", 3, 123456, "10.0.0.8",
-											 out_session, sizeof(out_session), err, sizeof(err)), 0,
+											  out_session, sizeof(out_session), err, sizeof(err)),
+			  0,
 			  "online update succeeds");
 	check_str(out_session, "sess123", "online session id parsed");
 	read_log();
 	check_contains(log_buf, "\"action\":\"online\",\"uid\":42,\"session_id\":\"sess0\",\"current_action\":\"f1 \\\"x\\\"\",\"forum_id\":3,\"start_time\":123456,\"client_ip\":\"10.0.0.8\"",
 				   "online update request serialized");
 	check_int(bbs_backend_phpbb_online_update(backend, 42, "", "", 0, 0, NULL,
-											 out_session, sizeof(out_session), err, sizeof(err)), -1,
+											  out_session, sizeof(out_session), err, sizeof(err)),
+			  -1,
 			  "NULL online client ip rejected");
 
 	clear_log();

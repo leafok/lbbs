@@ -76,7 +76,12 @@ static void check_int(long actual, long expected, const char *what)
 int backend_leafok_article_content(const ARTICLE *p_article, char *buf, size_t buf_size,
 								   int *p_reply_note, int *p_locked, int check_lock)
 {
-	(void)p_article; (void)buf; (void)buf_size; (void)p_reply_note; (void)p_locked; (void)check_lock;
+	(void)p_article;
+	(void)buf;
+	(void)buf_size;
+	(void)p_reply_note;
+	(void)p_locked;
+	(void)check_lock;
 	record_call("leafok_article_content");
 	return 11;
 }
@@ -84,7 +89,12 @@ int backend_leafok_article_content(const ARTICLE *p_article, char *buf, size_t b
 int backend_phpbb_article_content(const ARTICLE *p_article, char *buf, size_t buf_size,
 								  int *p_reply_note, int *p_locked, int check_lock)
 {
-	(void)p_article; (void)buf; (void)buf_size; (void)p_reply_note; (void)p_locked; (void)check_lock;
+	(void)p_article;
+	(void)buf;
+	(void)buf_size;
+	(void)p_reply_note;
+	(void)p_locked;
+	(void)check_lock;
 	record_call("phpbb_article_content");
 	return 12;
 }
@@ -106,7 +116,12 @@ int backend_phpbb_submit_article(BBS_ARTICLE_SUBMIT_REQ *p_req)
 int backend_leafok_update_article(const ARTICLE *p_article, ARTICLE *p_article_new,
 								  const char *content, int reply_note, char *err, size_t err_len)
 {
-	(void)p_article; (void)p_article_new; (void)content; (void)reply_note; (void)err; (void)err_len;
+	(void)p_article;
+	(void)p_article_new;
+	(void)content;
+	(void)reply_note;
+	(void)err;
+	(void)err_len;
 	record_call("leafok_update_article");
 	return 31;
 }
@@ -114,21 +129,30 @@ int backend_leafok_update_article(const ARTICLE *p_article, ARTICLE *p_article_n
 int backend_phpbb_update_article(const ARTICLE *p_article, ARTICLE *p_article_new,
 								 const char *content, int reply_note, char *err, size_t err_len)
 {
-	(void)p_article; (void)p_article_new; (void)content; (void)reply_note; (void)err; (void)err_len;
+	(void)p_article;
+	(void)p_article_new;
+	(void)content;
+	(void)reply_note;
+	(void)err;
+	(void)err_len;
 	record_call("phpbb_update_article");
 	return 32;
 }
 
 int backend_leafok_delete_article(const ARTICLE *p_article, char *err, size_t err_len)
 {
-	(void)p_article; (void)err; (void)err_len;
+	(void)p_article;
+	(void)err;
+	(void)err_len;
 	record_call("leafok_delete_article");
 	return 41;
 }
 
 int backend_phpbb_delete_article(const ARTICLE *p_article, char *err, size_t err_len)
 {
-	(void)p_article; (void)err; (void)err_len;
+	(void)p_article;
+	(void)err;
+	(void)err_len;
 	record_call("phpbb_delete_article");
 	return 42;
 }
@@ -136,7 +160,11 @@ int backend_phpbb_delete_article(const ARTICLE *p_article, char *err, size_t err
 int backend_leafok_locate_article_aid(const SECTION_LIST *p_section, const ARTICLE *p_article_cur,
 									  int direction, int step, int32_t *p_aid)
 {
-	(void)p_section; (void)p_article_cur; (void)direction; (void)step; (void)p_aid;
+	(void)p_section;
+	(void)p_article_cur;
+	(void)direction;
+	(void)step;
+	(void)p_aid;
 	record_call("leafok_locate_article_aid");
 	return 51;
 }
@@ -144,7 +172,11 @@ int backend_leafok_locate_article_aid(const SECTION_LIST *p_section, const ARTIC
 int backend_phpbb_locate_article_aid(const SECTION_LIST *p_section, const ARTICLE *p_article_cur,
 									 int direction, int step, int32_t *p_aid)
 {
-	(void)p_section; (void)p_article_cur; (void)direction; (void)step; (void)p_aid;
+	(void)p_section;
+	(void)p_article_cur;
+	(void)direction;
+	(void)step;
+	(void)p_aid;
 	record_call("phpbb_locate_article_aid");
 	return 52;
 }
@@ -267,14 +299,16 @@ int backend_phpbb_update_agreement(void)
 
 int backend_leafok_ssh_auth(const char *username, const char *password)
 {
-	(void)username; (void)password;
+	(void)username;
+	(void)password;
 	record_call("leafok_ssh_auth");
 	return 89;
 }
 
 int backend_phpbb_ssh_auth(const char *username, const char *password)
 {
-	(void)username; (void)password;
+	(void)username;
+	(void)password;
 	record_call("phpbb_ssh_auth");
 	return 90;
 }
