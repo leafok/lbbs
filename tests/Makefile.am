@@ -10,7 +10,7 @@ unit_TESTS = test_trie_dict test_file_loader test_section_list test_lml test_art
 			 test_user_friend test_user_friend_db test_user_friend_display test_user_register_db test_section_list_loader_db test_user_list_db test_chicken \
 			 test_text_meta test_mail_unread_db test_backend_phpbb_text \
 			 test_backend_dispatch test_backend_phpbb_article test_backend_phpbb_login \
-			 test_backend_phpbb_client test_backend_phpbb_loader \
+			 test_backend_phpbb_client test_backend_phpbb_loader test_phpbbd \
 			 test_backend_leafok_section test_backend_leafok_article \
 			 test_backend_leafok_login test_backend_leafok_loader
 
@@ -130,6 +130,8 @@ test_backend_dispatch_SOURCES = ${SRC}/backend_article.c ${SRC}/backend_feature.
 test_backend_phpbb_article_SOURCES = ${top_srcdir}/utils/phpbb/backend_phpbb_article.c test_backend_phpbb_article.c
 test_backend_phpbb_login_SOURCES = test_backend_phpbb_login.c
 test_backend_phpbb_client_SOURCES = ${top_srcdir}/utils/phpbb/backend_phpbb_client.c test_backend_phpbb_client.c
+test_phpbbd_CPPFLAGS = -DTOP_BUILDDIR=\"$(abs_top_builddir)\"
+test_phpbbd_SOURCES = ${top_srcdir}/utils/phpbb/backend_phpbb_client.c test_phpbbd.c
 test_backend_phpbb_loader_SOURCES = ${SRC}/ip_mask.c test_backend_phpbb_loader.c
 test_backend_leafok_section_SOURCES = test_backend_leafok_section.c
 test_backend_leafok_article_SOURCES = test_backend_leafok_article.c
