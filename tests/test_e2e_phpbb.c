@@ -1307,9 +1307,9 @@ int main(int argc, char *argv[])
 		printf("FAIL: cannot find tests/e2e_phpbb_helper.php\n");
 		return -1;
 	}
-	if (find_source_path("utils/phpbb/gen_section_menu_phpbb.php", generator_path, sizeof(generator_path)) != 0)
+	if (find_source_path("utils/bin/gen_section_menu_phpbb.php", generator_path, sizeof(generator_path)) != 0)
 	{
-		printf("FAIL: cannot find utils/phpbb/gen_section_menu_phpbb.php\n");
+		printf("FAIL: cannot find utils/bin/gen_section_menu_phpbb.php\n");
 		return -1;
 	}
 
