@@ -30,7 +30,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/types.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -42,6 +44,7 @@ struct bbs_backend_phpbb
 {
 	char *worker_path;
 	char *phpbb_root;
+	char *daemon_socket;
 	char *php_cli;
 	pid_t pid;
 	int in_fd;
@@ -734,16 +737,17 @@ static ssize_t worker_write_fd(int fd, const char *buf, size_t len)
 	return n;
 }
 
-static int worker_write_all(BBS_BACKEND_PHPBB *backend, const char *buf, size_t len,
-							time_t deadline, size_t *p_written, int *p_timed_out,
-							char *err, size_t err_len)
+static int write_all_fd(int fd, const char *peer, const char *buf, size_t len,
+						time_t deadline, size_t *p_written, int *p_timed_out,
+						char *err, size_t err_len)
 {
 	size_t written = 0;
+	char msg[256];
 
 	*p_timed_out = 0;
 	while (written < len)
 	{
-		ssize_t n = worker_write_fd(backend->in_fd, buf + written, len - written);
+		ssize_t n = worker_write_fd(fd, buf + written, len - written);
 		if (n > 0)
 		{
 			written += (size_t)n;
@@ -751,7 +755,8 @@ static int worker_write_all(BBS_BACKEND_PHPBB *backend, const char *buf, size_t 
 		}
 		if (n == 0)
 		{
-			set_err(err, err_len, "write_failed", "short write to worker");
+			snprintf(msg, sizeof(msg), "short write to %s", peer);
+			set_err(err, err_len, "write_failed", msg);
 			break;
 		}
 		if (errno == EAGAIN || errno == EWOULDBLOCK)
@@ -762,10 +767,11 @@ static int worker_write_all(BBS_BACKEND_PHPBB *backend, const char *buf, size_t 
 			if (time(NULL) >= deadline)
 			{
 				*p_timed_out = 1;
-				set_err(err, err_len, "worker_timeout", "worker timed out");
+				snprintf(msg, sizeof(msg), "%s timed out", peer);
+				set_err(err, err_len, "worker_timeout", msg);
 				break;
 			}
-			pfd.fd = backend->in_fd;
+			pfd.fd = fd;
 			pfd.events = POLLOUT;
 			pfd.revents = 0;
 			pr = poll(&pfd, 1, 1000);
@@ -780,7 +786,8 @@ static int worker_write_all(BBS_BACKEND_PHPBB *backend, const char *buf, size_t 
 			}
 			if (pr > 0 && (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)))
 			{
-				set_err(err, err_len, "write_failed", "worker pipe closed");
+				snprintf(msg, sizeof(msg), "%s pipe closed", peer);
+				set_err(err, err_len, "write_failed", msg);
 				break;
 			}
 			continue;
@@ -792,10 +799,102 @@ static int worker_write_all(BBS_BACKEND_PHPBB *backend, const char *buf, size_t 
 	return (written == len) ? 0 : -1;
 }
 
-static int run_worker(BBS_BACKEND_PHPBB *backend, const char *request,
-					  worker_line_cb line_cb, void *ctx,
-					  char *end_line, size_t end_line_len,
-					  char *err, size_t err_len)
+static int daemon_connect(const char *path, time_t deadline, char *err, size_t err_len)
+{
+	struct sockaddr_un addr;
+	struct pollfd pfd;
+	size_t path_len;
+	int fd;
+	int flags;
+	int pr;
+	int so_error = 0;
+	socklen_t so_error_len = sizeof(so_error);
+
+	if (path == NULL || path[0] == '\0')
+	{
+		set_err(err, err_len, "invalid_arg", "empty daemon socket path");
+		return -1;
+	}
+	path_len = strlen(path);
+	if (path_len >= sizeof(addr.sun_path))
+	{
+		set_err(err, err_len, "invalid_arg", "daemon socket path too long");
+		return -1;
+	}
+
+	fd = socket(AF_UNIX, SOCK_STREAM, 0);
+	if (fd < 0)
+	{
+		set_err(err, err_len, "connect_failed", strerror(errno));
+		return -1;
+	}
+	(void)fcntl(fd, F_SETFD, FD_CLOEXEC);
+	flags = fcntl(fd, F_GETFL, 0);
+	if (flags >= 0)
+	{
+		(void)fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+	}
+	memset(&addr, 0, sizeof(addr));
+	addr.sun_family = AF_UNIX;
+	memcpy(addr.sun_path, path, path_len + 1);
+
+	if (connect(fd, (const struct sockaddr *)&addr, sizeof(addr)) == 0)
+	{
+		return fd;
+	}
+	if (errno != EINPROGRESS)
+	{
+		set_err(err, err_len, "connect_failed", strerror(errno));
+		close(fd);
+		return -1;
+	}
+
+	for (;;)
+	{
+		if (time(NULL) >= deadline)
+		{
+			set_err(err, err_len, "worker_timeout", "daemon connect timed out");
+			close(fd);
+			return -1;
+		}
+		pfd.fd = fd;
+		pfd.events = POLLOUT;
+		pfd.revents = 0;
+		pr = poll(&pfd, 1, 1000);
+		if (pr < 0)
+		{
+			if (errno == EINTR)
+			{
+				continue;
+			}
+			set_err(err, err_len, "poll_failed", strerror(errno));
+			close(fd);
+			return -1;
+		}
+		if (pr == 0)
+		{
+			continue;
+		}
+		if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_error, &so_error_len) < 0)
+		{
+			set_err(err, err_len, "connect_failed", strerror(errno));
+			close(fd);
+			return -1;
+		}
+		if (so_error != 0)
+		{
+			set_err(err, err_len, "connect_failed", strerror(so_error));
+			close(fd);
+			return -1;
+		}
+		return fd;
+	}
+}
+
+static int run_worker_direct(BBS_BACKEND_PHPBB *backend, const char *request,
+							 worker_line_cb line_cb, void *ctx,
+							 char *end_line, size_t end_line_len,
+							 char *err, size_t err_len)
 {
 	SBUF line = {0};
 	SBUF errbuf = {0};
@@ -854,8 +953,8 @@ retry:
 	{
 		size_t written = 0;
 		int write_timed_out = 0;
-		if (worker_write_all(backend, req_line, req_len, deadline, &written, &write_timed_out,
-							 err, err_len) != 0)
+		if (write_all_fd(backend->in_fd, "worker", req_line, req_len, deadline, &written,
+						 &write_timed_out, err, err_len) != 0)
 		{
 			int can_retry = (written == 0 && !write_timed_out && retries == 0);
 			worker_stop(backend, 0);
@@ -1033,6 +1132,220 @@ cleanup:
 	return ret;
 }
 
+static int run_daemon(BBS_BACKEND_PHPBB *backend, const char *request,
+					  worker_line_cb line_cb, void *ctx,
+					  char *end_line, size_t end_line_len,
+					  char *err, size_t err_len)
+{
+	SBUF line = {0};
+	size_t req_len;
+	char *req_line = NULL;
+	int fd = -1;
+	int got_end = 0;
+	int callback_aborted = 0;
+	int ret = -1;
+	int retries = 0;
+	time_t deadline;
+	char chunk[4096];
+
+	if (backend == NULL || request == NULL || end_line == NULL || end_line_len == 0)
+	{
+		set_err(err, err_len, "invalid_arg", "NULL argument");
+		return -1;
+	}
+	end_line[0] = '\0';
+	if (err != NULL && err_len > 0)
+	{
+		err[0] = '\0';
+	}
+
+	req_len = strlen(request);
+	req_line = malloc(req_len + 1);
+	if (req_line == NULL)
+	{
+		set_err(err, err_len, "oom", "out of memory");
+		return -1;
+	}
+	memcpy(req_line, request, req_len);
+	req_line[req_len] = '\n';
+	req_len++;
+
+retry:
+	if (err != NULL && err_len > 0)
+	{
+		err[0] = '\0';
+	}
+	deadline = time(NULL) + BBS_BACKEND_WORKER_TIMEOUT_SEC;
+	fd = daemon_connect(backend->daemon_socket, deadline, err, err_len);
+	if (fd < 0)
+	{
+		if (retries == 0)
+		{
+			retries++;
+			goto retry;
+		}
+		goto cleanup;
+	}
+	{
+		size_t written = 0;
+		int write_timed_out = 0;
+		if (write_all_fd(fd, "daemon", req_line, req_len, deadline, &written,
+						 &write_timed_out, err, err_len) != 0)
+		{
+			int can_retry = (written == 0 && !write_timed_out && retries == 0);
+			close(fd);
+			fd = -1;
+			if (can_retry)
+			{
+				retries++;
+				goto retry;
+			}
+			goto cleanup;
+		}
+	}
+
+	line.len = 0;
+	deadline = time(NULL) + BBS_BACKEND_WORKER_TIMEOUT_SEC;
+	while (!got_end)
+	{
+		struct pollfd pfd;
+		ssize_t n;
+		int pr;
+
+		if (time(NULL) >= deadline)
+		{
+			set_err(err, err_len, "worker_timeout", "daemon timed out");
+			break;
+		}
+		pfd.fd = fd;
+		pfd.events = POLLIN;
+		pfd.revents = 0;
+		pr = poll(&pfd, 1, 1000);
+		if (pr < 0)
+		{
+			if (errno == EINTR)
+			{
+				continue;
+			}
+			set_err(err, err_len, "poll_failed", strerror(errno));
+			break;
+		}
+		if (pr == 0)
+		{
+			continue;
+		}
+		if (!(pfd.revents & (POLLIN | POLLHUP | POLLERR)))
+		{
+			continue;
+		}
+		n = read(fd, chunk, sizeof(chunk));
+		if (n < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK))
+		{
+			continue;
+		}
+		if (n <= 0)
+		{
+			set_err(err, err_len, "worker_exit", "daemon closed connection without end record");
+			break;
+		}
+		{
+			size_t i;
+			for (i = 0; i < (size_t)n && !got_end && !callback_aborted; i++)
+			{
+				if (sbuf_append(&line, &chunk[i], 1) < 0)
+				{
+					set_err(err, err_len, "oom", "out of memory");
+					callback_aborted = 1;
+					break;
+				}
+				if (chunk[i] == '\n')
+				{
+					size_t ll = line.len;
+					char type_buf[16];
+
+					while (ll > 0 && (line.data[ll - 1] == '\n' || line.data[ll - 1] == '\r'))
+					{
+						line.data[--ll] = '\0';
+						line.len = ll;
+					}
+					if (line.len == 0)
+					{
+						continue;
+					}
+					type_buf[0] = '\0';
+					(void)json_get(line.data, "type", type_buf, sizeof(type_buf));
+					if (strcmp(type_buf, "end") == 0)
+					{
+						snprintf(end_line, end_line_len, "%s", line.data);
+						got_end = 1;
+						break;
+					}
+					if (line_cb != NULL && line_cb(ctx, line.data) != 0)
+					{
+						callback_aborted = 1;
+						break;
+					}
+					line.len = 0;
+					if (line.data != NULL)
+					{
+						line.data[0] = '\0';
+					}
+				}
+			}
+		}
+		if (callback_aborted)
+		{
+			if (err != NULL && err_len > 0 && err[0] == '\0')
+			{
+				set_err(err, err_len, "callback_aborted", "record callback aborted");
+			}
+			break;
+		}
+	}
+
+	if (!got_end)
+	{
+		if (err == NULL || err_len == 0 || err[0] == '\0')
+		{
+			set_err(err, err_len, "worker_exit", "daemon produced no end record");
+		}
+		goto cleanup;
+	}
+
+	{
+		int is_ok = 0;
+
+		parse_end_line(end_line, err, err_len, &is_ok);
+		if (!is_ok)
+		{
+			ret = -1;
+			goto cleanup;
+		}
+	}
+	ret = 0;
+
+cleanup:
+	if (fd >= 0)
+	{
+		close(fd);
+	}
+	free(line.data);
+	free(req_line);
+	return ret;
+}
+
+static int run_worker(BBS_BACKEND_PHPBB *backend, const char *request,
+					  worker_line_cb line_cb, void *ctx,
+					  char *end_line, size_t end_line_len,
+					  char *err, size_t err_len)
+{
+	if (backend != NULL && backend->daemon_socket != NULL && backend->daemon_socket[0] != '\0')
+	{
+		return run_daemon(backend, request, line_cb, ctx, end_line, end_line_len, err, err_len);
+	}
+	return run_worker_direct(backend, request, line_cb, ctx, end_line, end_line_len, err, err_len);
+}
+
 static int build_action_request(SBUF *sb, const char *action)
 {
 	sb->data = NULL;
@@ -1073,12 +1386,14 @@ static int sbuf_close(SBUF *sb)
 	return sbuf_append(sb, "}", 1);
 }
 
-BBS_BACKEND_PHPBB *bbs_backend_phpbb_create(const char *worker_path, const char *phpbb_root)
+BBS_BACKEND_PHPBB *bbs_backend_phpbb_create(const char *worker_path, const char *phpbb_root,
+											const char *daemon_socket)
 {
 	BBS_BACKEND_PHPBB *backend;
 	const char *php_cli = getenv("LBBS_PHP_CLI");
+	int daemon_mode = (daemon_socket != NULL && daemon_socket[0] != '\0');
 
-	if (worker_path == NULL || worker_path[0] == '\0')
+	if (!daemon_mode && (worker_path == NULL || worker_path[0] == '\0'))
 	{
 		return NULL;
 	}
@@ -1091,10 +1406,12 @@ BBS_BACKEND_PHPBB *bbs_backend_phpbb_create(const char *worker_path, const char 
 	backend->in_fd = -1;
 	backend->out_fd = -1;
 	backend->err_fd = -1;
-	backend->worker_path = strdup(worker_path);
+	backend->worker_path = strdup(worker_path != NULL ? worker_path : "");
 	backend->phpbb_root = strdup(phpbb_root != NULL ? phpbb_root : "");
+	backend->daemon_socket = strdup(daemon_socket != NULL ? daemon_socket : "");
 	backend->php_cli = strdup(php_cli != NULL && php_cli[0] != '\0' ? php_cli : "php");
-	if (backend->worker_path == NULL || backend->phpbb_root == NULL || backend->php_cli == NULL)
+	if (backend->worker_path == NULL || backend->phpbb_root == NULL || backend->daemon_socket == NULL ||
+		backend->php_cli == NULL)
 	{
 		bbs_backend_phpbb_destroy(backend);
 		return NULL;
@@ -1106,7 +1423,7 @@ BBS_BACKEND_PHPBB *bbs_backend_phpbb_get_shared(void)
 {
 	if (phpbb_shared_backend == NULL)
 	{
-		phpbb_shared_backend = bbs_backend_phpbb_create(BBS_phpbb_worker, BBS_phpbb_root);
+		phpbb_shared_backend = bbs_backend_phpbb_create(BBS_phpbb_worker, BBS_phpbb_root, BBS_phpbb_daemon);
 		if (phpbb_shared_backend == NULL)
 		{
 			return NULL;
@@ -1141,6 +1458,7 @@ void bbs_backend_phpbb_destroy(BBS_BACKEND_PHPBB *backend)
 	worker_stop(backend, 1);
 	free(backend->worker_path);
 	free(backend->phpbb_root);
+	free(backend->daemon_socket);
 	free(backend->php_cli);
 	free(backend);
 }

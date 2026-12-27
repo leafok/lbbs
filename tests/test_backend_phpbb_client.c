@@ -24,6 +24,8 @@
 
 char BBS_phpbb_worker[BBS_backend_path_max_len];
 char BBS_phpbb_root[BBS_backend_path_max_len];
+char BBS_phpbb_daemon[BBS_backend_path_max_len];
+int BBS_phpbb_worker_count = BBS_phpbb_worker_count_default;
 
 static const char FAKE_WORKER_SCRIPT[] =
 	"#!/bin/sh\n"
@@ -285,9 +287,9 @@ int main(void)
 	setenv("FAKE_WORKER_LOG", log_path, 1);
 	setenv("FAKE_WORKER_CTL", ctl_path, 1);
 
-	check_int(bbs_backend_phpbb_create(NULL, NULL) == NULL, 1, "NULL worker path rejected");
-	check_int(bbs_backend_phpbb_create("", NULL) == NULL, 1, "empty worker path rejected");
-	backend = bbs_backend_phpbb_create(script_path, "/tmp/fake_root");
+	check_int(bbs_backend_phpbb_create(NULL, NULL, NULL) == NULL, 1, "NULL worker path rejected");
+	check_int(bbs_backend_phpbb_create("", NULL, NULL) == NULL, 1, "empty worker path rejected");
+	backend = bbs_backend_phpbb_create(script_path, "/tmp/fake_root", NULL);
 	check_int(backend != NULL, 1, "backend created");
 	if (backend == NULL)
 	{

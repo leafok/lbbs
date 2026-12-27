@@ -757,7 +757,7 @@ int backend_phpbb_loader_init(void)
 	{
 		return 0;
 	}
-	phpbb_loader_backend = bbs_backend_phpbb_create(BBS_phpbb_worker, BBS_phpbb_root);
+	phpbb_loader_backend = bbs_backend_phpbb_create(BBS_phpbb_worker, BBS_phpbb_root, BBS_phpbb_daemon);
 	if (phpbb_loader_backend == NULL)
 	{
 		log_error("bbs_backend_phpbb_create(%s) error", BBS_phpbb_worker);

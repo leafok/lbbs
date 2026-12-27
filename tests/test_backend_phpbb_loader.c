@@ -37,7 +37,9 @@ static struct bbs_backend_phpbb test_backend;
 
 char BBS_phpbb_worker[BBS_backend_path_max_len];
 char BBS_phpbb_root[BBS_backend_path_max_len];
+char BBS_phpbb_daemon[BBS_backend_path_max_len];
 int BBS_phpbb_batch_limit = BBS_phpbb_batch_limit_default;
+int BBS_phpbb_worker_count = BBS_phpbb_worker_count_default;
 const char VAR_ARTICLE_CACHE_DIR[] = "var/articles";
 
 #define MAX_FAKE_SECTIONS 8
@@ -404,10 +406,12 @@ static void reset_fake(void)
 
 // ---- client stubs ----
 
-BBS_BACKEND_PHPBB *bbs_backend_phpbb_create(const char *worker_path, const char *phpbb_root)
+BBS_BACKEND_PHPBB *bbs_backend_phpbb_create(const char *worker_path, const char *phpbb_root,
+											const char *daemon_socket)
 {
 	(void)worker_path;
 	(void)phpbb_root;
+	(void)daemon_socket;
 	create_calls++;
 	if (create_fail)
 	{

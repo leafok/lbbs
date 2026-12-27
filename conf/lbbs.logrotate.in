@@ -8,5 +8,6 @@
     sharedscripts
     postrotate
         systemctl reload lbbs.service > /dev/null 2>/dev/null || true
+        systemctl reload lbbs-phpbbd.service > /dev/null 2>/dev/null || true
     endscript
 }

@@ -163,8 +163,10 @@ AC_CONFIG_FILES([Makefile
                  utils/Makefile
                  utils/game/Makefile
                  utils/innbbsd/Makefile
+                 utils/phpbb/Makefile
                  conf/lbbs.service
                  conf/lbbs-innbbsd.service
+                 conf/lbbs-phpbbd.service
                  conf/lbbs.logrotate])
 
 AC_OUTPUT

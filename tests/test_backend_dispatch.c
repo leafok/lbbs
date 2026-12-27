@@ -28,7 +28,9 @@
 int BBS_backend = BBS_backend_leafok;
 char BBS_phpbb_worker[BBS_backend_path_max_len];
 char BBS_phpbb_root[BBS_backend_path_max_len];
+char BBS_phpbb_daemon[BBS_backend_path_max_len];
 int BBS_phpbb_batch_limit = BBS_phpbb_batch_limit_default;
+int BBS_phpbb_worker_count = BBS_phpbb_worker_count_default;
 
 static char calls[256];
 static int call_len = 0;

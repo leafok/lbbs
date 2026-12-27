@@ -70,13 +70,18 @@ enum bbs_const_t
     BBS_backend_phpbb = 1,
     BBS_backend_path_max_len = 4096,
     BBS_phpbb_batch_limit_default = 1000,
+    BBS_phpbb_worker_count_default = 4,
+    BBS_phpbb_worker_count_min = 1,
+    BBS_phpbb_worker_count_max = 64,
 };
 
 // Backend
 extern int BBS_backend;
 extern char BBS_phpbb_worker[BBS_backend_path_max_len];
 extern char BBS_phpbb_root[BBS_backend_path_max_len];
+extern char BBS_phpbb_daemon[BBS_backend_path_max_len];
 extern int BBS_phpbb_batch_limit;
+extern int BBS_phpbb_worker_count;
 
 // BBS
 extern int BBS_section_list_load_interval;

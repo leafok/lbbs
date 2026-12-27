@@ -112,7 +112,8 @@ typedef int (*bbs_backend_article_cb)(void *ctx, const BBS_BACKEND_ARTICLE *arti
 
 typedef struct bbs_backend_phpbb BBS_BACKEND_PHPBB;
 
-extern BBS_BACKEND_PHPBB *bbs_backend_phpbb_create(const char *worker_path, const char *phpbb_root);
+extern BBS_BACKEND_PHPBB *bbs_backend_phpbb_create(const char *worker_path, const char *phpbb_root,
+												   const char *daemon_socket);
 extern BBS_BACKEND_PHPBB *bbs_backend_phpbb_get_shared(void);
 extern void bbs_backend_phpbb_cleanup_shared(void);
 extern void bbs_backend_phpbb_destroy(BBS_BACKEND_PHPBB *backend);

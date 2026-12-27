@@ -23,7 +23,9 @@ BBS_user_priv BBS_priv;
 char hostaddr_client[IP_ADDR_LEN];
 char BBS_phpbb_worker[BBS_backend_path_max_len];
 char BBS_phpbb_root[BBS_backend_path_max_len];
+char BBS_phpbb_daemon[BBS_backend_path_max_len];
 int BBS_phpbb_batch_limit;
+int BBS_phpbb_worker_count;
 
 int log_printf(enum log_level_t log_level, const char *app_file, int app_line, const char *format, ...)
 {
@@ -109,7 +111,7 @@ int main(void)
 		return 0;
 	}
 
-	backend = bbs_backend_phpbb_create(worker, root);
+	backend = bbs_backend_phpbb_create(worker, root, getenv("LBBS_PHPBB_DAEMON"));
 	if (backend == NULL)
 	{
 		fprintf(stderr, "create backend failed\n");

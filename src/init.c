@@ -365,6 +365,11 @@ int load_conf(const char *conf_file)
 			strncpy(BBS_phpbb_root, q, sizeof(BBS_phpbb_root) - 1);
 			BBS_phpbb_root[sizeof(BBS_phpbb_root) - 1] = '\0';
 		}
+		else if (strcasecmp(p, "phpbb_daemon") == 0)
+		{
+			strncpy(BBS_phpbb_daemon, q, sizeof(BBS_phpbb_daemon) - 1);
+			BBS_phpbb_daemon[sizeof(BBS_phpbb_daemon) - 1] = '\0';
+		}
 		else if (strcasecmp(p, "phpbb_batch_limit") == 0)
 		{
 			v = atoi(q);
@@ -375,6 +380,18 @@ int load_conf(const char *conf_file)
 			else
 			{
 				BBS_phpbb_batch_limit = v;
+			}
+		}
+		else if (strcasecmp(p, "phpbb_worker_count") == 0)
+		{
+			v = atoi(q);
+			if (v < BBS_phpbb_worker_count_min || v > BBS_phpbb_worker_count_max)
+			{
+				log_error("Ignore config phpbb_worker_count with incorrect value %d", v);
+			}
+			else
+			{
+				BBS_phpbb_worker_count = v;
 			}
 		}
 		else if (strcasecmp(p, "section_list_load_interval") == 0)

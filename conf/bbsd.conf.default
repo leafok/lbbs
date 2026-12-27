@@ -20,6 +20,8 @@ backend leafok
 # phpBB backend paths (absolute paths, no spaces; used when backend phpbb)
 # phpbb_worker /path/to/lbbs-connector-phpbb/bin/lbbs-worker.php
 # phpbb_root /path/to/phpBB3
+# phpbb_daemon /path/to/lbbs/var/phpbbd.sock # Unix socket of shared phpbbd; empty = direct worker mode
+# phpbb_worker_count 4 # Worker processes managed by phpbbd (1-64)
 phpbb_batch_limit 1000 # Records per phpBB snapshot/changes request (1-1000)
 
 section_list_load_interval 1 # Loader poll interval in seconds (1-3600)
