@@ -108,6 +108,13 @@ if ($records === false)
 define('MENU_LEVEL_GUEST', 0);
 define('MENU_LEVEL_USER', 1);
 
+function menu_plain_text($s)
+{
+	$s = strip_tags($s);
+	$s = html_entity_decode($s, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+	return trim(preg_replace('/\s+/u', ' ', $s));
+}
+
 $categories = array();
 $forums = array();
 foreach ($records as $rec)
@@ -126,6 +133,7 @@ foreach ($records as $rec)
 			'id' => (int) $rec['board_id'],
 			'parent_id' => (int) $rec['parent_id'],
 			'name' => (string) $rec['name'],
+			'description' => menu_plain_text((string) ($rec['description'] ?? '')),
 			'sname' => 'f' . (int) $rec['board_id'],
 			'article_count' => (int) ($rec['article_count'] ?? 0),
 			'level' => ((int) ($rec['can_read'] ?? 0)) ? MENU_LEVEL_GUEST : MENU_LEVEL_USER,
@@ -201,17 +209,17 @@ function menu_escape($s)
 
 function menu_pad($s, $width)
 {
-	$len = mb_strlen($s, 'UTF-8');
-	return $s . str_repeat(' ', max(0, $width - $len));
+	$s = mb_strimwidth($s, 0, $width, '', 'UTF-8');
+	return $s . str_repeat(' ', max(0, $width - mb_strwidth($s, 'UTF-8')));
 }
 
-function menu_title($count, $sname, $class_title, $name)
+function menu_title($count, $class_title, $name, $description)
 {
 	$cnt = $count == 0 ? 1 : $count;
 	return str_repeat(' ', 5 - (int) log10($cnt)) . $count . ' ＋  '
-		. menu_pad($sname, 20)
+		. menu_pad($name, 20)
 		. '[' . menu_pad($class_title, 10) . '] '
-		. menu_pad($name, 22)
+		. menu_pad($description, 22)
 		. '诚征版主中';
 }
 
@@ -290,7 +298,7 @@ foreach ($by_parent as $cid => $list)
 	$row = 4;
 	foreach ($list as $forum)
 	{
-		$title_f = menu_title($forum['article_count'], $forum['sname'], $ctitle, $forum['name']);
+		$title_f = menu_title($forum['article_count'], $ctitle, $forum['name'], $forum['description']);
 		$out .= "@LIST_SECTION   {$row}, 4, 1, {$forum['level']},   \"" . menu_escape($forum['sname']) . "\",    \"" . menu_escape($title_f) . "\"\n";
 		$row = 0;
 	}
@@ -308,7 +316,7 @@ foreach ($by_parent as $cid => $list)
 	$ctitle = $categories[$cid] ?? ('分类' . $cid);
 	foreach ($list as $forum)
 	{
-		$title_f = menu_title($forum['article_count'], $forum['sname'], $ctitle, $forum['name']);
+		$title_f = menu_title($forum['article_count'], $ctitle, $forum['name'], $forum['description']);
 		$out .= "@LIST_SECTION   {$row}, 4, 1, {$forum['level']},   \"" . menu_escape($forum['sname']) . "\",    \"" . menu_escape($title_f) . "\"\n";
 		$row = 0;
 	}
