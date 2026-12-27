@@ -33,21 +33,7 @@
 
 ## phpBB 后端（POC）
 
-LBBS 也可以直接基于现有 phpBB 3.3.x 论坛提供服务，无需迁移数据：phpBB 数据库仍是唯一数据源，独立的 `lbbs-connector-phpbb` 扩展与常驻 CLI worker 通过 `backend phpbb` 配置向 LBBS 提供数据。安装与配置见 [INSTALL.zh_CN.md](INSTALL.zh_CN.md) 第 8.1 节。
-
-### 行为与限制
-
-- 用户通过 Telnet 或 SSH 使用 phpBB 帐号登录，可使用 `guest`。终端注册（`new`）与资料修改已禁用，并提示用户前往 phpBB Web 端操作。
-- 支持版块/文章浏览，以及初始快照及基于变更日志的增量更新（包括首帖重新定根、拆分/合并与主题移动），并通过 phpBB API 按 phpBB 用户权限及终端客户端 IP 进行发帖、回复、修改和删除。
-- 文章附件元数据（数量、文件名、大小、phpBB 附件 id）会在快照与变更日志更新时同步到 LBBS 文章元数据和缓存。附件下载链接由当前后台生成：LBBS 后台使用其 `/bbs/dl_file.php?aid=<file_aid>` 地址，phpBB 后台使用 worker 返回的论坛地址加上 `/download/file.php?id=<attach_id>`。
-- 在线状态写入 phpBB 的会话表与用户最后活动时间。
-- 已读状态通过 phpBB 的 `topics_track` 与 `forums_track` 表持久化：会话加载时把 `post_time <= topics_track.mark_time` 的文章视为已读；增量保存浏览记录时，按所浏览 AID 对应的主题和版块单调更新 `mark_time`（同版块的变化先合并再写入）。
-- 主题收藏通过 phpBB 的 `bookmarks` 表持久化：会话加载时把已收藏主题映射为当前根文章 AID（`topic_first_post_id`），收藏增量变更按当前用户添加或删除书签记录。版块收藏在 phpBB 模式下仍然不可用。主题重新定根时不会主动改写已有书签；加载时会解析为当前根文章，旧的根文章 AID 留给用户自行处理。
-- 其它在 phpBB 模式下不可用的 LBBS 原生功能会提示“该功能在当前后台模式下不可用”：站内信件、用户列表、用户搜索、好友、资料修改、精华区和十大热门话题。生成的菜单会标记对应的顶层入口。
-- phpBB 的帖子文本/BBCode 会转换后显示在 LBBS 中；写入内容按输入原样提交给 phpBB，LBBS 不做 LML 到 BBCode 的转换。
-- 默认情况下每个 loader 或会话进程按需启动自己的常驻 worker，并在父进程退出时结束。配置 `phpbb_daemon` 后可使用可选的 `phpbbd` 守护进程，由它管理一组常驻 PHP worker（`phpbb_worker_count`，默认 `4`）并通过 Unix socket 按 FIFO 顺序分发请求；由于 phpBB 不是线程安全的，PHP worker 仍为独立进程。
-- 扩展会向 `phpbb_lbbs_change_log` 追加记录。扩展还注册了 phpBB 定时任务 `cron.task.lbbs.prune_change_log`，最多每小时运行一次，删除 `change_time` 早于 `lbbs_change_log_retention` 秒（默认 `86400`）的记录。流量较少的站点应定期运行 `php bin/phpbbcli.php cron:run`（或 `cron.php`）以触发清理；保留时间必须大于运行中的 bbsd 未能成功轮询变更的最长持续时间。
-- 在 phpBB 中批量导入或大量修改数据后，执行 `ANALYZE TABLE <prefix>posts, <prefix>topics, <prefix>users, <prefix>forums;`，以保证 MySQL 对 loader 初始快照查询有最新统计信息。
+LBBS 也可以直接基于现有 phpBB 3.3.x 论坛提供服务，无需迁移数据。安装与配置、行为、限制与端到端测试见 [PHPBB.zh_CN.md](PHPBB.zh_CN.md)。
 
 ## 系统需求
 
@@ -74,6 +60,7 @@ sudo make install
 ## 文档
 
 - 安装指南：[INSTALL.md](INSTALL.md)、[INSTALL.zh_CN.md](INSTALL.zh_CN.md)
+- phpBB 后端（POC）：[PHPBB.md](PHPBB.md)、[PHPBB.zh_CN.md](PHPBB.zh_CN.md)
 - 教程视频，涵盖安装过程与技术设计：[Tutorial.md](Tutorial.md)、[Tutorial.zh_CN.md](Tutorial.zh_CN.md)
 - 版本历史：[ChangeLog.md](ChangeLog.md)、[ChangeLog.zh_CN.md](ChangeLog.zh_CN.md)
 

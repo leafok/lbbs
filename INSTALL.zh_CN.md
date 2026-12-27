@@ -10,7 +10,7 @@
 
 强烈建议先完成 Web 版本的配置步骤，并确保这些功能正常工作。终端注册还依赖第 6.1 节所述的 leafok_bbs 邮件队列发送进程。
 
-如果要连接现有 phpBB 论坛而不是 leafok_bbs，可跳过 leafok_bbs 数据库初始化与邮件队列步骤，在完成通用的编译与安装步骤后按第 8.1 节配置。
+如果要连接现有 phpBB 论坛而不是 leafok_bbs，可跳过 leafok_bbs 数据库初始化与邮件队列步骤，在完成通用的编译与安装步骤后按 [PHPBB.zh_CN.md](PHPBB.zh_CN.md) 配置。
 
 ## 1. 通用要求
 
@@ -95,7 +95,7 @@ cp utils/conf/db_conn.conf.php.default utils/conf/db_conn.conf.php
 需要调整的关键设置：
 - `backend`: 后端实现，`leafok`（默认；也接受别名 `mysql`）或 `phpbb`
 - `db_host`, `db_username`, `db_password`, `db_database`: `leafok` 后端的 MySQL 连接详情；`backend phpbb` 从 phpBB 的 `config.php` 读取数据库设置
-- `phpbb_worker`, `phpbb_root`: phpBB 后端路径（见第 8.1 节）
+- `phpbb_worker`, `phpbb_root`: phpBB 后端路径（见 [PHPBB.zh_CN.md](PHPBB.zh_CN.md)）
 - `phpbb_daemon`, `phpbb_worker_count`: 可选的共享 phpBB worker 守护进程 socket 与进程池大小，`1`-`64`（默认 `4`）；`phpbb_daemon` 留空时保持每进程直连 worker
 - `phpbb_batch_limit`: 每次 phpBB 快照/变更请求读取的记录数，`1`-`1000`（默认 `1000`）
 - `section_list_load_interval`: loader 轮询间隔（秒），`1`-`3600`（默认 `1`）
@@ -183,68 +183,11 @@ sudo -u bbs php $LBBS_HOME_DIR/utils/bin/gen_ex_list.php
 sudo -u bbs php $LBBS_HOME_DIR/utils/bin/gen_top.php
 ```
 
-使用 `backend phpbb` 时，跳过上述三个脚本，按第 8.1 节用 `gen_section_menu_phpbb.php` 生成菜单。
+使用 `backend phpbb` 时，跳过上述三个脚本，按 [PHPBB.zh_CN.md](PHPBB.zh_CN.md) 用 `gen_section_menu_phpbb.php` 生成菜单。
 
 ## 8.1 （可选）使用现有 phpBB 论坛作为后端
 
-phpBB 后端 POC 可让 LBBS 直接基于现有 phpBB 3.3.x 论坛提供服务，无需迁移数据，phpBB 数据库仍是唯一数据源。phpBB 扩展和常驻 CLI worker 位于独立的 `lbbs-connector-phpbb` 仓库（GPL-2.0-only）；LBBS 本身仍为 GPL-3.0-or-later，通过 JSON 行协议与 worker 通信。
-
-要求：
-
-- 已安装并可正常运行的 phpBB 3.3.x；
-- PHP CLI 具备 phpBB 所需扩展，菜单生成器还需要 `mbstring`；
-- 运行 `bbsd` 的 Unix 用户必须能够读取 worker 与 phpBB 文件（包括 `config.php`）并连接 phpBB 数据库；
-- `bbsd` 进程的 `PATH` 中可以找到 `php`。
-
-### 安装 connector 扩展
-
-将 `lbbs-connector-phpbb` 检出目录或发布包放到 `/path/to/lbbs-connector-phpbb`，然后在 phpBB 中启用扩展：
-
-```bash
-mkdir -p /path/to/phpBB3/ext/lbbs
-ln -s /path/to/lbbs-connector-phpbb/ext/lbbs/connector /path/to/phpBB3/ext/lbbs/connector
-cd /path/to/phpBB3
-php bin/phpbbcli.php extension:enable lbbs/connector
-php bin/phpbbcli.php cache:purge
-```
-
-如果无法使用符号链接，可将 `ext/lbbs/connector` 复制到 `/path/to/phpBB3/ext/lbbs/connector`。启用扩展会创建 `phpbb_lbbs_change_log` 表，并注册钩子记录供 LBBS 同步的帖子与主题变更。
-
-### 配置 bbsd.conf
-
-使用不含空格的绝对路径：
-
-```
-backend phpbb
-phpbb_worker /path/to/lbbs-connector-phpbb/bin/lbbs-worker.php
-phpbb_root /path/to/phpBB3
-# 可选：共享 worker 守护进程；留空则保持每进程直连 worker
-phpbb_daemon /path/to/lbbs/var/phpbbd.sock
-phpbb_worker_count 4
-phpbb_batch_limit 1000
-section_list_load_interval 1
-```
-
-`phpbb_root` 会以 `LBBS_PHPBB_ROOT` 环境变量传给 worker。`phpbb_batch_limit` 设置 loader 每次 worker 调用读取的快照或变更日志记录数（`1`-`1000`，默认 `1000`）。`section_list_load_interval` 设置 loader 轮询间隔（秒，`1`-`3600`，默认 `1`）。
-
-`phpbb_daemon` 非空时，`bbsd` 与 loader 会连接该 Unix socket，而不是为每个进程单独启动 worker。以 `bbs` 用户运行 `bin/phpbbd`；它管理 `phpbb_worker_count` 个常驻 `lbbs-worker.php` 进程（`1`-`64`，默认 `4`），每个连接按 FIFO 顺序处理一个请求，并以 `0660` 权限创建 socket。socket 所在目录必须存在且对 `bbs` 可写。`phpbb_daemon` 留空则保持默认的每进程直连 worker 模式。
-
-### 生成菜单配置
-
-phpBB 菜单生成器会随其它工具脚本一起安装为 `$LBBS_HOME_DIR/utils/bin/gen_section_menu_phpbb.php`。以 `bbs` 用户运行：
-
-```bash
-sudo -u bbs env \
-  LBBS_PHPBB_ROOT=/path/to/phpBB3 \
-  LBBS_PHPBB_WORKER=/path/to/lbbs-connector-phpbb/bin/lbbs-worker.php \
-  php $LBBS_HOME_DIR/utils/bin/gen_section_menu_phpbb.php
-```
-
-生成器需要 `mbstring`。未设置 `LBBS_PHPBB_WORKER` 时，它会查找 LBBS 同级目录下的 `../lbbs-connector-phpbb/bin/lbbs-worker.php`。它会按 phpBB 分类和版块重建主选单与版块列表（`sname` 为 `f<forum_id>`），保留与后端无关的静态菜单，并将 phpBB 模式下不可用的顶层入口标记为 `@UNAVAILABLE`。新增、重命名、删除 phpBB 版块或调整权限后需重新运行。
-
-phpBB 模式的行为与限制见 [README.zh_CN.md](README.zh_CN.md#phpbb-后端poc)。
-
-之后继续第 9、10 节创建 SSH 密钥并启动 `bbsd`。
+phpBB 模式所需的 connector 扩展、`bbsd.conf` 配置、菜单生成器和可选 `phpbbd` 守护进程见 [PHPBB.zh_CN.md](PHPBB.zh_CN.md)，行为、限制与端到端测试也见该文档。完成 phpBB 专用步骤后，继续按下面的第 9、10 节操作。
 
 ## 9. 创建 SSH2 证书
 
@@ -285,17 +228,6 @@ journalctl -u lbbs-innbbsd -f
 ```
 
 `SIGHUP` 重载 `conf/bbsd.conf`；`innd_access` 与 `innd_conf` 都是按需现查，改授权或改组无需重启。修改 `innd_port` 或 `bbs_address` 需要重启。unit 使用 `Type=simple`，因为进程不发送 `sd_notify()`。
-
-### phpBB worker 守护进程（phpbbd）
-
-当 `backend phpbb` 且 `phpbb_daemon` 非空时，`make install` 还会安装 `lbbs-phpbbd.service` 与 `bin/phpbbd`。其前置检查要求 `phpbb_daemon`、`phpbb_worker`、`phpbb_root` 与 `phpbb_root/config.php` 可读且进程池大小合法，否则拒绝启动。可与 `bbsd` 一并启动：
-
-```bash
-sudo systemctl enable --now lbbs-phpbbd.service
-journalctl -u lbbs-phpbbd -f
-```
-
-守护进程写入 `log/phpbbd.log` 与 `log/phpbbd_error.log`，由现有的 logrotate 配置片段覆盖。`SIGHUP` 会重新打开日志文件；修改配置需要重启。若 `phpbb_daemon` 留空，`bbsd` 保持每进程直连 worker 模式，无需运行 `phpbbd`。
 
 ## 12. （可选）设置 logrotate
 
