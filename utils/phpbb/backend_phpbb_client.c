@@ -711,10 +711,10 @@ static ssize_t worker_write_fd(int fd, const char *buf, size_t len)
 	sigset_t set;
 	sigset_t old_set;
 	sigset_t pending;
-	struct timespec ts = {0, 0};
 	ssize_t n;
 	int saved_errno;
 	int masked;
+	int sig;
 
 	sigemptyset(&set);
 	sigaddset(&set, SIGPIPE);
@@ -729,7 +729,7 @@ static ssize_t worker_write_fd(int fd, const char *buf, size_t len)
 		if (n < 0 && saved_errno == EPIPE &&
 			sigpending(&pending) == 0 && sigismember(&pending, SIGPIPE))
 		{
-			(void)sigtimedwait(&set, NULL, &ts);
+			(void)sigwait(&set, &sig);
 		}
 		(void)sigprocmask(SIG_SETMASK, &old_set, NULL);
 	}
