@@ -63,6 +63,12 @@ int article_view_log_save_inc_db(MYSQL *db, const ARTICLE_VIEW_LOG *p_view_log)
 	return 0;
 }
 
+int article_view_log_unload(ARTICLE_VIEW_LOG *p_view_log)
+{
+	(void)p_view_log;
+	return 0;
+}
+
 int article_favor_load_db(MYSQL *db, int uid, ARTICLE_FAVOR *p_favor, int keep_inc)
 {
 	(void)db;
@@ -76,6 +82,17 @@ int article_favor_save_inc_db(MYSQL *db, const ARTICLE_FAVOR *p_favor)
 {
 	(void)db;
 	(void)p_favor;
+	return 0;
+}
+
+int article_favor_unload(ARTICLE_FAVOR *p_favor)
+{
+	if (p_favor == NULL)
+	{
+		return -1;
+	}
+	p_favor->aid_base_cnt = 0;
+	p_favor->aid_inc_cnt = 0;
 	return 0;
 }
 

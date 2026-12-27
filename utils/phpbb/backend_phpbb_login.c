@@ -10,6 +10,8 @@
 #include "config.h"
 #endif
 
+#include "article_favor.h"
+#include "article_view_log.h"
 #include "backend_phpbb_client.h"
 #include "backend_phpbb_login.h"
 #include "bbs.h"
@@ -260,14 +262,150 @@ int backend_phpbb_login(void)
 	return ret;
 }
 
+static int backend_phpbb_view_log_save_inc(const ARTICLE_VIEW_LOG *p_view_log)
+{
+	BBS_BACKEND_PHPBB *backend;
+	char err[512];
+
+	if (p_view_log == NULL || p_view_log->uid <= 0 || p_view_log->aid_inc_cnt == 0)
+	{
+		return 0;
+	}
+	backend = bbs_backend_phpbb_get_shared();
+	if (backend == NULL)
+	{
+		log_error("bbs_backend_phpbb_get_shared() error");
+		return -1;
+	}
+	if (bbs_backend_phpbb_view_log_save(backend, p_view_log->uid,
+										p_view_log->aid_inc, p_view_log->aid_inc_cnt,
+										err, sizeof(err)) != 0)
+	{
+		log_error("phpBB view_log_save(uid=%d) error: %s", p_view_log->uid, err);
+		return -1;
+	}
+	return 0;
+}
+
+static int backend_phpbb_favorite_save_inc(const ARTICLE_FAVOR *p_favor)
+{
+	BBS_BACKEND_PHPBB *backend;
+	int32_t adds[MAX_FAVOR_AID_INC_CNT];
+	int32_t removes[MAX_FAVOR_AID_INC_CNT];
+	int add_count = 0;
+	int remove_count = 0;
+	int i = 0;
+	int j = 0;
+	char err[512];
+
+	if (p_favor == NULL || p_favor->uid <= 0 || p_favor->aid_inc_cnt == 0)
+	{
+		return 0;
+	}
+	backend = bbs_backend_phpbb_get_shared();
+	if (backend == NULL)
+	{
+		log_error("bbs_backend_phpbb_get_shared() error");
+		return -1;
+	}
+	while (j < p_favor->aid_inc_cnt)
+	{
+		if (i < p_favor->aid_base_cnt && p_favor->aid_base[i] == p_favor->aid_inc[j])
+		{
+			removes[remove_count++] = p_favor->aid_inc[j];
+			i++;
+			j++;
+		}
+		else if (i < p_favor->aid_base_cnt && p_favor->aid_base[i] < p_favor->aid_inc[j])
+		{
+			i++;
+		}
+		else
+		{
+			adds[add_count++] = p_favor->aid_inc[j];
+			j++;
+		}
+	}
+	if (bbs_backend_phpbb_favorite_save(backend, p_favor->uid,
+										adds, add_count, removes, remove_count,
+										err, sizeof(err)) != 0)
+	{
+		log_error("phpBB favorite_save(uid=%d) error: %s", p_favor->uid, err);
+		return -1;
+	}
+	return 0;
+}
+
 int backend_phpbb_session_load(void)
 {
+	BBS_BACKEND_PHPBB *backend;
+	int32_t *aids = NULL;
+	int32_t *favor_aids = NULL;
+	int count = 0;
+	int favor_count = 0;
+	int i;
+	char err[512];
+
+	article_view_log_unload(&BBS_article_view_log);
+	BBS_article_view_log.uid = BBS_priv.uid;
+	BBS_article_view_log.aid_base = NULL;
+	BBS_article_view_log.aid_base_cnt = 0;
+	BBS_article_view_log.aid_inc_cnt = 0;
+	BBS_article_view_log.save_inc = backend_phpbb_view_log_save_inc;
+
+	article_favor_unload(&BBS_article_favor);
+	BBS_article_favor.uid = BBS_priv.uid;
+	BBS_article_favor.aid_base_cnt = 0;
+	BBS_article_favor.aid_inc_cnt = 0;
+	BBS_article_favor.save_inc = backend_phpbb_favorite_save_inc;
+
+	if (BBS_priv.uid <= 0)
+	{
+		return 0;
+	}
+	backend = bbs_backend_phpbb_get_shared();
+	if (backend == NULL)
+	{
+		log_error("bbs_backend_phpbb_get_shared() error");
+		return -1;
+	}
+	if (bbs_backend_phpbb_view_log_load(backend, BBS_priv.uid, &aids, &count, err, sizeof(err)) != 0)
+	{
+		log_error("phpBB view_log(uid=%d) error: %s", BBS_priv.uid, err);
+		return -1;
+	}
+	BBS_article_view_log.aid_base = aids;
+	BBS_article_view_log.aid_base_cnt = count;
+
+	if (bbs_backend_phpbb_favorite_load(backend, BBS_priv.uid, &favor_aids, &favor_count, err, sizeof(err)) != 0)
+	{
+		log_error("phpBB favorite_load(uid=%d) error: %s", BBS_priv.uid, err);
+		return -1;
+	}
+	if (favor_count > MAX_FAVOR_AID_BASE_CNT)
+	{
+		log_error("Too many phpBB bookmarks for uid=%d: %d, truncated to %d",
+				  BBS_priv.uid, favor_count, MAX_FAVOR_AID_BASE_CNT);
+		favor_count = MAX_FAVOR_AID_BASE_CNT;
+	}
+	for (i = 0; i < favor_count; i++)
+	{
+		BBS_article_favor.aid_base[i] = favor_aids[i];
+	}
+	BBS_article_favor.aid_base_cnt = favor_count;
+	free(favor_aids);
+	log_common("Loaded %d phpBB favorite records for uid=%d", favor_count, BBS_priv.uid);
 	return 0;
 }
 
 int backend_phpbb_session_save(void)
 {
-	return 0;
+	int ret_view;
+	int ret_favor;
+
+	ret_view = backend_phpbb_view_log_save_inc(&BBS_article_view_log);
+	ret_favor = backend_phpbb_favorite_save_inc(&BBS_article_favor);
+	return (ret_view == 0 && ret_favor == 0) ? 0 : -1;
 }
 
 void backend_phpbb_session_cleanup(void)

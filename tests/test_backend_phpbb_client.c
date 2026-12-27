@@ -536,10 +536,118 @@ int main(void)
 	check_int(bbs_backend_phpbb_online_delete(backend, 42, "sess123", NULL, err, sizeof(err)), -1,
 			  "NULL offline client ip rejected");
 
+	{
+		int32_t *view_aids = NULL;
+		int view_count = -1;
+		int32_t save_aids[] = {10, 20, 30};
+
+		clear_log();
+		check_int(bbs_backend_phpbb_view_log_load(backend, 42, &view_aids, &view_count, err, sizeof(err)), 0,
+				  "view log load succeeds");
+		check_int(view_count, 3, "view log aid count");
+		check_int(view_aids != NULL ? view_aids[0] : 0, 10, "view log first aid");
+		check_int(view_aids != NULL ? view_aids[1] : 0, 20, "view log second aid");
+		check_int(view_aids != NULL ? view_aids[2] : 0, 30, "view log third aid");
+		read_log();
+		check_contains(log_buf, "\"action\":\"view_log\",\"uid\":42", "view log request serialized");
+		free(view_aids);
+
+		clear_log();
+		view_aids = (int32_t *)1;
+		view_count = 7;
+		check_int(bbs_backend_phpbb_view_log_load(backend, 0, &view_aids, &view_count, err, sizeof(err)), 0,
+				  "guest view log load is a no-op");
+		check_int(view_aids == NULL, 1, "guest view log clears aid output");
+		check_int(view_count, 0, "guest view log clears count output");
+		read_log();
+		check_not_contains(log_buf, "REQ=", "guest view log does not call worker");
+		check_int(bbs_backend_phpbb_view_log_load(backend, 42, NULL, &view_count, err, sizeof(err)), -1,
+				  "NULL view log aid output rejected");
+		check_int(bbs_backend_phpbb_view_log_load(backend, 42, &view_aids, NULL, err, sizeof(err)), -1,
+				  "NULL view log count output rejected");
+
+		clear_log();
+		check_int(bbs_backend_phpbb_view_log_save(backend, 42, save_aids, 3, err, sizeof(err)), 0,
+				  "view log save succeeds");
+		read_log();
+		check_contains(log_buf,
+					   "\"action\":\"view_log_save\",\"uid\":42,\"aids\":[10,20,30]",
+					   "view log save request serialized");
+		clear_log();
+		check_int(bbs_backend_phpbb_view_log_save(backend, 42, save_aids, 0, err, sizeof(err)), 0,
+				  "empty view log save is a no-op");
+		read_log();
+		check_not_contains(log_buf, "REQ=", "empty view log save does not call worker");
+		check_int(bbs_backend_phpbb_view_log_save(backend, 42, NULL, 1, err, sizeof(err)), -1,
+				  "NULL view log save aids rejected");
+		check_int(bbs_backend_phpbb_view_log_save(backend, 0, save_aids, 1, err, sizeof(err)), -1,
+				  "guest view log save rejected");
+	}
+
+	{
+		int32_t *favor_aids = NULL;
+		int favor_count = -1;
+		int32_t add_aids[] = {10, 30};
+		int32_t remove_aids[] = {20};
+
+		clear_log();
+		check_int(bbs_backend_phpbb_favorite_load(backend, 42, &favor_aids, &favor_count, err, sizeof(err)), 0,
+				  "favorite load succeeds");
+		check_int(favor_count, 3, "favorite aid count");
+		check_int(favor_aids != NULL ? favor_aids[0] : 0, 10, "favorite first aid");
+		check_int(favor_aids != NULL ? favor_aids[1] : 0, 20, "favorite second aid");
+		check_int(favor_aids != NULL ? favor_aids[2] : 0, 30, "favorite third aid");
+		read_log();
+		check_contains(log_buf, "\"action\":\"favorite_load\",\"uid\":42", "favorite load request serialized");
+		free(favor_aids);
+
+		clear_log();
+		favor_aids = (int32_t *)1;
+		favor_count = 7;
+		check_int(bbs_backend_phpbb_favorite_load(backend, 0, &favor_aids, &favor_count, err, sizeof(err)), 0,
+				  "guest favorite load is a no-op");
+		check_int(favor_aids == NULL, 1, "guest favorite clears aid output");
+		check_int(favor_count, 0, "guest favorite clears count output");
+		read_log();
+		check_not_contains(log_buf, "REQ=", "guest favorite does not call worker");
+		check_int(bbs_backend_phpbb_favorite_load(backend, 42, NULL, &favor_count, err, sizeof(err)), -1,
+				  "NULL favorite aid output rejected");
+		check_int(bbs_backend_phpbb_favorite_load(backend, 42, &favor_aids, NULL, err, sizeof(err)), -1,
+				  "NULL favorite count output rejected");
+
+		clear_log();
+		check_int(bbs_backend_phpbb_favorite_save(backend, 42, add_aids, 2, remove_aids, 1, err, sizeof(err)), 0,
+				  "favorite save succeeds");
+		read_log();
+		check_contains(log_buf,
+					   "\"action\":\"favorite_save\",\"uid\":42,\"adds\":[10,30],\"removes\":[20]",
+					   "favorite save request serialized");
+		clear_log();
+		check_int(bbs_backend_phpbb_favorite_save(backend, 42, add_aids, 2, NULL, 0, err, sizeof(err)), 0,
+				  "favorite add-only save succeeds");
+		read_log();
+		check_contains(log_buf,
+					   "\"action\":\"favorite_save\",\"uid\":42,\"adds\":[10,30],\"removes\":[]",
+					   "favorite add-only request serialized");
+		clear_log();
+		check_int(bbs_backend_phpbb_favorite_save(backend, 42, NULL, 0, NULL, 0, err, sizeof(err)), 0,
+				  "empty favorite save is a no-op");
+		read_log();
+		check_not_contains(log_buf, "REQ=", "empty favorite save does not call worker");
+		check_int(bbs_backend_phpbb_favorite_save(backend, 42, NULL, 1, NULL, 0, err, sizeof(err)), -1,
+				  "NULL favorite add list rejected");
+		check_int(bbs_backend_phpbb_favorite_save(backend, 42, NULL, 0, NULL, 1, err, sizeof(err)), -1,
+				  "NULL favorite remove list rejected");
+		check_int(bbs_backend_phpbb_favorite_save(backend, 42, add_aids, -1, remove_aids, 0, err, sizeof(err)), -1,
+				  "negative favorite count rejected");
+		check_int(bbs_backend_phpbb_favorite_save(backend, 0, add_aids, 1, NULL, 0, err, sizeof(err)), -1,
+				  "guest favorite save rejected");
+	}
+
 	printf("Testing #6: write operations and fetch ...\n");
 	clear_log();
 	memset(&reply, 0, sizeof(reply));
-	check_int(bbs_backend_phpbb_reply(backend, 42, 55, "Subj", "Body", "10.0.0.5", &reply, err, sizeof(err)), 0,
+	check_int(bbs_backend_phpbb_reply(backend, 42, 55, "Subj", "Body", 2, 1, "10.0.0.5", &reply, err, sizeof(err)), 0,
 			  "reply succeeds");
 	check_int(reply.post_id, 321, "reply post id parsed");
 	check_int(reply.topic_id, 55, "reply topic id parsed");

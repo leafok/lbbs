@@ -223,7 +223,7 @@ title       0, 0, "★ 主选单 ★"
 screen      10, 0, S_MAIN
 !M_EGROUP   11, 5, 1, {$top_menu_level},   "EGroup",    "(E) 【 分类讨论区 】"
 @UNAVAILABLE 0, 0, 0, 0,   "0Announce", "(0) 【 精华公布栏 】"
-@UNAVAILABLE 0, 0, 0, 0,   "FAVOR",     "(F) 【 我的收藏夹 】"
+!M_FAVOR    0, 0, 0, 0,    "FAVOR",     "(F) 【 我的收藏夹 】"
 !M_BOARD    0, 0, 1, {$top_menu_level},    "Board",     "(B) 【 所有讨论区 】"
 @UNAVAILABLE 0, 0, 0, 1,   "Mail",      "(M) 【 处理信件区 】"
 @UNAVAILABLE 0, 0, 0, 1,   "Talk",      "(T) 【 谈天说地区 】"
@@ -232,6 +232,18 @@ screen      10, 0, S_MAIN
 !M_SYSINFO  0, 0, 0, 0,    "Config",    "(C) 【 系统资讯区 】"
 @EXITBBS    0, 0, 0, 0,    "GoodBye",   "(G) 【 离开 BBS站 】"
 !M_ADMIN    0, 0, 128, 64,  "Admin",     "(A) 【 管理维护区 】"
+%
+
+MENU;
+
+$out .= <<<MENU
+#---------------------------------------------------------------------
+%menu M_FAVOR
+title       0, 0, "我的收藏夹"
+screen      10, 0, S_FAVOR
+@UNAVAILABLE 11, 5, 0, 0, "HotTopic",   "(H) 【 十大热门话题 】"
+@FAVOR_TOPIC 0, 0, 0, 1,  "Topic",   "(T) 【 我收藏的主题 】"
+!..          0, 0, 0, 0,  "Back",   "(B) 【  返回上一级  】"
 %
 
 MENU;

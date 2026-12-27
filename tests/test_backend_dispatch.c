@@ -467,9 +467,17 @@ int main(void)
 
 	printf("Testing #4: feature and content conversion ...\n");
 	BBS_backend = BBS_backend_leafok;
+	check_int(bbs_backend_feature_available(BBS_BACKEND_FEATURE_FAVOR), 1, "leafok favorite available");
 	check_int(bbs_backend_feature_available(BBS_BACKEND_FEATURE_MAIL), 1, "leafok feature available");
 	BBS_backend = BBS_backend_phpbb;
+	check_int(bbs_backend_feature_available(BBS_BACKEND_FEATURE_FAVOR), 1, "phpbb favorite available");
 	check_int(bbs_backend_feature_available(BBS_BACKEND_FEATURE_MAIL), 0, "phpbb feature unavailable");
+	check_int(bbs_backend_feature_available(BBS_BACKEND_FEATURE_USER_LIST), 0, "phpbb user list unavailable");
+	check_int(bbs_backend_feature_available(BBS_BACKEND_FEATURE_FRIEND), 0, "phpbb friend unavailable");
+	check_int(bbs_backend_feature_available(BBS_BACKEND_FEATURE_USER_SEARCH), 0, "phpbb user search unavailable");
+	check_int(bbs_backend_feature_available(BBS_BACKEND_FEATURE_PROFILE_EDIT), 0, "phpbb profile edit unavailable");
+	check_int(bbs_backend_feature_available(BBS_BACKEND_FEATURE_EXCERPTION), 0, "phpbb excerption unavailable");
+	check_int(bbs_backend_feature_available(BBS_BACKEND_FEATURE_TOP10), 0, "phpbb top10 unavailable");
 
 	memset(buf, 'X', sizeof(buf));
 	BBS_backend = BBS_backend_leafok;

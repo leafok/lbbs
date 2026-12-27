@@ -158,6 +158,19 @@ extern int bbs_backend_phpbb_online_update(BBS_BACKEND_PHPBB *backend, int32_t u
 extern int bbs_backend_phpbb_online_delete(BBS_BACKEND_PHPBB *backend, int32_t uid,
 										   const char *session_id, const char *client_ip,
 										   char *err, size_t err_len);
+extern int bbs_backend_phpbb_view_log_load(BBS_BACKEND_PHPBB *backend, int32_t uid,
+										   int32_t **aids, int *count,
+										   char *err, size_t err_len);
+extern int bbs_backend_phpbb_view_log_save(BBS_BACKEND_PHPBB *backend, int32_t uid,
+										   const int32_t *aids, int count,
+										   char *err, size_t err_len);
+extern int bbs_backend_phpbb_favorite_load(BBS_BACKEND_PHPBB *backend, int32_t uid,
+										   int32_t **aids, int *count,
+										   char *err, size_t err_len);
+extern int bbs_backend_phpbb_favorite_save(BBS_BACKEND_PHPBB *backend, int32_t uid,
+										   const int32_t *adds, int add_count,
+										   const int32_t *removes, int remove_count,
+										   char *err, size_t err_len);
 extern int bbs_backend_phpbb_reply(BBS_BACKEND_PHPBB *backend, int32_t uid, int64_t topic_id,
 								   const char *subject, const char *message,
 								   int sign_id, int reply_note, const char *client_ip,

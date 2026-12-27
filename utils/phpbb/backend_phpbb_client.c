@@ -25,6 +25,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdio.h>
@@ -1950,9 +1951,314 @@ int bbs_backend_phpbb_online_delete(BBS_BACKEND_PHPBB *backend, int32_t uid,
 	return 0;
 }
 
+typedef struct _view_log_ctx_t
+{
+	int32_t *aids;
+	int count;
+	int cap;
+	int oom;
+} VIEW_LOG_CTX;
+
+static int view_log_line_cb(void *ctx, const char *line)
+{
+	VIEW_LOG_CTX *vc = ctx;
+	char type_buf[16];
+	int64_t aid = 0;
+	int32_t *p;
+	size_t cap_new;
+
+	if (!json_get(line, "type", type_buf, sizeof(type_buf)) || strcmp(type_buf, "view") != 0)
+	{
+		return 0;
+	}
+	if (!json_get_int64(line, "aid", &aid) || aid <= 0 || aid > INT32_MAX)
+	{
+		return 0;
+	}
+	if (vc->count >= vc->cap)
+	{
+		cap_new = (vc->cap == 0) ? 64 : (size_t)vc->cap * 2;
+		if (cap_new > (size_t)INT32_MAX / sizeof(int32_t))
+		{
+			vc->oom = 1;
+			return -1;
+		}
+		p = realloc(vc->aids, sizeof(int32_t) * cap_new);
+		if (p == NULL)
+		{
+			vc->oom = 1;
+			return -1;
+		}
+		vc->aids = p;
+		vc->cap = (int)cap_new;
+	}
+	vc->aids[vc->count++] = (int32_t)aid;
+	return 0;
+}
+
+int bbs_backend_phpbb_view_log_load(BBS_BACKEND_PHPBB *backend, int32_t uid,
+									int32_t **aids, int *count,
+									char *err, size_t err_len)
+{
+	SBUF req = {0};
+	char end[1024];
+	VIEW_LOG_CTX vc;
+	int ret;
+
+	if (aids == NULL || count == NULL)
+	{
+		set_err(err, err_len, "invalid_arg", "view log output is NULL");
+		return -1;
+	}
+	*aids = NULL;
+	*count = 0;
+	if (uid <= 0)
+	{
+		return 0;
+	}
+	if (build_action_request(&req, "view_log") < 0 ||
+		sbuf_append_field_int(&req, "uid", uid) < 0 ||
+		sbuf_close(&req) < 0)
+	{
+		free(req.data);
+		set_err(err, err_len, "oom", "out of memory");
+		return -1;
+	}
+	memset(&vc, 0, sizeof(vc));
+	ret = run_worker(backend, req.data, view_log_line_cb, &vc, end, sizeof(end), err, err_len);
+	free(req.data);
+	if (ret != 0)
+	{
+		free(vc.aids);
+		if (vc.oom)
+		{
+			set_err(err, err_len, "oom", "out of memory");
+		}
+		return -1;
+	}
+	*aids = vc.aids;
+	*count = vc.count;
+	return 0;
+}
+
+int bbs_backend_phpbb_view_log_save(BBS_BACKEND_PHPBB *backend, int32_t uid,
+									const int32_t *aids, int count,
+									char *err, size_t err_len)
+{
+	SBUF req = {0};
+	char end[1024];
+	char tmp[32];
+	int i;
+
+	if (count <= 0)
+	{
+		return 0;
+	}
+	if (aids == NULL)
+	{
+		set_err(err, err_len, "invalid_arg", "aids is NULL");
+		return -1;
+	}
+	if (uid <= 0)
+	{
+		set_err(err, err_len, "invalid_arg", "uid must be positive");
+		return -1;
+	}
+	if (build_action_request(&req, "view_log_save") < 0 ||
+		sbuf_append_field_int(&req, "uid", uid) < 0 ||
+		sbuf_append_str(&req, ",\"aids\":[") < 0)
+	{
+		free(req.data);
+		set_err(err, err_len, "oom", "out of memory");
+		return -1;
+	}
+	for (i = 0; i < count; i++)
+	{
+		snprintf(tmp, sizeof(tmp), "%s%d", (i > 0) ? "," : "", (int)aids[i]);
+		if (sbuf_append_str(&req, tmp) < 0)
+		{
+			free(req.data);
+			set_err(err, err_len, "oom", "out of memory");
+			return -1;
+		}
+	}
+	if (sbuf_append_str(&req, "]") < 0 || sbuf_close(&req) < 0)
+	{
+		free(req.data);
+		set_err(err, err_len, "oom", "out of memory");
+		return -1;
+	}
+	if (run_worker(backend, req.data, NULL, NULL, end, sizeof(end), err, err_len) != 0)
+	{
+		free(req.data);
+		return -1;
+	}
+	free(req.data);
+	return 0;
+}
+
+typedef struct _favorite_ctx_t
+{
+	int32_t *aids;
+	int count;
+	int cap;
+	int oom;
+} FAVORITE_CTX;
+
+static int favorite_line_cb(void *ctx, const char *line)
+{
+	FAVORITE_CTX *fc = ctx;
+	char type_buf[16];
+	int64_t aid = 0;
+	int32_t *p;
+	size_t cap_new;
+
+	if (!json_get(line, "type", type_buf, sizeof(type_buf)) || strcmp(type_buf, "favorite") != 0)
+	{
+		return 0;
+	}
+	if (!json_get_int64(line, "aid", &aid) || aid <= 0 || aid > INT32_MAX)
+	{
+		return 0;
+	}
+	if (fc->count >= fc->cap)
+	{
+		cap_new = (fc->cap == 0) ? 64 : (size_t)fc->cap * 2;
+		if (cap_new > (size_t)INT32_MAX / sizeof(int32_t))
+		{
+			fc->oom = 1;
+			return -1;
+		}
+		p = realloc(fc->aids, sizeof(int32_t) * cap_new);
+		if (p == NULL)
+		{
+			fc->oom = 1;
+			return -1;
+		}
+		fc->aids = p;
+		fc->cap = (int)cap_new;
+	}
+	fc->aids[fc->count++] = (int32_t)aid;
+	return 0;
+}
+
+int bbs_backend_phpbb_favorite_load(BBS_BACKEND_PHPBB *backend, int32_t uid,
+									int32_t **aids, int *count,
+									char *err, size_t err_len)
+{
+	SBUF req = {0};
+	char end[1024];
+	FAVORITE_CTX fc;
+	int ret;
+
+	if (aids == NULL || count == NULL)
+	{
+		set_err(err, err_len, "invalid_arg", "favorite output is NULL");
+		return -1;
+	}
+	*aids = NULL;
+	*count = 0;
+	if (uid <= 0)
+	{
+		return 0;
+	}
+	if (build_action_request(&req, "favorite_load") < 0 ||
+		sbuf_append_field_int(&req, "uid", uid) < 0 ||
+		sbuf_close(&req) < 0)
+	{
+		free(req.data);
+		set_err(err, err_len, "oom", "out of memory");
+		return -1;
+	}
+	memset(&fc, 0, sizeof(fc));
+	ret = run_worker(backend, req.data, favorite_line_cb, &fc, end, sizeof(end), err, err_len);
+	free(req.data);
+	if (ret != 0)
+	{
+		free(fc.aids);
+		if (fc.oom)
+		{
+			set_err(err, err_len, "oom", "out of memory");
+		}
+		return -1;
+	}
+	*aids = fc.aids;
+	*count = fc.count;
+	return 0;
+}
+
+static int sbuf_append_field_int_array(SBUF *sb, const char *key, const int32_t *values, int count)
+{
+	char tmp[32];
+	int i;
+
+	if (sbuf_append_str(sb, ",\"") < 0 ||
+		sbuf_append_str(sb, key) < 0 ||
+		sbuf_append_str(sb, "\":[") < 0)
+	{
+		return -1;
+	}
+	for (i = 0; i < count; i++)
+	{
+		snprintf(tmp, sizeof(tmp), "%s%d", (i > 0) ? "," : "", (int)values[i]);
+		if (sbuf_append_str(sb, tmp) < 0)
+		{
+			return -1;
+		}
+	}
+	return sbuf_append_str(sb, "]");
+}
+
+int bbs_backend_phpbb_favorite_save(BBS_BACKEND_PHPBB *backend, int32_t uid,
+									const int32_t *adds, int add_count,
+									const int32_t *removes, int remove_count,
+									char *err, size_t err_len)
+{
+	SBUF req = {0};
+	char end[1024];
+
+	if (add_count < 0 || remove_count < 0)
+	{
+		set_err(err, err_len, "invalid_arg", "favorite counts must be non-negative");
+		return -1;
+	}
+	if (add_count == 0 && remove_count == 0)
+	{
+		return 0;
+	}
+	if ((add_count > 0 && adds == NULL) || (remove_count > 0 && removes == NULL))
+	{
+		set_err(err, err_len, "invalid_arg", "favorite aid list is NULL");
+		return -1;
+	}
+	if (uid <= 0)
+	{
+		set_err(err, err_len, "invalid_arg", "uid must be positive");
+		return -1;
+	}
+	if (build_action_request(&req, "favorite_save") < 0 ||
+		sbuf_append_field_int(&req, "uid", uid) < 0 ||
+		sbuf_append_field_int_array(&req, "adds", adds, add_count) < 0 ||
+		sbuf_append_field_int_array(&req, "removes", removes, remove_count) < 0 ||
+		sbuf_close(&req) < 0)
+	{
+		free(req.data);
+		set_err(err, err_len, "oom", "out of memory");
+		return -1;
+	}
+	if (run_worker(backend, req.data, NULL, NULL, end, sizeof(end), err, err_len) != 0)
+	{
+		free(req.data);
+		return -1;
+	}
+	free(req.data);
+	return 0;
+}
+
 static int phpbb_submit_write(BBS_BACKEND_PHPBB *backend, const char *action,
 							  int32_t uid, int64_t topic_id, int64_t post_id, int32_t forum_id,
-							  const char *subject, const char *message, const char *reason,
+							  const char *subject, const char *message,
+							  int sign_id, int reply_note, const char *reason,
 							  const char *client_ip, BBS_BACKEND_REPLY *reply,
 							  char *err, size_t err_len)
 {

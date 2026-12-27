@@ -15,12 +15,10 @@
 
 int bbs_backend_feature_available(int feature)
 {
-	(void)feature;
-
-	// These are leafok_bbs-native features; the phpBB backend does not provide them yet.
+	// phpBB bookmarks back topic favorites only; other leafok_bbs-native features are unavailable.
 	if (BBS_backend == BBS_backend_phpbb)
 	{
-		return 0;
+		return feature == BBS_BACKEND_FEATURE_FAVOR ? 1 : 0;
 	}
 	return 1;
 }

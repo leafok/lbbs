@@ -36,6 +36,8 @@ struct bbs_backend_phpbb
 static struct bbs_backend_phpbb fake_backend;
 
 BBS_user_priv BBS_priv;
+ARTICLE_VIEW_LOG BBS_article_view_log;
+ARTICLE_FAVOR BBS_article_favor;
 char BBS_username[BBS_username_max_len + 1];
 char BBS_nickname[BBS_nickname_max_len + 1];
 char BBS_user_tz[BBS_user_tz_max_len + 1];
@@ -66,6 +68,26 @@ static int boards_rc = 0;
 static int boards_calls = 0;
 static int32_t boards_last_uid = -1;
 static char boards_last_ip[IP_ADDR_LEN];
+static int view_load_calls = 0;
+static int view_load_rc = 0;
+static int32_t view_load_uid = -1;
+static int view_save_calls = 0;
+static int view_save_rc = 0;
+static int32_t view_save_uid = -1;
+static int view_save_count = 0;
+static int32_t view_save_aids[16];
+static const int32_t view_load_script[] = {10, 20, 30};
+static int favor_load_calls = 0;
+static int favor_load_rc = 0;
+static int32_t favor_load_uid = -1;
+static int favor_save_calls = 0;
+static int favor_save_rc = 0;
+static int32_t favor_save_uid = -1;
+static int favor_save_add_count = -1;
+static int favor_save_remove_count = -1;
+static int32_t favor_save_adds[16];
+static int32_t favor_save_removes[16];
+static const int32_t favor_load_script[] = {100, 200, 300};
 static int online_calls = 0;
 static int online_rc = 0;
 static int online_delete_calls = 0;
@@ -98,8 +120,56 @@ static int press_ex_calls = 0;
 static int press_ex_sec = -1;
 static char press_ex_msg[256];
 
+int article_view_log_unload(ARTICLE_VIEW_LOG *p_view_log)
+{
+	if (p_view_log == NULL)
+	{
+		return -1;
+	}
+	if (p_view_log->aid_base != NULL)
+	{
+		free(p_view_log->aid_base);
+		p_view_log->aid_base = NULL;
+	}
+	p_view_log->aid_base_cnt = 0;
+	return 0;
+}
+
+int article_favor_unload(ARTICLE_FAVOR *p_favor)
+{
+	if (p_favor == NULL)
+	{
+		return -1;
+	}
+	p_favor->aid_base_cnt = 0;
+	p_favor->aid_inc_cnt = 0;
+	return 0;
+}
+
 static void reset_state(void)
 {
+	article_view_log_unload(&BBS_article_view_log);
+	memset(&BBS_article_view_log, 0, sizeof(BBS_article_view_log));
+	article_favor_unload(&BBS_article_favor);
+	memset(&BBS_article_favor, 0, sizeof(BBS_article_favor));
+	view_load_calls = 0;
+	view_load_rc = 0;
+	view_load_uid = -1;
+	view_save_calls = 0;
+	view_save_rc = 0;
+	view_save_uid = -1;
+	view_save_count = 0;
+	memset(view_save_aids, 0, sizeof(view_save_aids));
+	favor_load_calls = 0;
+	favor_load_rc = 0;
+	favor_load_uid = -1;
+	favor_save_calls = 0;
+	favor_save_rc = 0;
+	favor_save_uid = -1;
+	favor_save_add_count = -1;
+	favor_save_remove_count = -1;
+	memset(favor_save_adds, 0, sizeof(favor_save_adds));
+	memset(favor_save_removes, 0, sizeof(favor_save_removes));
 	shared_null = 0;
 	shared_calls = 0;
 	cleanup_shared_calls = 0;
@@ -337,6 +407,118 @@ int bbs_backend_phpbb_online_update(BBS_BACKEND_PHPBB *backend, int32_t uid,
 	if (out_session_id != NULL && out_session_id_len > 0)
 	{
 		snprintf(out_session_id, out_session_id_len, "%s", online_out_session);
+	}
+	return 0;
+}
+
+int bbs_backend_phpbb_view_log_load(BBS_BACKEND_PHPBB *backend, int32_t uid,
+									int32_t **aids, int *count,
+									char *err, size_t err_len)
+{
+	int i;
+	int n = (int)(sizeof(view_load_script) / sizeof(view_load_script[0]));
+
+	(void)backend;
+	view_load_calls++;
+	view_load_uid = uid;
+	*aids = NULL;
+	*count = 0;
+	if (view_load_rc != 0)
+	{
+		snprintf(err, err_len, "view_log_failed: load error");
+		return view_load_rc;
+	}
+	*aids = malloc(sizeof(int32_t) * (size_t)n);
+	if (*aids == NULL)
+	{
+		snprintf(err, err_len, "oom: out of memory");
+		return -1;
+	}
+	for (i = 0; i < n; i++)
+	{
+		(*aids)[i] = view_load_script[i];
+	}
+	*count = n;
+	return 0;
+}
+
+int bbs_backend_phpbb_view_log_save(BBS_BACKEND_PHPBB *backend, int32_t uid,
+									const int32_t *aids, int count,
+									char *err, size_t err_len)
+{
+	int i;
+
+	(void)backend;
+	view_save_calls++;
+	view_save_uid = uid;
+	view_save_count = count;
+	for (i = 0; i < count && i < (int)(sizeof(view_save_aids) / sizeof(view_save_aids[0])); i++)
+	{
+		view_save_aids[i] = aids[i];
+	}
+	if (view_save_rc != 0)
+	{
+		snprintf(err, err_len, "view_log_save_failed: db error");
+		return view_save_rc;
+	}
+	return 0;
+}
+
+int bbs_backend_phpbb_favorite_load(BBS_BACKEND_PHPBB *backend, int32_t uid,
+									int32_t **aids, int *count,
+									char *err, size_t err_len)
+{
+	int i;
+	int n = (int)(sizeof(favor_load_script) / sizeof(favor_load_script[0]));
+
+	(void)backend;
+	favor_load_calls++;
+	favor_load_uid = uid;
+	*aids = NULL;
+	*count = 0;
+	if (favor_load_rc != 0)
+	{
+		snprintf(err, err_len, "favorite_load_failed: load error");
+		return favor_load_rc;
+	}
+	*aids = malloc(sizeof(int32_t) * (size_t)n);
+	if (*aids == NULL)
+	{
+		snprintf(err, err_len, "oom: out of memory");
+		return -1;
+	}
+	for (i = 0; i < n; i++)
+	{
+		(*aids)[i] = favor_load_script[i];
+	}
+	*count = n;
+	return 0;
+}
+
+int bbs_backend_phpbb_favorite_save(BBS_BACKEND_PHPBB *backend, int32_t uid,
+									const int32_t *adds, int add_count,
+									const int32_t *removes, int remove_count,
+									char *err, size_t err_len)
+{
+	int i;
+
+	(void)backend;
+	favor_save_calls++;
+	favor_save_uid = uid;
+	favor_save_add_count = add_count;
+	favor_save_remove_count = remove_count;
+	for (i = 0; i < add_count && i < (int)(sizeof(favor_save_adds) / sizeof(favor_save_adds[0])); i++)
+	{
+		favor_save_adds[i] = adds[i];
+	}
+	for (i = 0; i < remove_count && i < (int)(sizeof(favor_save_removes) / sizeof(favor_save_removes[0])); i++)
+	{
+		favor_save_removes[i] = removes[i];
+	}
+	if (favor_save_rc != 0)
+	{
+		snprintf(err, err_len, "favorite_save_failed: db error");
+		return favor_save_rc;
 	}
 	return 0;
 }
@@ -657,12 +839,154 @@ int main(void)
 	check_int(backend_phpbb_ssh_auth("alice", "secret"), -1, "SSH user privilege failure returns -1");
 	check_int(phpbb_ssh_authenticated, 0, "failed user privileges leave flag clear");
 
-	printf("Testing #6: simple session hooks ...\n");
+	printf("Testing #6: session view log hooks ...\n");
 	reset_state();
-	check_int(backend_phpbb_session_load(), 0, "session_load returns 0");
-	check_int(backend_phpbb_session_save(), 0, "session_save returns 0");
+	check_int(backend_phpbb_session_load(), 0, "guest session_load returns 0");
+	check_int(view_load_calls, 0, "guest session_load does not call worker");
+	check_int(view_load_uid, -1, "guest session_load leaves worker uid untouched");
+	check_int(BBS_article_view_log.uid, 0, "guest view log uid is zero");
+	check_int(BBS_article_view_log.aid_base_cnt, 0, "guest view log has empty base");
+	check_true(BBS_article_view_log.save_inc != NULL, "session installs view log save hook");
+	check_int(favor_load_calls, 0, "guest session_load does not call favorite worker");
+	check_int(BBS_article_favor.uid, 0, "guest favorite uid is zero");
+	check_int(BBS_article_favor.aid_base_cnt, 0, "guest favorite has empty base");
+	check_true(BBS_article_favor.save_inc != NULL, "session installs favorite save hook");
+	check_int(backend_phpbb_session_save(), 0, "guest session_save returns 0");
+	check_int(view_save_calls, 0, "guest session_save does not call worker");
+	check_int(favor_save_calls, 0, "guest session_save does not call favorite worker");
 	check_int(backend_phpbb_update_agreement(), 0, "update_agreement returns 0");
 	backend_phpbb_ssh_cleanup();
+
+	reset_state();
+	BBS_priv.uid = 42;
+	check_int(backend_phpbb_session_load(), 0, "user session_load succeeds");
+	check_int(view_load_calls, 1, "user session_load calls worker once");
+	check_int(view_load_uid, 42, "user view log uid passed to worker");
+	check_int(BBS_article_view_log.uid, 42, "user view log uid set");
+	check_int(BBS_article_view_log.aid_base_cnt, 3, "user view log base count loaded");
+	check_int(BBS_article_view_log.aid_base != NULL ? BBS_article_view_log.aid_base[0] : 0, 10,
+			  "user view log first base aid");
+	check_int(BBS_article_view_log.aid_base != NULL ? BBS_article_view_log.aid_base[2] : 0, 30,
+			  "user view log last base aid");
+	check_int(BBS_article_view_log.aid_inc_cnt, 0, "user view log starts with empty inc");
+	check_true(BBS_article_view_log.save_inc != NULL, "user session installs save hook");
+	check_int(favor_load_calls, 1, "user session_load calls favorite worker once");
+	check_int(favor_load_uid, 42, "user favorite uid passed to worker");
+	check_int(BBS_article_favor.uid, 42, "user favorite uid set");
+	check_int(BBS_article_favor.aid_base_cnt, 3, "user favorite base count loaded");
+	check_int(BBS_article_favor.aid_base[0], 100, "user favorite first base aid");
+	check_int(BBS_article_favor.aid_base[2], 300, "user favorite last base aid");
+	check_int(BBS_article_favor.aid_inc_cnt, 0, "user favorite starts with empty inc");
+	check_true(BBS_article_favor.save_inc != NULL, "user session installs favorite save hook");
+
+	BBS_article_view_log.aid_inc[0] = 101;
+	BBS_article_view_log.aid_inc[1] = 202;
+	BBS_article_view_log.aid_inc[2] = 303;
+	BBS_article_view_log.aid_inc_cnt = 3;
+	check_int(backend_phpbb_session_save(), 0, "user session_save succeeds");
+	check_int(view_save_calls, 1, "user session_save calls worker once");
+	check_int(view_save_uid, 42, "user view log save uid passed");
+	check_int(view_save_count, 3, "user view log save count passed");
+	check_int(view_save_aids[0], 101, "user view log save first aid passed");
+	check_int(view_save_aids[2], 303, "user view log save last aid passed");
+	check_int(favor_save_calls, 0, "empty favorite inc skips favorite worker");
+
+	check_int(BBS_article_view_log.save_inc(&BBS_article_view_log), 0, "save hook calls worker");
+	check_int(view_save_calls, 2, "save hook increments worker call count");
+
+	view_save_calls = 0;
+	view_save_count = -1;
+	BBS_article_view_log.aid_inc_cnt = 0;
+	check_int(backend_phpbb_session_save(), 0, "empty inc session_save is a no-op");
+	check_int(view_save_calls, 0, "empty inc session_save skips worker");
+	check_int(view_save_count, -1, "empty inc session_save leaves save state untouched");
+
+	BBS_article_favor.aid_inc[0] = 50;
+	BBS_article_favor.aid_inc[1] = 100;
+	BBS_article_favor.aid_inc[2] = 250;
+	BBS_article_favor.aid_inc[3] = 300;
+	BBS_article_favor.aid_inc[4] = 400;
+	BBS_article_favor.aid_inc_cnt = 5;
+	check_int(backend_phpbb_session_save(), 0, "favorite save succeeds");
+	check_int(favor_save_calls, 1, "favorite save calls worker once");
+	check_int(favor_save_uid, 42, "favorite save uid passed");
+	check_int(favor_save_add_count, 3, "favorite save add count");
+	check_int(favor_save_remove_count, 2, "favorite save remove count");
+	check_int(favor_save_adds[0], 50, "favorite save first add");
+	check_int(favor_save_adds[1], 250, "favorite save second add");
+	check_int(favor_save_adds[2], 400, "favorite save third add");
+	check_int(favor_save_removes[0], 100, "favorite save first remove");
+	check_int(favor_save_removes[1], 300, "favorite save second remove");
+	check_int(BBS_article_favor.save_inc(&BBS_article_favor), 0, "favorite save hook calls worker");
+	check_int(favor_save_calls, 2, "favorite save hook increments worker call count");
+
+	BBS_article_view_log.aid_inc[0] = 707;
+	BBS_article_view_log.aid_inc_cnt = 1;
+	view_save_calls = 0;
+	favor_save_calls = 0;
+	view_save_rc = -1;
+	check_int(backend_phpbb_session_save(), -1, "view failure fails session_save with favorite pending");
+	check_int(view_save_calls, 1, "failed view save still called worker");
+	check_int(favor_save_calls, 1, "favorite save still attempted after view failure");
+
+	BBS_article_view_log.aid_inc_cnt = 0;
+	view_save_rc = 0;
+	view_save_calls = 0;
+	favor_save_calls = 0;
+	favor_save_rc = -1;
+	check_int(backend_phpbb_session_save(), -1, "favorite failure fails session_save");
+	check_int(favor_save_calls, 1, "failed favorite save called worker");
+	check_int(favor_save_adds[0], 50, "failed favorite save still passed add");
+
+	reset_state();
+	BBS_priv.uid = 42;
+	view_load_rc = -1;
+	check_int(backend_phpbb_session_load(), -1, "view log load failure fails session_load");
+	check_int(view_load_calls, 1, "failed view log load still called worker");
+	check_int(BBS_article_view_log.uid, 42, "failed view log load keeps uid");
+	check_int(BBS_article_view_log.aid_base == NULL, 1, "failed view log load leaves base NULL");
+	check_int(BBS_article_view_log.aid_base_cnt, 0, "failed view log load leaves base count zero");
+	check_int(favor_load_calls, 0, "view log load failure skips favorite load");
+
+	reset_state();
+	BBS_priv.uid = 42;
+	favor_load_rc = -1;
+	check_int(backend_phpbb_session_load(), -1, "favorite load failure fails session_load");
+	check_int(favor_load_calls, 1, "failed favorite load called worker");
+	check_int(BBS_article_favor.uid, 42, "failed favorite load keeps uid");
+	check_int(BBS_article_favor.aid_base_cnt, 0, "failed favorite load leaves base count zero");
+	article_view_log_unload(&BBS_article_view_log);
+
+	reset_state();
+	BBS_priv.uid = 42;
+	check_int(backend_phpbb_session_load(), 0, "session_load for save failure succeeds");
+	BBS_article_view_log.aid_inc[0] = 404;
+	BBS_article_view_log.aid_inc_cnt = 1;
+	view_save_rc = -1;
+	check_int(backend_phpbb_session_save(), -1, "view log save failure fails session_save");
+	check_int(view_save_calls, 1, "failed view log save called worker");
+	check_int(view_save_aids[0], 404, "failed view log save still passed aid");
+
+	reset_state();
+	shared_null = 1;
+	BBS_priv.uid = 42;
+	check_int(backend_phpbb_session_load(), -1, "missing shared backend fails session_load");
+	check_int(view_load_calls, 0, "missing backend skips view log load");
+	check_int(favor_load_calls, 0, "missing backend skips favorite load");
+	reset_state();
+	shared_null = 1;
+	BBS_article_view_log.uid = 42;
+	BBS_article_view_log.aid_inc[0] = 505;
+	BBS_article_view_log.aid_inc_cnt = 1;
+	check_int(backend_phpbb_session_save(), -1, "missing shared backend fails session_save");
+	check_int(view_save_calls, 0, "missing backend skips view log save");
+	reset_state();
+	shared_null = 1;
+	BBS_article_favor.uid = 42;
+	BBS_article_favor.aid_inc[0] = 606;
+	BBS_article_favor.aid_inc_cnt = 1;
+	check_int(backend_phpbb_session_save(), -1, "missing shared backend fails favorite session_save");
+	check_int(favor_save_calls, 0, "missing backend skips favorite save");
 
 	printf("Testing #7: online status updates ...\n");
 	reset_state();

@@ -745,14 +745,14 @@ int main(int argc, char *argv[])
 		CHECK(shutdown_bbs(NULL) == REDRAW && kill_count == 1, "shutdown signal failure still returns REDRAW");
 	}
 
-	printf("Testing #8: phpBB unavailable features ...\n");
+	printf("Testing #8: phpBB feature availability ...\n");
 	BBS_backend = BBS_backend_phpbb;
 	reset_state();
 	memset(&item, 0, sizeof(item));
 	item.priv = 5;
 	item.level = P_USER;
-	setpriv(&BBS_priv, 5, S_LIST, 1);
-	CHECK(favor_section_filter(&item) == 0, "favorite filter hides sections in phpBB mode");
+	setpriv(&BBS_priv, 5, S_LIST, 0);
+	CHECK(favor_section_filter(&item) == 0, "favorite filter hides sections when is_favor is clear");
 	{
 		static const struct
 		{
@@ -762,7 +762,6 @@ int main(int argc, char *argv[])
 			{"view_ex_article", view_ex_article},
 			{"list_ex_section", list_ex_section},
 			{"show_top10_menu", show_top10_menu},
-			{"favor_topic", favor_topic},
 			{"list_user", list_user},
 			{"list_online_user", list_online_user},
 			{"list_friend", list_friend},
@@ -787,6 +786,9 @@ int main(int argc, char *argv[])
 			}
 		}
 	}
+	reset_state();
+	CHECK(favor_topic(NULL) == REDRAW && favor_display_count == 1,
+		  "phpBB mode opens the favorite topic list");
 	BBS_backend = BBS_backend_leafok;
 
 	printf("menu_proc: %d of %d checks passed\n", check_count - failed_count, check_count);
