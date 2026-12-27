@@ -1446,6 +1446,11 @@ int section_list_display(const char *sname, int32_t aid)
 			if (!bbs_backend_feature_available(BBS_BACKEND_FEATURE_FAVOR))
 			{
 				feature_unavailable(NULL);
+				if (section_list_draw_screen(sname, stitle, master_list, display_nickname) < 0)
+				{
+					log_error("section_list_draw_screen() error");
+					return -2;
+				}
 				break;
 			}
 			ret = article_favor_set(p_articles[selected_index]->tid == 0
@@ -1473,6 +1478,11 @@ int section_list_display(const char *sname, int32_t aid)
 			if (!bbs_backend_feature_available(BBS_BACKEND_FEATURE_FAVOR))
 			{
 				feature_unavailable(NULL);
+				if (section_list_draw_screen(sname, stitle, master_list, display_nickname) < 0)
+				{
+					log_error("section_list_draw_screen() error");
+					return -2;
+				}
 				break;
 			}
 			ret = article_favor_set(p_articles[selected_index]->tid == 0
@@ -1489,6 +1499,11 @@ int section_list_display(const char *sname, int32_t aid)
 			if (!bbs_backend_feature_available(BBS_BACKEND_FEATURE_EXCERPTION))
 			{
 				feature_unavailable(NULL);
+				if (section_list_draw_screen(sname, stitle, master_list, display_nickname) < 0)
+				{
+					log_error("section_list_draw_screen() error");
+					return -2;
+				}
 				break;
 			}
 			if (checkpriv(&BBS_priv, p_section->sid, S_POST | S_MAN_S))
