@@ -56,6 +56,9 @@ static void copy_utf8_limit(char *dst, size_t dst_size, const char *src)
 		return;
 	}
 
+	// Keep the destination terminated while copying so concurrent readers of a shared field never overrun
+	dst[dst_size - 1] = '\0';
+
 	while (*p != 0 && n + 1 < dst_size)
 	{
 		size_t clen = 1;
@@ -122,6 +125,7 @@ static int phpbb_section_cb(void *ctx, const BBS_BACKEND_BOARD *board)
 	char sname[BBS_section_name_max_len + 1];
 	char stitle[BBS_section_title_max_len + 1];
 	int ret;
+	int existed;
 
 	if (board->type != 1) // FORUM_POST; skip category (0) and link (2)
 	{
@@ -132,6 +136,7 @@ static int phpbb_section_cb(void *ctx, const BBS_BACKEND_BOARD *board)
 	copy_utf8_limit(stitle, sizeof(stitle), board->name);
 
 	p_section = section_list_find_by_sid(board->board_id);
+	existed = (p_section != NULL);
 	if (p_section == NULL)
 	{
 		p_section = section_list_create(board->board_id, sname, stitle, "");
@@ -141,19 +146,20 @@ static int phpbb_section_cb(void *ctx, const BBS_BACKEND_BOARD *board)
 			return -1;
 		}
 	}
-	else
+
+	if (section_list_rw_lock(p_section) < 0)
+	{
+		return -1;
+	}
+	if (existed)
 	{
 		ret = section_list_update(p_section, sname, stitle, "");
 		if (ret < 0)
 		{
 			log_error("section_list_update(sid=%d) error", (int)board->board_id);
+			(void)section_list_rw_unlock(p_section);
 			return -1;
 		}
-	}
-
-	if (section_list_rw_lock(p_section) < 0)
-	{
-		return -1;
 	}
 	p_section->class_id = board->parent_id;
 	p_section->read_user_level = board->can_read ? 0 : P_USER;

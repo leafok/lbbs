@@ -98,6 +98,8 @@ static int section_create_fail = 0;
 static int section_update_fail = 0;
 static int section_lock_calls = 0;
 static int section_unlock_calls = 0;
+static int section_lock_depth = 0;
+static int section_update_unlocked_calls = 0;
 static int global_lock_calls = 0;
 static int global_unlock_calls = 0;
 static int global_lock_fail = 0;
@@ -351,6 +353,8 @@ static void reset_fake(void)
 	section_update_fail = 0;
 	section_lock_calls = 0;
 	section_unlock_calls = 0;
+	section_lock_depth = 0;
+	section_update_unlocked_calls = 0;
 	global_lock_calls = 0;
 	global_unlock_calls = 0;
 	global_lock_fail = 0;
@@ -601,6 +605,10 @@ SECTION_LIST *section_list_create(int32_t sid, const char *sname, const char *st
 int section_list_update(SECTION_LIST *p_section, const char *sname, const char *stitle, const char *master_list)
 {
 	section_update_calls++;
+	if (section_lock_depth <= 0)
+	{
+		section_update_unlocked_calls++;
+	}
 	if (section_update_fail || p_section == NULL)
 	{
 		return -1;
@@ -619,7 +627,12 @@ int section_list_rw_lock(SECTION_LIST *p_section)
 		return global_lock_fail ? -1 : 0;
 	}
 	section_lock_calls++;
-	return section_lock_fail ? -1 : 0;
+	if (section_lock_fail)
+	{
+		return -1;
+	}
+	section_lock_depth++;
+	return 0;
 }
 
 int section_list_rw_unlock(SECTION_LIST *p_section)
@@ -631,6 +644,10 @@ int section_list_rw_unlock(SECTION_LIST *p_section)
 	else
 	{
 		section_unlock_calls++;
+		if (section_lock_depth > 0)
+		{
+			section_lock_depth--;
+		}
 	}
 	return unlock_fail ? -1 : 0;
 }
@@ -882,6 +899,8 @@ static void test_load_sections(void)
 	check_str(boards_last_ip, "127.0.0.1", "boards queried with loopback ip");
 	check_int(section_create_calls, 1, "one new section created");
 	check_int(section_update_calls, 1, "existing section updated");
+	check_int(section_update_unlocked_calls, 0, "section update runs under section write lock");
+	check_int(section_lock_depth, 0, "section write locks released after load");
 	check_int(fake_section_count, 2, "only forum-type boards become sections");
 	p = section_list_find_by_sid(2);
 	check_true(p != NULL, "existing section found");
@@ -922,6 +941,9 @@ static void test_load_sections(void)
 	add_board(2, 1, 1, 1, 0, 0, 0, "Forum");
 	section_update_fail = 1;
 	check_int(phpbb_loader_load_sections(&test_backend), -1, "section update failure fails load_sections");
+	check_int(section_update_unlocked_calls, 0, "failing section update is still under write lock");
+	check_int(section_unlock_calls, 1, "section update failure releases section write lock");
+	check_int(section_lock_depth, 0, "no section write lock leaked on update failure");
 
 	reset_fake();
 	add_board(2, 1, 1, 1, 0, 0, 0, "Forum");
