@@ -38,6 +38,8 @@ static int last_uid = -1;
 static int64_t last_post_id = -1;
 static int64_t last_reply_to = -1;
 static int32_t last_forum_id = -1;
+static int last_sign_id = -99;
+static int last_reply_note = -99;
 static char last_subject[256];
 static char last_message[256];
 static char last_reason[256];
@@ -49,10 +51,15 @@ static char fetch_err[128];
 static char fetch_content[256];
 static char last_fetch_content[256];
 static int fetch_uses_null = 0;
+static int fetch_reply_note = 0;
 static int text_rc = 0;
 static int write_rc = 0;
 static char write_err[128];
 static int64_t write_post_id = 777;
+static int board_url_rc = 0;
+static char board_url_err[128];
+static char board_url_value[256];
+static int board_url_calls = 0;
 
 static void reset_state(void)
 {
@@ -61,6 +68,8 @@ static void reset_state(void)
 	last_post_id = -1;
 	last_reply_to = -1;
 	last_forum_id = -1;
+	last_sign_id = -99;
+	last_reply_note = -99;
 	last_subject[0] = '\0';
 	last_message[0] = '\0';
 	last_reason[0] = '\0';
@@ -71,10 +80,15 @@ static void reset_state(void)
 	strncpy(fetch_content, "stored", sizeof(fetch_content) - 1);
 	last_fetch_content[0] = '\0';
 	fetch_uses_null = 0;
+	fetch_reply_note = 0;
 	text_rc = 0;
 	write_rc = 0;
 	write_err[0] = '\0';
 	write_post_id = 777;
+	board_url_rc = 0;
+	board_url_err[0] = '\0';
+	snprintf(board_url_value, sizeof(board_url_value), "%s", "https://bbs.example.test/phpbb");
+	board_url_calls = 0;
 }
 
 static void check_int(long actual, long expected, const char *what)
@@ -125,6 +139,7 @@ int bbs_backend_phpbb_fetch(BBS_BACKEND_PHPBB *backend, int64_t post_id,
 		return fetch_rc;
 	}
 	snprintf(last_fetch_content, sizeof(last_fetch_content), "%s", fetch_content);
+	post->reply_note = fetch_reply_note;
 	post->content = fetch_uses_null ? NULL : strdup(fetch_content);
 	return 0;
 }
@@ -161,7 +176,8 @@ int bbs_backend_phpbb_board_url(BBS_BACKEND_PHPBB *backend, char *url, size_t ur
 }
 
 int bbs_backend_phpbb_reply_post(BBS_BACKEND_PHPBB *backend, int32_t uid, int64_t post_id,
-								 const char *subject, const char *message, const char *client_ip,
+								 const char *subject, const char *message,
+								 int sign_id, int reply_note, const char *client_ip,
 								 BBS_BACKEND_REPLY *reply, char *err, size_t err_len)
 {
 	(void)backend;
@@ -169,6 +185,8 @@ int bbs_backend_phpbb_reply_post(BBS_BACKEND_PHPBB *backend, int32_t uid, int64_
 	last_uid = uid;
 	last_reply_to = post_id;
 	last_forum_id = -1;
+	last_sign_id = sign_id;
+	last_reply_note = reply_note;
 	snprintf(last_subject, sizeof(last_subject), "%s", subject);
 	snprintf(last_message, sizeof(last_message), "%s", message);
 	snprintf(last_client_ip, sizeof(last_client_ip), "%s", client_ip);
@@ -183,13 +201,16 @@ int bbs_backend_phpbb_reply_post(BBS_BACKEND_PHPBB *backend, int32_t uid, int64_
 }
 
 int bbs_backend_phpbb_post(BBS_BACKEND_PHPBB *backend, int32_t uid, int32_t forum_id,
-						   const char *subject, const char *message, const char *client_ip,
+						   const char *subject, const char *message,
+						   int sign_id, int reply_note, const char *client_ip,
 						   BBS_BACKEND_REPLY *reply, char *err, size_t err_len)
 {
 	(void)backend;
 	call_count++;
 	last_uid = uid;
 	last_forum_id = forum_id;
+	last_sign_id = sign_id;
+	last_reply_note = reply_note;
 	snprintf(last_subject, sizeof(last_subject), "%s", subject);
 	snprintf(last_message, sizeof(last_message), "%s", message);
 	snprintf(last_client_ip, sizeof(last_client_ip), "%s", client_ip);
@@ -204,13 +225,15 @@ int bbs_backend_phpbb_post(BBS_BACKEND_PHPBB *backend, int32_t uid, int32_t foru
 }
 
 int bbs_backend_phpbb_edit(BBS_BACKEND_PHPBB *backend, int32_t uid, int64_t post_id,
-						   const char *subject, const char *message, const char *client_ip,
+						   const char *subject, const char *message,
+						   int reply_note, const char *client_ip,
 						   BBS_BACKEND_REPLY *reply, char *err, size_t err_len)
 {
 	(void)backend;
 	call_count++;
 	last_uid = uid;
 	last_post_id = post_id;
+	last_reply_note = reply_note;
 	snprintf(last_subject, sizeof(last_subject), "%s", subject);
 	snprintf(last_message, sizeof(last_message), "%s", message);
 	snprintf(last_client_ip, sizeof(last_client_ip), "%s", client_ip);
@@ -295,6 +318,12 @@ int main(void)
 	check_str(buf, "BBC[stored]", "content loaded with optional outputs NULL");
 
 	reset_state();
+	fetch_reply_note = 1;
+	reply_note = 0;
+	check_int(backend_phpbb_article_content(&article, buf, sizeof(buf), &reply_note, &locked, 0), 0, "reply note fetched");
+	check_int(reply_note, 1, "fetched reply note parsed");
+
+	reset_state();
 	shared_null = 1;
 	check_int(backend_phpbb_article_content(&article, buf, sizeof(buf), NULL, NULL, 0), -1, "missing shared backend rejected");
 
@@ -328,11 +357,15 @@ int main(void)
 
 	reset_state();
 	strncpy(req.error, "old error", sizeof(req.error) - 1);
+	req.sign_id = 2;
+	req.reply_note = 1;
 	check_int(backend_phpbb_submit_article(&req), BBS_BACKEND_RESULT_OK, "new topic succeeds");
 	check_str(req.error, "", "previous error cleared on success");
 	check_int(article_new.aid, 777, "new article aid populated");
 	check_int(last_uid, 42, "current uid passed for new topic");
 	check_int(last_forum_id, 2, "section sid passed as forum id");
+	check_int(last_sign_id, 2, "sign id passed for new topic");
+	check_int(last_reply_note, 1, "reply note passed for new topic");
 	check_str(last_subject, "Title", "subject passed for new topic");
 	check_str(last_message, "Body", "message passed for new topic");
 	check_str(last_client_ip, "10.1.2.3", "client ip passed for new topic");
@@ -341,10 +374,14 @@ int main(void)
 	article.aid = 55;
 	article.tid = 10;
 	req.p_reply_to = &article;
+	req.sign_id = 1;
+	req.reply_note = 0;
 	article_new.aid = 0;
 	check_int(backend_phpbb_submit_article(&req), BBS_BACKEND_RESULT_OK, "reply succeeds");
 	check_int(last_reply_to, 55, "reply targets p_reply_to aid");
 	check_int(last_forum_id, -1, "reply does not pass forum id");
+	check_int(last_sign_id, 1, "sign id passed for reply");
+	check_int(last_reply_note, 0, "reply note passed for reply");
 	check_int(article_new.aid, 777, "reply article aid populated");
 
 	reset_state();
@@ -378,6 +415,7 @@ int main(void)
 	check_int(backend_phpbb_update_article(&article, &article_new, "New body", 3, err, sizeof(err)), BBS_BACKEND_RESULT_OK, "update succeeds");
 	check_int(last_uid, 42, "current uid passed for update");
 	check_int(last_post_id, 88, "article aid passed for update");
+	check_int(last_reply_note, 3, "reply note passed for update");
 	check_str(last_subject, "Old title", "article title passed for update");
 	check_str(last_message, "New body", "new content passed for update");
 	check_str(last_client_ip, "10.1.2.3", "client ip passed for update");

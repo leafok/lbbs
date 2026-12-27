@@ -65,6 +65,10 @@ int backend_phpbb_article_content(const ARTICLE *p_article, char *buf, size_t bu
 		log_error("phpBB fetch article aid=%d error: %s", (int)p_article->aid, err);
 		return -1;
 	}
+	if (p_reply_note != NULL)
+	{
+		*p_reply_note = post.reply_note ? 1 : 0;
+	}
 	rc = bbs_backend_phpbb_post_text_to_bbcode(post.content != NULL ? post.content : "", buf, buf_size);
 	free(post.content);
 	return rc < 0 ? -1 : 0;
@@ -98,13 +102,15 @@ int backend_phpbb_submit_article(BBS_ARTICLE_SUBMIT_REQ *p_req)
 	if (p_req->p_reply_to != NULL)
 	{
 		rc = bbs_backend_phpbb_reply_post(backend, BBS_priv.uid, p_req->p_reply_to->aid,
-										  p_req->title, p_req->content, hostaddr_client,
+										  p_req->title, p_req->content,
+										  p_req->sign_id, p_req->reply_note, hostaddr_client,
 										  &result, err, sizeof(err));
 	}
 	else
 	{
 		rc = bbs_backend_phpbb_post(backend, BBS_priv.uid, p_req->p_section->sid,
-									p_req->title, p_req->content, hostaddr_client,
+									p_req->title, p_req->content,
+									p_req->sign_id, p_req->reply_note, hostaddr_client,
 									&result, err, sizeof(err));
 	}
 	if (rc != 0)
@@ -123,7 +129,6 @@ int backend_phpbb_update_article(const ARTICLE *p_article, ARTICLE *p_article_ne
 	BBS_BACKEND_REPLY result;
 	int rc;
 
-	(void)reply_note;
 	(void)p_article_new;
 	if (p_article == NULL || content == NULL)
 	{
@@ -141,7 +146,7 @@ int backend_phpbb_update_article(const ARTICLE *p_article, ARTICLE *p_article_ne
 		return BBS_BACKEND_RESULT_ERROR;
 	}
 	rc = bbs_backend_phpbb_edit(backend, BBS_priv.uid, p_article->aid, p_article->title,
-								content, hostaddr_client, &result, err, err_len);
+								content, reply_note, hostaddr_client, &result, err, err_len);
 	return rc == 0 ? BBS_BACKEND_RESULT_OK : BBS_BACKEND_RESULT_ERROR;
 }
 

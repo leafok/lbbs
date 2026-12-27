@@ -226,7 +226,7 @@ int main(void)
 
 			snprintf(msg, sizeof(msg), "LBBS backend_phpbb POC reply from C client");
 			memset(&reply, 0, sizeof(reply));
-			if (bbs_backend_phpbb_reply(backend, uid, topic_id, "", msg, "198.51.100.9", &reply, err, sizeof(err)) != 0)
+			if (bbs_backend_phpbb_reply(backend, uid, topic_id, "", msg, 1, 1, "198.51.100.9", &reply, err, sizeof(err)) != 0)
 			{
 				fprintf(stderr, "reply failed: %s\n", err);
 				failed = 1;
@@ -272,11 +272,16 @@ int main(void)
 				}
 				else if (reply_id > 0)
 				{
-					printf("fetch: post_id=%lld topic_id=%lld subject=%s\n",
-						   (long long)post.post_id, (long long)post.topic_id, post.subject);
+					printf("fetch: post_id=%lld topic_id=%lld subject=%s reply_note=%d\n",
+						   (long long)post.post_id, (long long)post.topic_id, post.subject, post.reply_note);
 					if (post.content == NULL || strstr(post.content, "POC reply from C client") == NULL)
 					{
 						fprintf(stderr, "fetched content missing reply marker\n");
+						failed = 1;
+					}
+					if (post.reply_note != 1)
+					{
+						fprintf(stderr, "fetched reply_note=%d, expected 1\n", post.reply_note);
 						failed = 1;
 					}
 					free(post.content);
@@ -286,7 +291,7 @@ int main(void)
 				{
 					memset(&reply, 0, sizeof(reply));
 					if (bbs_backend_phpbb_edit(backend, uid, reply_id, "",
-											   "LBBS backend_phpbb POC reply (edited)", "198.51.100.10",
+											   "LBBS backend_phpbb POC reply (edited)", 0, "198.51.100.10",
 											   &reply, err, sizeof(err)) != 0)
 					{
 						fprintf(stderr, "edit failed: %s\n", err);
@@ -306,6 +311,11 @@ int main(void)
 							if (post.content == NULL || strstr(post.content, "(edited)") == NULL)
 							{
 								fprintf(stderr, "fetched content missing edit marker\n");
+								failed = 1;
+							}
+							if (post.reply_note != 0)
+							{
+								fprintf(stderr, "fetched reply_note=%d after edit, expected 0\n", post.reply_note);
 								failed = 1;
 							}
 							free(post.content);

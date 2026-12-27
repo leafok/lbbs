@@ -1960,6 +1960,8 @@ static int phpbb_submit_write(BBS_BACKEND_PHPBB *backend, const char *action,
 	char end[2048];
 	int64_t v;
 	int ret;
+	int with_sign;
+	int with_notify;
 
 	if (message == NULL || client_ip == NULL || reply == NULL)
 	{
@@ -1967,6 +1969,8 @@ static int phpbb_submit_write(BBS_BACKEND_PHPBB *backend, const char *action,
 		return -1;
 	}
 	memset(reply, 0, sizeof(*reply));
+	with_sign = (strcmp(action, "reply") == 0 || strcmp(action, "post") == 0);
+	with_notify = (with_sign || strcmp(action, "edit") == 0);
 
 	if (build_action_request(&req, action) < 0 ||
 		sbuf_append_field_int(&req, "uid", uid) < 0 ||
@@ -1975,6 +1979,8 @@ static int phpbb_submit_write(BBS_BACKEND_PHPBB *backend, const char *action,
 		(forum_id > 0 ? sbuf_append_field_int(&req, "forum_id", forum_id) : 0) < 0 ||
 		sbuf_append_field_string(&req, "subject", subject != NULL ? subject : "") < 0 ||
 		sbuf_append_field_string(&req, "message", message) < 0 ||
+		(with_sign && sbuf_append_field_int(&req, "sign_id", sign_id) < 0) ||
+		(with_notify && sbuf_append_field_int(&req, "reply_note", reply_note ? 1 : 0) < 0) ||
 		(reason != NULL && reason[0] != '\0' ? sbuf_append_field_string(&req, "reason", reason) : 0) < 0 ||
 		sbuf_append_field_string(&req, "client_ip", client_ip) < 0 ||
 		sbuf_close(&req) < 0)
@@ -2008,24 +2014,30 @@ static int phpbb_submit_write(BBS_BACKEND_PHPBB *backend, const char *action,
 }
 
 int bbs_backend_phpbb_reply(BBS_BACKEND_PHPBB *backend, int32_t uid, int64_t topic_id,
-							const char *subject, const char *message, const char *client_ip,
+							const char *subject, const char *message,
+							int sign_id, int reply_note, const char *client_ip,
 							BBS_BACKEND_REPLY *reply, char *err, size_t err_len)
 {
-	return phpbb_submit_write(backend, "reply", uid, topic_id, 0, 0, subject, message, NULL, client_ip, reply, err, err_len);
+	return phpbb_submit_write(backend, "reply", uid, topic_id, 0, 0, subject, message,
+							  sign_id, reply_note, NULL, client_ip, reply, err, err_len);
 }
 
 int bbs_backend_phpbb_reply_post(BBS_BACKEND_PHPBB *backend, int32_t uid, int64_t post_id,
-								 const char *subject, const char *message, const char *client_ip,
+								 const char *subject, const char *message,
+								 int sign_id, int reply_note, const char *client_ip,
 								 BBS_BACKEND_REPLY *reply, char *err, size_t err_len)
 {
-	return phpbb_submit_write(backend, "reply", uid, 0, post_id, 0, subject, message, NULL, client_ip, reply, err, err_len);
+	return phpbb_submit_write(backend, "reply", uid, 0, post_id, 0, subject, message,
+							  sign_id, reply_note, NULL, client_ip, reply, err, err_len);
 }
 
 int bbs_backend_phpbb_post(BBS_BACKEND_PHPBB *backend, int32_t uid, int32_t forum_id,
-						   const char *subject, const char *message, const char *client_ip,
+						   const char *subject, const char *message,
+						   int sign_id, int reply_note, const char *client_ip,
 						   BBS_BACKEND_REPLY *reply, char *err, size_t err_len)
 {
-	return phpbb_submit_write(backend, "post", uid, 0, 0, forum_id, subject, message, NULL, client_ip, reply, err, err_len);
+	return phpbb_submit_write(backend, "post", uid, 0, 0, forum_id, subject, message,
+							  sign_id, reply_note, NULL, client_ip, reply, err, err_len);
 }
 
 int bbs_backend_phpbb_fetch(BBS_BACKEND_PHPBB *backend, int64_t post_id,
@@ -2081,6 +2093,7 @@ int bbs_backend_phpbb_fetch(BBS_BACKEND_PHPBB *backend, int64_t post_id,
 	}
 	(void)json_get(end, "subject", post->subject, sizeof(post->subject));
 	(void)json_get(end, "revision", post->revision, sizeof(post->revision));
+	(void)json_get_int(end, "reply_note", &post->reply_note);
 	post->content = json_get_alloc(end, "message");
 	free(end);
 	if (post->content == NULL)
@@ -2096,15 +2109,18 @@ int bbs_backend_phpbb_fetch(BBS_BACKEND_PHPBB *backend, int64_t post_id,
 }
 
 int bbs_backend_phpbb_edit(BBS_BACKEND_PHPBB *backend, int32_t uid, int64_t post_id,
-						   const char *subject, const char *message, const char *client_ip,
+						   const char *subject, const char *message,
+						   int reply_note, const char *client_ip,
 						   BBS_BACKEND_REPLY *reply, char *err, size_t err_len)
 {
-	return phpbb_submit_write(backend, "edit", uid, 0, post_id, 0, subject, message, NULL, client_ip, reply, err, err_len);
+	return phpbb_submit_write(backend, "edit", uid, 0, post_id, 0, subject, message,
+							  0, reply_note, NULL, client_ip, reply, err, err_len);
 }
 
 int bbs_backend_phpbb_delete(BBS_BACKEND_PHPBB *backend, int32_t uid, int64_t post_id,
 							 const char *reason, const char *client_ip,
 							 BBS_BACKEND_REPLY *reply, char *err, size_t err_len)
 {
-	return phpbb_submit_write(backend, "delete", uid, 0, post_id, 0, "", "", reason, client_ip, reply, err, err_len);
+	return phpbb_submit_write(backend, "delete", uid, 0, post_id, 0, "", "", 0, 0, reason,
+							  client_ip, reply, err, err_len);
 }

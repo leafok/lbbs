@@ -79,11 +79,29 @@ static const char FAKE_WORKER_SCRIPT[] =
 	"    *'\"action\":\"offline\"'*)\n"
 	"      printf '%s\\n' '{\"type\":\"end\",\"ok\":true}'\n"
 	"      ;;\n"
+	"    *'\"action\":\"view_log\"'*)\n"
+	"      printf '%s\\n' '{\"type\":\"view\",\"aid\":10}'\n"
+	"      printf '%s\\n' '{\"type\":\"view\",\"aid\":20}'\n"
+	"      printf '%s\\n' '{\"type\":\"view\",\"aid\":30}'\n"
+	"      printf '%s\\n' '{\"type\":\"end\",\"ok\":true,\"count\":3}'\n"
+	"      ;;\n"
+	"    *'\"action\":\"view_log_save\"'*)\n"
+	"      printf '%s\\n' '{\"type\":\"end\",\"ok\":true}'\n"
+	"      ;;\n"
+	"    *'\"action\":\"favorite_load\"'*)\n"
+	"      printf '%s\\n' '{\"type\":\"favorite\",\"aid\":10}'\n"
+	"      printf '%s\\n' '{\"type\":\"favorite\",\"aid\":20}'\n"
+	"      printf '%s\\n' '{\"type\":\"favorite\",\"aid\":30}'\n"
+	"      printf '%s\\n' '{\"type\":\"end\",\"ok\":true,\"count\":3}'\n"
+	"      ;;\n"
+	"    *'\"action\":\"favorite_save\"'*)\n"
+	"      printf '%s\\n' '{\"type\":\"end\",\"ok\":true}'\n"
+	"      ;;\n"
 	"    *'\"action\":\"reply\"'*|*'\"action\":\"post\"'*|*'\"action\":\"edit\"'*|*'\"action\":\"delete\"'*)\n"
 	"      printf '%s\\n' '{\"type\":\"end\",\"ok\":true,\"post_id\":321,\"topic_id\":55,\"forum_id\":2,\"revision\":\"rev9\",\"redirect\":\"/viewtopic.php?t=55\"}'\n"
 	"      ;;\n"
 	"    *'\"action\":\"fetch\"'*)\n"
-	"      printf '%s\\n' '{\"type\":\"end\",\"ok\":true,\"post_id\":321,\"topic_id\":55,\"forum_id\":2,\"poster_id\":7,\"subject\":\"Subj\",\"revision\":\"revA\",\"message\":\"body\\n\\u4e2d\\\"\"}'\n"
+	"      printf '%s\\n' '{\"type\":\"end\",\"ok\":true,\"post_id\":321,\"topic_id\":55,\"forum_id\":2,\"poster_id\":7,\"subject\":\"Subj\",\"revision\":\"revA\",\"reply_note\":1,\"message\":\"body\\n\\u4e2d\\\"\"}'\n"
 	"      ;;\n"
 	"    *)\n"
 	"      printf '%s\\n' '{\"type\":\"end\",\"ok\":false,\"error\":\"unknown_action\",\"error_message\":\"unexpected\"}'\n"
@@ -529,27 +547,31 @@ int main(void)
 	check_str(reply.revision, "rev9", "reply revision parsed");
 	check_str(reply.redirect, "/viewtopic.php?t=55", "reply redirect parsed");
 	read_log();
-	check_contains(log_buf, "\"action\":\"reply\",\"uid\":42,\"topic_id\":55,\"subject\":\"Subj\",\"message\":\"Body\",\"client_ip\":\"10.0.0.5\"",
+	check_contains(log_buf, "\"action\":\"reply\",\"uid\":42,\"topic_id\":55,\"subject\":\"Subj\",\"message\":\"Body\",\"sign_id\":2,\"reply_note\":1,\"client_ip\":\"10.0.0.5\"",
 				   "reply request serialized");
 
 	clear_log();
-	check_int(bbs_backend_phpbb_reply_post(backend, 42, 77, "Subj", "Body", "10.0.0.5", &reply, err, sizeof(err)), 0,
+	check_int(bbs_backend_phpbb_reply_post(backend, 42, 77, "Subj", "Body", 0, 0, "10.0.0.5", &reply, err, sizeof(err)), 0,
 			  "reply_post succeeds");
 	read_log();
 	check_contains(log_buf, "\"action\":\"reply\",\"uid\":42,\"post_id\":77", "reply_post targets post id");
+	check_contains(log_buf, "\"sign_id\":0,\"reply_note\":0", "reply_post includes sign and reply flags");
 	check_not_contains(log_buf, "\"topic_id\":", "reply_post omits topic id");
 
 	clear_log();
-	check_int(bbs_backend_phpbb_post(backend, 42, 2, "New", "Topic", "10.0.0.5", &reply, err, sizeof(err)), 0,
+	check_int(bbs_backend_phpbb_post(backend, 42, 2, "New", "Topic", 3, 1, "10.0.0.5", &reply, err, sizeof(err)), 0,
 			  "post succeeds");
 	read_log();
 	check_contains(log_buf, "\"action\":\"post\",\"uid\":42,\"forum_id\":2", "post targets forum id");
+	check_contains(log_buf, "\"sign_id\":3,\"reply_note\":1", "post includes sign and reply flags");
 
 	clear_log();
-	check_int(bbs_backend_phpbb_edit(backend, 42, 88, "Old", "Changed", "10.0.0.5", &reply, err, sizeof(err)), 0,
+	check_int(bbs_backend_phpbb_edit(backend, 42, 88, "Old", "Changed", 0, "10.0.0.5", &reply, err, sizeof(err)), 0,
 			  "edit succeeds");
 	read_log();
 	check_contains(log_buf, "\"action\":\"edit\",\"uid\":42,\"post_id\":88", "edit targets post id");
+	check_contains(log_buf, "\"reply_note\":0", "edit includes reply flag");
+	check_not_contains(log_buf, "\"sign_id\":", "edit omits sign id");
 
 	clear_log();
 	check_int(bbs_backend_phpbb_delete(backend, 42, 99, "spam \"x\"", "10.0.0.5", &reply, err, sizeof(err)), 0,
@@ -559,12 +581,12 @@ int main(void)
 				   "delete request includes escaped reason");
 
 	memset(&post, 0, sizeof(post));
-	check_int(bbs_backend_phpbb_reply(backend, 42, 55, "Subj", NULL, "10.0.0.5", &reply, err, sizeof(err)), -1,
+	check_int(bbs_backend_phpbb_reply(backend, 42, 55, "Subj", NULL, 0, 0, "10.0.0.5", &reply, err, sizeof(err)), -1,
 			  "NULL message rejected");
 	check_str(err, "invalid_arg: NULL argument", "NULL message error reported");
-	check_int(bbs_backend_phpbb_reply(backend, 42, 55, "Subj", "Body", NULL, &reply, err, sizeof(err)), -1,
+	check_int(bbs_backend_phpbb_reply(backend, 42, 55, "Subj", "Body", 0, 0, NULL, &reply, err, sizeof(err)), -1,
 			  "NULL client ip rejected");
-	check_int(bbs_backend_phpbb_reply(backend, 42, 55, "Subj", "Body", "ip", NULL, err, sizeof(err)), -1,
+	check_int(bbs_backend_phpbb_reply(backend, 42, 55, "Subj", "Body", 0, 0, "ip", NULL, err, sizeof(err)), -1,
 			  "NULL reply output rejected");
 	check_int(bbs_backend_phpbb_fetch(backend, 0, &post, err, sizeof(err)), -1, "zero fetch post id rejected");
 	check_int(bbs_backend_phpbb_fetch(backend, 321, NULL, err, sizeof(err)), -1, "NULL fetch output rejected");
@@ -576,6 +598,7 @@ int main(void)
 	check_int(post.topic_id, 55, "fetch topic id parsed");
 	check_int(post.forum_id, 2, "fetch forum id parsed");
 	check_int(post.poster_id, 7, "fetch poster id parsed");
+	check_int(post.reply_note, 1, "fetch reply note parsed");
 	check_str(post.subject, "Subj", "fetch subject parsed");
 	check_str(post.revision, "revA", "fetch revision parsed");
 	check_str(post.content != NULL ? post.content : "", "body\n中\"", "fetch message unescaped");

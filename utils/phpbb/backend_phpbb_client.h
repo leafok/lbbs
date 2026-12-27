@@ -113,6 +113,7 @@ typedef struct bbs_backend_post_t
 	int64_t topic_id;
 	int64_t forum_id;
 	int32_t poster_id;
+	int reply_note;
 	char subject[BBS_BACKEND_TITLE_MAX_LEN];
 	char revision[BBS_BACKEND_REVISION_MAX_LEN];
 	char *content; // heap allocated, caller must free()
@@ -158,18 +159,22 @@ extern int bbs_backend_phpbb_online_delete(BBS_BACKEND_PHPBB *backend, int32_t u
 										   const char *session_id, const char *client_ip,
 										   char *err, size_t err_len);
 extern int bbs_backend_phpbb_reply(BBS_BACKEND_PHPBB *backend, int32_t uid, int64_t topic_id,
-								   const char *subject, const char *message, const char *client_ip,
+								   const char *subject, const char *message,
+								   int sign_id, int reply_note, const char *client_ip,
 								   BBS_BACKEND_REPLY *reply, char *err, size_t err_len);
 extern int bbs_backend_phpbb_reply_post(BBS_BACKEND_PHPBB *backend, int32_t uid, int64_t post_id,
-										const char *subject, const char *message, const char *client_ip,
+										const char *subject, const char *message,
+										int sign_id, int reply_note, const char *client_ip,
 										BBS_BACKEND_REPLY *reply, char *err, size_t err_len);
 extern int bbs_backend_phpbb_post(BBS_BACKEND_PHPBB *backend, int32_t uid, int32_t forum_id,
-								  const char *subject, const char *message, const char *client_ip,
+								  const char *subject, const char *message,
+								  int sign_id, int reply_note, const char *client_ip,
 								  BBS_BACKEND_REPLY *reply, char *err, size_t err_len);
 extern int bbs_backend_phpbb_fetch(BBS_BACKEND_PHPBB *backend, int64_t post_id,
 								   BBS_BACKEND_POST *post, char *err, size_t err_len);
 extern int bbs_backend_phpbb_edit(BBS_BACKEND_PHPBB *backend, int32_t uid, int64_t post_id,
-								  const char *subject, const char *message, const char *client_ip,
+								  const char *subject, const char *message,
+								  int reply_note, const char *client_ip,
 								  BBS_BACKEND_REPLY *reply, char *err, size_t err_len);
 extern int bbs_backend_phpbb_delete(BBS_BACKEND_PHPBB *backend, int32_t uid, int64_t post_id,
 									const char *reason, const char *client_ip,
