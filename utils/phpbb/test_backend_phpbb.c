@@ -99,6 +99,7 @@ int main(void)
 	BBS_BACKEND_REPLY reply;
 	BBS_BACKEND_POST post;
 	char err[512];
+	char board_url[BBS_BACKEND_URL_MAX_LEN];
 	char cursor[64];
 	char next_cursor[64];
 	int has_more = 0;
@@ -129,6 +130,21 @@ int main(void)
 	if (ping.phpbb_version[0] == '\0' || ping.table_prefix[0] == '\0')
 	{
 		failed = 1;
+	}
+
+	if (bbs_backend_phpbb_board_url(backend, board_url, sizeof(board_url), err, sizeof(err)) != 0)
+	{
+		fprintf(stderr, "board_url failed: %s\n", err);
+		failed = 1;
+	}
+	else
+	{
+		printf("board_url: %s\n", board_url);
+		if (strncmp(board_url, "http://", 7) != 0 && strncmp(board_url, "https://", 8) != 0)
+		{
+			fprintf(stderr, "board_url has unexpected scheme: %s\n", board_url);
+			failed = 1;
+		}
 	}
 
 	board_count = 0;

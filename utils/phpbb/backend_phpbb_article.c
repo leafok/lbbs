@@ -166,3 +166,37 @@ int backend_phpbb_delete_article(const ARTICLE *p_article, char *err, size_t err
 								  hostaddr_client, &result, err, err_len);
 	return rc == 0 ? BBS_BACKEND_RESULT_OK : BBS_BACKEND_RESULT_ERROR;
 }
+
+int backend_phpbb_attachment_url(int32_t file_aid, char *buf, size_t buf_size)
+{
+	BBS_BACKEND_PHPBB *backend;
+	char board_url[BBS_BACKEND_URL_MAX_LEN];
+	char err[512];
+	int n;
+
+	if (buf == NULL || buf_size == 0)
+	{
+		log_error("NULL pointer error");
+		return -1;
+	}
+	buf[0] = '\0';
+	backend = bbs_backend_phpbb_get_shared();
+	if (backend == NULL)
+	{
+		log_error("bbs_backend_phpbb_get_shared() error");
+		return -1;
+	}
+	if (bbs_backend_phpbb_board_url(backend, board_url, sizeof(board_url), err, sizeof(err)) != 0)
+	{
+		log_error("phpBB board URL error: %s", err);
+		return -1;
+	}
+	n = snprintf(buf, buf_size, "%s/download/file.php?id=%d", board_url, (int)file_aid);
+	if (n < 0 || (size_t)n >= buf_size)
+	{
+		log_error("Attachment URL buffer too small");
+		buf[0] = '\0';
+		return -1;
+	}
+	return 0;
+}

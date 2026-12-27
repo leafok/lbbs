@@ -50,6 +50,8 @@ struct bbs_backend_phpbb
 	int in_fd;
 	int out_fd;
 	int err_fd;
+	char board_url[BBS_BACKEND_URL_MAX_LEN];
+	int board_url_loaded;
 };
 
 static BBS_BACKEND_PHPBB *phpbb_shared_backend = NULL;
@@ -1495,6 +1497,62 @@ int bbs_backend_phpbb_ping(BBS_BACKEND_PHPBB *backend, BBS_BACKEND_PING *ping,
 	return 0;
 }
 
+int bbs_backend_phpbb_board_url(BBS_BACKEND_PHPBB *backend, char *url, size_t url_len,
+								char *err, size_t err_len)
+{
+	SBUF req = {0};
+	char end[BBS_BACKEND_URL_MAX_LEN * 2];
+	size_t len;
+
+	if (backend == NULL || url == NULL || url_len == 0)
+	{
+		set_err(err, err_len, "invalid_arg", "board_url arguments invalid");
+		return -1;
+	}
+	url[0] = '\0';
+	if (!backend->board_url_loaded)
+	{
+		if (build_action_request(&req, "board_url") < 0 || sbuf_close(&req) < 0)
+		{
+			free(req.data);
+			set_err(err, err_len, "oom", "out of memory");
+			return -1;
+		}
+		if (run_worker(backend, req.data, NULL, NULL, end, sizeof(end), err, err_len) != 0)
+		{
+			free(req.data);
+			return -1;
+		}
+		free(req.data);
+		if (!json_get(end, "board_url", backend->board_url, sizeof(backend->board_url)) ||
+			backend->board_url[0] == '\0')
+		{
+			backend->board_url[0] = '\0';
+			set_err(err, err_len, "invalid_response", "board_url missing");
+			return -1;
+		}
+		len = strlen(backend->board_url);
+		while (len > 0 && backend->board_url[len - 1] == '/')
+		{
+			backend->board_url[--len] = '\0';
+		}
+		if (len == 0)
+		{
+			set_err(err, err_len, "invalid_response", "board_url is empty");
+			return -1;
+		}
+		backend->board_url_loaded = 1;
+	}
+	len = strlen(backend->board_url);
+	if (len >= url_len)
+	{
+		set_err(err, err_len, "buffer_too_small", "board_url buffer too small");
+		return -1;
+	}
+	memcpy(url, backend->board_url, len + 1);
+	return 0;
+}
+
 int bbs_backend_phpbb_auth(BBS_BACKEND_PHPBB *backend, const char *username, const char *password,
 						   const char *client_ip, BBS_BACKEND_USER *user,
 						   char *err, size_t err_len)
@@ -1615,7 +1673,9 @@ int bbs_backend_phpbb_boards(BBS_BACKEND_PHPBB *backend, int32_t uid, const char
 static int parse_article(const char *line, BBS_BACKEND_ARTICLE *a, char **content_alloc)
 {
 	char type_buf[16];
+	char key[32];
 	int64_t v;
+	int i;
 
 	memset(a, 0, sizeof(*a));
 	*content_alloc = NULL;
@@ -1642,6 +1702,26 @@ static int parse_article(const char *line, BBS_BACKEND_ARTICLE *a, char **conten
 	(void)json_get_int(line, "transship", &a->transship);
 	(void)json_get_int(line, "post_visibility", &a->post_visibility);
 	(void)json_get_int(line, "topic_visibility", &a->topic_visibility);
+	if (json_get_int(line, "attachment_count", &a->attachment_count))
+	{
+		if (a->attachment_count < 0)
+		{
+			a->attachment_count = 0;
+		}
+		if (a->attachment_count > BBS_BACKEND_ATTACHMENT_MAX)
+		{
+			a->attachment_count = BBS_BACKEND_ATTACHMENT_MAX;
+		}
+	}
+	for (i = 0; i < a->attachment_count; i++)
+	{
+		snprintf(key, sizeof(key), "attach_%d_id", i + 1);
+		(void)json_get_int64(line, key, &a->attachments[i].attach_id);
+		snprintf(key, sizeof(key), "attach_%d_filename", i + 1);
+		(void)json_get(line, key, a->attachments[i].filename, sizeof(a->attachments[i].filename));
+		snprintf(key, sizeof(key), "attach_%d_size", i + 1);
+		(void)json_get_int64(line, key, &a->attachments[i].size);
+	}
 	if (!json_get_int64(line, "object_id", &v))
 	{
 		v = a->article_id;

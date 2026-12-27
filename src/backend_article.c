@@ -55,6 +55,15 @@ int bbs_backend_delete_article(const ARTICLE *p_article, char *err, size_t err_l
 	return backend_leafok_delete_article(p_article, err, err_len);
 }
 
+int bbs_backend_attachment_url(int32_t file_aid, char *buf, size_t buf_size)
+{
+	if (BBS_backend == BBS_backend_phpbb)
+	{
+		return backend_phpbb_attachment_url(file_aid, buf, buf_size);
+	}
+	return backend_leafok_attachment_url(file_aid, buf, buf_size);
+}
+
 int bbs_backend_locate_article_aid(const SECTION_LIST *p_section, const ARTICLE *p_article_cur,
 								   int direction, int step, int32_t *p_aid)
 {

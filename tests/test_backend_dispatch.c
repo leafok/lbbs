@@ -157,6 +157,24 @@ int backend_phpbb_delete_article(const ARTICLE *p_article, char *err, size_t err
 	return 42;
 }
 
+int backend_leafok_attachment_url(int32_t file_aid, char *buf, size_t buf_size)
+{
+	(void)file_aid;
+	(void)buf;
+	(void)buf_size;
+	record_call("leafok_attachment_url");
+	return 53;
+}
+
+int backend_phpbb_attachment_url(int32_t file_aid, char *buf, size_t buf_size)
+{
+	(void)file_aid;
+	(void)buf;
+	(void)buf_size;
+	record_call("phpbb_attachment_url");
+	return 54;
+}
+
 int backend_leafok_locate_article_aid(const SECTION_LIST *p_section, const ARTICLE *p_article_cur,
 									  int direction, int step, int32_t *p_aid)
 {
@@ -388,6 +406,9 @@ int main(void)
 		reset_calls();
 		check_int(bbs_backend_delete_article(&article, buf, sizeof(buf)), i == 0 ? 41 : 42, "delete_article return");
 		check_str(calls, i == 0 ? "leafok_delete_article" : "phpbb_delete_article", "delete_article target");
+		reset_calls();
+		check_int(bbs_backend_attachment_url(7, buf, sizeof(buf)), i == 0 ? 53 : 54, "attachment_url return");
+		check_str(calls, i == 0 ? "leafok_attachment_url" : "phpbb_attachment_url", "attachment_url target");
 		reset_calls();
 		check_int(bbs_backend_locate_article_aid(NULL, NULL, 1, 1, &aid), i == 0 ? 51 : 52, "locate return");
 		check_str(calls, i == 0 ? "leafok_locate_article_aid" : "phpbb_locate_article_aid", "locate target");

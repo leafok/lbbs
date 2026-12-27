@@ -51,6 +51,9 @@ static const char FAKE_WORKER_SCRIPT[] =
 	"    *'\"action\":\"ping\"'*)\n"
 	"      printf '%s\\n' '{\"type\":\"end\",\"ok\":true,\"worker_version\":\"1.2.3\",\"phpbb_version\":\"3.3.14\",\"table_prefix\":\"phpbb_\",\"lbbs_change_log\":true}'\n"
 	"      ;;\n"
+	"    *'\"action\":\"board_url\"'*)\n"
+	"      printf '%s\\n' '{\"type\":\"end\",\"ok\":true,\"board_url\":\"http://bbs.example.test/phpbb/\"}'\n"
+	"      ;;\n"
 	"    *'\"action\":\"auth\"'*)\n"
 	"      printf '%s\\n' '{\"type\":\"end\",\"ok\":true,\"uid\":42,\"username\":\"alice\",\"email\":\"alice@example.com\",\"timezone\":\"Asia/Shanghai\",\"user_type\":0,\"group_id\":2,\"user_posts\":9}'\n"
 	"      ;;\n"
@@ -59,12 +62,12 @@ static const char FAKE_WORKER_SCRIPT[] =
 	"      printf '%s\\n' '{\"type\":\"end\",\"ok\":true}'\n"
 	"      ;;\n"
 	"    *'\"action\":\"snapshot\"'*)\n"
-	"      printf '%s\\n' '{\"type\":\"article\",\"article_id\":10,\"thread_id\":10,\"board_id\":2,\"parent_post_id\":10,\"change_id\":0,\"sub_dt\":1700000000,\"poster_id\":7,\"visible\":1,\"lock\":0,\"ontop\":0,\"transship\":0,\"post_visibility\":1,\"topic_visibility\":1,\"action\":\"\",\"entity\":\"post\",\"revision\":\"r1\",\"title\":\"Hello\",\"author\":\"bob\",\"sub_ip\":\"1.2.3.4\",\"bbcode_uid\":\"u1\",\"content\":\"line1\\nline2 \\\"q\\\" \\u4e2d\"}'\n"
+	"      printf '%s\\n' '{\"type\":\"article\",\"article_id\":10,\"thread_id\":10,\"board_id\":2,\"parent_post_id\":10,\"change_id\":0,\"sub_dt\":1700000000,\"poster_id\":7,\"visible\":1,\"lock\":0,\"ontop\":0,\"transship\":0,\"post_visibility\":1,\"topic_visibility\":1,\"attachment_count\":2,\"attach_1_id\":501,\"attach_1_filename\":\"report final.txt\",\"attach_1_size\":1234,\"attach_2_id\":502,\"attach_2_filename\":\"\\u56fe\\u7247.jpg\",\"attach_2_size\":99,\"action\":\"\",\"entity\":\"post\",\"revision\":\"r1\",\"title\":\"Hello\",\"author\":\"bob\",\"sub_ip\":\"1.2.3.4\",\"bbcode_uid\":\"u1\",\"content\":\"line1\\nline2 \\\"q\\\" \\u4e2d\"}'\n"
 	"      printf '%s\\n' '{\"type\":\"end\",\"ok\":true,\"next_cursor\":\"101\",\"has_more\":1,\"count\":1}'\n"
 	"      ;;\n"
 	"    *'\"action\":\"changes\"'*)\n"
 	"      printf '%s\\n' '{\"type\":\"change\",\"object_id\":11,\"article_id\":99,\"thread_id\":10,\"board_id\":2,\"parent_id\":10,\"change_id\":77,\"sub_dt\":0,\"poster_id\":0,\"visible\":0,\"lock\":0,\"ontop\":0,\"action\":\"delete\",\"entity\":\"post\",\"title\":\"\",\"author\":\"\",\"sub_ip\":\"\",\"revision\":\"r2\"}'\n"
-	"      printf '%s\\n' '{\"type\":\"board\",\"board_id\":99}'\n"
+	"      printf '%s\\n' '{\"type\":\"board\",\"board_id\":99,\"attachment_count\":100}'\n"
 	"      printf '%s\\n' '{\"type\":\"end\",\"ok\":true,\"next_cursor\":\"205\",\"has_more\":0,\"count\":2}'\n"
 	"      ;;\n"
 	"    *'\"action\":\"cursor\"'*)\n"
@@ -236,6 +239,7 @@ int main(void)
 	BBS_BACKEND_PHPBB *backend;
 	BBS_BACKEND_PHPBB *shared;
 	BBS_BACKEND_PING ping;
+	char board_url[256];
 	BBS_BACKEND_USER user;
 	BBS_BACKEND_BOARD board;
 	BBS_BACKEND_REPLY reply;
@@ -327,6 +331,34 @@ int main(void)
 	read_log();
 	check_not_contains(log_buf, "ROOT=", "error record does not restart persistent worker");
 
+	write_ctl("fail");
+	clear_log();
+	strncpy(board_url, "keep", sizeof(board_url) - 1);
+	check_int(bbs_backend_phpbb_board_url(backend, board_url, sizeof(board_url), err, sizeof(err)), -1,
+			  "board_url worker error fails call");
+	check_str(board_url, "", "board_url worker error clears output");
+	check_str(err, "auth_failed: bad login", "board_url worker error reported");
+	write_ctl("normal");
+
+	clear_log();
+	check_int(bbs_backend_phpbb_board_url(backend, board_url, sizeof(board_url), err, sizeof(err)), 0,
+			  "board_url succeeds");
+	check_str(board_url, "http://bbs.example.test/phpbb", "board_url trailing slash stripped");
+	read_log();
+	check_contains(log_buf, "REQ={\"action\":\"board_url\"}", "board_url request serialized");
+
+	clear_log();
+	check_int(bbs_backend_phpbb_board_url(backend, board_url, sizeof(board_url), err, sizeof(err)), 0,
+			  "second board_url succeeds");
+	read_log();
+	check_not_contains(log_buf, "REQ=", "board_url cached after first fetch");
+	check_int(bbs_backend_phpbb_board_url(backend, NULL, sizeof(board_url), err, sizeof(err)), -1,
+			  "NULL board_url output rejected");
+	check_int(bbs_backend_phpbb_board_url(backend, board_url, 0, err, sizeof(err)), -1,
+			  "zero board_url buffer rejected");
+	check_int(bbs_backend_phpbb_board_url(backend, board_url, 8, err, sizeof(err)), -1,
+			  "short board_url buffer rejected");
+
 	printf("Testing #2: auth and JSON escaping ...\n");
 	clear_log();
 	memset(&user, 0, sizeof(user));
@@ -406,6 +438,15 @@ int main(void)
 	check_str(collected.articles[0].sub_ip, "1.2.3.4", "snapshot ip parsed");
 	check_str(collected.articles[0].bbcode_uid, "u1", "snapshot uid parsed");
 	check_str(collected.content[0], "line1\nline2 \"q\" 中", "snapshot content unescaped");
+	check_int(collected.articles[0].attachment_count, 2, "snapshot attachment count parsed");
+	check_int(collected.articles[0].attachments[0].attach_id, 501, "snapshot first attachment id");
+	check_int(collected.articles[0].attachments[0].size, 1234, "snapshot first attachment size");
+	check_str(collected.articles[0].attachments[0].filename, "report final.txt",
+			  "snapshot first attachment filename");
+	check_int(collected.articles[0].attachments[1].attach_id, 502, "snapshot second attachment id");
+	check_int(collected.articles[0].attachments[1].size, 99, "snapshot second attachment size");
+	check_str(collected.articles[0].attachments[1].filename, "图片.jpg",
+			  "snapshot second attachment filename unescaped");
 	read_log();
 	check_contains(log_buf, "\"action\":\"snapshot\",\"cursor\":\"5\",\"limit\":1000", "snapshot limit clamped");
 
@@ -437,7 +478,10 @@ int main(void)
 	check_str(collected.articles[0].entity, "post", "change entity parsed");
 	check_int(collected.articles[0].visible, 0, "change visible parsed");
 	check_int(collected.articles[0].content == NULL, 1, "missing content yields NULL");
+	check_int(collected.articles[0].attachment_count, 0, "missing attachment count yields zero");
 	check_str(collected.articles[1].record_type, "board", "non-article line passed through parser");
+	check_int(collected.articles[1].attachment_count, BBS_BACKEND_ATTACHMENT_MAX,
+			  "attachment count clamped to protocol max");
 	read_log();
 	check_contains(log_buf, "\"action\":\"changes\",\"cursor\":\"101\",\"limit\":12", "changes request serialized");
 

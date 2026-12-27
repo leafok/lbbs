@@ -40,6 +40,7 @@
 #include <backend_leafok_article.c>
 
 BBS_user_priv BBS_priv;
+char BBS_server[BBS_server_max_len + 1] = "bbs.example.test";
 int BBS_sys_id;
 char BBS_username[BBS_username_max_len + 1];
 char BBS_nickname[BBS_nickname_max_len + 1];
@@ -841,12 +842,36 @@ static void test_delete_article(void)
 	check_any_query_has("SET autocommit=1", "commit failure restores autocommit");
 }
 
+static void test_attachment_url(void)
+{
+	char url[256];
+	char small[8];
+
+	printf("Testing #5: attachment_url ...\n");
+	strncpy(BBS_server, "bbs.example.test", sizeof(BBS_server) - 1);
+	check_int(backend_leafok_attachment_url(123, NULL, sizeof(url)), -1, "NULL url buffer rejected");
+	check_int(backend_leafok_attachment_url(123, url, 0), -1, "zero url buffer rejected");
+
+	url[0] = '\0';
+	check_int(backend_leafok_attachment_url(123, url, sizeof(url)), 0, "leafok attachment url succeeds");
+	check_str(url, "https://bbs.example.test/bbs/dl_file.php?aid=123", "leafok attachment url built");
+
+	strncpy(BBS_server, "bbs2.example.test", sizeof(BBS_server) - 1);
+	check_int(backend_leafok_attachment_url(456, url, sizeof(url)), 0, "leafok attachment url uses current server");
+	check_str(url, "https://bbs2.example.test/bbs/dl_file.php?aid=456", "leafok attachment url updates");
+
+	small[0] = 'X';
+	check_int(backend_leafok_attachment_url(123, small, sizeof(small)), -1, "short url buffer rejected");
+	check_str(small, "", "short url buffer cleared");
+}
+
 int main(void)
 {
 	test_article_content();
 	test_submit_article();
 	test_update_article();
 	test_delete_article();
+	test_attachment_url();
 
 	printf("backend_leafok_article: %d of %d checks passed\n", check_count - failed_count, check_count);
 	return failed_count == 0 ? 0 : 1;

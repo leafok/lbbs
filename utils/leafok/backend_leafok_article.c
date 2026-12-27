@@ -550,3 +550,23 @@ cleanup:
 	}
 	return ret;
 }
+
+int backend_leafok_attachment_url(int32_t file_aid, char *buf, size_t buf_size)
+{
+	int n;
+
+	if (buf == NULL || buf_size == 0)
+	{
+		log_error("NULL pointer error");
+		return -1;
+	}
+	buf[0] = '\0';
+	n = snprintf(buf, buf_size, "https://%s/bbs/dl_file.php?aid=%d", BBS_server, (int)file_aid);
+	if (n < 0 || (size_t)n >= buf_size)
+	{
+		log_error("Attachment URL buffer too small");
+		buf[0] = '\0';
+		return -1;
+	}
+	return 0;
+}

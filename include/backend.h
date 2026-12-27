@@ -21,6 +21,11 @@ enum bbs_backend_result_t
 	BBS_BACKEND_DELETE_EXCERPTION = 2,
 };
 
+enum bbs_backend_url_limit_t
+{
+	BBS_BACKEND_URL_MAX_LEN = 1024,
+};
+
 typedef struct bbs_article_submit_req_t
 {
 	const SECTION_LIST *p_section;
@@ -59,6 +64,7 @@ extern int bbs_backend_submit_article(BBS_ARTICLE_SUBMIT_REQ *p_req);
 extern int bbs_backend_update_article(const ARTICLE *p_article, ARTICLE *p_article_new,
 									  const char *content, int reply_note, char *err, size_t err_len);
 extern int bbs_backend_delete_article(const ARTICLE *p_article, char *err, size_t err_len);
+extern int bbs_backend_attachment_url(int32_t file_aid, char *buf, size_t buf_size);
 extern int bbs_backend_feature_available(int feature);
 extern int bbs_backend_content_to_lml(const char *content, char *buf, size_t buf_size);
 extern int bbs_backend_locate_article_aid(const SECTION_LIST *p_section, const ARTICLE *p_article_cur,

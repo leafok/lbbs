@@ -141,6 +141,25 @@ int bbs_backend_phpbb_post_text_to_bbcode(const char *src, char *dst, size_t dst
 	return 0;
 }
 
+int bbs_backend_phpbb_board_url(BBS_BACKEND_PHPBB *backend, char *url, size_t url_len,
+								char *err, size_t err_len)
+{
+	(void)backend;
+	board_url_calls++;
+	if (url == NULL || url_len == 0)
+	{
+		return -1;
+	}
+	url[0] = '\0';
+	if (board_url_rc != 0)
+	{
+		snprintf(err, err_len, "%s", board_url_err);
+		return board_url_rc;
+	}
+	snprintf(url, url_len, "%s", board_url_value);
+	return 0;
+}
+
 int bbs_backend_phpbb_reply_post(BBS_BACKEND_PHPBB *backend, int32_t uid, int64_t post_id,
 								 const char *subject, const char *message, const char *client_ip,
 								 BBS_BACKEND_REPLY *reply, char *err, size_t err_len)
@@ -373,7 +392,34 @@ int main(void)
 	check_int(backend_phpbb_update_article(&article, &article_new, "x", 0, err, sizeof(err)), BBS_BACKEND_RESULT_ERROR, "edit failure returns error");
 	check_str(err, "edit denied", "edit error propagated");
 
-	printf("Testing #4: delete article ...\n");
+	printf("Testing #4: attachment url ...\n");
+	reset_state();
+	check_int(backend_phpbb_attachment_url(501, NULL, 64), -1, "NULL url buffer rejected");
+	check_int(backend_phpbb_attachment_url(501, buf, 0), -1, "zero url buffer rejected");
+	check_int(board_url_calls, 0, "invalid url arguments skip backend");
+
+	reset_state();
+	strncpy(buf, "keep", sizeof(buf) - 1);
+	check_int(backend_phpbb_attachment_url(501, buf, sizeof(buf)), 0, "attachment url succeeds");
+	check_str(buf, "https://bbs.example.test/phpbb/download/file.php?id=501", "phpBB attachment url built");
+	check_int(board_url_calls, 1, "board url fetched");
+
+	reset_state();
+	shared_null = 1;
+	check_int(backend_phpbb_attachment_url(501, buf, sizeof(buf)), -1, "missing backend fails attachment url");
+	check_str(buf, "", "missing backend clears url");
+
+	reset_state();
+	board_url_rc = -1;
+	strncpy(board_url_err, "board url failed", sizeof(board_url_err) - 1);
+	check_int(backend_phpbb_attachment_url(501, buf, sizeof(buf)), -1, "board url failure propagates");
+	check_str(buf, "", "board url failure clears url");
+
+	reset_state();
+	check_int(backend_phpbb_attachment_url(501, buf, 16), -1, "short url buffer rejected");
+	check_str(buf, "", "short url buffer clears output");
+
+	printf("Testing #5: delete article ...\n");
 	reset_state();
 	check_int(backend_phpbb_delete_article(NULL, err, sizeof(err)), BBS_BACKEND_RESULT_ERROR, "NULL article rejected");
 	check_int(call_count, 0, "invalid delete does not call backend");

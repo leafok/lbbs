@@ -26,6 +26,8 @@ enum backend_phpbb_constant_t
 	BBS_BACKEND_UID_MAX_LEN = 32,
 	BBS_BACKEND_FETCH_END_MAX = 1024 * 1024,
 	BBS_BACKEND_WORKER_TIMEOUT_SEC = 30,
+	BBS_BACKEND_ATTACHMENT_MAX = 64,
+	BBS_BACKEND_ATTACHMENT_NAME_MAX_LEN = 256,
 };
 
 typedef struct bbs_backend_user_t
@@ -53,6 +55,13 @@ typedef struct bbs_backend_board_t
 	char name[BBS_BACKEND_NAME_MAX_LEN];
 } BBS_BACKEND_BOARD;
 
+typedef struct bbs_backend_attachment_t
+{
+	int64_t attach_id;
+	int64_t size;
+	char filename[BBS_BACKEND_ATTACHMENT_NAME_MAX_LEN];
+} BBS_BACKEND_ATTACHMENT;
+
 typedef struct bbs_backend_article_t
 {
 	char record_type[16]; // "article" or "change"
@@ -69,6 +78,8 @@ typedef struct bbs_backend_article_t
 	int transship;
 	int post_visibility;
 	int topic_visibility;
+	int attachment_count;
+	BBS_BACKEND_ATTACHMENT attachments[BBS_BACKEND_ATTACHMENT_MAX];
 	char action[16];
 	char entity[16];
 	char revision[BBS_BACKEND_REVISION_MAX_LEN];
@@ -120,6 +131,8 @@ extern void bbs_backend_phpbb_destroy(BBS_BACKEND_PHPBB *backend);
 
 extern int bbs_backend_phpbb_ping(BBS_BACKEND_PHPBB *backend, BBS_BACKEND_PING *ping,
 								  char *err, size_t err_len);
+extern int bbs_backend_phpbb_board_url(BBS_BACKEND_PHPBB *backend, char *url, size_t url_len,
+									   char *err, size_t err_len);
 extern int bbs_backend_phpbb_auth(BBS_BACKEND_PHPBB *backend, const char *username, const char *password,
 								  const char *client_ip, BBS_BACKEND_USER *user,
 								  char *err, size_t err_len);

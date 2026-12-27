@@ -150,6 +150,24 @@ static struct
 } cache_log[MAX_CALL_LOG];
 static int text_calls = 0;
 
+#define MAX_FAKE_METAS 16
+
+static TEXT_META fake_metas[MAX_FAKE_METAS];
+static int32_t fake_meta_cids[MAX_FAKE_METAS];
+static int fake_meta_count = 0;
+static int meta_load_calls = 0;
+static int meta_update_calls = 0;
+static int meta_update_fail = 0;
+static struct
+{
+	int32_t aid;
+	int32_t cid;
+	int count;
+	int32_t file_aid[TEXT_META_MAX_ATTACHMENTS];
+	long size[TEXT_META_MAX_ATTACHMENTS];
+	char filename[TEXT_META_MAX_ATTACHMENTS][TEXT_META_FILENAME_MAX_LEN + 1];
+} meta_update_log[MAX_CALL_LOG];
+
 static int check_int(long actual, long expected, const char *what)
 {
 	check_count++;
@@ -291,6 +309,57 @@ static BBS_BACKEND_ARTICLE rec_change(int64_t aid, const char *action, const cha
 	return r;
 }
 
+static void rec_add_attachment(BBS_BACKEND_ARTICLE *r, int64_t attach_id,
+							   const char *filename, int64_t size)
+{
+	int idx;
+
+	if (r->attachment_count >= BBS_BACKEND_ATTACHMENT_MAX)
+	{
+		return;
+	}
+	idx = r->attachment_count++;
+	r->attachments[idx].attach_id = attach_id;
+	r->attachments[idx].size = size;
+	snprintf(r->attachments[idx].filename, sizeof(r->attachments[idx].filename),
+			 "%s", filename != NULL ? filename : "");
+}
+
+static TEXT_META *fake_meta_find(int32_t cid, int create)
+{
+	int i;
+
+	for (i = 0; i < fake_meta_count; i++)
+	{
+		if (fake_meta_cids[i] == cid)
+		{
+			return &fake_metas[i];
+		}
+	}
+	if (!create || fake_meta_count >= MAX_FAKE_METAS)
+	{
+		return NULL;
+	}
+	i = fake_meta_count++;
+	fake_meta_cids[i] = cid;
+	memset(&fake_metas[i], 0, sizeof(fake_metas[i]));
+	return &fake_metas[i];
+}
+
+static void fake_meta_add(TEXT_META *meta, int32_t file_aid, long size, const char *filename)
+{
+	TEXT_META_ATTACHMENT *att;
+
+	if (meta == NULL || meta->attachment_count >= TEXT_META_MAX_ATTACHMENTS)
+	{
+		return;
+	}
+	att = &meta->attachments[meta->attachment_count++];
+	att->file_aid = file_aid;
+	att->size = size;
+	snprintf(att->filename, sizeof(att->filename), "%s", filename != NULL ? filename : "");
+}
+
 static void batch_end(BATCH *b, const char *cursor, int has_more)
 {
 	snprintf(b->next_cursor, sizeof(b->next_cursor), "%s", cursor);
@@ -379,6 +448,13 @@ static void reset_fake(void)
 	cache_calls = 0;
 	cache_fail_aid = -1;
 	memset(cache_log, 0, sizeof(cache_log));
+	memset(fake_metas, 0, sizeof(fake_metas));
+	memset(fake_meta_cids, 0, sizeof(fake_meta_cids));
+	fake_meta_count = 0;
+	meta_load_calls = 0;
+	meta_update_calls = 0;
+	meta_update_fail = 0;
+	memset(meta_update_log, 0, sizeof(meta_update_log));
 	text_calls = 0;
 	BBS_phpbb_batch_limit = BBS_phpbb_batch_limit_default;
 	strncpy(BBS_phpbb_worker, "fake-worker", sizeof(BBS_phpbb_worker) - 1);
@@ -881,6 +957,69 @@ int article_cache_generate_all(const char *cache_dir, const ARTICLE *p_article, 
 	return 0;
 }
 
+int article_cache_load_meta(const char *cache_dir, const ARTICLE *p_article, TEXT_META *meta)
+{
+	TEXT_META *fake;
+
+	(void)cache_dir;
+	meta_load_calls++;
+	if (p_article == NULL || meta == NULL)
+	{
+		return -1;
+	}
+	fake = fake_meta_find(p_article->cid, 0);
+	if (fake == NULL)
+	{
+		return -2;
+	}
+	*meta = *fake;
+	return 0;
+}
+
+int article_cache_update_meta_attachments(const char *cache_dir, const ARTICLE *p_article,
+										   const TEXT_META_ATTACHMENT *attachments, int attachment_count)
+{
+	TEXT_META *fake;
+	int idx = meta_update_calls;
+	int i;
+
+	(void)cache_dir;
+	meta_update_calls++;
+	if (idx < MAX_CALL_LOG)
+	{
+		meta_update_log[idx].aid = p_article != NULL ? p_article->aid : -1;
+		meta_update_log[idx].cid = p_article != NULL ? p_article->cid : -1;
+		meta_update_log[idx].count = attachment_count;
+		for (i = 0; i < attachment_count && i < TEXT_META_MAX_ATTACHMENTS; i++)
+		{
+			meta_update_log[idx].file_aid[i] = attachments[i].file_aid;
+			meta_update_log[idx].size[i] = attachments[i].size;
+			snprintf(meta_update_log[idx].filename[i], sizeof(meta_update_log[idx].filename[i]),
+					 "%s", attachments[i].filename);
+		}
+	}
+	if (meta_update_fail)
+	{
+		return -1;
+	}
+	if (p_article == NULL || attachment_count < 0 || attachment_count > TEXT_META_MAX_ATTACHMENTS ||
+		(attachment_count > 0 && attachments == NULL))
+	{
+		return -1;
+	}
+	fake = fake_meta_find(p_article->cid, 1);
+	if (fake == NULL)
+	{
+		return -1;
+	}
+	fake->attachment_count = 0;
+	for (i = 0; i < attachment_count; i++)
+	{
+		fake_meta_add(fake, attachments[i].file_aid, attachments[i].size, attachments[i].filename);
+	}
+	return 0;
+}
+
 static void test_load_sections(void)
 {
 	SECTION_LIST *p;
@@ -1370,6 +1509,295 @@ static void test_reparent_branches(void)
 	check_int(update_ontop_calls, 1, "ontop cleared before failed move_topic");
 }
 
+static void test_attachments(void)
+{
+	ARTICLE *p;
+	BBS_BACKEND_ARTICLE rec;
+	TEXT_META *meta;
+	BATCH *b;
+	int32_t old_cid;
+	int32_t new_cid;
+
+	printf("Testing #4b: attachment metadata ...\n");
+
+	// Snapshot append carries attachment count and creates meta.
+	reset_fake();
+	fake_add_section(2, "f2");
+	snapshot_batch_count = 1;
+	b = &snapshot_batches[0];
+	b->recs[0] = rec_article(10, 10, 2, 1, 0, 0, "With files", "alice", "1.2.3.4",
+							 "rev1", "body", "", "post");
+	rec_add_attachment(&b->recs[0], 501, "report final.txt", 1234);
+	rec_add_attachment(&b->recs[0], 502, "图片.jpg", 99);
+	b->recs[1] = rec_article(11, 11, 2, 1, 0, 0, "Plain", "bob", "1.2.3.5",
+							 "rev2", "body", "", "post");
+	b->count = 2;
+	batch_end(b, "20", 0);
+	check_int(phpbb_loader_initial_snapshot(&test_backend, 10), 0, "snapshot with attachments succeeds");
+	p = fake_find_article(10);
+	check_true(p != NULL, "article with attachments appended");
+	if (p != NULL)
+	{
+		check_int(p->attachment_count, 2, "appended article attachment count");
+		check_int(p->cid, phpbb_make_cid(10, "rev1"), "appended article cid");
+		meta = fake_meta_find(p->cid, 0);
+		check_true(meta != NULL, "attachment meta created on append");
+		if (meta != NULL)
+		{
+			check_int(meta->attachment_count, 2, "meta attachment count");
+			check_int(meta->attachments[0].file_aid, 501, "first meta attachment id");
+			check_int(meta->attachments[0].size, 1234, "first meta attachment size");
+			check_str(meta->attachments[0].filename, "report final.txt", "first meta attachment name");
+			check_int(meta->attachments[1].file_aid, 502, "second meta attachment id");
+			check_int(meta->attachments[1].size, 99, "second meta attachment size");
+			check_str(meta->attachments[1].filename, "图片.jpg", "second meta attachment name");
+		}
+	}
+	check_int(meta_update_calls, 1, "meta updated only for article with attachments");
+	if (meta_update_calls >= 1)
+	{
+		check_int(meta_update_log[0].aid, 10, "append meta update aid");
+		check_int(meta_update_log[0].count, 2, "append meta update count");
+	}
+	p = fake_find_article(11);
+	check_true(p != NULL && p->attachment_count == 0, "plain article has no attachments");
+	check_int(cache_calls, 2, "cache generated for both appended articles");
+
+	// Attachment-only addition keeps cid and skips cache regeneration.
+	reset_fake();
+	fake_add_section(2, "f2");
+	p = fake_add_article(100, 0, 2, 1, 0, "Old Title");
+	check_true(p != NULL, "attachment-only existing article added");
+	snprintf(phpbb_changes_cursor, sizeof(phpbb_changes_cursor), "42");
+	changes_batch_count = 1;
+	b = &changes_batches[0];
+	b->recs[0] = rec_article(100, 100, 2, 1, 0, 0, "Old Title", "olduser", "1.2.3.4",
+							 "old", "new body", "", "post");
+	rec_add_attachment(&b->recs[0], 900, "new.bin", 42);
+	b->count = 1;
+	batch_end(b, "43", 0);
+	check_int(phpbb_loader_poll_changes(&test_backend, 10), 0, "attachment-only change succeeds");
+	p = fake_find_article(100);
+	if (p != NULL)
+	{
+		check_int(p->attachment_count, 1, "attachment-only article count updated");
+		check_int(p->cid, phpbb_make_cid(100, "old"), "attachment-only change keeps cid");
+	}
+	check_int(cache_calls, 0, "attachment-only change does not regenerate cache");
+	check_int(meta_update_calls, 1, "attachment-only change updates meta");
+	if (meta_update_calls >= 1)
+	{
+		check_int(meta_update_log[0].aid, 100, "attachment-only meta update aid");
+		check_int(meta_update_log[0].count, 1, "attachment-only meta update count");
+		check_int(meta_update_log[0].file_aid[0], 900, "attachment-only meta attachment id");
+		check_str(meta_update_log[0].filename[0], "new.bin", "attachment-only meta attachment name");
+	}
+
+	// Same attachment count with a replacement is detected through cached meta.
+	reset_fake();
+	fake_add_section(2, "f2");
+	p = fake_add_article(110, 0, 2, 1, 0, "Same Count");
+	check_true(p != NULL, "same-count article added");
+	if (p != NULL)
+	{
+		p->attachment_count = 1;
+		meta = fake_meta_find(p->cid, 1);
+		fake_meta_add(meta, 900, 10, "old.bin");
+	}
+	snprintf(phpbb_changes_cursor, sizeof(phpbb_changes_cursor), "50");
+	rec = rec_article(110, 110, 2, 1, 0, 0, "Same Count", "olduser", "1.2.3.4",
+					  "old", "body", "", "post");
+	rec_add_attachment(&rec, 901, "new.bin", 20);
+	changes_calls = 0;
+	changes_batch_count = 1;
+	changes_batches[0].recs[0] = rec;
+	changes_batches[0].count = 1;
+	batch_end(&changes_batches[0], "51", 0);
+	check_int(phpbb_loader_poll_changes(&test_backend, 10), 0, "same-count replacement succeeds");
+	p = fake_find_article(110);
+	if (p != NULL)
+	{
+		check_int(p->attachment_count, 1, "same-count replacement keeps count");
+	}
+	check_int(cache_calls, 0, "same-count replacement does not regenerate cache");
+	check_int(meta_update_calls, 1, "same-count replacement updates meta");
+	if (meta_update_calls >= 1)
+	{
+		check_int(meta_update_log[0].file_aid[0], 901, "replacement attachment id");
+	}
+
+	// Identical attachments with the same cid leave meta untouched.
+	meta_load_calls = 0;
+	meta_update_calls = 0;
+	cache_calls = 0;
+	changes_calls = 0;
+	changes_batch_count = 1;
+	changes_batches[0].recs[0] = rec;
+	changes_batches[0].count = 1;
+	batch_end(&changes_batches[0], "52", 0);
+	check_int(phpbb_loader_poll_changes(&test_backend, 10), 0, "unchanged attachments succeed");
+	check_int(cache_calls, 0, "unchanged attachments do not regenerate cache");
+	check_int(meta_update_calls, 0, "unchanged attachments do not update meta");
+	check_true(meta_load_calls >= 1, "unchanged attachments compared with cached meta");
+	p = fake_find_article(110);
+	if (p != NULL)
+	{
+		check_int(p->attachment_count, 1, "unchanged attachment count retained");
+	}
+
+	// Removing all attachments clears meta and the article count.
+	rec = rec_article(110, 110, 2, 1, 0, 0, "Same Count", "olduser", "1.2.3.4",
+					  "old", "body", "", "post");
+	changes_calls = 0;
+	changes_batch_count = 1;
+	changes_batches[0].recs[0] = rec;
+	changes_batches[0].count = 1;
+	batch_end(&changes_batches[0], "53", 0);
+	check_int(phpbb_loader_poll_changes(&test_backend, 10), 0, "attachment removal succeeds");
+	p = fake_find_article(110);
+	if (p != NULL)
+	{
+		check_int(p->attachment_count, 0, "attachment removal clears article count");
+		check_int(p->cid, phpbb_make_cid(110, "old"), "attachment removal keeps cid");
+		meta = fake_meta_find(p->cid, 0);
+		check_true(meta != NULL && meta->attachment_count == 0, "attachment removal clears meta");
+	}
+	check_int(cache_calls, 0, "attachment removal does not regenerate cache");
+	check_int(meta_update_calls, 1, "attachment removal updates meta");
+	if (meta_update_calls >= 1)
+	{
+		check_int(meta_update_log[0].count, 0, "attachment removal meta update count");
+	}
+
+	// Content revision change with attachments regenerates cache and new meta.
+	reset_fake();
+	fake_add_section(2, "f2");
+	p = fake_add_article(120, 0, 2, 1, 0, "Rev");
+	check_true(p != NULL, "revision article added");
+	old_cid = (p != NULL) ? p->cid : 0;
+	if (p != NULL)
+	{
+		p->attachment_count = 1;
+		meta = fake_meta_find(p->cid, 1);
+		fake_meta_add(meta, 700, 500, "old.png");
+	}
+	snprintf(phpbb_changes_cursor, sizeof(phpbb_changes_cursor), "60");
+	rec = rec_article(120, 120, 2, 1, 0, 0, "Rev", "olduser", "1.2.3.4",
+					  "rev2", "body2", "", "post");
+	rec_add_attachment(&rec, 700, "pic.png", 500);
+	changes_batch_count = 1;
+	changes_batches[0].recs[0] = rec;
+	changes_batches[0].count = 1;
+	batch_end(&changes_batches[0], "61", 0);
+	check_int(phpbb_loader_poll_changes(&test_backend, 10), 0, "content change with attachments succeeds");
+	p = fake_find_article(120);
+	new_cid = phpbb_make_cid(120, "rev2");
+	if (p != NULL)
+	{
+		check_int(p->cid, new_cid, "content change updates cid");
+		check_int(p->attachment_count, 1, "content change keeps attachment count");
+		check_true(p->cid != old_cid, "content change cid differs");
+	}
+	check_int(cache_calls, 1, "content change regenerates cache");
+	check_int(meta_update_calls, 1, "content change writes attachments to new meta");
+	if (meta_update_calls >= 1)
+	{
+		check_int(meta_update_log[0].cid, new_cid, "content change meta cid follows new cid");
+		check_int(meta_update_log[0].file_aid[0], 700, "content change meta attachment id");
+	}
+
+	// Title-only change with unchanged attachments regenerates cache but not meta.
+	reset_fake();
+	fake_add_section(2, "f2");
+	p = fake_add_article(130, 0, 2, 1, 0, "Old Title");
+	check_true(p != NULL, "title-change article added");
+	if (p != NULL)
+	{
+		p->attachment_count = 1;
+		meta = fake_meta_find(p->cid, 1);
+		fake_meta_add(meta, 800, 77, "keep.dat");
+	}
+	snprintf(phpbb_changes_cursor, sizeof(phpbb_changes_cursor), "70");
+	rec = rec_article(130, 130, 2, 1, 0, 0, "New Title", "olduser", "1.2.3.4",
+					  "old", "body", "", "post");
+	rec_add_attachment(&rec, 800, "keep.dat", 77);
+	changes_batch_count = 1;
+	changes_batches[0].recs[0] = rec;
+	changes_batches[0].count = 1;
+	batch_end(&changes_batches[0], "71", 0);
+	check_int(phpbb_loader_poll_changes(&test_backend, 10), 0, "title change with attachments succeeds");
+	p = fake_find_article(130);
+	if (p != NULL)
+	{
+		check_str(p->title, "New Title", "title change applied");
+		check_int(p->attachment_count, 1, "title change keeps attachment count");
+	}
+	check_int(cache_calls, 1, "title change regenerates cache");
+	check_int(meta_update_calls, 0, "title change with matching meta does not rewrite meta");
+
+	// Meta update failure aborts the change batch and keeps the cursor.
+	reset_fake();
+	fake_add_section(2, "f2");
+	fake_add_article(140, 0, 2, 1, 0, "Fail");
+	snprintf(phpbb_changes_cursor, sizeof(phpbb_changes_cursor), "80");
+	rec = rec_article(140, 140, 2, 1, 0, 0, "Fail", "olduser", "1.2.3.4",
+					  "rev", "body", "", "post");
+	rec_add_attachment(&rec, 950, "fail.bin", 1);
+	changes_batch_count = 1;
+	changes_batches[0].recs[0] = rec;
+	changes_batches[0].count = 1;
+	batch_end(&changes_batches[0], "81", 0);
+	meta_update_fail = 1;
+	check_int(phpbb_loader_poll_changes(&test_backend, 10), -1, "meta update failure aborts changes");
+	check_str(phpbb_changes_cursor, "80", "meta update failure keeps cursor");
+
+	// Snapshot append meta failure also aborts.
+	reset_fake();
+	fake_add_section(2, "f2");
+	snapshot_batch_count = 1;
+	b = &snapshot_batches[0];
+	b->recs[0] = rec_article(20, 20, 2, 1, 0, 0, "Fail append", "u", "1.2.3.4",
+							 "r", "c", "", "post");
+	rec_add_attachment(&b->recs[0], 960, "fail2.bin", 2);
+	b->count = 1;
+	batch_end(b, "21", 0);
+	meta_update_fail = 1;
+	check_int(phpbb_loader_initial_snapshot(&test_backend, 10), -1, "snapshot meta update failure aborts");
+
+	// Attachment count is clamped to the LBBS meta limit.
+	reset_fake();
+	fake_add_section(2, "f2");
+	snapshot_batch_count = 1;
+	b = &snapshot_batches[0];
+	b->recs[0] = rec_article(30, 30, 2, 1, 0, 0, "Many", "u", "1.2.3.4",
+							 "r", "c", "", "post");
+	{
+		int i;
+		for (i = 0; i < 64; i++)
+		{
+			rec_add_attachment(&b->recs[0], 1000 + i, "f.bin", 1);
+		}
+		b->recs[0].attachment_count = 100;
+	}
+	b->count = 1;
+	batch_end(b, "31", 0);
+	meta_update_fail = 0;
+	check_int(phpbb_loader_initial_snapshot(&test_backend, 10), 0, "clamped attachment snapshot succeeds");
+	p = fake_find_article(30);
+	if (p != NULL)
+	{
+		check_int(p->attachment_count, TEXT_META_MAX_ATTACHMENTS, "article attachment count clamped");
+		meta = fake_meta_find(p->cid, 0);
+		check_true(meta != NULL && meta->attachment_count == TEXT_META_MAX_ATTACHMENTS,
+				   "meta attachment count clamped");
+	}
+	check_int(meta_update_calls, 1, "clamped append updates meta once");
+	if (meta_update_calls >= 1)
+	{
+		check_int(meta_update_log[0].count, TEXT_META_MAX_ATTACHMENTS, "clamped meta update count");
+	}
+}
+
 static void test_wrappers(void)
 {
 	printf("Testing #5: loader entry point wrappers ...\n");
@@ -1467,6 +1895,7 @@ int main(void)
 	test_load_sections();
 	test_initial_snapshot();
 	test_poll_changes();
+	test_attachments();
 	test_reparent_branches();
 	test_wrappers();
 

@@ -215,7 +215,15 @@ static void prepare_article(const BBS_BACKEND_ARTICLE *rec, SECTION_LIST *p_sect
 	article->sid = (int32_t)rec->board_id;
 	article->cid = phpbb_make_cid(rec->article_id, rec->revision);
 	article->uid = rec->poster_id;
-	article->attachment_count = 0;
+	article->attachment_count = rec->attachment_count;
+	if (article->attachment_count < 0)
+	{
+		article->attachment_count = 0;
+	}
+	else if (article->attachment_count > TEXT_META_MAX_ATTACHMENTS)
+	{
+		article->attachment_count = TEXT_META_MAX_ATTACHMENTS;
+	}
 	article->visible = (int8_t)visible;
 	article->excerption = 0;
 	article->ontop = (tid == 0) ? (int8_t)rec->ontop : 0;
@@ -238,6 +246,74 @@ static void prepare_article(const BBS_BACKEND_ARTICLE *rec, SECTION_LIST *p_sect
 
 	(void)bbs_backend_phpbb_text_to_lml(rec->content != NULL ? rec->content : "", content_lml, content_lml_size);
 	(void)p_section;
+}
+
+static int phpbb_sync_attachment_meta(const ARTICLE *p_article, const BBS_BACKEND_ARTICLE *rec)
+{
+	TEXT_META_ATTACHMENT attachments[TEXT_META_MAX_ATTACHMENTS];
+	int count = rec->attachment_count;
+	int i;
+
+	if (count < 0)
+	{
+		count = 0;
+	}
+	else if (count > TEXT_META_MAX_ATTACHMENTS)
+	{
+		count = TEXT_META_MAX_ATTACHMENTS;
+	}
+
+	memset(attachments, 0, sizeof(attachments));
+	for (i = 0; i < count; i++)
+	{
+		attachments[i].file_aid = (int32_t)rec->attachments[i].attach_id;
+		attachments[i].size = (long)rec->attachments[i].size;
+		copy_utf8_limit(attachments[i].filename, sizeof(attachments[i].filename),
+						rec->attachments[i].filename);
+	}
+
+	return article_cache_update_meta_attachments(VAR_ARTICLE_CACHE_DIR, p_article, attachments, count);
+}
+
+static int phpbb_attachments_differ(const ARTICLE *p_existing, const ARTICLE *p_new,
+									const BBS_BACKEND_ARTICLE *rec)
+{
+	TEXT_META meta;
+	char filename[TEXT_META_FILENAME_MAX_LEN + 1];
+	int count = p_new->attachment_count;
+	int i;
+
+	if (p_existing->attachment_count != count)
+	{
+		return 1;
+	}
+	if (count <= 0)
+	{
+		return 0;
+	}
+	if (p_existing->cid != p_new->cid)
+	{
+		return 1;
+	}
+	if (article_cache_load_meta(VAR_ARTICLE_CACHE_DIR, p_existing, &meta) != 0)
+	{
+		return 1;
+	}
+	if (meta.attachment_count != count)
+	{
+		return 1;
+	}
+	for (i = 0; i < count; i++)
+	{
+		copy_utf8_limit(filename, sizeof(filename), rec->attachments[i].filename);
+		if (meta.attachments[i].file_aid != (int32_t)rec->attachments[i].attach_id ||
+			meta.attachments[i].size != (long)rec->attachments[i].size ||
+			strcmp(meta.attachments[i].filename, filename) != 0)
+		{
+			return 1;
+		}
+	}
+	return 0;
 }
 
 static int phpbb_apply_article(APPLY_CTX *ctx, const BBS_BACKEND_ARTICLE *rec)
@@ -471,6 +547,12 @@ static int phpbb_apply_article(APPLY_CTX *ctx, const BBS_BACKEND_ARTICLE *rec)
 				log_error("phpbb_loader: cache generate aid=%d cid=%d failed", (int)new_article.aid, (int)new_article.cid);
 				ret = -1;
 			}
+			if (new_article.attachment_count > 0 &&
+				phpbb_sync_attachment_meta(&new_article, rec) < 0)
+			{
+				log_error("phpbb_loader: update attachments aid=%d failed", (int)new_article.aid);
+				ret = -1;
+			}
 			if (ctx->global_locked && rec->visible &&
 				rec->article_id < rec->parent_post_id && new_article.tid == 0)
 			{
@@ -496,43 +578,56 @@ static int phpbb_apply_article(APPLY_CTX *ctx, const BBS_BACKEND_ARTICLE *rec)
 	else
 	{
 		int ontop_changed;
+		int content_changed;
+		int attachments_changed;
 		visible = new_article.visible;
 		ontop_changed = (p_existing->ontop != new_article.ontop);
-		if (is_move || section_moved ||
+		content_changed = (is_move || section_moved ||
 			p_existing->cid != new_article.cid ||
 			p_existing->title[0] == '\0' ||
 			strcmp(p_existing->title, new_article.title) != 0 ||
 			p_existing->visible != new_article.visible ||
 			p_existing->lock != new_article.lock ||
-			ontop_changed)
+			ontop_changed);
+		attachments_changed = phpbb_attachments_differ(p_existing, &new_article, rec);
+		if (content_changed || attachments_changed)
 		{
-			p_existing->cid = new_article.cid;
-			copy_utf8_limit(p_existing->username, sizeof(p_existing->username), new_article.username);
-			copy_utf8_limit(p_existing->nickname, sizeof(p_existing->nickname), new_article.nickname);
-			copy_utf8_limit(p_existing->title, sizeof(p_existing->title), new_article.title);
-			p_existing->sub_dt = new_article.sub_dt;
-			p_existing->uid = new_article.uid;
-			p_existing->lock = new_article.lock;
-			p_existing->ontop = new_article.ontop;
-			if (ontop_changed && section_list_update_article_ontop(p_section, p_existing) < 0)
+			if (content_changed)
 			{
-				log_error("phpbb_loader: update ontop aid=%d failed", (int)p_existing->aid);
-				ret = -1;
-			}
-
-			if (article_cache_generate_all(VAR_ARTICLE_CACHE_DIR, p_existing, p_section, content_lml, sub_ip) < 0)
-			{
-				log_error("phpbb_loader: cache regenerate aid=%d cid=%d failed", (int)p_existing->aid, (int)p_existing->cid);
-				ret = -1;
-			}
-			if (p_existing->visible != visible)
-			{
-				if (section_list_set_article_visible(p_section, p_existing->aid, (int8_t)visible) < 0)
+				p_existing->cid = new_article.cid;
+				copy_utf8_limit(p_existing->username, sizeof(p_existing->username), new_article.username);
+				copy_utf8_limit(p_existing->nickname, sizeof(p_existing->nickname), new_article.nickname);
+				copy_utf8_limit(p_existing->title, sizeof(p_existing->title), new_article.title);
+				p_existing->sub_dt = new_article.sub_dt;
+				p_existing->uid = new_article.uid;
+				p_existing->lock = new_article.lock;
+				p_existing->ontop = new_article.ontop;
+				if (ontop_changed && section_list_update_article_ontop(p_section, p_existing) < 0)
 				{
-					log_error("phpbb_loader: set visible aid=%d failed", (int)p_existing->aid);
+					log_error("phpbb_loader: update ontop aid=%d failed", (int)p_existing->aid);
 					ret = -1;
 				}
-				(void)section_list_calculate_page(p_section, p_existing->aid);
+
+				if (article_cache_generate_all(VAR_ARTICLE_CACHE_DIR, p_existing, p_section, content_lml, sub_ip) < 0)
+				{
+					log_error("phpbb_loader: cache regenerate aid=%d cid=%d failed", (int)p_existing->aid, (int)p_existing->cid);
+					ret = -1;
+				}
+				if (p_existing->visible != visible)
+				{
+					if (section_list_set_article_visible(p_section, p_existing->aid, (int8_t)visible) < 0)
+					{
+						log_error("phpbb_loader: set visible aid=%d failed", (int)p_existing->aid);
+						ret = -1;
+					}
+					(void)section_list_calculate_page(p_section, p_existing->aid);
+				}
+			}
+			p_existing->attachment_count = new_article.attachment_count;
+			if (attachments_changed && phpbb_sync_attachment_meta(p_existing, rec) < 0)
+			{
+				log_error("phpbb_loader: update attachments aid=%d failed", (int)p_existing->aid);
+				ret = -1;
 			}
 			ctx->updated++;
 		}
