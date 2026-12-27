@@ -111,6 +111,7 @@ utils/phpbb/phpbbd
 !/tests/test_*.c
 !/tests/test_*.sh
 !/tests/e2e_schema.sql
+!/tests/e2e_phpbb_helper.php
 !/tests/gcov_report.py
 !/tests/fuzz/
 

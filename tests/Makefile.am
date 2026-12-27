@@ -4,7 +4,7 @@ unit_TESTS = test_trie_dict test_file_loader test_section_list test_lml test_art
 			 test_memory_pool test_bbs test_bwf test_deny_reg test_hash_dict test_ip_mask test_user_priv test_user_priv_db test_str_process \
 			 test_user_stat test_menu test_editor test_article_cache test_common test_bbs_cmd test_init test_io test_log \
 			 test_section_list_loader test_user_list test_bbs_net test_section_list_display test_database test_lru_cache \
-			 test_article_op test_data_file_mgr test_ws test_e2e_bbsd test_base64 test_article_op_db \
+			 test_article_op test_data_file_mgr test_ws test_e2e_bbsd test_e2e_phpbb test_base64 test_article_op_db \
 			 test_article_del_db test_user_info_update_db test_user_info_display test_article_favor_display \
 			 test_menu_proc test_bbsd_cli test_article_post_db test_login_db test_screen test_user_list_display \
 			 test_user_friend test_user_friend_db test_user_friend_display test_user_register_db test_section_list_loader_db test_user_list_db test_chicken \
@@ -15,7 +15,7 @@ unit_TESTS = test_trie_dict test_file_loader test_section_list test_lml test_art
 			 test_backend_leafok_login test_backend_leafok_loader
 
 TESTS = $(unit_TESTS)
-EXTRA_DIST = e2e_schema.sql fake_mysql.h
+EXTRA_DIST = e2e_schema.sql fake_mysql.h e2e_phpbb_helper.php
 check_PROGRAMS = $(unit_TESTS) test_backend_phpbb
 
 SRC = ${top_srcdir}/src
@@ -33,6 +33,10 @@ test_ws_SOURCES = ${SRC}/base64.c ${SRC}/ws.c ${SRC}/log.c test_ws.c
 # src/bbsd from a private /tmp install directory.
 test_e2e_bbsd_CPPFLAGS = -DTOP_SRCDIR=\"$(abs_top_srcdir)\" -DTOP_BUILDDIR=\"$(abs_top_builddir)\"
 test_e2e_bbsd_SOURCES = test_e2e_bbsd.c
+# test_e2e_phpbb runs the built daemon against a real phpBB 3.3 install and worker; it prints SKIP
+# unless LBBS_PHPBB_ROOT, LBBS_PHPBB_WORKER, LBBS_PHPBB_TEST_USER and LBBS_PHPBB_TEST_PASS are set.
+test_e2e_phpbb_CPPFLAGS = -DTOP_SRCDIR=\"$(abs_top_srcdir)\" -DTOP_BUILDDIR=\"$(abs_top_builddir)\"
+test_e2e_phpbb_SOURCES = test_e2e_phpbb.c
 test_article_favor_SOURCES = ${SRC}/article_favor.c ${SRC}/bbs.c ${SRC}/common.c ${SRC}/database.c ${SRC}/log.c ${SRC}/section_list.c \
 							 test_article_favor.c ${SRC}/trie_dict.c ${SRC}/user_list.c ${SRC}/user_priv.c ${SRC}/user_stat.c ${SRC}/xor_id_list.c
 # test_article_favor_db.c takes article_favor.c in as source so the module's db_open()/mysql_close()
