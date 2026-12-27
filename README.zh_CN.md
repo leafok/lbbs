@@ -42,7 +42,7 @@ LBBS 也可以直接基于现有 phpBB 3.3.x 论坛提供服务，无需迁移�
 - 在线状态写入 phpBB 的会话表与用户最后活动时间。
 - phpBB 模式下不可用的 LBBS 原生功能会提示“该功能在当前后台模式下不可用”：收藏夹、站内信件、用户列表、用户搜索、好友、资料修改、精华区和十大热门话题。生成的菜单会标记对应的顶层入口。
 - phpBB 的帖子文本/BBCode 会转换后显示在 LBBS 中；写入内容按输入原样提交给 phpBB，LBBS 不做 LML 到 BBCode 的转换。
-- 每个 loader 或会话进程按需启动自己的常驻 worker，并在父进程退出时结束；此 POC 尚无共享 worker 守护进程/线程池。
+- 默认情况下每个 loader 或会话进程按需启动自己的常驻 worker，并在父进程退出时结束。配置 `phpbb_daemon` 后可使用可选的 `phpbbd` 守护进程，由它管理一组常驻 PHP worker（`phpbb_worker_count`，默认 `4`）并通过 Unix socket 按 FIFO 顺序分发请求；由于 phpBB 不是线程安全的，PHP worker 仍为独立进程。
 - 扩展会向 `phpbb_lbbs_change_log` 追加记录，此 POC 不会自动清理。
 - 在 phpBB 中批量导入或大量修改数据后，执行 `ANALYZE TABLE <prefix>posts, <prefix>topics, <prefix>users, <prefix>forums;`，以保证 MySQL 对 loader 初始快照查询有最新统计信息。
 

@@ -42,7 +42,7 @@ LBBS can also serve an existing phpBB 3.3.x board without migrating its data. Th
 - Online status is written to phpBB's sessions table and user last-active time.
 - LBBS-native features unavailable in phpBB mode return "该功能在当前后台模式下不可用" (unavailable in the current backend mode): favorites, private mail, user list, user search, friends, profile editing, excerption and Top 10. The generated menu marks the corresponding top-menu entries.
 - phpBB post text/BBCode is converted for display in LBBS. Writes are sent to phpBB as entered; LBBS does not translate LML to BBCode.
-- Each loader or session process starts its own persistent worker on demand and stops it when the parent exits; there is no shared worker daemon or thread pool in this POC.
+- By default each loader or session process starts its own persistent worker on demand and stops it when the parent exits. Setting `phpbb_daemon` enables the optional `phpbbd` daemon, which manages a pool of persistent PHP workers (`phpbb_worker_count`, default `4`) and serves requests over a Unix socket in FIFO order; PHP workers stay separate processes because phpBB is not thread-safe.
 - `phpbb_lbbs_change_log` rows are appended by the extension and are not pruned automatically in this POC.
 - After a bulk import or large data change in phpBB, run `ANALYZE TABLE <prefix>posts, <prefix>topics, <prefix>users, <prefix>forums;` so MySQL has fresh statistics for the loader's initial snapshot query.
 

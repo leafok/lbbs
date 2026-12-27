@@ -96,6 +96,7 @@ cp utils/conf/db_conn.conf.php.default utils/conf/db_conn.conf.php
 - `backend`: 后端实现，`leafok`（默认；也接受别名 `mysql`）或 `phpbb`
 - `db_host`, `db_username`, `db_password`, `db_database`: `leafok` 后端的 MySQL 连接详情；`backend phpbb` 从 phpBB 的 `config.php` 读取数据库设置
 - `phpbb_worker`, `phpbb_root`: phpBB 后端路径（见第 8.1 节）
+- `phpbb_daemon`, `phpbb_worker_count`: 可选的共享 phpBB worker 守护进程 socket 与进程池大小，`1`-`64`（默认 `4`）；`phpbb_daemon` 留空时保持每进程直连 worker
 - `phpbb_batch_limit`: 每次 phpBB 快照/变更请求读取的记录数，`1`-`1000`（默认 `1000`）
 - `section_list_load_interval`: loader 轮询间隔（秒），`1`-`3600`（默认 `1`）
 - `bbs_server`, `bbs_port`, `bbs_ssh_port`: 网络设置
@@ -217,11 +218,16 @@ php bin/phpbbcli.php cache:purge
 backend phpbb
 phpbb_worker /path/to/lbbs-connector-phpbb/bin/lbbs-worker.php
 phpbb_root /path/to/phpBB3
+# 可选：共享 worker 守护进程；留空则保持每进程直连 worker
+phpbb_daemon /path/to/lbbs/var/phpbbd.sock
+phpbb_worker_count 4
 phpbb_batch_limit 1000
 section_list_load_interval 1
 ```
 
 `phpbb_root` 会以 `LBBS_PHPBB_ROOT` 环境变量传给 worker。`phpbb_batch_limit` 设置 loader 每次 worker 调用读取的快照或变更日志记录数（`1`-`1000`，默认 `1000`）。`section_list_load_interval` 设置 loader 轮询间隔（秒，`1`-`3600`，默认 `1`）。
+
+`phpbb_daemon` 非空时，`bbsd` 与 loader 会连接该 Unix socket，而不是为每个进程单独启动 worker。以 `bbs` 用户运行 `bin/phpbbd`；它管理 `phpbb_worker_count` 个常驻 `lbbs-worker.php` 进程（`1`-`64`，默认 `4`），每个连接按 FIFO 顺序处理一个请求，并以 `0660` 权限创建 socket。socket 所在目录必须存在且对 `bbs` 可写。`phpbb_daemon` 留空则保持默认的每进程直连 worker 模式。
 
 ### 生成菜单配置
 
@@ -279,6 +285,17 @@ journalctl -u lbbs-innbbsd -f
 ```
 
 `SIGHUP` 重载 `conf/bbsd.conf`；`innd_access` 与 `innd_conf` 都是按需现查，改授权或改组无需重启。修改 `innd_port` 或 `bbs_address` 需要重启。unit 使用 `Type=simple`，因为进程不发送 `sd_notify()`。
+
+### phpBB worker 守护进程（phpbbd）
+
+当 `backend phpbb` 且 `phpbb_daemon` 非空时，`make install` 还会安装 `lbbs-phpbbd.service` 与 `bin/phpbbd`。其前置检查要求 `phpbb_daemon`、`phpbb_worker`、`phpbb_root` 与 `phpbb_root/config.php` 可读且进程池大小合法，否则拒绝启动。可与 `bbsd` 一并启动：
+
+```bash
+sudo systemctl enable --now lbbs-phpbbd.service
+journalctl -u lbbs-phpbbd -f
+```
+
+守护进程写入 `log/phpbbd.log` 与 `log/phpbbd_error.log`，由现有的 logrotate 配置片段覆盖。`SIGHUP` 会重新打开日志文件；修改配置需要重启。若 `phpbb_daemon` 留空，`bbsd` 保持每进程直连 worker 模式，无需运行 `phpbbd`。
 
 ## 12. （可选）设置 logrotate
 

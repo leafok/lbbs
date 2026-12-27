@@ -96,6 +96,7 @@ Key settings to adjust:
 - `backend`: backend implementation, `leafok` (default; `mysql` is accepted as an alias) or `phpbb`
 - `db_host`, `db_username`, `db_password`, `db_database`: MySQL connection details for the `leafok` backend; `backend phpbb` reads its database settings from phpBB's `config.php`
 - `phpbb_worker`, `phpbb_root`: phpBB backend paths (see Section 8.1)
+- `phpbb_daemon`, `phpbb_worker_count`: optional shared phpBB worker daemon socket and pool size, `1`-`64` (default `4`); an empty `phpbb_daemon` keeps direct per-process workers
 - `phpbb_batch_limit`: records per phpBB snapshot/change request, `1`-`1000` (default `1000`)
 - `section_list_load_interval`: loader poll interval in seconds, `1`-`3600` (default `1`)
 - `bbs_server`, `bbs_port`, `bbs_ssh_port`: Network settings
@@ -223,11 +224,16 @@ Use absolute paths without spaces:
 backend phpbb
 phpbb_worker /path/to/lbbs-connector-phpbb/bin/lbbs-worker.php
 phpbb_root /path/to/phpBB3
+# Optional shared worker daemon; leave empty to keep direct per-process workers
+phpbb_daemon /path/to/lbbs/var/phpbbd.sock
+phpbb_worker_count 4
 phpbb_batch_limit 1000
 section_list_load_interval 1
 ```
 
 `phpbb_root` is passed to the worker as `LBBS_PHPBB_ROOT`. `phpbb_batch_limit` sets how many snapshot or change-log records the loader requests per worker call (`1`-`1000`, default `1000`). `section_list_load_interval` sets the loader polling interval in seconds (`1`-`3600`, default `1`).
+
+When `phpbb_daemon` is non-empty, `bbsd` and the loader connect to that Unix socket instead of starting a worker per process. Run `bin/phpbbd` as the `bbs` user; it owns `phpbb_worker_count` persistent `lbbs-worker.php` processes (`1`-`64`, default `4`), serves one request per connection in FIFO order, and creates the socket with mode `0660`. The socket directory must exist and be writable by `bbs`. An empty `phpbb_daemon` keeps the default direct per-process worker mode.
 
 ### Generate the menu configuration
 
@@ -285,6 +291,17 @@ journalctl -u lbbs-innbbsd -f
 ```
 
 `SIGHUP` reloads `conf/bbsd.conf`; `innd_access` and `innd_conf` are read per use, so a permission or group change takes effect without a restart. Changing `innd_port` or `bbs_address` needs a restart. The unit is `Type=simple` because the daemon does not call `sd_notify()`.
+
+### phpBB worker daemon (phpbbd)
+
+When `backend phpbb` is used with a non-empty `phpbb_daemon`, `make install` also installs `lbbs-phpbbd.service` and `bin/phpbbd`. Its preflight refuses to start unless `phpbb_daemon`, `phpbb_worker`, `phpbb_root` and `phpbb_root/config.php` are readable, and the worker pool size is in range. Start it alongside `bbsd`:
+
+```bash
+sudo systemctl enable --now lbbs-phpbbd.service
+journalctl -u lbbs-phpbbd -f
+```
+
+The daemon writes `log/phpbbd.log` and `log/phpbbd_error.log`, which are covered by the existing logrotate drop-in. `SIGHUP` reopens its log files; configuration changes need a restart. If `phpbb_daemon` is left empty, `bbsd` keeps using direct per-process workers and `phpbbd` is not needed.
 
 ## 12. (Optional) Set Up logrotate
 
