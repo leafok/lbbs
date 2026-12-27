@@ -12,7 +12,8 @@ unit_TESTS = test_trie_dict test_file_loader test_section_list test_lml test_art
 			 test_backend_dispatch test_backend_phpbb_article test_backend_phpbb_login \
 			 test_backend_phpbb_client test_backend_phpbb_loader test_phpbbd test_backend_phpbb_user_list \
 			 test_backend_leafok_section test_backend_leafok_article \
-			 test_backend_leafok_login test_backend_leafok_loader
+			 test_backend_leafok_login test_backend_leafok_loader \
+			 test_backend_user_list test_backend_leafok_user_list
 
 TESTS = $(unit_TESTS)
 EXTRA_DIST = e2e_schema.sql fake_mysql.h e2e_phpbb_helper.php
@@ -142,6 +143,8 @@ test_backend_leafok_section_SOURCES = test_backend_leafok_section.c
 test_backend_leafok_article_SOURCES = test_backend_leafok_article.c
 test_backend_leafok_login_SOURCES = test_backend_leafok_login.c
 test_backend_leafok_loader_SOURCES = test_backend_leafok_loader.c
+test_backend_user_list_SOURCES = ${SRC}/backend_user_list.c test_backend_user_list.c
+test_backend_leafok_user_list_SOURCES = test_backend_leafok_user_list.c
 test_article_post_db_CPPFLAGS = -I${top_srcdir}/src
 test_article_post_db_SOURCES = ${SRC}/article_store.c ${SRC}/backend_article.c ${SRC}/backend_text.c ${top_srcdir}/utils/phpbb/backend_phpbb_client.c ${top_srcdir}/utils/phpbb/backend_phpbb_article.c ${top_srcdir}/utils/phpbb/backend_phpbb_text.c ${SRC}/bbs.c ${SRC}/common.c ${SRC}/compose.c ${SRC}/database.c ${SRC}/log.c \
 							   ${SRC}/str_process.c ${SRC}/user_priv.c test_article_post_db.c
