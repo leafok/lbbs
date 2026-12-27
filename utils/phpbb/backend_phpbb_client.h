@@ -41,6 +41,7 @@ typedef struct bbs_backend_user_t
 	int32_t user_type;
 	int32_t group_id;
 	int32_t user_posts;
+	int is_admin;
 } BBS_BACKEND_USER;
 
 typedef struct bbs_backend_board_t

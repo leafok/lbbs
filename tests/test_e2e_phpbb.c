@@ -1640,6 +1640,12 @@ int main(int argc, char *argv[])
 	// The loader refreshes the online list on its 5 s timer
 	sleep_ms(5500);
 
+	// phpBB admin ACL maps to LBBS admin menu access
+	term_send_pause(&term, "A");
+	term_step(&term, "\r", "管理维护区", 5000, "admin menu");
+	term_step(&term, NULL, "重载系统设置", 5000, "admin menu lists ReloadConf");
+	term_step(&term, "\x1b[D", "离开 BBS站", 5000, "left returns from admin menu");
+
 	// Talk menu: online and registered user lists from phpBB
 	term_send_pause(&term, "T");
 	term_step(&term, "\r", "谈天说地区", 5000, "talk menu");

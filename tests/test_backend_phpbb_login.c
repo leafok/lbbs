@@ -754,6 +754,16 @@ int main(void)
 
 	reset_state();
 	set_user_boards();
+	test_user.is_admin = 1;
+	set_inputs(2, "alice", "secret");
+	check_int(backend_phpbb_login(), 0, "admin login succeeds");
+	check_int(BBS_priv.level, P_USER | P_MAN_S | P_ADMIN_M, "admin level granted");
+	check_int(BBS_priv.g_priv, S_ALL, "admin global priv is S_ALL");
+	check_int((BBS_priv.g_priv & S_ADMIN), S_ADMIN, "admin has S_ADMIN bits");
+	check_true(checklevel2(&BBS_priv, P_ADMIN_M), "admin meets M_ADMIN level requirement");
+
+	reset_state();
+	set_user_boards();
 	auth_always_fail = 1;
 	set_inputs(6, "alice", "bad1", "alice", "bad2", "alice", "bad3");
 	check_int(backend_phpbb_login(), -1, "all failed auth attempts end login");
@@ -800,6 +810,13 @@ int main(void)
 	check_int(BBS_priv.uid, 42, "SSH auth loads uid");
 	check_int(BBS_priv.level, P_USER | P_MAN_S, "SSH auth loads board privileges");
 	check_true(phpbb_online_start_tm > 0, "SSH auth resets online start");
+
+	reset_state();
+	set_user_boards();
+	test_user.is_admin = 1;
+	check_int(backend_phpbb_ssh_auth("admin", "secret"), 0, "SSH admin authentication succeeds");
+	check_int(BBS_priv.level, P_USER | P_MAN_S | P_ADMIN_M, "SSH admin level granted");
+	check_int(BBS_priv.g_priv, S_ALL, "SSH admin global priv is S_ALL");
 
 	SSH_v2 = 1;
 	reset_printed_only();

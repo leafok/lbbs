@@ -76,7 +76,7 @@ journalctl -u lbbs-phpbbd -f
 
 ## 行为与限制
 
-- 用户通过 Telnet 或 SSH 使用 phpBB 帐号登录，可使用 `guest`。终端注册（`new`）与资料修改已禁用，并提示用户前往 phpBB Web 端操作。
+- 用户通过 Telnet 或 SSH 使用 phpBB 帐号登录，可使用 `guest`。终端注册（`new`）与资料修改已禁用，并提示用户前往 phpBB Web 端操作。具有任意 phpBB ACP（`a_*`）权限的用户（包括创始人）会获得 LBBS 系统管理员权限并可进入管理维护区；其它用户仅获得版块级权限。
 - 支持版块/文章浏览，以及初始快照及基于变更日志的增量更新（包括首帖重新定根、拆分/合并与主题移动），并通过 phpBB API 按 phpBB 用户权限及终端客户端 IP 进行发帖、回复、修改和删除。
 - 文章附件元数据（数量、文件名、大小、phpBB 附件 id）会在快照与变更日志更新时同步到 LBBS 文章元数据和缓存。附件下载链接由当前后台生成：LBBS 后台使用其 `/bbs/dl_file.php?aid=<file_aid>` 地址，phpBB 后台使用 worker 返回的论坛地址加上 `/download/file.php?id=<attach_id>`。
 - 在线状态写入 phpBB 的会话表与用户最后活动时间。
@@ -105,7 +105,7 @@ LBBS_PHPBB_TEST_PASS=admin-password \
 ```
 
 它会通过 worker 创建临时 phpBB 版块和主题，生成 phpBB 菜单，启动独立的 `bbsd`
-沙箱，并通过真实 telnet 会话驱动终端流程（登录重试、线上/已注册用户列表、版块浏览/
+沙箱，并通过真实 telnet 会话驱动终端流程（登录重试、管理维护区、线上/已注册用户列表、版块浏览/
 标题搜索/阅读文章、添加/查看收藏和退出）；测试会校验 phpBB 会话及收藏行，并在结束后
 清理临时数据。`LBBS_PHPBB_TEST_UID`（未设置或为 `0` 时按用户名解析）和
 `LBBS_PHPBB_TEST_FORUM`（复制为临时版块的源版块，默认 `2`）为可选变量。测试需要具备

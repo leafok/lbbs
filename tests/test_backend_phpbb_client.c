@@ -55,7 +55,7 @@ static const char FAKE_WORKER_SCRIPT_HEAD[] =
 	"      printf '%s\\n' '{\"type\":\"end\",\"ok\":true,\"board_url\":\"http://bbs.example.test/phpbb/\"}'\n"
 	"      ;;\n"
 	"    *'\"action\":\"auth\"'*)\n"
-	"      printf '%s\\n' '{\"type\":\"end\",\"ok\":true,\"uid\":42,\"username\":\"alice\",\"email\":\"alice@example.com\",\"timezone\":\"Asia/Shanghai\",\"user_type\":0,\"group_id\":2,\"user_posts\":9}'\n"
+	"      printf '%s\\n' '{\"type\":\"end\",\"ok\":true,\"uid\":42,\"username\":\"alice\",\"email\":\"alice@example.com\",\"timezone\":\"Asia/Shanghai\",\"user_type\":3,\"group_id\":5,\"user_posts\":9,\"is_admin\":1}'\n"
 	"      ;;\n"
 	"    *'\"action\":\"boards\"'*)\n"
 	"      printf '%s\\n' '{\"type\":\"board\",\"board_id\":2,\"parent_id\":1,\"forum_type\":1,\"status\":1,\"article_count\":5,\"can_read\":1,\"can_post\":1,\"can_reply\":0,\"can_moderate\":1,\"name\":\"Forum \\\"A\\\" \\u4e2d\"}'\n"
@@ -451,9 +451,10 @@ int main(void)
 	check_str(user.username, "alice", "username parsed");
 	check_str(user.email, "alice@example.com", "email parsed");
 	check_str(user.timezone, "Asia/Shanghai", "timezone parsed");
-	check_int(user.user_type, 0, "user_type parsed");
-	check_int(user.group_id, 2, "group_id parsed");
+	check_int(user.user_type, 3, "user_type parsed");
+	check_int(user.group_id, 5, "group_id parsed");
 	check_int(user.user_posts, 9, "user_posts parsed");
+	check_int(user.is_admin, 1, "is_admin parsed");
 	read_log();
 	check_contains(log_buf, "\"username\":\"u\\\"ser\"", "username quote escaped");
 	check_contains(log_buf, "\"password\":\"p\\\\w\\n\"", "password backslash and newline escaped");

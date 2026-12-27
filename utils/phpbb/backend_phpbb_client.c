@@ -1595,6 +1595,7 @@ int bbs_backend_phpbb_auth(BBS_BACKEND_PHPBB *backend, const char *username, con
 	(void)json_get_int(end, "user_type", &user->user_type);
 	(void)json_get_int(end, "group_id", &user->group_id);
 	(void)json_get_int(end, "user_posts", &user->user_posts);
+	(void)json_get_int(end, "is_admin", &user->is_admin);
 	return 0;
 }
 

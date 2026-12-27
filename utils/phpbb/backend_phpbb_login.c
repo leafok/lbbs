@@ -151,12 +151,20 @@ static int login_phpbb_guest(BBS_BACKEND_PHPBB *backend)
 
 static int login_phpbb_user(BBS_BACKEND_PHPBB *backend, const BBS_BACKEND_USER *user)
 {
+	int ret;
+
 	login_copy_utf8(BBS_username, sizeof(BBS_username), user->username);
 	login_copy_utf8(BBS_nickname, sizeof(BBS_nickname), user->username);
 	login_copy_utf8(BBS_user_tz, sizeof(BBS_user_tz), user->timezone);
 	BBS_user_exp = 0;
 
-	return load_priv_phpbb(backend, user->uid, &BBS_priv);
+	ret = load_priv_phpbb(backend, user->uid, &BBS_priv);
+	if (ret == 0 && user->is_admin)
+	{
+		BBS_priv.level |= P_ADMIN_M;
+		BBS_priv.g_priv |= S_ALL;
+	}
+	return ret;
 }
 
 int backend_phpbb_login(void)
