@@ -954,7 +954,10 @@ int net_server(const char *hostaddr, in_port_t port[])
 				{
 					if (kill((pid_t)p_child->key, SIGTERM) < 0)
 					{
-						log_error("kill(%" PRIu64 ", SIGTERM) error (%d)", p_child->key, errno);
+						if (errno != ESRCH)
+						{
+							log_error("kill(%" PRIu64 ", SIGTERM) error (%d)", p_child->key, errno);
+						}
 						continue;
 					}
 
@@ -988,7 +991,10 @@ int net_server(const char *hostaddr, in_port_t port[])
 				{
 					if (kill((pid_t)p_child->key, SIGKILL) < 0)
 					{
-						log_error("kill(%" PRIu64 ", SIGKILL) error (%d)", p_child->key, errno);
+						if (errno != ESRCH)
+						{
+							log_error("kill(%" PRIu64 ", SIGKILL) error (%d)", p_child->key, errno);
+						}
 						continue;
 					}
 
@@ -1099,10 +1105,23 @@ int net_server(const char *hostaddr, in_port_t port[])
 				log_error("bbs_backend_loader_load_sections(1) error");
 			}
 
-			// Notify child processes to reload configuration
-			if (kill(0, SIGUSR1) < 0)
+			// Notify session children and loader process to reload configuration.
+			// A broadcast would also signal the backend worker processes, whose
+			// SIGUSR1 is reset to default by exec and would terminate them.
+			HASH_DICT_ITER child_iter;
+			HASH_ITEM *p_child;
+			for (p_child = hash_dict_iter_first(hash_dict_pid_sockaddr, &child_iter); p_child != NULL;
+				 p_child = hash_dict_iter_next(&child_iter))
 			{
-				log_error("Send SIGUSR1 signal failed (%d)", errno);
+				if (kill((pid_t)p_child->key, SIGUSR1) < 0 && errno != ESRCH)
+				{
+					log_error("kill(%" PRIu64 ", SIGUSR1) error (%d)", p_child->key, errno);
+				}
+			}
+			if (section_list_loader_pid > 0 &&
+				kill(section_list_loader_pid, SIGUSR1) < 0 && errno != ESRCH)
+			{
+				log_error("kill(%d, SIGUSR1) error (%d)", section_list_loader_pid, errno);
 			}
 
 #ifdef HAVE_SYSTEMD_SD_DAEMON_H
