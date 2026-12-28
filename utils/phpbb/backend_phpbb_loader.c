@@ -583,17 +583,19 @@ static int phpbb_apply_article(APPLY_CTX *ctx, const BBS_BACKEND_ARTICLE *rec)
 	else
 	{
 		int ontop_changed;
+		int ontop_value_changed;
 		int content_changed;
 		int attachments_changed;
 		visible = new_article.visible;
-		ontop_changed = (p_existing->ontop != new_article.ontop);
+		ontop_value_changed = (p_existing->ontop != new_article.ontop);
+		ontop_changed = ((p_existing->ontop != 0) != (new_article.ontop != 0));
 		content_changed = (is_move || section_moved ||
 			p_existing->cid != new_article.cid ||
 			p_existing->title[0] == '\0' ||
 			strcmp(p_existing->title, new_article.title) != 0 ||
 			p_existing->visible != new_article.visible ||
 			p_existing->lock != new_article.lock ||
-			ontop_changed);
+			ontop_value_changed);
 		attachments_changed = phpbb_attachments_differ(p_existing, &new_article, rec);
 		if (content_changed || attachments_changed)
 		{

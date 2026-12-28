@@ -1333,6 +1333,28 @@ static void build_poll_batches(void)
 	batch_end(b, "70", 0);
 }
 
+static int poll_ontop_change(int old_ontop, int new_ontop)
+{
+	ARTICLE *p;
+	BATCH *b;
+
+	reset_fake();
+	fake_add_section(2, "f2");
+	p = fake_add_article(100, 0, 2, 1, old_ontop, "Same");
+	if (p != NULL)
+	{
+		p->cid = phpbb_make_cid(100, "same");
+	}
+	snprintf(phpbb_changes_cursor, sizeof(phpbb_changes_cursor), "1");
+	changes_batch_count = 1;
+	b = &changes_batches[0];
+	b->recs[b->count++] = rec_article(100, 100, 2, 1, 0, new_ontop, "Same", "olduser",
+									   "1.2.3.4", "same", "<same>", "", "post");
+	batch_end(b, "2", 0);
+
+	return phpbb_loader_poll_changes(&test_backend, 10);
+}
+
 static void test_poll_changes(void)
 {
 	ARTICLE *p;
@@ -1443,6 +1465,39 @@ static void test_poll_changes(void)
 	section_lock_fail = 1;
 	check_int(phpbb_loader_poll_changes(&test_backend, 10), -1, "section lock failure aborts changes");
 	check_str(phpbb_changes_cursor, "42", "lock failure does not advance cursor");
+
+	check_int(poll_ontop_change(1, 2), 0, "sticky to announcement change succeeds");
+	check_int(update_ontop_calls, 0, "both ontop types keep section ontop membership");
+	p = fake_find_article(100);
+	if (p != NULL)
+	{
+		check_int(p->ontop, 2, "ontop raw value updated from 1 to 2");
+	}
+	check_int(cache_calls, 1, "raw ontop change refreshes article cache");
+
+	check_int(poll_ontop_change(2, 1), 0, "announcement to sticky change succeeds");
+	check_int(update_ontop_calls, 0, "ontop membership unchanged when type narrows");
+	p = fake_find_article(100);
+	if (p != NULL)
+	{
+		check_int(p->ontop, 1, "ontop raw value updated from 2 to 1");
+	}
+
+	check_int(poll_ontop_change(2, 0), 0, "unpin announcement succeeds");
+	check_int(update_ontop_calls, 1, "unpin removes article from ontop list");
+	p = fake_find_article(100);
+	if (p != NULL)
+	{
+		check_int(p->ontop, 0, "ontop cleared");
+	}
+
+	check_int(poll_ontop_change(0, 2), 0, "pin as announcement succeeds");
+	check_int(update_ontop_calls, 1, "pin adds article to ontop list");
+	p = fake_find_article(100);
+	if (p != NULL)
+	{
+		check_int(p->ontop, 2, "ontop value stored");
+	}
 }
 
 static void test_reparent_branches(void)
