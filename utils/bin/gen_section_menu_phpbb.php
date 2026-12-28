@@ -127,7 +127,12 @@ foreach ($records as $rec)
 	}
 	if ((int) $rec['forum_type'] === 0)
 	{
-		$categories[(int) $rec['board_id']] = (string) $rec['name'];
+		$category_name = (string) $rec['name'];
+		$category_title = menu_plain_text((string) ($rec['description'] ?? ''));
+		$categories[(int) $rec['board_id']] = array(
+			'name' => $category_name,
+			'title' => $category_title !== '' ? $category_title : $category_name,
+		);
 	}
 	else if ((int) $rec['forum_type'] === 1)
 	{
@@ -157,7 +162,11 @@ foreach ($forums as $forum)
 	$pid = $forum['parent_id'];
 	if (!isset($categories[$pid]))
 	{
-		$categories[$pid] = ($pid === 0) ? '默认' : ('分类' . $pid);
+		$fallback = ($pid === 0) ? '默认' : ('分类' . $pid);
+		$categories[$pid] = array(
+			'name' => $fallback,
+			'title' => $fallback,
+		);
 	}
 	$by_parent[$pid][] = $forum;
 	if (!isset($category_levels[$pid]) || $forum['level'] < $category_levels[$pid])
@@ -214,12 +223,17 @@ function menu_pad($s, $width)
 	return $s . str_repeat(' ', max(0, $width - mb_strwidth($s, 'UTF-8')));
 }
 
+function menu_class_title($class_title)
+{
+	return '[' . $class_title . ']' . str_repeat(' ', max(0, 10 - mb_strwidth($class_title, 'UTF-8')));
+}
+
 function menu_title($count, $class_title, $name, $description)
 {
 	$cnt = $count == 0 ? 1 : $count;
 	return str_repeat(' ', 5 - (int) log10($cnt)) . $count . ' ＋  '
 		. menu_pad($name, 20)
-		. '[' . menu_pad($class_title, 10) . '] '
+		. menu_class_title($class_title)
 		. menu_pad($description, 22)
 		. '诚征版主中';
 }
@@ -280,9 +294,9 @@ $row = 4;
 foreach ($by_parent as $cid => $list)
 {
 	$cname = 'C' . $cid;
-	$ctitle = $categories[$cid] ?? ('分类' . $cid);
+	$category = $categories[$cid] ?? array('name' => ('分类' . $cid), 'title' => ('分类' . $cid));
 	$title_f = str_repeat(' ', 5 - (int) log10(max(1, count($list)))) . count($list) . ' ＋  '
-		. menu_pad($ctitle, 32);
+		. menu_pad($category['name'], 32) . '[' . $category['title'] . ']';
 	$out .= "!M__{$cname}   {$row}, 4, 1, {$category_levels[$cid]},   \"" . menu_escape($cname) . "\",    \"" . menu_escape($title_f) . "\"\n";
 	$row = 0;
 }
@@ -291,7 +305,7 @@ $out .= "%\n\n";
 foreach ($by_parent as $cid => $list)
 {
 	$cname = 'C' . $cid;
-	$ctitle = $categories[$cid] ?? ('分类' . $cid);
+	$ctitle = $categories[$cid]['title'] ?? ('分类' . $cid);
 	$out .= "#---------------------------------------------------------------------\n";
 	$out .= "%menu M__{$cname}\n";
 	$out .= "title       0, 0, \"[" . menu_escape($ctitle) . "]\"\n";
@@ -314,7 +328,7 @@ $out .= "page        4, 1, 20\n";
 $row = 4;
 foreach ($by_parent as $cid => $list)
 {
-	$ctitle = $categories[$cid] ?? ('分类' . $cid);
+	$ctitle = $categories[$cid]['title'] ?? ('分类' . $cid);
 	foreach ($list as $forum)
 	{
 		$title_f = menu_title($forum['article_count'], $ctitle, $forum['name'], $forum['description']);
