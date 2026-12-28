@@ -80,9 +80,10 @@ journalctl -u lbbs-phpbbd -f
 - 支持版块/文章浏览，以及初始快照及基于变更日志的增量更新（包括首帖重新定根、拆分/合并与主题移动），并通过 phpBB API 按 phpBB 用户权限及终端客户端 IP 进行发帖、回复、修改和删除。
 - 文章附件元数据（数量、文件名、大小、phpBB 附件 id）会在快照与变更日志更新时同步到 LBBS 文章元数据和缓存。附件下载链接由当前后台生成：LBBS 后台使用其 `/bbs/dl_file.php?aid=<file_aid>` 地址，phpBB 后台使用 worker 返回的论坛地址加上 `/download/file.php?id=<attach_id>`。
 - 在线状态写入 phpBB 的会话表与用户最后活动时间。
+- 注册用户与在线用户列表在会话加载时从 phpBB 读取，并由 loader 刷新；用户搜索基于该列表完成。
 - 已读状态通过 phpBB 的 `topics_track` 与 `forums_track` 表持久化：会话加载时把 `post_time <= topics_track.mark_time` 的文章视为已读；增量保存浏览记录时，按所浏览 AID 对应的主题和版块单调更新 `mark_time`（同版块的变化先合并再写入）。
 - 主题收藏通过 phpBB 的 `bookmarks` 表持久化：会话加载时把已收藏主题映射为当前根文章 AID（`topic_first_post_id`），收藏增量变更按当前用户添加或删除书签记录。版块收藏在 phpBB 模式下仍然不可用。主题重新定根时不会主动改写已有书签；加载时会解析为当前根文章，旧的根文章 AID 留给用户自行处理。
-- 其它在 phpBB 模式下不可用的 LBBS 原生功能会提示“该功能在当前后台模式下不可用”：站内信件、用户列表、用户搜索、好友、资料修改、精华区和十大热门话题。生成的菜单会标记对应的顶层入口。
+- 其它在 phpBB 模式下不可用的 LBBS 原生功能会提示“该功能在当前后台模式下不可用”：站内信件、好友、资料修改、精华区和十大热门话题。生成的菜单会标记对应的顶层入口。
 - phpBB 的帖子文本/BBCode 会转换后显示在 LBBS 中；写入内容按输入原样提交给 phpBB，LBBS 不做 LML 到 BBCode 的转换。
 - 默认情况下每个 loader 或会话进程按需启动自己的常驻 worker，并在父进程退出时结束。配置 `phpbb_daemon` 后可使用可选的 `phpbbd` 守护进程，由它管理一组常驻 PHP worker（`phpbb_worker_count`，默认 `4`）并通过 Unix socket 按 FIFO 顺序分发请求；由于 phpBB 不是线程安全的，PHP worker 仍为独立进程。
 - 扩展会向 `phpbb_lbbs_change_log` 追加记录。扩展还注册了 phpBB 定时任务 `cron.task.lbbs.prune_change_log`，最多每小时运行一次，删除 `change_time` 早于 `lbbs_change_log_retention` 秒（默认 `86400`）的记录。流量较少的站点应定期运行 `php bin/phpbbcli.php cron:run`（或 `cron.php`）以触发清理；保留时间必须大于运行中的 bbsd 未能成功轮询变更的最长持续时间。

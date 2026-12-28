@@ -1512,6 +1512,14 @@ int main(int argc, char *argv[])
 			goto cleanup;
 		}
 		check_true(strstr(out, "Generated ") != NULL, "phpBB menu generator succeeds");
+		{
+			char *menu_text = read_file_all(path_menu);
+
+			check_true(menu_text != NULL && strstr(menu_text, "@SEARCH_USER") != NULL &&
+					   strstr(menu_text, "\"SearchUser\"") != NULL,
+					   "generated M_TALK enables user search");
+			free(menu_text);
+		}
 	}
 	board_index = find_board_index(path_menu, temp_forum_id);
 	check_true(board_index >= 0, "M_BOARD lists the temporary phpBB forum");

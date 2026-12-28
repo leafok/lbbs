@@ -763,7 +763,6 @@ int main(int argc, char *argv[])
 			{"list_ex_section", list_ex_section},
 			{"show_top10_menu", show_top10_menu},
 			{"list_friend", list_friend},
-			{"search_user", search_user},
 			{"edit_intro", edit_intro},
 			{"edit_sign", edit_sign},
 			{"mail_inbox", mail_inbox},
@@ -792,6 +791,9 @@ int main(int argc, char *argv[])
 	CHECK(list_user(NULL) == REDRAW && user_list_display_count == 1 &&
 			  user_list_display_online == 0 && press_count == 0,
 		  "phpBB mode opens the registered user list");
+	reset_state();
+	CHECK(search_user(NULL) == REDRAW && user_search_count == 1 && press_count == 0,
+		  "phpBB mode opens user search");
 	reset_state();
 	CHECK(favor_topic(NULL) == REDRAW && favor_display_count == 1,
 		  "phpBB mode opens the favorite topic list");
