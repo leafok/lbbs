@@ -167,8 +167,7 @@ foreach ($forums as $forum)
 		$top_menu_level = MENU_LEVEL_GUEST;
 	}
 }
-ksort($categories);
-ksort($by_parent);
+// Keep the worker's left_id order, which matches phpBB's Web category order.
 
 $menu_input_path = $lbbs_root . '/conf/menu.conf';
 $buffer = file_get_contents($menu_input_path);
