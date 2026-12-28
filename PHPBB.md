@@ -61,6 +61,8 @@ sudo -u bbs env \
 
 The generator requires `mbstring`. If `LBBS_PHPBB_WORKER` is omitted, it looks for `../lbbs-connector-phpbb/bin/lbbs-worker.php` next to the LBBS directory. It rebuilds the top menu and forum lists from phpBB categories and forums (`sname` is `f<forum_id>`), keeps the backend-independent static menus, and marks phpBB-unavailable top-level entries with `@UNAVAILABLE`. Re-run it after adding, renaming or removing phpBB forums or changing their permissions.
 
+TOP10 is unavailable in phpBB mode, but `bbsd` still loads `var/bbs_top_menu.conf` and `var/bbs_top.txt` at startup. The generator writes format-valid empty placeholder files for both in the directory of the generated menu (by default `$LBBS_HOME_DIR/var/`).
+
 ### phpBB worker daemon (phpbbd)
 
 When `backend phpbb` is used with a non-empty `phpbb_daemon`, `make install` also installs `lbbs-phpbbd.service` and `bin/phpbbd`. Its preflight refuses to start unless `phpbb_daemon`, `phpbb_worker`, `phpbb_root` and `phpbb_root/config.php` are readable, and the worker pool size is in range. Start it alongside `bbsd`:

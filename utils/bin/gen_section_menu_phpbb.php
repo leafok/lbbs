@@ -1,6 +1,8 @@
 <?php
 /**
  * Generate var/menu_merged.conf from phpBB forums (LBBS POC connector).
+ * Also writes the empty TOP10 placeholder files (bbs_top.txt and
+ * bbs_top_menu.conf) required by bbsd in phpBB mode.
  *
  * Usage: LBBS_PHPBB_ROOT=/path/to/phpBB3 php gen_section_menu_phpbb.php [output]
  */
@@ -322,9 +324,30 @@ foreach ($by_parent as $cid => $list)
 }
 $out .= "%\n";
 
-if (file_put_contents($output_path, $out) === false)
+$top_banner = "                     \033[1;34m-----\033[37m=====\033[41;37m 本站十大热门话题 \033[40m=====\033[34m-----\033[m";
+$top_text = $top_banner . "\n\n";
+$top_menu = "#---------------------------------------------------------------------\n"
+	. "%menu M_TOP10\n"
+	. "title       0, 0, \"十大热门话题\"\n"
+	. "screen      2, 0, S_TOP10\n"
+	. "%\n"
+	. "#---------------------------------------------------------------------\n"
+	. "%S_TOP10\n"
+	. $top_banner . "\n"
+	. "%\n";
+
+$var_dir = dirname($output_path);
+$outputs = array(
+	$var_dir . '/bbs_top.txt' => $top_text,
+	$var_dir . '/bbs_top_menu.conf' => $top_menu,
+	$output_path => $out,
+);
+foreach ($outputs as $path => $content)
 {
-	fwrite(STDERR, "Unable to write $output_path\n");
-	exit(-6);
+	if (file_put_contents($path, $content) === false)
+	{
+		fwrite(STDERR, "Unable to write $path\n");
+		exit(-6);
+	}
 }
 echo "Generated $output_path (" . count($forums) . " forum(s))\n";

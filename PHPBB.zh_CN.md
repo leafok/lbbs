@@ -61,6 +61,8 @@ sudo -u bbs env \
 
 生成器需要 `mbstring`。未设置 `LBBS_PHPBB_WORKER` 时，它会查找 LBBS 同级目录下的 `../lbbs-connector-phpbb/bin/lbbs-worker.php`。它会按 phpBB 分类和版块重建主选单与版块列表（`sname` 为 `f<forum_id>`），保留与后端无关的静态菜单，并将 phpBB 模式下不可用的顶层入口标记为 `@UNAVAILABLE`。新增、重命名、删除 phpBB 版块或调整权限后需重新运行。
 
+phpBB 模式下 TOP10 不可用，但 `bbsd` 启动时仍会加载 `var/bbs_top_menu.conf` 和 `var/bbs_top.txt`。生成器会在生成的菜单同目录（默认 `$LBBS_HOME_DIR/var/`）写入格式合法的空 TOP10 占位文件。
+
 ### phpBB worker 守护进程（phpbbd）
 
 当 `backend phpbb` 且 `phpbb_daemon` 非空时，`make install` 还会安装 `lbbs-phpbbd.service` 与 `bin/phpbbd`。其前置检查要求 `phpbb_daemon`、`phpbb_worker`、`phpbb_root` 与 `phpbb_root/config.php` 可读且进程池大小合法，否则拒绝启动。可与 `bbsd` 一并启动：

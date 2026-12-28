@@ -189,7 +189,7 @@ sudo -u bbs php $LBBS_HOME_DIR/utils/bin/gen_ex_list.php
 sudo -u bbs php $LBBS_HOME_DIR/utils/bin/gen_top.php
 ```
 
-With `backend phpbb`, skip these three scripts and generate the menu with `gen_section_menu_phpbb.php` as described in [PHPBB.md](PHPBB.md).
+With `backend phpbb`, skip these three scripts and generate the menu with `gen_section_menu_phpbb.php` as described in [PHPBB.md](PHPBB.md); that generator also creates the empty TOP10 placeholder files required by `bbsd`.
 
 ## 8.1 (Optional) Use an Existing phpBB Board as the Backend
 

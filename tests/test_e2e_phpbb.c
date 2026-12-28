@@ -1356,23 +1356,6 @@ int main(int argc, char *argv[])
 	{
 		goto cleanup;
 	}
-	path_join(path_tmp, sizeof(path_tmp), path_var, "bbs_top_menu.conf");
-	if (write_text(path_tmp,
-				   "%S_TOP10\n"
-				   "Top10\n"
-				   "%\n"
-				   "%menu M_TOP10\n"
-				   "title       0, 0, \"Top10\"\n"
-				   "screen      2, 0, S_TOP10\n"
-				   "%\n") != 0)
-	{
-		goto cleanup;
-	}
-	path_join(path_tmp, sizeof(path_tmp), path_var, "bbs_top.txt");
-	if (write_text(path_tmp, "e2e\n") != 0)
-	{
-		goto cleanup;
-	}
 
 	// Data files the daemon loads at startup
 	{
@@ -1522,6 +1505,24 @@ int main(int argc, char *argv[])
 					   strstr(menu_text, "\"FriendList\"") != NULL,
 					   "generated M_TALK enables friend list");
 			free(menu_text);
+		}
+		{
+			char top_text_path[PATH_LEN_MAX];
+			char top_menu_path[PATH_LEN_MAX];
+			char *top_text;
+			char *top_menu;
+
+			path_join(top_text_path, sizeof(top_text_path), path_var, "bbs_top.txt");
+			path_join(top_menu_path, sizeof(top_menu_path), path_var, "bbs_top_menu.conf");
+			top_text = read_file_all(top_text_path);
+			top_menu = read_file_all(top_menu_path);
+			check_true(top_text != NULL && strstr(top_text, "本站十大热门话题") != NULL,
+					   "phpBB generator writes bbs_top.txt placeholder");
+			check_true(top_menu != NULL && strstr(top_menu, "%menu M_TOP10") != NULL &&
+					   strstr(top_menu, "%S_TOP10") != NULL,
+					   "phpBB generator writes bbs_top_menu.conf placeholder");
+			free(top_text);
+			free(top_menu);
 		}
 	}
 	board_index = find_board_index(path_menu, temp_forum_id);

@@ -183,7 +183,7 @@ sudo -u bbs php $LBBS_HOME_DIR/utils/bin/gen_ex_list.php
 sudo -u bbs php $LBBS_HOME_DIR/utils/bin/gen_top.php
 ```
 
-使用 `backend phpbb` 时，跳过上述三个脚本，按 [PHPBB.zh_CN.md](PHPBB.zh_CN.md) 用 `gen_section_menu_phpbb.php` 生成菜单。
+使用 `backend phpbb` 时，跳过上述三个脚本，按 [PHPBB.zh_CN.md](PHPBB.zh_CN.md) 用 `gen_section_menu_phpbb.php` 生成菜单；该生成器也会创建 `bbsd` 所需的空 TOP10 占位文件。
 
 ## 8.1 （可选）使用现有 phpBB 论坛作为后端
 
