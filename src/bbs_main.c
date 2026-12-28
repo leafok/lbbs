@@ -296,6 +296,13 @@ int bbs_charset_select(void)
 		{
 		case KEY_NULL:
 			return -1;
+		case KEY_RESIZE:
+			if (screen_wait_min_size() < 0)
+			{
+				return -1;
+			}
+			clearscr();
+			continue;
 		case KEY_TIMEOUT:
 		case CR:
 		case 'U':
@@ -324,6 +331,13 @@ int bbs_charset_select(void)
 		{
 		case KEY_NULL:
 			return -1;
+		case KEY_RESIZE:
+			if (screen_wait_min_size() < 0)
+			{
+				return -1;
+			}
+			clearscr();
+			continue;
 		case KEY_TIMEOUT:
 		case CR:
 		case 'V':
