@@ -230,17 +230,17 @@ $out .= <<<MENU
 %menu TOPMENU
 title       0, 0, "★ 主选单 ★"
 screen      10, 0, S_MAIN
-!M_EGROUP   11, 5, 1, {$top_menu_level},   "EGroup",    "(E) 【 分类讨论区 】"
-@UNAVAILABLE 0, 0, 0, 0,   "0Announce", "(0) 【 精华公布栏 】"
-!M_FAVOR    0, 0, 0, 0,    "FAVOR",     "(F) 【 我的收藏夹 】"
-!M_BOARD    0, 0, 1, {$top_menu_level},    "Board",     "(B) 【 所有讨论区 】"
-@UNAVAILABLE 0, 0, 0, 1,   "Mail",      "(M) 【 处理信件区 】"
-!M_TALK     0, 0, 0, 1,    "Talk",      "(T) 【 谈天说地区 】"
-!M_SERVICE  0, 0, 0, 1,    "Service",   "(S) 【 特别服务区 】"
-@UNAVAILABLE 0, 0, 0, 1,   "Info",      "(I) 【 工  具  箱 】"
-!M_SYSINFO  0, 0, 0, 0,    "Config",    "(C) 【 系统资讯区 】"
-@EXITBBS    0, 0, 0, 0,    "GoodBye",   "(G) 【 离开 BBS站 】"
-!M_ADMIN    0, 0, 128, 64,  "Admin",     "(A) 【 管理维护区 】"
+!M_EGROUP   11, 5, 1, {$top_menu_level},   "EGroup",    "(\033[1;36mE\033[m) 【 分类讨论区 】"
+@UNAVAILABLE 0, 0, 0, 0,   "0Announce", "(\033[1;31m0\033[m) 【 精华公布栏 】"
+!M_FAVOR    0, 0, 0, 0,    "FAVOR",     "(\033[1;32mF\033[m) 【 我的收藏夹 】"
+!M_BOARD    0, 0, 1, {$top_menu_level},    "Board",     "(\033[1;36mB\033[m) 【 所有讨论区 】"
+@UNAVAILABLE 0, 0, 0, 1,   "Mail",      "(\033[1;37mM\033[m) 【 处理信件区 】"
+!M_TALK     0, 0, 0, 1,    "Talk",      "(\033[1;37mT\033[m) 【 谈天说地区 】"
+!M_SERVICE  0, 0, 0, 1,    "Service",   "(\033[1;33mS\033[m) 【 特别服务区 】"
+@UNAVAILABLE 0, 0, 0, 1,   "Info",      "(\033[1;36mI\033[m) 【 工  具  箱 】"
+!M_SYSINFO  0, 0, 0, 0,    "Config",    "(\033[1;33mC\033[m) 【 系统资讯区 】"
+@EXITBBS    0, 0, 0, 0,    "GoodBye",   "(\033[1;31mG\033[m) 【 离开 BBS站 】"
+!M_ADMIN    0, 0, 128, 64,  "Admin",     "(\033[1;36mA\033[m) 【 管理维护区 】"
 %
 
 MENU;
@@ -250,9 +250,9 @@ $out .= <<<MENU
 %menu M_FAVOR
 title       0, 0, "我的收藏夹"
 screen      10, 0, S_FAVOR
-@UNAVAILABLE 11, 5, 0, 0, "HotTopic",   "(H) 【 十大热门话题 】"
-@FAVOR_TOPIC 0, 0, 0, 1,  "Topic",   "(T) 【 我收藏的主题 】"
-!..          0, 0, 0, 0,  "Back",   "(B) 【  返回上一级  】"
+@UNAVAILABLE 11, 5, 0, 0, "HotTopic",   "(\033[1;33mH\033[m) 【 十大热门话题 】"
+@FAVOR_TOPIC 0, 0, 0, 1,  "Topic",   "(\033[1;36mT\033[m) 【 我收藏的主题 】"
+!..          0, 0, 0, 0,  "Back",   "(\033[1;31mB\033[m) 【  返回上一级  】"
 %
 
 MENU;
@@ -262,11 +262,11 @@ $out .= <<<MENU
 %menu M_TALK
 title       0, 0, "谈天说地区"
 screen      10, 0, S_TALK
-@LIST_ONLINE_USER  11, 5, 0, 1,  "OnlineUser", "(O) 【 线上使用者 】"
-@LIST_USER         0, 0, 0, 1,   "UserList",   "(U) 【 已注册用户 】"
-@LIST_FRIEND       0, 0, 0, 1,   "FriendList", "(F) 【  我的好友  】"
-@SEARCH_USER       0, 0, 0, 1,   "SearchUser", "(S) 【  查询用户  】"
-!..                0, 0, 0, 0,   "Back",       "(B) 【 返回上一级 】"
+@LIST_ONLINE_USER  11, 5, 0, 1,  "OnlineUser", "(\033[1;36mO\033[m) 【 线上使用者 】"
+@LIST_USER         0, 0, 0, 1,   "UserList",   "(\033[1;32mU\033[m) 【 已注册用户 】"
+@LIST_FRIEND       0, 0, 0, 1,   "FriendList", "(\033[1;33mF\033[m) 【  我的好友  】"
+@SEARCH_USER       0, 0, 0, 1,   "SearchUser", "(\033[1;37mS\033[m) 【  查询用户  】"
+!..                0, 0, 0, 0,   "Back",       "(\033[1;31mB\033[m) 【 返回上一级 】"
 %
 
 MENU;
