@@ -319,7 +319,7 @@ static void drop_tables(MYSQL *db)
 }
 
 // The DDL starts with DROP TABLE IF EXISTS, so running against a database that already holds
-// these tables would erase them. CI hands every DB job an empty lbbs_test; anything else may be
+// these tables would erase them. CI hands every DB job an empty test_lbbs; anything else may be
 // someone's data and is refused before a single statement runs. Returns 1 when refused.
 static int check_existing_tables(MYSQL *db, const char *database)
 {
