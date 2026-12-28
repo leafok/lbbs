@@ -15,11 +15,13 @@
 
 int bbs_backend_feature_available(int feature)
 {
-	// phpBB backs topic favorites, the registered user list, the public online list and
-	// user search over that list; other leafok_bbs-native features are unavailable.
+	// phpBB backs topic favorites, user friends, the registered user list, the public
+	// online list and user search over that list; other leafok_bbs-native features are
+	// unavailable.
 	if (BBS_backend == BBS_backend_phpbb)
 	{
 		return (feature == BBS_BACKEND_FEATURE_FAVOR ||
+				feature == BBS_BACKEND_FEATURE_FRIEND ||
 				feature == BBS_BACKEND_FEATURE_USER_LIST ||
 				feature == BBS_BACKEND_FEATURE_USER_SEARCH ||
 				feature == BBS_BACKEND_FEATURE_USER_ONLINE)

@@ -83,7 +83,8 @@ journalctl -u lbbs-phpbbd -f
 - 注册用户与在线用户列表在会话加载时从 phpBB 读取，并由 loader 刷新；用户搜索基于该列表完成。
 - 已读状态通过 phpBB 的 `topics_track` 与 `forums_track` 表持久化：会话加载时把 `post_time <= topics_track.mark_time` 的文章视为已读；增量保存浏览记录时，按所浏览 AID 对应的主题和版块单调更新 `mark_time`（同版块的变化先合并再写入）。
 - 主题收藏通过 phpBB 的 `bookmarks` 表持久化：会话加载时把已收藏主题映射为当前根文章 AID（`topic_first_post_id`），收藏增量变更按当前用户添加或删除书签记录。版块收藏在 phpBB 模式下仍然不可用。主题重新定根时不会主动改写已有书签；加载时会解析为当前根文章，旧的根文章 AID 留给用户自行处理。
-- 其它在 phpBB 模式下不可用的 LBBS 原生功能会提示“该功能在当前后台模式下不可用”：站内信件、好友、资料修改、精华区和十大热门话题。生成的菜单会标记对应的顶层入口。
+- 好友通过 phpBB 的 `zebra` 表持久化：会话加载时返回当前用户 `friend = 1` 且状态有效（`USER_NORMAL`/`USER_FOUNDER`）的用户，排除自己与游客。好友增量变更删除匹配的 `friend = 1` 行，并以 `friend = 1, foe = 0` 添加或转换记录；移除好友不会删除 foe 行。
+- 其它在 phpBB 模式下不可用的 LBBS 原生功能会提示“该功能在当前后台模式下不可用”：站内信件、资料修改、精华区和十大热门话题。生成的菜单会标记对应的顶层入口。
 - phpBB 的帖子文本/BBCode 会转换后显示在 LBBS 中；写入内容按输入原样提交给 phpBB，LBBS 不做 LML 到 BBCode 的转换。
 - 默认情况下每个 loader 或会话进程按需启动自己的常驻 worker，并在父进程退出时结束。配置 `phpbb_daemon` 后可使用可选的 `phpbbd` 守护进程，由它管理一组常驻 PHP worker（`phpbb_worker_count`，默认 `4`）并通过 Unix socket 按 FIFO 顺序分发请求；由于 phpBB 不是线程安全的，PHP worker 仍为独立进程。
 - 扩展会向 `phpbb_lbbs_change_log` 追加记录。扩展还注册了 phpBB 定时任务 `cron.task.lbbs.prune_change_log`，最多每小时运行一次，删除 `change_time` 早于 `lbbs_change_log_retention` 秒（默认 `86400`）的记录。流量较少的站点应定期运行 `php bin/phpbbcli.php cron:run`（或 `cron.php`）以触发清理；保留时间必须大于运行中的 bbsd 未能成功轮询变更的最长持续时间。

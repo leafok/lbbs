@@ -263,7 +263,7 @@ title       0, 0, "谈天说地区"
 screen      10, 0, S_TALK
 @LIST_ONLINE_USER  11, 5, 0, 1,  "OnlineUser", "(O) 【 线上使用者 】"
 @LIST_USER         0, 0, 0, 1,   "UserList",   "(U) 【 已注册用户 】"
-@UNAVAILABLE       0, 0, 0, 1,   "FriendList", "(F) 【  我的好友  】"
+@LIST_FRIEND       0, 0, 0, 1,   "FriendList", "(F) 【  我的好友  】"
 @SEARCH_USER       0, 0, 0, 1,   "SearchUser", "(S) 【  查询用户  】"
 !..                0, 0, 0, 0,   "Back",       "(B) 【 返回上一级 】"
 %

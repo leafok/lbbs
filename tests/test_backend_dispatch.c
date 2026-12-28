@@ -581,7 +581,7 @@ int main(void)
 	check_int(bbs_backend_feature_available(BBS_BACKEND_FEATURE_USER_ONLINE), 1, "phpbb online list available");
 	check_int(bbs_backend_feature_available(BBS_BACKEND_FEATURE_USER_LIST), 1, "phpbb user list available");
 	check_int(bbs_backend_feature_available(BBS_BACKEND_FEATURE_MAIL), 0, "phpbb feature unavailable");
-	check_int(bbs_backend_feature_available(BBS_BACKEND_FEATURE_FRIEND), 0, "phpbb friend unavailable");
+	check_int(bbs_backend_feature_available(BBS_BACKEND_FEATURE_FRIEND), 1, "phpbb friend available");
 	check_int(bbs_backend_feature_available(BBS_BACKEND_FEATURE_USER_SEARCH), 1, "phpbb user search available");
 	check_int(bbs_backend_feature_available(BBS_BACKEND_FEATURE_PROFILE_EDIT), 0, "phpbb profile edit unavailable");
 	check_int(bbs_backend_feature_available(BBS_BACKEND_FEATURE_EXCERPTION), 0, "phpbb excerption unavailable");

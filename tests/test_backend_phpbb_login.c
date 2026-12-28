@@ -38,6 +38,7 @@ static struct bbs_backend_phpbb fake_backend;
 BBS_user_priv BBS_priv;
 ARTICLE_VIEW_LOG BBS_article_view_log;
 ARTICLE_FAVOR BBS_article_favor;
+USER_FRIEND BBS_user_friend;
 char BBS_username[BBS_username_max_len + 1];
 char BBS_nickname[BBS_nickname_max_len + 1];
 char BBS_user_tz[BBS_user_tz_max_len + 1];
@@ -88,6 +89,17 @@ static int favor_save_remove_count = -1;
 static int32_t favor_save_adds[16];
 static int32_t favor_save_removes[16];
 static const int32_t favor_load_script[] = {100, 200, 300};
+static int friend_load_calls = 0;
+static int friend_load_rc = 0;
+static int32_t friend_load_uid = -1;
+static int friend_save_calls = 0;
+static int friend_save_rc = 0;
+static int32_t friend_save_uid = -1;
+static int friend_save_add_count = -1;
+static int friend_save_remove_count = -1;
+static int32_t friend_save_adds[16];
+static int32_t friend_save_removes[16];
+static const int32_t friend_load_script[] = {50, 100, 150};
 static int online_calls = 0;
 static int online_rc = 0;
 static int online_delete_calls = 0;
@@ -146,12 +158,25 @@ int article_favor_unload(ARTICLE_FAVOR *p_favor)
 	return 0;
 }
 
+int user_friend_unload(USER_FRIEND *p_friend)
+{
+	if (p_friend == NULL)
+	{
+		return -1;
+	}
+	p_friend->fuid_base_cnt = 0;
+	p_friend->fuid_inc_cnt = 0;
+	return 0;
+}
+
 static void reset_state(void)
 {
 	article_view_log_unload(&BBS_article_view_log);
 	memset(&BBS_article_view_log, 0, sizeof(BBS_article_view_log));
 	article_favor_unload(&BBS_article_favor);
 	memset(&BBS_article_favor, 0, sizeof(BBS_article_favor));
+	user_friend_unload(&BBS_user_friend);
+	memset(&BBS_user_friend, 0, sizeof(BBS_user_friend));
 	view_load_calls = 0;
 	view_load_rc = 0;
 	view_load_uid = -1;
@@ -170,6 +195,16 @@ static void reset_state(void)
 	favor_save_remove_count = -1;
 	memset(favor_save_adds, 0, sizeof(favor_save_adds));
 	memset(favor_save_removes, 0, sizeof(favor_save_removes));
+	friend_load_calls = 0;
+	friend_load_rc = 0;
+	friend_load_uid = -1;
+	friend_save_calls = 0;
+	friend_save_rc = 0;
+	friend_save_uid = -1;
+	friend_save_add_count = -1;
+	friend_save_remove_count = -1;
+	memset(friend_save_adds, 0, sizeof(friend_save_adds));
+	memset(friend_save_removes, 0, sizeof(friend_save_removes));
 	shared_null = 0;
 	shared_calls = 0;
 	cleanup_shared_calls = 0;
@@ -523,6 +558,65 @@ int bbs_backend_phpbb_favorite_save(BBS_BACKEND_PHPBB *backend, int32_t uid,
 	return 0;
 }
 
+int bbs_backend_phpbb_friend_load(BBS_BACKEND_PHPBB *backend, int32_t uid,
+								  int32_t **uids, int *count,
+								  char *err, size_t err_len)
+{
+	int i;
+	int n = (int)(sizeof(friend_load_script) / sizeof(friend_load_script[0]));
+
+	(void)backend;
+	friend_load_calls++;
+	friend_load_uid = uid;
+	*uids = NULL;
+	*count = 0;
+	if (friend_load_rc != 0)
+	{
+		snprintf(err, err_len, "friend_load_failed: load error");
+		return friend_load_rc;
+	}
+	*uids = malloc(sizeof(int32_t) * (size_t)n);
+	if (*uids == NULL)
+	{
+		snprintf(err, err_len, "oom: out of memory");
+		return -1;
+	}
+	for (i = 0; i < n; i++)
+	{
+		(*uids)[i] = friend_load_script[i];
+	}
+	*count = n;
+	return 0;
+}
+
+int bbs_backend_phpbb_friend_save(BBS_BACKEND_PHPBB *backend, int32_t uid,
+								  const int32_t *adds, int add_count,
+								  const int32_t *removes, int remove_count,
+								  char *err, size_t err_len)
+{
+	int i;
+
+	(void)backend;
+	friend_save_calls++;
+	friend_save_uid = uid;
+	friend_save_add_count = add_count;
+	friend_save_remove_count = remove_count;
+	for (i = 0; i < add_count && i < (int)(sizeof(friend_save_adds) / sizeof(friend_save_adds[0])); i++)
+	{
+		friend_save_adds[i] = adds[i];
+	}
+	for (i = 0; i < remove_count && i < (int)(sizeof(friend_save_removes) / sizeof(friend_save_removes[0])); i++)
+	{
+		friend_save_removes[i] = removes[i];
+	}
+	if (friend_save_rc != 0)
+	{
+		snprintf(err, err_len, "friend_save_failed: db error");
+		return friend_save_rc;
+	}
+	return 0;
+}
+
 int bbs_backend_phpbb_online_delete(BBS_BACKEND_PHPBB *backend, int32_t uid,
 									const char *session_id, const char *client_ip,
 									char *err, size_t err_len)
@@ -868,9 +962,13 @@ int main(void)
 	check_int(BBS_article_favor.uid, 0, "guest favorite uid is zero");
 	check_int(BBS_article_favor.aid_base_cnt, 0, "guest favorite has empty base");
 	check_true(BBS_article_favor.save_inc != NULL, "session installs favorite save hook");
+	check_int(friend_load_calls, 0, "guest session_load does not call friend worker");
+	check_int(BBS_user_friend.uid, 0, "guest friend uid is zero");
+	check_int(BBS_user_friend.fuid_base_cnt, 0, "guest friend has empty base");
 	check_int(backend_phpbb_session_save(), 0, "guest session_save returns 0");
 	check_int(view_save_calls, 0, "guest session_save does not call worker");
 	check_int(favor_save_calls, 0, "guest session_save does not call favorite worker");
+	check_int(friend_save_calls, 0, "guest session_save does not call friend worker");
 	check_int(backend_phpbb_update_agreement(), 0, "update_agreement returns 0");
 	backend_phpbb_ssh_cleanup();
 
@@ -895,6 +993,13 @@ int main(void)
 	check_int(BBS_article_favor.aid_base[2], 300, "user favorite last base aid");
 	check_int(BBS_article_favor.aid_inc_cnt, 0, "user favorite starts with empty inc");
 	check_true(BBS_article_favor.save_inc != NULL, "user session installs favorite save hook");
+	check_int(friend_load_calls, 1, "user session_load calls friend worker once");
+	check_int(friend_load_uid, 42, "user friend uid passed to worker");
+	check_int(BBS_user_friend.uid, 42, "user friend uid set");
+	check_int(BBS_user_friend.fuid_base_cnt, 3, "user friend base count loaded");
+	check_int(BBS_user_friend.fuid_base[0], 50, "user friend first base uid");
+	check_int(BBS_user_friend.fuid_base[2], 150, "user friend last base uid");
+	check_int(BBS_user_friend.fuid_inc_cnt, 0, "user friend starts with empty inc");
 
 	BBS_article_view_log.aid_inc[0] = 101;
 	BBS_article_view_log.aid_inc[1] = 202;
@@ -917,6 +1022,7 @@ int main(void)
 	check_int(backend_phpbb_session_save(), 0, "empty inc session_save is a no-op");
 	check_int(view_save_calls, 0, "empty inc session_save skips worker");
 	check_int(view_save_count, -1, "empty inc session_save leaves save state untouched");
+	check_int(friend_save_calls, 0, "empty inc session_save skips friend worker");
 
 	BBS_article_favor.aid_inc[0] = 50;
 	BBS_article_favor.aid_inc[1] = 100;
@@ -937,6 +1043,27 @@ int main(void)
 	check_int(BBS_article_favor.save_inc(&BBS_article_favor), 0, "favorite save hook calls worker");
 	check_int(favor_save_calls, 2, "favorite save hook increments worker call count");
 
+	BBS_user_friend.fuid_inc[0] = 20;
+	BBS_user_friend.fuid_inc[1] = 50;
+	BBS_user_friend.fuid_inc[2] = 75;
+	BBS_user_friend.fuid_inc[3] = 100;
+	BBS_user_friend.fuid_inc[4] = 150;
+	BBS_user_friend.fuid_inc[5] = 200;
+	BBS_user_friend.fuid_inc_cnt = 6;
+	check_int(backend_phpbb_session_save(), 0, "friend save succeeds");
+	check_int(friend_save_calls, 1, "friend save calls worker once");
+	check_int(friend_save_uid, 42, "friend save uid passed");
+	check_int(friend_save_add_count, 3, "friend save add count");
+	check_int(friend_save_remove_count, 3, "friend save remove count");
+	check_int(friend_save_adds[0], 20, "friend save first add");
+	check_int(friend_save_adds[1], 75, "friend save second add");
+	check_int(friend_save_adds[2], 200, "friend save third add");
+	check_int(friend_save_removes[0], 50, "friend save first remove");
+	check_int(friend_save_removes[1], 100, "friend save second remove");
+	check_int(friend_save_removes[2], 150, "friend save third remove");
+	check_int(backend_phpbb_session_save(), 0, "repeated friend save succeeds");
+	check_int(friend_save_calls, 2, "repeated friend save calls worker again");
+
 	BBS_article_view_log.aid_inc[0] = 707;
 	BBS_article_view_log.aid_inc_cnt = 1;
 	view_save_calls = 0;
@@ -954,6 +1081,15 @@ int main(void)
 	check_int(backend_phpbb_session_save(), -1, "favorite failure fails session_save");
 	check_int(favor_save_calls, 1, "failed favorite save called worker");
 	check_int(favor_save_adds[0], 50, "failed favorite save still passed add");
+
+	BBS_article_view_log.aid_inc_cnt = 0;
+	BBS_article_favor.aid_inc_cnt = 0;
+	favor_save_rc = 0;
+	friend_save_calls = 0;
+	friend_save_rc = -1;
+	check_int(backend_phpbb_session_save(), -1, "friend failure fails session_save");
+	check_int(friend_save_calls, 1, "failed friend save called worker");
+	check_int(friend_save_adds[0], 20, "failed friend save still passed add");
 
 	reset_state();
 	BBS_priv.uid = 42;
@@ -976,6 +1112,14 @@ int main(void)
 
 	reset_state();
 	BBS_priv.uid = 42;
+	friend_load_rc = -1;
+	check_int(backend_phpbb_session_load(), -1, "friend load failure fails session_load");
+	check_int(friend_load_calls, 1, "failed friend load called worker");
+	check_int(BBS_user_friend.uid, 42, "failed friend load keeps uid");
+	check_int(BBS_user_friend.fuid_base_cnt, 0, "failed friend load leaves base count zero");
+
+	reset_state();
+	BBS_priv.uid = 42;
 	check_int(backend_phpbb_session_load(), 0, "session_load for save failure succeeds");
 	BBS_article_view_log.aid_inc[0] = 404;
 	BBS_article_view_log.aid_inc_cnt = 1;
@@ -990,6 +1134,7 @@ int main(void)
 	check_int(backend_phpbb_session_load(), -1, "missing shared backend fails session_load");
 	check_int(view_load_calls, 0, "missing backend skips view log load");
 	check_int(favor_load_calls, 0, "missing backend skips favorite load");
+	check_int(friend_load_calls, 0, "missing backend skips friend load");
 	reset_state();
 	shared_null = 1;
 	BBS_article_view_log.uid = 42;
@@ -1004,6 +1149,13 @@ int main(void)
 	BBS_article_favor.aid_inc_cnt = 1;
 	check_int(backend_phpbb_session_save(), -1, "missing shared backend fails favorite session_save");
 	check_int(favor_save_calls, 0, "missing backend skips favorite save");
+	reset_state();
+	shared_null = 1;
+	BBS_user_friend.uid = 42;
+	BBS_user_friend.fuid_inc[0] = 707;
+	BBS_user_friend.fuid_inc_cnt = 1;
+	check_int(backend_phpbb_session_save(), -1, "missing shared backend fails friend session_save");
+	check_int(friend_save_calls, 0, "missing backend skips friend save");
 
 	printf("Testing #7: online status updates ...\n");
 	reset_state();

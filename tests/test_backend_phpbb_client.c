@@ -109,6 +109,15 @@ static const char FAKE_WORKER_SCRIPT_TAIL[] =
 	"    *'\"action\":\"favorite_save\"'*)\n"
 	"      printf '%s\\n' '{\"type\":\"end\",\"ok\":true}'\n"
 	"      ;;\n"
+	"    *'\"action\":\"friend_load\"'*)\n"
+	"      printf '%s\\n' '{\"type\":\"friend\",\"uid\":50}'\n"
+	"      printf '%s\\n' '{\"type\":\"friend\",\"uid\":60}'\n"
+	"      printf '%s\\n' '{\"type\":\"friend\",\"uid\":70}'\n"
+	"      printf '%s\\n' '{\"type\":\"end\",\"ok\":true,\"count\":3}'\n"
+	"      ;;\n"
+	"    *'\"action\":\"friend_save\"'*)\n"
+	"      printf '%s\\n' '{\"type\":\"end\",\"ok\":true}'\n"
+	"      ;;\n"
 	"    *'\"action\":\"reply\"'*|*'\"action\":\"post\"'*|*'\"action\":\"edit\"'*|*'\"action\":\"delete\"'*)\n"
 	"      printf '%s\\n' '{\"type\":\"end\",\"ok\":true,\"post_id\":321,\"topic_id\":55,\"forum_id\":2,\"revision\":\"rev9\",\"redirect\":\"/viewtopic.php?t=55\"}'\n"
 	"      ;;\n"
@@ -818,6 +827,66 @@ int main(void)
 				  "negative favorite count rejected");
 		check_int(bbs_backend_phpbb_favorite_save(backend, 0, add_aids, 1, NULL, 0, err, sizeof(err)), -1,
 				  "guest favorite save rejected");
+	}
+
+	{
+		int32_t *friend_uids = NULL;
+		int friend_count = -1;
+		int32_t add_uids[] = {50, 70};
+		int32_t remove_uids[] = {60};
+
+		clear_log();
+		check_int(bbs_backend_phpbb_friend_load(backend, 42, &friend_uids, &friend_count, err, sizeof(err)), 0,
+				  "friend load succeeds");
+		check_int(friend_count, 3, "friend uid count");
+		check_int(friend_uids != NULL ? friend_uids[0] : 0, 50, "friend first uid");
+		check_int(friend_uids != NULL ? friend_uids[1] : 0, 60, "friend second uid");
+		check_int(friend_uids != NULL ? friend_uids[2] : 0, 70, "friend third uid");
+		read_log();
+		check_contains(log_buf, "\"action\":\"friend_load\",\"uid\":42", "friend load request serialized");
+		free(friend_uids);
+
+		clear_log();
+		friend_uids = (int32_t *)1;
+		friend_count = 7;
+		check_int(bbs_backend_phpbb_friend_load(backend, 0, &friend_uids, &friend_count, err, sizeof(err)), 0,
+				  "guest friend load is a no-op");
+		check_int(friend_uids == NULL, 1, "guest friend clears uid output");
+		check_int(friend_count, 0, "guest friend clears count output");
+		read_log();
+		check_not_contains(log_buf, "REQ=", "guest friend does not call worker");
+		check_int(bbs_backend_phpbb_friend_load(backend, 42, NULL, &friend_count, err, sizeof(err)), -1,
+				  "NULL friend uid output rejected");
+		check_int(bbs_backend_phpbb_friend_load(backend, 42, &friend_uids, NULL, err, sizeof(err)), -1,
+				  "NULL friend count output rejected");
+
+		clear_log();
+		check_int(bbs_backend_phpbb_friend_save(backend, 42, add_uids, 2, remove_uids, 1, err, sizeof(err)), 0,
+				  "friend save succeeds");
+		read_log();
+		check_contains(log_buf,
+					   "\"action\":\"friend_save\",\"uid\":42,\"adds\":[50,70],\"removes\":[60]",
+					   "friend save request serialized");
+		clear_log();
+		check_int(bbs_backend_phpbb_friend_save(backend, 42, add_uids, 2, NULL, 0, err, sizeof(err)), 0,
+				  "friend add-only save succeeds");
+		read_log();
+		check_contains(log_buf,
+					   "\"action\":\"friend_save\",\"uid\":42,\"adds\":[50,70],\"removes\":[]",
+					   "friend add-only request serialized");
+		clear_log();
+		check_int(bbs_backend_phpbb_friend_save(backend, 42, NULL, 0, NULL, 0, err, sizeof(err)), 0,
+				  "empty friend save is a no-op");
+		read_log();
+		check_not_contains(log_buf, "REQ=", "empty friend save does not call worker");
+		check_int(bbs_backend_phpbb_friend_save(backend, 42, NULL, 1, NULL, 0, err, sizeof(err)), -1,
+				  "NULL friend add list rejected");
+		check_int(bbs_backend_phpbb_friend_save(backend, 42, NULL, 0, NULL, 1, err, sizeof(err)), -1,
+				  "NULL friend remove list rejected");
+		check_int(bbs_backend_phpbb_friend_save(backend, 42, add_uids, -1, remove_uids, 0, err, sizeof(err)), -1,
+				  "negative friend count rejected");
+		check_int(bbs_backend_phpbb_friend_save(backend, 0, add_uids, 1, NULL, 0, err, sizeof(err)), -1,
+				  "guest friend save rejected");
 	}
 
 	printf("Testing #6: write operations and fetch ...\n");

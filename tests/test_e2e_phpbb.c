@@ -1518,6 +1518,9 @@ int main(int argc, char *argv[])
 			check_true(menu_text != NULL && strstr(menu_text, "@SEARCH_USER") != NULL &&
 					   strstr(menu_text, "\"SearchUser\"") != NULL,
 					   "generated M_TALK enables user search");
+			check_true(menu_text != NULL && strstr(menu_text, "@LIST_FRIEND") != NULL &&
+					   strstr(menu_text, "\"FriendList\"") != NULL,
+					   "generated M_TALK enables friend list");
 			free(menu_text);
 		}
 	}

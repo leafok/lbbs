@@ -20,6 +20,7 @@
 #include "log.h"
 #include "login.h"
 #include "screen.h"
+#include "user_friend.h"
 #include "user_priv.h"
 #include "user_register.h"
 #include <ctype.h>
@@ -344,13 +345,64 @@ static int backend_phpbb_favorite_save_inc(const ARTICLE_FAVOR *p_favor)
 	return 0;
 }
 
+static int backend_phpbb_friend_save_inc(const USER_FRIEND *p_friend)
+{
+	BBS_BACKEND_PHPBB *backend;
+	int32_t adds[MAX_FRIEND_UID_INC_CNT];
+	int32_t removes[MAX_FRIEND_UID_INC_CNT];
+	int add_count = 0;
+	int remove_count = 0;
+	int i = 0;
+	int j = 0;
+	char err[512];
+
+	if (p_friend == NULL || p_friend->uid <= 0 || p_friend->fuid_inc_cnt == 0)
+	{
+		return 0;
+	}
+	backend = bbs_backend_phpbb_get_shared();
+	if (backend == NULL)
+	{
+		log_error("bbs_backend_phpbb_get_shared() error");
+		return -1;
+	}
+	while (j < p_friend->fuid_inc_cnt)
+	{
+		if (i < p_friend->fuid_base_cnt && p_friend->fuid_base[i] == p_friend->fuid_inc[j])
+		{
+			removes[remove_count++] = p_friend->fuid_inc[j];
+			i++;
+			j++;
+		}
+		else if (i < p_friend->fuid_base_cnt && p_friend->fuid_base[i] < p_friend->fuid_inc[j])
+		{
+			i++;
+		}
+		else
+		{
+			adds[add_count++] = p_friend->fuid_inc[j];
+			j++;
+		}
+	}
+	if (bbs_backend_phpbb_friend_save(backend, p_friend->uid,
+									  adds, add_count, removes, remove_count,
+									  err, sizeof(err)) != 0)
+	{
+		log_error("phpBB friend_save(uid=%d) error: %s", p_friend->uid, err);
+		return -1;
+	}
+	return 0;
+}
+
 int backend_phpbb_session_load(void)
 {
 	BBS_BACKEND_PHPBB *backend;
 	int32_t *aids = NULL;
 	int32_t *favor_aids = NULL;
+	int32_t *friend_uids = NULL;
 	int count = 0;
 	int favor_count = 0;
+	int friend_count = 0;
 	int i;
 	char err[512];
 
@@ -366,6 +418,11 @@ int backend_phpbb_session_load(void)
 	BBS_article_favor.aid_base_cnt = 0;
 	BBS_article_favor.aid_inc_cnt = 0;
 	BBS_article_favor.save_inc = backend_phpbb_favorite_save_inc;
+
+	user_friend_unload(&BBS_user_friend);
+	BBS_user_friend.uid = BBS_priv.uid;
+	BBS_user_friend.fuid_base_cnt = 0;
+	BBS_user_friend.fuid_inc_cnt = 0;
 
 	if (BBS_priv.uid <= 0)
 	{
@@ -402,7 +459,26 @@ int backend_phpbb_session_load(void)
 	}
 	BBS_article_favor.aid_base_cnt = favor_count;
 	free(favor_aids);
+
+	if (bbs_backend_phpbb_friend_load(backend, BBS_priv.uid, &friend_uids, &friend_count, err, sizeof(err)) != 0)
+	{
+		log_error("phpBB friend_load(uid=%d) error: %s", BBS_priv.uid, err);
+		return -1;
+	}
+	if (friend_count > MAX_FRIEND_UID_BASE_CNT)
+	{
+		log_error("Too many phpBB friends for uid=%d: %d, truncated to %d",
+				  BBS_priv.uid, friend_count, MAX_FRIEND_UID_BASE_CNT);
+		friend_count = MAX_FRIEND_UID_BASE_CNT;
+	}
+	for (i = 0; i < friend_count; i++)
+	{
+		BBS_user_friend.fuid_base[i] = friend_uids[i];
+	}
+	BBS_user_friend.fuid_base_cnt = friend_count;
+	free(friend_uids);
 	log_common("Loaded %d phpBB favorite records for uid=%d", favor_count, BBS_priv.uid);
+	log_common("Loaded %d phpBB friend records for uid=%d", friend_count, BBS_priv.uid);
 	return 0;
 }
 
@@ -410,10 +486,12 @@ int backend_phpbb_session_save(void)
 {
 	int ret_view;
 	int ret_favor;
+	int ret_friend;
 
 	ret_view = backend_phpbb_view_log_save_inc(&BBS_article_view_log);
 	ret_favor = backend_phpbb_favorite_save_inc(&BBS_article_favor);
-	return (ret_view == 0 && ret_favor == 0) ? 0 : -1;
+	ret_friend = backend_phpbb_friend_save_inc(&BBS_user_friend);
+	return (ret_view == 0 && ret_favor == 0 && ret_friend == 0) ? 0 : -1;
 }
 
 void backend_phpbb_session_cleanup(void)

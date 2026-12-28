@@ -2392,6 +2392,142 @@ int bbs_backend_phpbb_favorite_save(BBS_BACKEND_PHPBB *backend, int32_t uid,
 	return 0;
 }
 
+typedef struct _friend_ctx_t
+{
+	int32_t *uids;
+	int count;
+	int cap;
+	int oom;
+} FRIEND_CTX;
+
+static int friend_line_cb(void *ctx, const char *line)
+{
+	FRIEND_CTX *fc = ctx;
+	char type_buf[16];
+	int64_t uid = 0;
+	int32_t *p;
+	size_t cap_new;
+
+	if (!json_get(line, "type", type_buf, sizeof(type_buf)) || strcmp(type_buf, "friend") != 0)
+	{
+		return 0;
+	}
+	if (!json_get_int64(line, "uid", &uid) || uid <= 0 || uid > INT32_MAX)
+	{
+		return 0;
+	}
+	if (fc->count >= fc->cap)
+	{
+		cap_new = (fc->cap == 0) ? 64 : (size_t)fc->cap * 2;
+		if (cap_new > (size_t)INT32_MAX / sizeof(int32_t))
+		{
+			fc->oom = 1;
+			return -1;
+		}
+		p = realloc(fc->uids, sizeof(int32_t) * cap_new);
+		if (p == NULL)
+		{
+			fc->oom = 1;
+			return -1;
+		}
+		fc->uids = p;
+		fc->cap = (int)cap_new;
+	}
+	fc->uids[fc->count++] = (int32_t)uid;
+	return 0;
+}
+
+int bbs_backend_phpbb_friend_load(BBS_BACKEND_PHPBB *backend, int32_t uid,
+								  int32_t **uids, int *count,
+								  char *err, size_t err_len)
+{
+	SBUF req = {0};
+	char end[1024];
+	FRIEND_CTX fc;
+	int ret;
+
+	if (uids == NULL || count == NULL)
+	{
+		set_err(err, err_len, "invalid_arg", "friend output is NULL");
+		return -1;
+	}
+	*uids = NULL;
+	*count = 0;
+	if (uid <= 0)
+	{
+		return 0;
+	}
+	if (build_action_request(&req, "friend_load") < 0 ||
+		sbuf_append_field_int(&req, "uid", uid) < 0 ||
+		sbuf_close(&req) < 0)
+	{
+		free(req.data);
+		set_err(err, err_len, "oom", "out of memory");
+		return -1;
+	}
+	memset(&fc, 0, sizeof(fc));
+	ret = run_worker(backend, req.data, friend_line_cb, &fc, end, sizeof(end), err, err_len);
+	free(req.data);
+	if (ret != 0)
+	{
+		free(fc.uids);
+		if (fc.oom)
+		{
+			set_err(err, err_len, "oom", "out of memory");
+		}
+		return -1;
+	}
+	*uids = fc.uids;
+	*count = fc.count;
+	return 0;
+}
+
+int bbs_backend_phpbb_friend_save(BBS_BACKEND_PHPBB *backend, int32_t uid,
+								  const int32_t *adds, int add_count,
+								  const int32_t *removes, int remove_count,
+								  char *err, size_t err_len)
+{
+	SBUF req = {0};
+	char end[1024];
+
+	if (add_count < 0 || remove_count < 0)
+	{
+		set_err(err, err_len, "invalid_arg", "friend counts must be non-negative");
+		return -1;
+	}
+	if (add_count == 0 && remove_count == 0)
+	{
+		return 0;
+	}
+	if ((add_count > 0 && adds == NULL) || (remove_count > 0 && removes == NULL))
+	{
+		set_err(err, err_len, "invalid_arg", "friend uid list is NULL");
+		return -1;
+	}
+	if (uid <= 0)
+	{
+		set_err(err, err_len, "invalid_arg", "uid must be positive");
+		return -1;
+	}
+	if (build_action_request(&req, "friend_save") < 0 ||
+		sbuf_append_field_int(&req, "uid", uid) < 0 ||
+		sbuf_append_field_int_array(&req, "adds", adds, add_count) < 0 ||
+		sbuf_append_field_int_array(&req, "removes", removes, remove_count) < 0 ||
+		sbuf_close(&req) < 0)
+	{
+		free(req.data);
+		set_err(err, err_len, "oom", "out of memory");
+		return -1;
+	}
+	if (run_worker(backend, req.data, NULL, NULL, end, sizeof(end), err, err_len) != 0)
+	{
+		free(req.data);
+		return -1;
+	}
+	free(req.data);
+	return 0;
+}
+
 static int phpbb_submit_write(BBS_BACKEND_PHPBB *backend, const char *action,
 							  int32_t uid, int64_t topic_id, int64_t post_id, int32_t forum_id,
 							  const char *subject, const char *message,

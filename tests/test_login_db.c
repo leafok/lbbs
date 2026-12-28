@@ -112,6 +112,17 @@ int user_friend_save_inc_db(MYSQL *db, const USER_FRIEND *p_friend)
 	return 0;
 }
 
+int user_friend_unload(USER_FRIEND *p_friend)
+{
+	if (p_friend == NULL)
+	{
+		return -1;
+	}
+	p_friend->fuid_base_cnt = 0;
+	p_friend->fuid_inc_cnt = 0;
+	return 0;
+}
+
 static int user_register_calls = 0;
 static int user_register_ret = 0;
 

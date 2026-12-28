@@ -204,6 +204,13 @@ extern int bbs_backend_phpbb_favorite_save(BBS_BACKEND_PHPBB *backend, int32_t u
 										   const int32_t *adds, int add_count,
 										   const int32_t *removes, int remove_count,
 										   char *err, size_t err_len);
+extern int bbs_backend_phpbb_friend_load(BBS_BACKEND_PHPBB *backend, int32_t uid,
+										 int32_t **uids, int *count,
+										 char *err, size_t err_len);
+extern int bbs_backend_phpbb_friend_save(BBS_BACKEND_PHPBB *backend, int32_t uid,
+										 const int32_t *adds, int add_count,
+										 const int32_t *removes, int remove_count,
+										 char *err, size_t err_len);
 extern int bbs_backend_phpbb_reply(BBS_BACKEND_PHPBB *backend, int32_t uid, int64_t topic_id,
 								   const char *subject, const char *message,
 								   int sign_id, int reply_note, const char *client_ip,
