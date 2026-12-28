@@ -31,6 +31,7 @@ enum _phpbb_text_frame_kind_t
 	PHPBB_TEXT_FRAME_NORMAL = 0,
 	PHPBB_TEXT_FRAME_URL,
 	PHPBB_TEXT_FRAME_EMAIL,
+	PHPBB_TEXT_FRAME_QUOTE,
 };
 
 typedef struct _phpbb_text_frame_t
@@ -50,9 +51,13 @@ typedef struct _phpbb_text_ctx_t
 	size_t o;
 	PHPBB_TEXT_FRAME frames[PHPBB_TEXT_FRAME_MAX];
 	int depth;
+	int quote_depth;
+	int at_line_start;
+	int quote_skip_newline;
+	int quote_skip_space;
 } PHPBB_TEXT_CTX;
 
-static void phpbb_text_append_n(PHPBB_TEXT_CTX *ctx, const char *s, size_t n)
+static void phpbb_text_append_raw_n(PHPBB_TEXT_CTX *ctx, const char *s, size_t n)
 {
 	size_t avail;
 
@@ -68,6 +73,61 @@ static void phpbb_text_append_n(PHPBB_TEXT_CTX *ctx, const char *s, size_t n)
 	memcpy(ctx->dst + ctx->o, s, n);
 	ctx->o += n;
 	ctx->dst[ctx->o] = '\0';
+}
+
+static void phpbb_text_append_quote_prefix(PHPBB_TEXT_CTX *ctx)
+{
+	int i;
+
+	for (i = 0; i < ctx->quote_depth; i++)
+	{
+		phpbb_text_append_raw_n(ctx, ": ", 2);
+	}
+}
+
+static void phpbb_text_append_n(PHPBB_TEXT_CTX *ctx, const char *s, size_t n)
+{
+	size_t i;
+
+	for (i = 0; i < n; i++)
+	{
+		char c = s[i];
+
+		if (ctx->quote_skip_newline)
+		{
+			ctx->quote_skip_newline = 0;
+			if (c == '\n')
+			{
+				continue;
+			}
+		}
+		if (ctx->quote_skip_space)
+		{
+			if (c == ' ' || c == '\t')
+			{
+				continue;
+			}
+			ctx->quote_skip_space = 0;
+		}
+		if (c == '\n')
+		{
+			if (ctx->at_line_start && ctx->quote_depth > 0)
+			{
+				phpbb_text_append_quote_prefix(ctx);
+			}
+			phpbb_text_append_raw_n(ctx, "\n", 1);
+			ctx->at_line_start = 1;
+		}
+		else
+		{
+			if (ctx->at_line_start && ctx->quote_depth > 0)
+			{
+				phpbb_text_append_quote_prefix(ctx);
+			}
+			phpbb_text_append_raw_n(ctx, &s[i], 1);
+			ctx->at_line_start = 0;
+		}
+	}
 }
 
 static void phpbb_text_append_str(PHPBB_TEXT_CTX *ctx, const char *s)
@@ -385,6 +445,7 @@ static void phpbb_frame_close(PHPBB_TEXT_CTX *ctx, const char *name)
 				{
 					ctx->o = frame->open_start;
 					ctx->dst[ctx->o] = '\0';
+					ctx->at_line_start = (ctx->o == 0 || ctx->dst[ctx->o - 1] == '\n');
 					phpbb_text_append_str(ctx, frame->target);
 				}
 				else
@@ -392,6 +453,20 @@ static void phpbb_frame_close(PHPBB_TEXT_CTX *ctx, const char *name)
 					phpbb_text_append_str(ctx, frame->close_lml);
 				}
 			}
+		}
+		else if (frame->kind == PHPBB_TEXT_FRAME_QUOTE)
+		{
+			if (!ctx->at_line_start)
+			{
+				phpbb_text_append_raw_n(ctx, "\n", 1);
+				ctx->at_line_start = 1;
+			}
+			if (ctx->quote_depth > 0)
+			{
+				ctx->quote_depth--;
+			}
+			ctx->quote_skip_newline = 0;
+			ctx->quote_skip_space = 1;
 		}
 		else if (frame->close_lml[0] != '\0')
 		{
@@ -413,6 +488,115 @@ static void phpbb_open_simple(PHPBB_TEXT_CTX *ctx, const char *name,
 
 	phpbb_text_append_str(ctx, open_lml);
 	phpbb_frame_push(ctx, name, close_lml, PHPBB_TEXT_FRAME_NORMAL, open_start, NULL);
+}
+
+static void phpbb_quote_parse_author(const char *param, char *out, size_t out_size)
+{
+	const char *p = param;
+	size_t o = 0;
+
+	if (out_size == 0)
+	{
+		return;
+	}
+	out[0] = '\0';
+	if (param == NULL)
+	{
+		return;
+	}
+	while (*p != '\0' && isspace((unsigned char)*p))
+	{
+		p++;
+	}
+	if (*p == '"' || *p == '\'')
+	{
+		char quote = *p++;
+
+		while (*p != '\0' && *p != quote)
+		{
+			if (*p == '\\' && p[1] != '\0')
+			{
+				p++;
+			}
+			if (o + 1 < out_size)
+			{
+				out[o++] = *p;
+			}
+			p++;
+		}
+	}
+	else
+	{
+		while (*p != '\0' && !isspace((unsigned char)*p))
+		{
+			if (o + 1 < out_size)
+			{
+				out[o++] = *p;
+			}
+			p++;
+		}
+	}
+	out[o] = '\0';
+	phpbb_text_trim(out);
+}
+
+static void phpbb_quote_break_line(PHPBB_TEXT_CTX *ctx)
+{
+	size_t start;
+	size_t end;
+
+	if (ctx->at_line_start)
+	{
+		return;
+	}
+	start = ctx->o;
+	while (start > 0 && ctx->dst[start - 1] != '\n')
+	{
+		start--;
+	}
+	end = ctx->o;
+	while (end > start && (ctx->dst[end - 1] == ' ' || ctx->dst[end - 1] == '\t'))
+	{
+		end--;
+	}
+	ctx->o = end;
+	ctx->dst[end] = '\0';
+	if (end == start)
+	{
+		ctx->at_line_start = 1;
+		return;
+	}
+	phpbb_text_append_raw_n(ctx, "\n", 1);
+	ctx->at_line_start = 1;
+}
+
+static void phpbb_open_quote(PHPBB_TEXT_CTX *ctx, const char *param)
+{
+	char author[256];
+	char header[512];
+	int depth_before;
+
+	phpbb_quote_parse_author(param, author, sizeof(author));
+	if (author[0] == '\0')
+	{
+		snprintf(author, sizeof(author), "%s", "未知用户");
+	}
+	phpbb_quote_break_line(ctx);
+	if (ctx->quote_depth > 0)
+	{
+		phpbb_text_append_quote_prefix(ctx);
+	}
+	snprintf(header, sizeof(header), "【 在 %s 的大作中提到: 】\n", author);
+	phpbb_text_append_raw_n(ctx, header, strlen(header));
+	ctx->at_line_start = 1;
+	ctx->quote_skip_newline = 1;
+	ctx->quote_skip_space = 0;
+	depth_before = ctx->depth;
+	phpbb_frame_push(ctx, "quote", "", PHPBB_TEXT_FRAME_QUOTE, ctx->o, NULL);
+	if (ctx->depth > depth_before)
+	{
+		ctx->quote_depth++;
+	}
 }
 
 static int phpbb_color_lookup(const char *param, char *out, size_t out_size)
@@ -840,6 +1024,7 @@ int bbs_backend_phpbb_post_text_to_bbcode(const char *src, char *dst, size_t dst
 	memset(&ctx, 0, sizeof(ctx));
 	ctx.dst = dst;
 	ctx.dst_size = dst_size;
+	ctx.at_line_start = 1;
 
 	while (src[i] != '\0' && ctx.o + 1 < dst_size)
 	{
@@ -926,6 +1111,7 @@ int bbs_backend_phpbb_bbcode_to_lml(const char *src, char *dst, size_t dst_size)
 	memset(&ctx, 0, sizeof(ctx));
 	ctx.dst = dst;
 	ctx.dst_size = dst_size;
+	ctx.at_line_start = 1;
 
 	while (src[i] != '\0' && ctx.o + 1 < dst_size)
 	{
@@ -1023,7 +1209,7 @@ int bbs_backend_phpbb_bbcode_to_lml(const char *src, char *dst, size_t dst_size)
 				}
 				else if (strcmp(name, "quote") == 0)
 				{
-					phpbb_open_simple(&ctx, "quote", "[quote]", "[/quote]");
+					phpbb_open_quote(&ctx, param);
 				}
 				else if (strcmp(name, "color") == 0)
 				{

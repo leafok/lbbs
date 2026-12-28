@@ -75,7 +75,19 @@ static void test_post_text(void)
 		"<r><QUOTE><s>[quote]</s>hello world<e>[/quote]</e></QUOTE> "
 		"<QUOTE author=\"alice\"><s>[quote=\"alice\"]</s>quoted<e>[/quote]</e></QUOTE></r>",
 		lml, sizeof(lml));
-	check_str(lml, "[quote]hello world[/quote] [quote]quoted[/quote]", "stored quote to LML");
+	check_str(lml,
+			  "【 在 未知用户 的大作中提到: 】\n: hello world\n"
+			  "【 在 alice 的大作中提到: 】\n: quoted\n",
+			  "stored quote to LML");
+
+	bbs_backend_phpbb_text_to_lml(
+		"<r>Re again<br/>\n\n<QUOTE author=\"lbbsuser\" post_id=\"9\" time=\"1798211376\" user_id=\"84\">"
+		"<s>[quote=lbbsuser post_id=9 time=1798211376 user_id=84]</s>\n"
+		"topic body line 1<br/>\nline 2\n<e>[/quote]</e></QUOTE></r>",
+		lml, sizeof(lml));
+	check_str(lml,
+			  "Re again\n\n【 在 lbbsuser 的大作中提到: 】\n: topic body line 1\n: line 2\n",
+			  "multiline stored quote to LML");
 
 	bbs_backend_phpbb_text_to_lml(
 		"<r><COLOR color=\"red\"><s>[color=red]</s>red text<e>[/color]</e></COLOR> "
@@ -120,7 +132,10 @@ static void test_post_text(void)
 	bbs_backend_phpbb_text_to_lml(
 		"<r>line1<br/>\nline2<br/>\n[quote=\"alice\":1]outer <QUOTE><s>[quote]</s>inner<e>[/quote]</e></QUOTE>[/quote]</r>",
 		lml, sizeof(lml));
-	check_str(lml, "line1\nline2\n[quote]outer [quote]inner[/quote][/quote]", "stored line break/quote to LML");
+	check_str(lml,
+			  "line1\nline2\n【 在 alice 的大作中提到: 】\n: outer\n"
+			  ": 【 在 未知用户 的大作中提到: 】\n: : inner\n",
+			  "stored line break/quote to LML");
 
 	bbs_backend_phpbb_text_to_lml(
 		"<r>smiley <E>:)</E> and magic url <URL url=\"http://example.com\">http://example.com</URL> "
@@ -140,10 +155,28 @@ static void test_bbcode(void)
 		"[email=a@example.com]mail[/email] [img]http://example.com/a.png[/img]",
 		lml, sizeof(lml));
 	check_str(lml,
-			  "[b]B[/b] [i]I[/i] [u]U[/u] S [color red]R[/color] [quote]Q[/quote] "
+			  "[b]B[/b] [i]I[/i] [u]U[/u] S [color red]R[/color]\n"
+			  "【 在 alice 的大作中提到: 】\n: Q\n"
 			  "[url http://example.com]site[/url] http://raw.example/ "
 			  "[email a@example.com]mail[/email] [image http://example.com/a.png]",
 			  "raw BBCode mapping");
+
+	bbs_backend_phpbb_bbcode_to_lml(
+		"[quote='John Smith' post_id=2 time=1 user_id=1]\n"
+		"[b]bold[/b]\nline2[quote=bob]inner[/quote][/quote]",
+		lml, sizeof(lml));
+	check_str(lml,
+			  "【 在 John Smith 的大作中提到: 】\n"
+			  ": [b]bold[/b]\n: line2\n"
+			  ": 【 在 bob 的大作中提到: 】\n: : inner\n",
+			  "raw quoted author/nest mapping");
+
+	bbs_backend_phpbb_bbcode_to_lml(
+		"[quote=alice][url=http://example.com]http://example.com[/url]\nline2[/quote]",
+		lml, sizeof(lml));
+	check_str(lml,
+			  "【 在 alice 的大作中提到: 】\n: http://example.com\n: line2\n",
+			  "raw quoted self labelled URL mapping");
 
 	bbs_backend_phpbb_bbcode_to_lml("[url=http://example.com]http://example.com[/url]", lml, sizeof(lml));
 	check_str(lml, "http://example.com", "self labelled URL becomes plain text");
