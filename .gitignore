@@ -80,6 +80,7 @@ conf/lbbs.logrotate~
 /var
 conf/*.user
 data/*.user
+data/eula.txt
 
 # Secrets / local overrides
 conf/bbsd.conf
