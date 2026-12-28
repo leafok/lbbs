@@ -397,6 +397,33 @@ static void add_board(int32_t id, int32_t parent, int type, int can_read, int ca
 	snprintf(b->name, sizeof(b->name), "%s", name);
 }
 
+static void set_last_board_title(const char *title)
+{
+	BBS_BACKEND_BOARD *b = &board_script[board_script_count - 1];
+	snprintf(b->title, sizeof(b->title), "%s", title != NULL ? title : "");
+}
+
+static void set_last_board_moderators(const char *m1, const char *m2, const char *m3)
+{
+	BBS_BACKEND_BOARD *b = &board_script[board_script_count - 1];
+	const char *names[3];
+	int i;
+
+	names[0] = m1;
+	names[1] = m2;
+	names[2] = m3;
+	b->moderator_count = 0;
+	for (i = 0; i < 3; i++)
+	{
+		if (names[i] == NULL)
+		{
+			continue;
+		}
+		snprintf(b->moderators[b->moderator_count], sizeof(b->moderators[0]), "%s", names[i]);
+		b->moderator_count++;
+	}
+}
+
 static void reset_fake(void)
 {
 	int i;
@@ -1080,24 +1107,29 @@ static void test_load_sections(void)
 	fake_add_section(2, "f2");
 	add_board(1, 0, 0, 1, 0, 0, 0, "Category");
 	add_board(2, 1, 1, 1, 0, 1, 0, "Forum Two");
+	set_last_board_title("站长工作室");
+	set_last_board_moderators("alice", "bob1234567890123", "张三李四王五");
 	add_board(3, 1, 1, 0, 0, 0, 0, "论坛标题longlonglonglonglonglonglonglonglonglong");
+	set_last_board_moderators("carol", NULL, NULL);
 	add_board(4, 1, 2, 1, 0, 0, 0, "Link");
+	add_board(5, 1, 1, 1, 0, 0, 0, "");
+	set_last_board_title("Fallback Title");
 	check_int(phpbb_loader_load_sections(&test_backend), 0, "load_sections succeeds");
 	check_int(boards_calls, 1, "boards called once");
 	check_int(boards_last_uid, 0, "boards queried as guest");
 	check_str(boards_last_ip, "127.0.0.1", "boards queried with loopback ip");
-	check_int(section_create_calls, 1, "one new section created");
+	check_int(section_create_calls, 2, "two new sections created");
 	check_int(section_update_calls, 1, "existing section updated");
 	check_int(section_update_unlocked_calls, 0, "section update runs under section write lock");
 	check_int(section_lock_depth, 0, "section write locks released after load");
-	check_int(fake_section_count, 2, "only forum-type boards become sections");
+	check_int(fake_section_count, 3, "only forum-type boards become sections");
 	p = section_list_find_by_sid(2);
 	check_true(p != NULL, "existing section found");
 	if (p != NULL)
 	{
-		check_str(p->sname, "f2", "existing section name refreshed");
-		check_str(p->stitle, "Forum Two", "existing section title refreshed");
-		check_str(p->master_list, "", "existing section master list cleared");
+		check_str(p->sname, "Forum Two", "existing section name refreshed");
+		check_str(p->stitle, "站长工作室", "existing section title refreshed");
+		check_str(p->master_list, "alice bob123456789 张三李四 ", "existing section master list loaded");
 		check_int(p->class_id, 1, "existing section class is parent id");
 		check_int(p->read_user_level, 0, "readable board level 0");
 		check_int(p->write_user_level, 0, "post/reply board write level 0");
@@ -1107,12 +1139,20 @@ static void test_load_sections(void)
 	check_true(p != NULL, "new section created");
 	if (p != NULL)
 	{
-		check_str(p->sname, "f3", "new section name is f<id>");
+		check_str(p->sname, "论坛标题longlong", "section name truncated to 20 UTF-8 bytes");
 		check_int(p->class_id, 1, "new section class is parent id");
 		check_int(p->read_user_level, P_USER, "unreadable board requires user level");
 		check_int(p->write_user_level, P_USER, "read-only board requires user level to write");
 		check_int(p->enable, 1, "new section enabled");
-		check_int((long)strlen(p->stitle), 40, "section title truncated to max length");
+		check_str(p->stitle, "论坛标题longlonglonglonglonglonglong", "section title falls back to forum name and truncates to 40 bytes");
+		check_str(p->master_list, "carol ", "new section master list loaded");
+	}
+	p = section_list_find_by_sid(5);
+	check_true(p != NULL, "section with blank forum name created");
+	if (p != NULL)
+	{
+		check_str(p->sname, "f5", "blank section name falls back to f<id>");
+		check_str(p->stitle, "Fallback Title", "blank forum name uses board title");
 	}
 
 	reset_fake();

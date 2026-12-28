@@ -30,6 +30,7 @@ enum backend_phpbb_constant_t
 	BBS_BACKEND_WORKER_TIMEOUT_SEC = 30,
 	BBS_BACKEND_ATTACHMENT_MAX = 64,
 	BBS_BACKEND_ATTACHMENT_NAME_MAX_LEN = 256,
+	BBS_BACKEND_MODERATOR_MAX = 3,
 };
 
 typedef struct bbs_backend_user_t
@@ -56,6 +57,9 @@ typedef struct bbs_backend_board_t
 	int can_reply;
 	int can_moderate;
 	char name[BBS_BACKEND_NAME_MAX_LEN];
+	char title[BBS_BACKEND_TITLE_MAX_LEN];
+	int32_t moderator_count;
+	char moderators[BBS_BACKEND_MODERATOR_MAX][BBS_BACKEND_USERNAME_MAX_LEN];
 } BBS_BACKEND_BOARD;
 
 typedef struct bbs_backend_online_user_t

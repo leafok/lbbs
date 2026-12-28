@@ -58,7 +58,7 @@ static const char FAKE_WORKER_SCRIPT_HEAD[] =
 	"      printf '%s\\n' '{\"type\":\"end\",\"ok\":true,\"uid\":42,\"username\":\"alice\",\"email\":\"alice@example.com\",\"timezone\":\"Asia/Shanghai\",\"user_type\":3,\"group_id\":5,\"user_posts\":9,\"is_admin\":1}'\n"
 	"      ;;\n"
 	"    *'\"action\":\"boards\"'*)\n"
-	"      printf '%s\\n' '{\"type\":\"board\",\"board_id\":2,\"parent_id\":1,\"forum_type\":1,\"status\":1,\"article_count\":5,\"can_read\":1,\"can_post\":1,\"can_reply\":0,\"can_moderate\":1,\"name\":\"Forum \\\"A\\\" \\u4e2d\"}'\n"
+	"      printf '%s\\n' '{\"type\":\"board\",\"board_id\":2,\"parent_id\":1,\"forum_type\":1,\"status\":1,\"article_count\":5,\"can_read\":1,\"can_post\":1,\"can_reply\":0,\"can_moderate\":1,\"moderator_count\":2,\"moderator_1\":\"alice\",\"moderator_2\":\"bob \\u4e2d\",\"name\":\"Forum \\\"A\\\" \\u4e2d\",\"title\":\"\\u7ad9\\u957f\\u5de5\\u4f5c\\u5ba4\"}'\n"
 	"      printf '%s\\n' '{\"type\":\"end\",\"ok\":true}'\n"
 	"      ;;\n"
 	"    *'\"action\":\"snapshot\"'*)\n"
@@ -490,6 +490,10 @@ int main(void)
 	check_int(board.can_reply, 0, "board can_reply parsed");
 	check_int(board.can_moderate, 1, "board can_moderate parsed");
 	check_str(board.name, "Forum \"A\" 中", "board name unescaped");
+	check_str(board.title, "站长工作室", "board title unescaped");
+	check_int(board.moderator_count, 2, "board moderator count parsed");
+	check_str(board.moderators[0], "alice", "board moderator 1 parsed");
+	check_str(board.moderators[1], "bob 中", "board moderator 2 unescaped");
 	read_log();
 	check_contains(log_buf, "\"action\":\"boards\",\"uid\":0,\"client_ip\":\"10.0.0.5\"", "boards request serialized");
 

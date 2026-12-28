@@ -109,12 +109,36 @@ if ($records === false)
 // forums stay visible to registered users and are checked per section at open time.
 define('MENU_LEVEL_GUEST', 0);
 define('MENU_LEVEL_USER', 1);
+define('MENU_SECTION_NAME_MAX_BYTES', 20);
 
 function menu_plain_text($s)
 {
 	$s = strip_tags($s);
 	$s = html_entity_decode($s, ENT_QUOTES | ENT_HTML5, 'UTF-8');
 	return trim(preg_replace('/\s+/u', ' ', $s));
+}
+
+function menu_section_name($rec)
+{
+	$name = mb_strcut((string) ($rec['name'] ?? ''), 0, MENU_SECTION_NAME_MAX_BYTES, 'UTF-8');
+	return $name !== '' ? $name : ('f' . (int) $rec['board_id']);
+}
+
+define('MENU_MODERATOR_MAX', 3);
+define('MENU_MODERATOR_NAME_MAX_BYTES', 12);
+
+function menu_masters($rec)
+{
+	$names = array();
+	for ($i = 1; $i <= MENU_MODERATOR_MAX; $i++)
+	{
+		$name = mb_strcut((string) ($rec['moderator_' . $i] ?? ''), 0, MENU_MODERATOR_NAME_MAX_BYTES, 'UTF-8');
+		if ($name !== '')
+		{
+			$names[] = $name;
+		}
+	}
+	return implode(' ', $names);
 }
 
 $categories = array();
@@ -141,7 +165,8 @@ foreach ($records as $rec)
 			'parent_id' => (int) $rec['parent_id'],
 			'name' => (string) $rec['name'],
 			'description' => menu_plain_text((string) ($rec['description'] ?? '')),
-			'sname' => 'f' . (int) $rec['board_id'],
+			'sname' => menu_section_name($rec),
+			'masters' => menu_masters($rec),
 			'article_count' => (int) ($rec['article_count'] ?? 0),
 			'level' => ((int) ($rec['can_read'] ?? 0)) ? MENU_LEVEL_GUEST : MENU_LEVEL_USER,
 		);
@@ -228,14 +253,14 @@ function menu_class_title($class_title)
 	return '[' . $class_title . ']' . str_repeat(' ', max(0, 10 - mb_strwidth($class_title, 'UTF-8')));
 }
 
-function menu_title($count, $class_title, $name, $description)
+function menu_title($count, $class_title, $name, $description, $masters)
 {
 	$cnt = $count == 0 ? 1 : $count;
 	return str_repeat(' ', 5 - (int) log10($cnt)) . $count . ' ＋  '
 		. menu_pad($name, 20)
 		. menu_class_title($class_title)
 		. menu_pad($description, 22)
-		. '诚征版主中';
+		. ($masters !== '' ? $masters : '诚征版主中');
 }
 
 $out = '';
@@ -313,7 +338,7 @@ foreach ($by_parent as $cid => $list)
 	$row = 4;
 	foreach ($list as $forum)
 	{
-		$title_f = menu_title($forum['article_count'], $ctitle, $forum['name'], $forum['description']);
+		$title_f = menu_title($forum['article_count'], $ctitle, $forum['name'], $forum['description'], $forum['masters']);
 		$out .= "@LIST_SECTION   {$row}, 4, 1, {$forum['level']},   \"" . menu_escape($forum['sname']) . "\",    \"" . menu_escape($title_f) . "\"\n";
 		$row = 0;
 	}
@@ -331,7 +356,7 @@ foreach ($by_parent as $cid => $list)
 	$ctitle = $categories[$cid]['title'] ?? ('分类' . $cid);
 	foreach ($list as $forum)
 	{
-		$title_f = menu_title($forum['article_count'], $ctitle, $forum['name'], $forum['description']);
+		$title_f = menu_title($forum['article_count'], $ctitle, $forum['name'], $forum['description'], $forum['masters']);
 		$out .= "@LIST_SECTION   {$row}, 4, 1, {$forum['level']},   \"" . menu_escape($forum['sname']) . "\",    \"" . menu_escape($title_f) . "\"\n";
 		$row = 0;
 	}

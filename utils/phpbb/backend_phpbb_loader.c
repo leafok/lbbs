@@ -123,12 +123,46 @@ static int32_t phpbb_make_cid(int64_t article_id, const char *revision)
 	return (int32_t)((h & 0x7fffffffULL) | 1ULL);
 }
 
+static void phpbb_build_master_list(const BBS_BACKEND_BOARD *board, char *master_list, size_t master_list_size)
+{
+	int i;
+	int moderator_count = board->moderator_count;
+	size_t used = 0;
+
+	if (master_list_size == 0)
+	{
+		return;
+	}
+	master_list[0] = '\0';
+	if (moderator_count > BBS_BACKEND_MODERATOR_MAX)
+	{
+		moderator_count = BBS_BACKEND_MODERATOR_MAX;
+	}
+	for (i = 0; i < moderator_count; i++)
+	{
+		char name[BBS_username_max_len + 1];
+		size_t name_len;
+
+		copy_utf8_limit(name, sizeof(name), board->moderators[i]);
+		name_len = strlen(name);
+		if (name_len == 0 || used + name_len + 2 > master_list_size)
+		{
+			continue;
+		}
+		memcpy(master_list + used, name, name_len);
+		used += name_len;
+		master_list[used++] = ' ';
+		master_list[used] = '\0';
+	}
+}
+
 static int phpbb_section_cb(void *ctx, const BBS_BACKEND_BOARD *board)
 {
 	int *count = ctx;
 	SECTION_LIST *p_section;
 	char sname[BBS_section_name_max_len + 1];
 	char stitle[BBS_section_title_max_len + 1];
+	char master_list[(BBS_username_max_len + 1) * 3 + 1];
 	int ret;
 	int existed;
 
@@ -137,14 +171,19 @@ static int phpbb_section_cb(void *ctx, const BBS_BACKEND_BOARD *board)
 		return 0;
 	}
 
-	snprintf(sname, sizeof(sname), "f%d", (int)board->board_id);
-	copy_utf8_limit(stitle, sizeof(stitle), board->name);
+	copy_utf8_limit(sname, sizeof(sname), board->name);
+	if (sname[0] == '\0')
+	{
+		snprintf(sname, sizeof(sname), "f%d", (int)board->board_id);
+	}
+	copy_utf8_limit(stitle, sizeof(stitle), board->title[0] != '\0' ? board->title : board->name);
+	phpbb_build_master_list(board, master_list, sizeof(master_list));
 
 	p_section = section_list_find_by_sid(board->board_id);
 	existed = (p_section != NULL);
 	if (p_section == NULL)
 	{
-		p_section = section_list_create(board->board_id, sname, stitle, "");
+		p_section = section_list_create(board->board_id, sname, stitle, master_list);
 		if (p_section == NULL)
 		{
 			log_error("section_list_create(sid=%d) error", (int)board->board_id);
@@ -158,7 +197,7 @@ static int phpbb_section_cb(void *ctx, const BBS_BACKEND_BOARD *board)
 	}
 	if (existed)
 	{
-		ret = section_list_update(p_section, sname, stitle, "");
+		ret = section_list_update(p_section, sname, stitle, master_list);
 		if (ret < 0)
 		{
 			log_error("section_list_update(sid=%d) error", (int)board->board_id);

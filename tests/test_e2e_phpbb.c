@@ -60,6 +60,7 @@ enum
 	TERM_BUF_CAP = 1024 * 1024,
 	TERM_RECENT_CAP = 4096,
 	FILE_READ_CAP = 1024 * 1024,
+	SECTION_NAME_MAX_LEN = 20,
 };
 
 static int check_count = 0;
@@ -1087,10 +1088,9 @@ static int error_log_has_unexpected_error(const char *path)
 	return 0;
 }
 
-static int find_board_index(const char *menu_path, int forum_id)
+static int find_board_index(const char *menu_path, const char *target)
 {
 	char *buf = read_file_all(menu_path);
-	char target[32];
 	const char *p;
 	int in_board = 0;
 	int index = 0;
@@ -1099,7 +1099,6 @@ static int find_board_index(const char *menu_path, int forum_id)
 	{
 		return -1;
 	}
-	snprintf(target, sizeof(target), "f%d", forum_id);
 
 	p = buf;
 	while (*p != '\0')
@@ -1262,6 +1261,7 @@ int main(int argc, char *argv[])
 	int ready = 0;
 	int exit_ok = 1;
 	int temp_forum_id = 0;
+	char temp_sname[SECTION_NAME_MAX_LEN + 1];
 	int board_index;
 	int status = -1;
 	int i;
@@ -1478,6 +1478,13 @@ int main(int argc, char *argv[])
 		{
 			goto cleanup;
 		}
+		if (!output_value(out, "forum_name", temp_sname, sizeof(temp_sname)))
+		{
+			printf("FAIL: prepare output missing forum_name: [%s]\n", out);
+			check_true(0, "phpBB fixture prepare reports the forum name");
+			goto cleanup;
+		}
+		temp_sname[SECTION_NAME_MAX_LEN] = '\0';
 	}
 
 	// Generate the real phpBB menu; the temp forum must appear in M_BOARD
@@ -1525,7 +1532,7 @@ int main(int argc, char *argv[])
 			free(top_menu);
 		}
 	}
-	board_index = find_board_index(path_menu, temp_forum_id);
+	board_index = find_board_index(path_menu, temp_sname);
 	check_true(board_index >= 0, "M_BOARD lists the temporary phpBB forum");
 	if (board_index < 0)
 	{
@@ -1695,7 +1702,7 @@ int main(int argc, char *argv[])
 	{
 		char marker[128];
 
-		snprintf(marker, sizeof(marker), "讨论区 [f%d]", temp_forum_id);
+		snprintf(marker, sizeof(marker), "讨论区 [%s]", temp_sname);
 		term_step(&term, "\r", marker, 5000, "board list opens the temporary phpBB forum");
 	}
 	term_send_pause(&term, "\x1b[F");

@@ -412,6 +412,7 @@ try
 		echo "ok=1\n";
 		echo "uid=$uid\n";
 		echo "forum_id=$forum_id\n";
+		echo "forum_name=$forum_name\n";
 		echo "topic_id=$topic_id\n";
 		echo "post_id=$post_id\n";
 		exit(0);

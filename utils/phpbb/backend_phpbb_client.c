@@ -1612,6 +1612,9 @@ static int boards_line_cb(void *ctx, const char *line)
 	BOARDS_CTX *bc = ctx;
 	BBS_BACKEND_BOARD board;
 	char type_buf[16];
+	char key[32];
+	int moderator_count;
+	int i;
 
 	if (!json_get(line, "type", type_buf, sizeof(type_buf)) || strcmp(type_buf, "board") != 0)
 	{
@@ -1628,6 +1631,23 @@ static int boards_line_cb(void *ctx, const char *line)
 	(void)json_get_int(line, "can_reply", &board.can_reply);
 	(void)json_get_int(line, "can_moderate", &board.can_moderate);
 	(void)json_get(line, "name", board.name, sizeof(board.name));
+	(void)json_get(line, "title", board.title, sizeof(board.title));
+	moderator_count = 0;
+	(void)json_get_int(line, "moderator_count", &moderator_count);
+	if (moderator_count < 0)
+	{
+		moderator_count = 0;
+	}
+	else if (moderator_count > BBS_BACKEND_MODERATOR_MAX)
+	{
+		moderator_count = BBS_BACKEND_MODERATOR_MAX;
+	}
+	board.moderator_count = moderator_count;
+	for (i = 0; i < moderator_count; i++)
+	{
+		snprintf(key, sizeof(key), "moderator_%d", i + 1);
+		(void)json_get(line, key, board.moderators[i], sizeof(board.moderators[i]));
+	}
 	bc->count++;
 	if (bc->cb != NULL && bc->cb(bc->ctx, &board) != 0)
 	{
