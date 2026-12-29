@@ -14,6 +14,7 @@
 #include "bbs.h"
 #include "bwf.h"
 #include "common.h"
+#include "database.h"
 #include "deny_reg.h"
 #include "file_loader.h"
 #include "init.h"
@@ -43,32 +44,39 @@
 #define st_ctim st_ctimespec
 #endif
 
-typedef void (*arg_option_handler_t)(void);
+typedef void (*arg_option_handler_t)(const char *value);
 
 struct arg_option_t
 {
 	const char *short_arg;
 	const char *long_arg;
 	const char *description;
+	int takes_value;
 	arg_option_handler_t handler;
 };
 typedef struct arg_option_t ARG_OPTION;
 
-static void arg_foreground(void);
-static void arg_help(void);
-static void arg_version(void);
-static void arg_display_log(void);
-static void arg_display_error_log(void);
-static void arg_compile_info(void);
+static void arg_foreground(const char *value);
+static void arg_help(const char *value);
+static void arg_version(const char *value);
+static void arg_display_log(const char *value);
+static void arg_display_error_log(const char *value);
+static void arg_compile_info(const char *value);
+static void arg_config_dir(const char *value);
+static void arg_data_dir(const char *value);
+static void arg_log_dir(const char *value);
 static void arg_error(void);
 
 static const ARG_OPTION arg_options[] = {
-	{"-f", "--foreground", "Run in foreground", arg_foreground},
-	{"-h", "--help", "Display help message", arg_help},
-	{"-v", "--version", "Display version information", arg_version},
-	{NULL, "--display-log", "Display standard log information", arg_display_log},
-	{NULL, "--display-error-log", "Display error log information", arg_display_error_log},
-	{"-C", "--compile-config", "Display compile configuration", arg_compile_info}};
+	{"-f", "--foreground", "Run in foreground", 0, arg_foreground},
+	{"-h", "--help", "Display help message", 0, arg_help},
+	{"-v", "--version", "Display version information", 0, arg_version},
+	{NULL, "--display-log", "Display standard log information", 0, arg_display_log},
+	{NULL, "--display-error-log", "Display error log information", 0, arg_display_error_log},
+	{"-C", "--compile-config", "Display compile configuration", 0, arg_compile_info},
+	{NULL, "--config-dir", "Configuration directory [conf]", 1, arg_config_dir},
+	{NULL, "--data-dir", "Data directory [var]", 1, arg_data_dir},
+	{NULL, "--log-dir", "Log directory [log]", 1, arg_log_dir}};
 
 static const int arg_options_count = sizeof(arg_options) / sizeof(ARG_OPTION);
 
@@ -82,14 +90,16 @@ static int daemon_service = 1;
 static int std_log_redir = 0;
 static int error_log_redir = 0;
 
-static void arg_foreground(void)
+static void arg_foreground(const char *value)
 {
+	(void)value;
+
 	daemon_service = 0;
 }
 
 static void arg_usage(void)
 {
-	fprintf(stderr, "Usage: bbsd [-fhvC] [...]\n\n");
+	fprintf(stderr, "Usage: bbsd [-fhvC] [--config-dir DIR] [--data-dir DIR] [--log-dir DIR] [...]\n\n");
 
 	for (int i = 0; i < arg_options_count; i++)
 	{
@@ -104,33 +114,43 @@ static void arg_usage(void)
 	fprintf(stderr, "\n    If meet any bug, please report to <leaflet@leafok.com>\n\n");
 }
 
-static void arg_help(void)
+static void arg_help(const char *value)
 {
+	(void)value;
+
 	arg_usage();
 
 	exit(0);
 }
 
-static void arg_version(void)
+static void arg_version(const char *value)
 {
+	(void)value;
+
 	fprintf(stderr, "%s\n", APP_INFO);
 	fprintf(stderr, "%s\n", COPYRIGHT_INFO);
 
 	exit(0);
 }
 
-static void arg_display_log(void)
+static void arg_display_log(const char *value)
 {
+	(void)value;
+
 	std_log_redir = 1;
 }
 
-static void arg_display_error_log(void)
+static void arg_display_error_log(const char *value)
 {
+	(void)value;
+
 	error_log_redir = 1;
 }
 
-static void arg_compile_info(void)
+static void arg_compile_info(const char *value)
 {
+	(void)value;
+
 	fprintf(stderr, "%s\n"
 					"--enable-shared\t\t[%s]\n"
 					"--enable-systemd\t[%s]\n"
@@ -174,6 +194,31 @@ static void arg_compile_info(void)
 	exit(0);
 }
 
+static void arg_dir_set(char *dst, const char *value)
+{
+	if (value == NULL || value[0] == '\0' || strlen(value) >= FILE_PATH_LEN)
+	{
+		arg_error();
+	}
+
+	snprintf(dst, FILE_PATH_LEN, "%s", value);
+}
+
+static void arg_config_dir(const char *value)
+{
+	arg_dir_set(BBS_config_dir, value);
+}
+
+static void arg_data_dir(const char *value)
+{
+	arg_dir_set(BBS_data_dir, value);
+}
+
+static void arg_log_dir(const char *value)
+{
+	arg_dir_set(BBS_log_dir, value);
+}
+
 static void arg_error(void)
 {
 	fprintf(stderr, "Invalid arguments\n");
@@ -207,12 +252,13 @@ int main(int argc, char *argv[])
 		{
 			if (arg_options[j].short_arg && strcmp(argv[i], arg_options[j].short_arg) == 0)
 			{
-				arg_options[j].handler();
+				arg_options[j].handler(NULL);
 				break;
 			}
 			else if (arg_options[j].long_arg && strcmp(argv[i], arg_options[j].long_arg) == 0)
 			{
-				arg_options[j].handler();
+				// A value-taking option consumes the next argument as its directory
+				arg_options[j].handler(arg_options[j].takes_value ? argv[++i] : NULL);
 				break;
 			}
 		}
@@ -253,6 +299,14 @@ int main(int argc, char *argv[])
 
 	fprintf(stderr, "%s\n", APP_INFO);
 
+	// Rebase the conf/, var/, data/ and log/ paths onto the directories given on the command line, after
+	// the chdir to the install root so the shipped data files resolve, and before anything opens one.
+	// Before log_begin() the failure detail paths_init() reports only reaches stderr
+	if (paths_init() < 0)
+	{
+		return -2;
+	}
+
 	// Initialize log
 	if (log_begin(LOG_FILE_INFO, LOG_FILE_ERROR) < 0)
 	{
@@ -269,6 +323,11 @@ int main(int argc, char *argv[])
 	}
 
 	log_common("Starting %s", APP_INFO);
+	log_common("Configuration directory %s, data directory %s, log directory %s",
+			   BBS_config_dir, BBS_data_dir, BBS_log_dir);
+
+	// The default CA certificate lives with the rest of the configuration
+	snprintf(DB_ca_cert, sizeof(DB_ca_cert), "%.*s/ca_cert.pem", FILE_PATH_LEN - 14, BBS_config_dir);
 
 	// Load configuration
 	if (load_conf(CONF_BBSD) < 0)

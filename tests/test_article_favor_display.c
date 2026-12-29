@@ -413,6 +413,13 @@ static int any_line_contains(const char *needle)
 	return 0;
 }
 
+// bbsd fills these in with paths_init(); this tester links common.c but never runs it, so it pins
+// the one screen name article_favor_display.c passes to the display stub
+static void path_stubs_set(void)
+{
+	snprintf(DATA_ARTICLE_HELP, FILE_PATH_LEN, "data/article_help.txt");
+}
+
 int main(int argc, char *argv[])
 {
 	ARTICLE a[6];
@@ -428,6 +435,8 @@ int main(int argc, char *argv[])
 
 	(void)argc;
 	(void)argv;
+
+	path_stubs_set();
 
 	if (log_begin("~test_article_favor_display.log", "~test_article_favor_display_error.log") < 0)
 	{

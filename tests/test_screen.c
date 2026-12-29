@@ -32,9 +32,9 @@ time_t BBS_login_tm = 0;
 time_t BBS_last_access_tm = 0;
 int BBS_mail_notify_flags = BBS_mail_notify_none;
 
-const char DATA_ACTIVE_BOARD[] = "data/active_board.txt";
-const char DATA_ARTICLE_HELP[] = "data/article_help.txt";
-const char DATA_READER_HELP[] = "data/reader_help.txt";
+char DATA_ACTIVE_BOARD[] = "data/active_board.txt";
+char DATA_ARTICLE_HELP[] = "data/article_help.txt";
+char DATA_READER_HELP[] = "data/reader_help.txt";
 
 int link_page_show(const TEXT_META *meta)
 {

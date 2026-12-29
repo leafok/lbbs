@@ -38,7 +38,7 @@ int INND_max_article = 65536;
 
 volatile int SYS_server_exit = 0;
 volatile int SYS_conf_reload = 0;
-const char CONF_BBSD[] = "conf/bbsd.conf";
+char CONF_BBSD[] = "conf/bbsd.conf";
 
 int load_conf(const char *conf_file)
 {

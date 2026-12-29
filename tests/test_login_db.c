@@ -383,6 +383,14 @@ static void reset_tables(MYSQL *db)
 	CHECK(seed_base(db) == 0, "seed temporary tables");
 }
 
+// bbsd fills these in with paths_init(); this tester links common.c but never runs it, so it pins
+// the install-layout screen names login.c passes to the display stub
+static void path_stubs_set(void)
+{
+	snprintf(DATA_LOGIN_ERROR, FILE_PATH_LEN, "data/login_error.txt");
+	snprintf(DATA_EULA, FILE_PATH_LEN, "data/eula.txt");
+}
+
 int main(int argc, char *argv[])
 {
 	const char *host = getenv("LBBS_TEST_DB_HOST");
@@ -403,6 +411,8 @@ int main(int argc, char *argv[])
 
 	(void)argc;
 	(void)argv;
+
+	path_stubs_set();
 
 	if (host == NULL || user == NULL || password == NULL || database == NULL)
 	{

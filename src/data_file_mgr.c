@@ -57,7 +57,6 @@ static const int data_file_cnt = sizeof(data_file_list) / sizeof(DATA_FILE_ITEM)
 
 int data_file_mgr(void *param)
 {
-	char path[FILE_PATH_LEN];
 	int fd = -1;
 	struct stat sb;
 	void *p_data = NULL;
@@ -87,9 +86,7 @@ int data_file_mgr(void *param)
 		return REDRAW;
 	}
 
-	snprintf(path, sizeof(path), "%s.user", data_file_list[i].path);
-	if ((fd = open(path, O_RDONLY)) < 0 &&
-		(fd = open(data_file_list[i].path, O_RDONLY)) < 0)
+	if ((fd = open(data_file_list[i].path, O_RDONLY)) < 0)
 	{
 		log_error("open(%s) error (%d)", data_file_list[i].path, errno);
 		return REDRAW;
@@ -188,26 +185,6 @@ int data_file_mgr(void *param)
 		goto cleanup;
 	}
 
-	if ((fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0640)) < 0)
-	{
-		log_error("open(%s) error (%d)", path, errno);
-		goto cleanup;
-	}
-
-	if ((written = write(fd, p_data_new, (size_t)len_data_new)) != (ssize_t)len_data_new)
-	{
-		log_error("write(%ld of %ld) error (%d)", (long)written, len_data_new, errno);
-		goto cleanup;
-	}
-
-	if (close(fd) < 0)
-	{
-		log_error("close(fd) error (%d)", errno);
-		fd = -1;
-		goto cleanup;
-	}
-
-	// Make another copy of the data file so that the user editored copy will be kept after upgrade / reinstall
 	if ((fd = open(data_file_list[i].path, O_WRONLY | O_CREAT | O_TRUNC, 0640)) < 0)
 	{
 		log_error("open(%s) error (%d)", data_file_list[i].path, errno);

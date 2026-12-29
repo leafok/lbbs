@@ -2698,10 +2698,19 @@ static void test_gbk_middle_dot_alignment(void)
 	UTF8_gbk_output = saved_gbk;
 }
 
+// bbsd fills these in with paths_init(); this tester links common.c but never runs it, so it pins
+// the aid-location directory that section_aid_locations_save/load() build their file names from
+static void path_stubs_set(void)
+{
+	snprintf(VAR_SECTION_AID_LOC_DIR, FILE_PATH_LEN, "var/section_aid_loc");
+}
+
 int main(int argc, char *argv[])
 {
 	(void)argc;
 	(void)argv;
+
+	path_stubs_set();
 
 	if (setlocale(LC_ALL, "en_US.UTF-8") == NULL)
 	{

@@ -37,8 +37,8 @@ static MYSQL *test_db = NULL;
 #undef db_open
 #undef mysql_close
 
-const char CONF_DENY_REG[] = "conf/deny_reg.conf";
-const char DATA_EULA[] = "data/eula.txt";
+char CONF_DENY_REG[] = "conf/deny_reg.conf";
+char DATA_EULA[] = "data/eula.txt";
 char BBS_name[BBS_name_max_len + 1] = "TestBBS";
 char BBS_server[BBS_server_max_len + 1] = "bbs.example.com";
 int BBS_sys_id = 1;

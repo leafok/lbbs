@@ -53,7 +53,7 @@ int screen_cols = 80;
 volatile int SYS_server_exit = 0;
 time_t BBS_last_access_tm = 0;
 char BBS_name[BBS_name_max_len + 1] = "FriendBBS";
-const char DATA_USER_HELP[] = "data/user_help.txt";
+char DATA_USER_HELP[] = "data/user_help.txt";
 USER_FRIEND BBS_user_friend;
 BBS_user_priv BBS_priv;
 static char out_buf[65536];

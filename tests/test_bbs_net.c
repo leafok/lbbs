@@ -288,8 +288,8 @@ char BBS_address[BBS_address_max_len + 1] = "fenglin.test";
 char BBS_username[BBS_username_max_len + 1] = "tester";
 char stdio_charset[CHARSET_MAX_LEN + 1] = "UTF-8";
 time_t BBS_last_access_tm = 0;
-const char CONF_BBSNET[] = "conf/bbsnet.conf";
-const char SSH_KNOWN_HOSTS_FILE[] = "~test_bbs_net_known_hosts";
+char CONF_BBSNET[] = "conf/bbsnet.conf";
+char SSH_KNOWN_HOSTS_FILE[] = "~test_bbs_net_known_hosts";
 
 // Feed a stream through the remote filter in chunks of at most one call each, collecting the
 // text the way the relay would forward it. The filter works in place on the buffer it is given,
