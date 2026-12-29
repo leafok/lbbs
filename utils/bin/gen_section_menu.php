@@ -5,12 +5,35 @@
 		exit(-1);
 	}
 
+	if ($_SERVER["argc"] > 2 || ($_SERVER["argc"] == 2 && $_SERVER["argv"][1] === ""))
+	{
+		echo ("Usage: php gen_section_menu.php [data-dir]\n");
+		exit(-1);
+	}
+
+	// The optional [data-dir] is the output directory of the generated files, default the tree's var/;
+	// a relative name resolves against the repository root like the built-in path does
+	if ($_SERVER["argc"] == 2)
+	{
+		$data_dir = str_starts_with($_SERVER["argv"][1], "/") ? $_SERVER["argv"][1] : __DIR__ . "/../../" . $_SERVER["argv"][1];
+	}
+	else
+	{
+		$data_dir = __DIR__ . "/../../var";
+	}
+
 	require_once __DIR__ . "/../lib/db_open.inc.php";
 	require_once __DIR__ . "/../lib/str_process.inc.php";
 	require_once __DIR__ . "/../lib/section_list.inc.php";
 
+	if (!is_dir($data_dir) && !mkdir($data_dir, 0750, true))
+	{
+		echo ("mkdir($data_dir) error\n");
+		exit(-4);
+	}
+
 	$menu_input_path = __DIR__ . "/../../conf/menu.conf";
-	$menu_output_path = __DIR__ . "/../../var/menu_merged.conf";
+	$menu_output_path = $data_dir . "/menu_merged.conf";
 
 	$buffer = file_get_contents($menu_input_path);
 	if ($buffer == false)

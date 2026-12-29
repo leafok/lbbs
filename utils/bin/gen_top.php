@@ -5,11 +5,34 @@
 		exit(-1);
 	}
 
+	if ($_SERVER["argc"] > 2 || ($_SERVER["argc"] == 2 && $_SERVER["argv"][1] === ""))
+	{
+		echo ("Usage: php gen_top.php [data-dir]\n");
+		exit(-1);
+	}
+
+	// The optional [data-dir] is the output directory of the generated files, default the tree's var/;
+	// a relative name resolves against the repository root like the built-in path does
+	if ($_SERVER["argc"] == 2)
+	{
+		$data_dir = str_starts_with($_SERVER["argv"][1], "/") ? $_SERVER["argv"][1] : __DIR__ . "/../../" . $_SERVER["argv"][1];
+	}
+	else
+	{
+		$data_dir = __DIR__ . "/../../var";
+	}
+
 	require_once __DIR__ . "/../lib/db_open.inc.php";
 	require_once __DIR__ . "/../lib/str_process.inc.php";
 
-	$text_file_path = __DIR__ . "/../../var/bbs_top.txt";
-	$menu_file_path = __DIR__ . "/../../var/bbs_top_menu.conf";
+	if (!is_dir($data_dir) && !mkdir($data_dir, 0750, true))
+	{
+		echo ("mkdir($data_dir) error\n");
+		exit(-3);
+	}
+
+	$text_file_path = $data_dir . "/bbs_top.txt";
+	$menu_file_path = $data_dir . "/bbs_top_menu.conf";
 
 	$buffer_text =
 		"                     \033[1;34m-----\033[37m=====\033[41;37m 本站十大热门话题 \033[40m=====\033[34m-----\033[m\n\n";

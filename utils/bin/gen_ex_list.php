@@ -85,6 +85,30 @@ MENU;
 		exit(-1);
 	}
 
+	if ($_SERVER["argc"] > 2 || ($_SERVER["argc"] == 2 && $_SERVER["argv"][1] === ""))
+	{
+		echo ("Usage: php gen_ex_list.php [data-dir]\n");
+		exit(-1);
+	}
+
+	// The optional [data-dir] holds the generated gen_ex/ menu files, default the tree's var/;
+	// a relative name resolves against the repository root like the built-in path does
+	if ($_SERVER["argc"] == 2)
+	{
+		$data_dir = str_starts_with($_SERVER["argv"][1], "/") ? $_SERVER["argv"][1] : __DIR__ . "/../../" . $_SERVER["argv"][1];
+	}
+	else
+	{
+		$data_dir = __DIR__ . "/../../var";
+	}
+
+	$gen_ex_dir = $data_dir . "/gen_ex";
+	if (!is_dir($gen_ex_dir) && !mkdir($gen_ex_dir, 0750, true))
+	{
+		echo ("mkdir($gen_ex_dir) error\n");
+		exit(-4);
+	}
+
 	require_once __DIR__ . "/../lib/db_open.inc.php";
 
 	// Generate menu screen
@@ -114,7 +138,7 @@ MENU;
 
 		if ($buffer !== false)
 		{
-			$menu_output_path = __DIR__ . "/../../var/gen_ex/" . $row["SID"];
+			$menu_output_path = $gen_ex_dir . "/" . $row["SID"];
 			file_put_contents($menu_output_path, $menu_screen . $buffer);
 
 			$sql = "UPDATE section_config SET ex_menu_tm = NOW(), ex_menu_update = 0 WHERE SID = " . $row["SID"];
