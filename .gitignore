@@ -121,3 +121,6 @@ CVS
 
 # Bin
 /bin/*
+
+# phpBB config / data / log directories
+/*_phpbb
