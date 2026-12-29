@@ -1667,6 +1667,13 @@ int main(int argc, char *argv[])
 		}
 	}
 
+	// Rebase the conf/, var/, data/ and log/ paths after the chdir to the install root and before
+	// anything opens one; like bbsd, paths_init() failures only reach stderr before log_begin()
+	if (paths_init() < 0)
+	{
+		return -2;
+	}
+
 	if (setlocale(LC_ALL, "en_US.UTF-8") == NULL)
 	{
 		fprintf(stderr, "setlocale(LC_ALL, en_US.UTF-8) error\n");
