@@ -978,10 +978,6 @@ static int find_source_file(const char *name, char *out, size_t out_len)
 		snprintf(out, out_len, "%s", path);
 		return 0;
 	}
-	if (strcmp(name, "eula.txt") == 0)
-	{
-		return find_source_file("eula.txt.sample", out, out_len);
-	}
 
 	return -1;
 }

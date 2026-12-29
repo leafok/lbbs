@@ -18,10 +18,10 @@ dist_lbbsconf_DATA = conf/bbsd.conf.default conf/bbsnet.conf.default conf/badwor
 
 # These are the seed material for <data-dir>/data: bbsd copies a screen there only when the runtime
 # copy does not exist yet, and the runtime copies are then maintained on the site, so an ordinary
-# install overwriting them here is harmless. eula.txt is site data: create it from eula.txt.sample
-# with -p only when missing so local edits and their mtime survive.
-lbsdatafiles = data/active_board.txt data/active_board.txt.eaw data/copyright.txt data/editor_help.txt data/editor_help.txt.eaw data/goodbye.txt data/license.txt data/login_error.txt data/mail_help.txt data/mail_help.txt.eaw data/article_help.txt data/article_help.txt.eaw data/reader_help.txt data/reader_help.txt.eaw data/user_help.txt data/user_help.txt.eaw data/version.txt data/welcome.txt data/welcome.txt.eaw
-EXTRA_DIST += $(lbsdatafiles) data/eula.txt.sample
+# install overwriting them here is harmless. That covers eula.txt too: the site copy and its mtime,
+# which is BBS_eula_tm, survive upgrades because bbsd never re-seeds it.
+lbsdatafiles = data/active_board.txt data/active_board.txt.eaw data/copyright.txt data/editor_help.txt data/editor_help.txt.eaw data/eula.txt data/goodbye.txt data/license.txt data/login_error.txt data/mail_help.txt data/mail_help.txt.eaw data/article_help.txt data/article_help.txt.eaw data/reader_help.txt data/reader_help.txt.eaw data/user_help.txt data/user_help.txt.eaw data/version.txt data/welcome.txt data/welcome.txt.eaw
+EXTRA_DIST += $(lbsdatafiles)
 
 lbsdatadir = $(prefix)/data
 
@@ -37,10 +37,6 @@ install-data-local:
 		p=$$f; test -f "$$p" || p="$(srcdir)/$$f"; \
 		install -m 644 "$$p" "$(DESTDIR)$(lbsdatadir)/`basename $$f`" || exit 1; \
 	done
-	@if test ! -f "$(DESTDIR)$(lbsdatadir)/eula.txt"; then \
-		p=data/eula.txt.sample; test -f "$$p" || p="$(srcdir)/$$p"; \
-		install -m 644 -p "$$p" "$(DESTDIR)$(lbsdatadir)/eula.txt" || exit 1; \
-	fi
 	@if test -n "$(SYSTEMD_UNIT_DIR)"; then \
 		install -d -m 755 $(DESTDIR)$(SYSTEMD_UNIT_DIR) && \
 		install -m 644 -p conf/lbbs.service $(DESTDIR)$(SYSTEMD_UNIT_DIR)/lbbs.service && \
@@ -53,7 +49,6 @@ uninstall-local:
 	@for f in $(lbsdatafiles); do \
 		rm -f "$(DESTDIR)$(lbsdatadir)/`basename $$f`"; \
 	done
-	rm -f "$(DESTDIR)$(lbsdatadir)/eula.txt"
 	@if test -n "$(SYSTEMD_UNIT_DIR)"; then \
 		rm -f $(DESTDIR)$(SYSTEMD_UNIT_DIR)/lbbs.service $(DESTDIR)$(SYSTEMD_UNIT_DIR)/lbbs-innbbsd.service $(DESTDIR)$(SYSTEMD_UNIT_DIR)/lbbs-phpbbd.service; \
 	fi
