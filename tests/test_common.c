@@ -425,7 +425,10 @@ cleanup:
 	unlink("data/welcome.txt");
 	unlink("data/welcome.txt" FILE_VARIANT_SUFFIX);
 	rmdir("data");
-	chdir("..");
+	if (chdir("..") != 0)
+	{
+		printf("chdir(..) error (%d)\n", errno);
+	}
 	rmdir(PATHS_DIR);
 
 	section_report(6);
