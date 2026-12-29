@@ -366,8 +366,8 @@ static void push_user_info_row(const char *life, const char *last_login, const c
 	fake_mysql_result_row(res, life, last_login, tz, exp, nickname);
 }
 
-const char DATA_EULA[] = "data/eula.txt";
-const char DATA_LOGIN_ERROR[] = "data/login_error.txt";
+char DATA_EULA[] = "data/eula.txt";
+char DATA_LOGIN_ERROR[] = "data/login_error.txt";
 
 int log_printf(enum log_level_t log_level, const char *app_file, int app_line, const char *format, ...)
 {

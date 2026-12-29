@@ -42,7 +42,7 @@ int BBS_phpbb_batch_limit = BBS_phpbb_batch_limit_default;
 int BBS_phpbb_worker_count = BBS_phpbb_worker_count_default;
 const int BBS_user_list_load_interval = 60;
 const int BBS_user_online_list_load_interval = 5;
-const char VAR_ARTICLE_CACHE_DIR[] = "var/articles";
+char VAR_ARTICLE_CACHE_DIR[] = "var/articles";
 
 #define MAX_FAKE_SECTIONS 8
 #define MAX_FAKE_ARTICLES 64

@@ -45,8 +45,8 @@
 
 #include <backend_leafok_loader.c>
 
-const char VAR_ARTICLE_CACHE_DIR[] = "~cache";
-const char VAR_GEN_EX_MENU_DIR[] = "~genex";
+char VAR_ARTICLE_CACHE_DIR[] = "~cache";
+char VAR_GEN_EX_MENU_DIR[] = "~genex";
 const int BBS_user_list_load_interval = 60;
 const int BBS_user_online_list_load_interval = 5;
 volatile int SYS_server_exit = 0;
