@@ -11,6 +11,8 @@
 #endif
 
 #include "common.h"
+#include "file_loader.h"
+#include "log.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -18,10 +20,22 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/file.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 
 // Taken in a directory the test owns, so the daemon's own anchor files stay out of it
 static const char INSTANCE_LOCK_FILE[] = "~test_common.lock";
+
+// paths_init() logs its failures, but this tester links no log module
+int log_printf(enum log_level_t log_level, const char *app_file, int app_line, const char *format, ...)
+{
+	(void)log_level;
+	(void)app_file;
+	(void)app_line;
+	(void)format;
+
+	return 0;
+}
 
 static int check_count = 0;
 static int failed_count = 0;
@@ -121,22 +135,6 @@ static void test_strings(void)
 	check_true(strstr(COPYRIGHT_INFO, "ABSOLUTELY NO WARRANTY") != NULL, "COPYRIGHT_INFO includes the warranty notice");
 	check_true(strstr(COPYRIGHT_INFO, "GNU General Public License") != NULL, "COPYRIGHT_INFO cites the GNU GPL");
 
-	// Paths the daemon expects at startup; a typo would break deployment without a compile error
-	check_true(strcmp(CONF_BBSD, "conf/bbsd.conf") == 0, "CONF_BBSD points at the daemon configuration");
-	check_true(strcmp(CONF_MENU, "var/menu_merged.conf") == 0, "CONF_MENU points at the merged menu");
-	check_true(strcmp(CONF_BBSNET, "conf/bbsnet.conf") == 0, "CONF_BBSNET points at the bbsnet configuration");
-	check_true(strcmp(CONF_BWF, "conf/badwords.conf") == 0, "CONF_BWF points at the bad-word filter");
-	check_true(strcmp(CONF_TOP10_MENU, "var/bbs_top_menu.conf") == 0, "CONF_TOP10_MENU points at the top-10 menu");
-	check_true(strcmp(LOG_FILE_INFO, "log/bbsd.log") == 0, "LOG_FILE_INFO points at the info log");
-	check_true(strcmp(LOG_FILE_ERROR, "log/error.log") == 0, "LOG_FILE_ERROR points at the error log");
-
-	// The ".~" suffix is the shared memory placeholder; changing it orphans the running shm segments
-	check_true(strcmp(VAR_ARTICLE_BLOCK_SHM, "var/article_block_shm.~") == 0, "VAR_ARTICLE_BLOCK_SHM has the shm suffix");
-	check_true(strcmp(VAR_SECTION_LIST_SHM, "var/section_list_shm.~") == 0, "VAR_SECTION_LIST_SHM has the shm suffix");
-	check_true(strcmp(VAR_TRIE_DICT_SHM, "var/trie_dict_shm.~") == 0, "VAR_TRIE_DICT_SHM has the shm suffix");
-	check_true(strcmp(VAR_USER_LIST_SHM, "var/user_list_shm.~") == 0, "VAR_USER_LIST_SHM has the shm suffix");
-	check_true(strcmp(VAR_MAIL_UNREAD_SHM, "var/mail_unread_shm.~") == 0, "VAR_MAIL_UNREAD_SHM has the shm suffix");
-
 	section_report(3);
 }
 
@@ -167,8 +165,6 @@ static void test_instance_lock(void)
 	int held_pipe[2];
 	int go_pipe[2];
 	int fd;
-
-	check_true(strcmp(VAR_BBSD_LOCK, "var/bbsd.lock") == 0, "VAR_BBSD_LOCK stays inside the install directory");
 
 	check_int(bbsd_instance_lock(NULL), -1, "bbsd_instance_lock(NULL)");
 	check_int(errno, EINVAL, "bbsd_instance_lock(NULL) reports EINVAL");
@@ -275,6 +271,166 @@ static void test_instance_lock(void)
 	section_report(5);
 }
 
+// The install-tree seed only fills a data directory that has no copy yet
+static void test_paths_seed(void)
+{
+	printf("Testing #6 ...\n");
+
+	static const char PATHS_DIR[] = "~test_common.paths";
+	struct stat sb;
+	ssize_t rwret;
+	char buf[64];
+	int fd;
+	int ok;
+
+	if (mkdir(PATHS_DIR, 0755) != 0 && errno != EEXIST)
+	{
+		printf("mkdir(%s) error (%d), skipping the seed checks\n", PATHS_DIR, errno);
+		section_report(6);
+		return;
+	}
+	if (chdir(PATHS_DIR) != 0)
+	{
+		printf("chdir(%s) error, skipping the seed checks\n", PATHS_DIR);
+		section_report(6);
+		return;
+	}
+
+	ok = mkdir("data", 0755) == 0 || errno == EEXIST;
+	if ((fd = open("data/welcome.txt", O_WRONLY | O_CREAT | O_TRUNC, 0644)) >= 0)
+	{
+		rwret = write(fd, "welcome\n", 8);
+		(void)rwret;
+		close(fd);
+	}
+	else
+	{
+		ok = 0;
+	}
+	if ((fd = open("data/welcome.txt" FILE_VARIANT_SUFFIX, O_WRONLY | O_CREAT | O_TRUNC, 0644)) >= 0)
+	{
+		rwret = write(fd, "wide\n", 5);
+		(void)rwret;
+		close(fd);
+	}
+	else
+	{
+		ok = 0;
+	}
+	check_true(ok, "the fixture screens were written");
+
+	if (!ok)
+	{
+		goto cleanup;
+	}
+
+	// src/common.c carries no initializers: paths_init() is what fills every relocatable path
+	check_true(CONF_BBSD[0] == '\0' && LOG_FILE_INFO[0] == '\0' && DATA_WELCOME[0] == '\0' && VAR_ARTICLE_BLOCK_SHM[0] == '\0',
+			"the path globals are empty before paths_init()");
+
+	// The default directories reproduce the install layout, so every rebased string matches the shipped tree;
+	// the names live only in the relocation tables, so a typo would break deployment without a compile error
+	check_int(paths_init(), 0, "paths_init() with the default directories");
+	check_true(stat("var/data", &sb) == 0 && S_ISDIR(sb.st_mode), "paths_init() creates <data_dir>/data");
+
+	fd = open("var/data/welcome.txt", O_RDONLY);
+	check_true(fd >= 0, "the shipped screen was seeded into the data directory");
+	if (fd >= 0)
+	{
+		rwret = read(fd, buf, sizeof(buf));
+		check_true(rwret == 8 && memcmp(buf, "welcome\n", 8) == 0, "the seed keeps the shipped content");
+		close(fd);
+	}
+
+	check_true(access("var/data/welcome.txt" FILE_VARIANT_SUFFIX, F_OK) == 0, "the .eaw variant is seeded too");
+	check_true(access("var/data/goodbye.txt", F_OK) == -1 && errno == ENOENT,
+			"a screen the install tree does not ship is not faked");
+
+	check_true(strcmp(DATA_WELCOME, "var/data/welcome.txt") == 0, "DATA_WELCOME points at the seeded copy");
+
+	// config/ and var/ generated files, rebased with the names from the tables
+	check_true(strcmp(CONF_BBSD, "conf/bbsd.conf") == 0, "CONF_BBSD points at the daemon configuration");
+	check_true(strcmp(CONF_BBSNET, "conf/bbsnet.conf") == 0, "CONF_BBSNET points at the bbsnet configuration");
+	check_true(strcmp(CONF_BWF, "conf/badwords.conf") == 0, "CONF_BWF points at the bad-word filter");
+	check_true(strcmp(CONF_DENY_REG, "conf/deny_reg.conf") == 0, "CONF_DENY_REG points at the deny-reg configuration");
+	check_true(strcmp(SSH_HOST_RSA_KEY_FILE, "conf/ssh_host_rsa_key") == 0, "SSH_HOST_RSA_KEY_FILE points at the RSA host key");
+	check_true(strcmp(SSH_HOST_ED25519_KEY_FILE, "conf/ssh_host_ed25519_key") == 0, "SSH_HOST_ED25519_KEY_FILE points at the ed25519 host key");
+	check_true(strcmp(SSH_HOST_ECDSA_KEY_FILE, "conf/ssh_host_ecdsa_key") == 0, "SSH_HOST_ECDSA_KEY_FILE points at the ECDSA host key");
+	check_true(strcmp(CONF_MENU, "var/menu_merged.conf") == 0, "CONF_MENU points at the merged menu");
+	check_true(strcmp(CONF_TOP10_MENU, "var/bbs_top_menu.conf") == 0, "CONF_TOP10_MENU points at the top-10 menu");
+	check_true(strcmp(SSH_KNOWN_HOSTS_FILE, "var/known_hosts") == 0, "SSH_KNOWN_HOSTS_FILE points at the known hosts file");
+	check_true(strcmp(VAR_BBS_TOP, "var/bbs_top.txt") == 0, "VAR_BBS_TOP points at the top list file");
+	check_true(strcmp(VAR_ARTICLE_CACHE_DIR, "var/articles") == 0, "VAR_ARTICLE_CACHE_DIR points at the article cache");
+	check_true(strcmp(VAR_EDIT_TEMP_DIR, "var/edit_temp") == 0, "VAR_EDIT_TEMP_DIR points at the editor temp dir");
+	check_true(strcmp(VAR_GEN_EX_MENU_DIR, "var/gen_ex") == 0, "VAR_GEN_EX_MENU_DIR points at the generated menu dir");
+	check_true(strcmp(VAR_SECTION_AID_LOC_DIR, "var/section_aid_loc") == 0, "VAR_SECTION_AID_LOC_DIR points at the aid locator dir");
+	check_true(strcmp(VAR_BBSD_LOCK, "var/bbsd.lock") == 0, "VAR_BBSD_LOCK stays inside the data directory");
+
+	// The ".~" suffix is the shared memory placeholder; changing it orphans the running shm segments
+	check_true(strcmp(VAR_ARTICLE_BLOCK_SHM, "var/article_block_shm.~") == 0, "VAR_ARTICLE_BLOCK_SHM has the shm suffix");
+	check_true(strcmp(VAR_SECTION_LIST_SHM, "var/section_list_shm.~") == 0, "VAR_SECTION_LIST_SHM has the shm suffix");
+	check_true(strcmp(VAR_TRIE_DICT_SHM, "var/trie_dict_shm.~") == 0, "VAR_TRIE_DICT_SHM has the shm suffix");
+	check_true(strcmp(VAR_USER_LIST_SHM, "var/user_list_shm.~") == 0, "VAR_USER_LIST_SHM has the shm suffix");
+	check_true(strcmp(VAR_MAIL_UNREAD_SHM, "var/mail_unread_shm.~") == 0, "VAR_MAIL_UNREAD_SHM has the shm suffix");
+	check_true(strcmp(VAR_TRIE_DICT_SHM_INNBBSD, "var/trie_dict_shm_innbbsd.~") == 0, "VAR_TRIE_DICT_SHM_INNBBSD has the shm suffix");
+
+	check_true(strcmp(LOG_FILE_INFO, "log/bbsd.log") == 0, "LOG_FILE_INFO is built from the log directory");
+	check_true(strcmp(LOG_FILE_ERROR, "log/error.log") == 0, "LOG_FILE_ERROR is built from the log directory");
+
+	// --log-dir rebases the names but keeps them, and the directory is created for log_begin()
+	snprintf(BBS_log_dir, FILE_PATH_LEN, "logs_seed");
+	check_int(paths_init(), 0, "paths_init() with a custom log directory");
+	check_true(stat("logs_seed", &sb) == 0 && S_ISDIR(sb.st_mode), "paths_init() creates <log-dir>");
+	check_true(strcmp(LOG_FILE_INFO, "logs_seed/bbsd.log") == 0, "LOG_FILE_INFO is rebased with its name kept");
+	check_true(strcmp(LOG_FILE_ERROR, "logs_seed/error.log") == 0, "LOG_FILE_ERROR is rebased with its name kept");
+
+	snprintf(BBS_log_dir, FILE_PATH_LEN, "log");
+	check_int(paths_init(), 0, "paths_init() back on the default log directory");
+	check_true(strcmp(LOG_FILE_INFO, "log/bbsd.log") == 0, "LOG_FILE_INFO returns to its default");
+	rmdir("logs_seed");
+
+	// The runtime copy wins: an edit must survive the next start even if the shipped file looks newer
+	if ((fd = open("var/data/welcome.txt", O_WRONLY | O_TRUNC)) >= 0)
+	{
+		rwret = write(fd, "edited\n", 7);
+		(void)rwret;
+		close(fd);
+	}
+	if ((fd = open("data/welcome.txt", O_WRONLY | O_TRUNC)) >= 0)
+	{
+		rwret = write(fd, "shipped again\n", 14);
+		(void)rwret;
+		close(fd);
+	}
+
+	check_int(paths_init(), 0, "paths_init() again on an existing data directory");
+
+	fd = open("var/data/welcome.txt", O_RDONLY);
+	if (fd >= 0)
+	{
+		rwret = read(fd, buf, sizeof(buf));
+		check_true(rwret == 7 && memcmp(buf, "edited\n", 7) == 0, "a second pass does not overwrite the runtime copy");
+		close(fd);
+	}
+	else
+	{
+		check_true(0, "the runtime copy is still readable");
+	}
+
+cleanup:
+	unlink("var/data/welcome.txt");
+	unlink("var/data/welcome.txt" FILE_VARIANT_SUFFIX);
+	rmdir("var/data");
+	rmdir("var");
+	unlink("data/welcome.txt");
+	unlink("data/welcome.txt" FILE_VARIANT_SUFFIX);
+	rmdir("data");
+	chdir("..");
+	rmdir(PATHS_DIR);
+
+	section_report(6);
+}
+
 int main(void)
 {
 	test_signal_handlers();
@@ -282,6 +438,7 @@ int main(void)
 	test_strings();
 	test_startup_data_files();
 	test_instance_lock();
+	test_paths_seed();
 
 	if (failed_count > 0)
 	{

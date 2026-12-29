@@ -33,27 +33,35 @@ struct arg_option_t
 	const char *short_arg;
 	const char *long_arg;
 	const char *description;
-	void (*handler)(void);
+	int takes_value;
+	void (*handler)(const char *value);
 };
 
-static void arg_foreground(void);
-static void arg_check(void);
-static void arg_display_log(void);
-static void arg_display_error_log(void);
-static void arg_help(void);
-static void arg_version(void);
-static void arg_compile_info(void);
+static void arg_foreground(const char *value);
+static void arg_check(const char *value);
+static void arg_display_log(const char *value);
+static void arg_display_error_log(const char *value);
+static void arg_help(const char *value);
+static void arg_version(const char *value);
+static void arg_compile_info(const char *value);
+static void arg_config_dir(const char *value);
+static void arg_data_dir(const char *value);
+static void arg_log_dir(const char *value);
+static void arg_error(void);
 
 // A small table of its own, deliberately not shared with main.c: the two
 // binaries stay independent, each with its own version and compile config.
 static const struct arg_option_t arg_options[] = {
-	{"-f", "--foreground", "Run in foreground", arg_foreground},
-	{"-h", "--help", "Display help message", arg_help},
-	{"-v", "--version", "Display version information", arg_version},
-	{NULL, "--check", "Validate configuration and database, then exit", arg_check},
-	{NULL, "--display-log", "Display standard log information", arg_display_log},
-	{NULL, "--display-error-log", "Display error log information", arg_display_error_log},
-	{"-C", "--compile-config", "Display compile configuration", arg_compile_info}};
+	{"-f", "--foreground", "Run in foreground", 0, arg_foreground},
+	{"-h", "--help", "Display help message", 0, arg_help},
+	{"-v", "--version", "Display version information", 0, arg_version},
+	{NULL, "--check", "Validate configuration and database, then exit", 0, arg_check},
+	{NULL, "--display-log", "Display standard log information", 0, arg_display_log},
+	{NULL, "--display-error-log", "Display error log information", 0, arg_display_error_log},
+	{"-C", "--compile-config", "Display compile configuration", 0, arg_compile_info},
+	{NULL, "--config-dir", "Configuration directory [conf]", 1, arg_config_dir},
+	{NULL, "--data-dir", "Data directory [var]", 1, arg_data_dir},
+	{NULL, "--log-dir", "Log directory [log]", 1, arg_log_dir}};
 
 static const int arg_options_count = (int)(sizeof(arg_options) / sizeof(arg_options[0]));
 
@@ -61,9 +69,6 @@ static int daemon_service = 1;
 static int check_only = 0;
 static int std_log_redir = 0;
 static int error_log_redir = 0;
-
-static const char LOG_FILE_INNBBSD_INFO[] = "log/innbbsd.log";
-static const char LOG_FILE_INNBBSD_ERROR[] = "log/innbbsd_error.log";
 
 #if defined(__x86_64__)
 #define INNBBSD_BUILD_ARCH "x86_64"
@@ -75,34 +80,38 @@ static const char LOG_FILE_INNBBSD_ERROR[] = "log/innbbsd_error.log";
 
 static const char INNBBSD_APP_INFO[] = "innbbsd " INNBBSD_VERSION " build (" INNBBSD_BUILD_ARCH ") on " __DATE__ " " __TIME__;
 
-// Its own shm: trie_dict_init() unlinks and recreates the object, so sharing
-// bbsd's VAR_TRIE_DICT_SHM would wipe the daemon's tag/word dictionaries.
-static const char VAR_TRIE_DICT_SHM_INNBBSD[] = "var/trie_dict_shm_innbbsd.~";
-
-static void arg_foreground(void)
+static void arg_foreground(const char *value)
 {
+	(void)value;
+
 	daemon_service = 0;
 }
 
-static void arg_check(void)
+static void arg_check(const char *value)
 {
+	(void)value;
+
 	check_only = 1;
 	daemon_service = 0; // a check must run in the foreground so its status is ours
 }
 
-static void arg_display_log(void)
+static void arg_display_log(const char *value)
 {
+	(void)value;
+
 	std_log_redir = 1;
 }
 
-static void arg_display_error_log(void)
+static void arg_display_error_log(const char *value)
 {
+	(void)value;
+
 	error_log_redir = 1;
 }
 
 static void arg_usage(void)
 {
-	fprintf(stderr, "Usage: innbbsd [-fhvC] [--check] [--display-log] [--display-error-log]\n\n");
+	fprintf(stderr, "Usage: innbbsd [-fhvC] [--check] [--display-log] [--display-error-log] [--config-dir DIR] [--data-dir DIR] [--log-dir DIR]\n\n");
 
 	for (int i = 0; i < arg_options_count; i++)
 	{
@@ -117,23 +126,29 @@ static void arg_usage(void)
 	fprintf(stderr, "\n    If meet any bug, please report to <leaflet@leafok.com>\n\n");
 }
 
-static void arg_help(void)
+static void arg_help(const char *value)
 {
+	(void)value;
+
 	arg_usage();
 
 	exit(0);
 }
 
-static void arg_version(void)
+static void arg_version(const char *value)
 {
+	(void)value;
+
 	fprintf(stderr, "%s\n", INNBBSD_APP_INFO);
 	fprintf(stderr, "%s\n", COPYRIGHT_INFO);
 
 	exit(0);
 }
 
-static void arg_compile_info(void)
+static void arg_compile_info(const char *value)
 {
+	(void)value;
+
 	fprintf(stderr, "%s\n"
 					"--enable-shared\t\t[%s]\n"
 					"--enable-systemd\t[%s]\n"
@@ -175,6 +190,31 @@ static void arg_compile_info(void)
 	);
 
 	exit(0);
+}
+
+static void arg_dir_set(char *dst, const char *value)
+{
+	if (value == NULL || value[0] == '\0' || strlen(value) >= FILE_PATH_LEN)
+	{
+		arg_error();
+	}
+
+	snprintf(dst, FILE_PATH_LEN, "%s", value);
+}
+
+static void arg_config_dir(const char *value)
+{
+	arg_dir_set(BBS_config_dir, value);
+}
+
+static void arg_data_dir(const char *value)
+{
+	arg_dir_set(BBS_data_dir, value);
+}
+
+static void arg_log_dir(const char *value)
+{
+	arg_dir_set(BBS_log_dir, value);
 }
 
 static void arg_error(void)
@@ -279,7 +319,8 @@ int main(int argc, char *argv[])
 			if ((arg_options[j].short_arg != NULL && strcmp(argv[i], arg_options[j].short_arg) == 0) ||
 				(arg_options[j].long_arg != NULL && strcmp(argv[i], arg_options[j].long_arg) == 0))
 			{
-				arg_options[j].handler();
+				// A value-taking option consumes the next argument as its directory
+				arg_options[j].handler(arg_options[j].takes_value ? argv[++i] : NULL);
 				break;
 			}
 		}
@@ -328,6 +369,13 @@ int main(int argc, char *argv[])
 
 	fprintf(stderr, "%s\n", INNBBSD_APP_INFO);
 
+	// Rebase the conf/, var/ and log/ paths onto the directories given on the command line, after the
+	// chdir to the install root and before log_begin() opens the relocated files
+	if (paths_init() < 0)
+	{
+		return 1;
+	}
+
 	if (log_begin(LOG_FILE_INNBBSD_INFO, LOG_FILE_INNBBSD_ERROR) < 0)
 	{
 		return 1;
@@ -343,6 +391,8 @@ int main(int argc, char *argv[])
 	}
 
 	log_common("Starting %s", INNBBSD_APP_INFO);
+	log_common("Configuration directory %s, data directory %s, log directory %s",
+			   BBS_config_dir, BBS_data_dir, BBS_log_dir);
 
 	if (load_conf(CONF_BBSD) < 0)
 	{

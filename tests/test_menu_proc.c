@@ -539,12 +539,25 @@ static void reset_state(void)
 	BBS_priv.level = P_USER;
 }
 
+// bbsd fills these in with paths_init(); this tester links common.c but never runs it, so it pins
+// the install-layout screen names the handlers pass to the display stub
+static void path_stubs_set(void)
+{
+	snprintf(DATA_EULA, FILE_PATH_LEN, "data/eula.txt");
+	snprintf(DATA_LICENSE, FILE_PATH_LEN, "data/license.txt");
+	snprintf(DATA_COPYRIGHT, FILE_PATH_LEN, "data/copyright.txt");
+	snprintf(DATA_VERSION, FILE_PATH_LEN, "data/version.txt");
+	snprintf(DATA_READER_HELP, FILE_PATH_LEN, "data/reader_help.txt");
+}
+
 int main(int argc, char *argv[])
 {
 	MENU_ITEM item;
 
 	(void)argc;
 	(void)argv;
+
+	path_stubs_set();
 
 	if (log_begin("~test_menu_proc.log", "~test_menu_proc_error.log") < 0)
 	{

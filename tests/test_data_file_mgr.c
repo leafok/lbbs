@@ -245,8 +245,14 @@ int get_data(int row, int col, char *prompt, char *buffer, int buffer_length, in
 	return 0;
 }
 
-static const char USER_FILE[] = "data/article_help.txt.user";
-static const char BASE_FILE[] = "data/article_help.txt";
+static const char DATA_FILE[] = "data/article_help.txt";
+
+// The module opens data_file_list[] entries straight from common.c, which only paths_init() fills
+// in the daemon; this tester pins the one entry its cases drive
+static void path_stubs_set(void)
+{
+	snprintf(DATA_ARTICLE_HELP, FILE_PATH_LEN, "%s", DATA_FILE);
+}
 
 static int write_file(const char *path, const char *content)
 {
@@ -287,8 +293,7 @@ static int read_file(const char *path, char *buf, size_t buf_len)
 
 static void remove_files(void)
 {
-	unlink(USER_FILE);
-	unlink(BASE_FILE);
+	unlink(DATA_FILE);
 }
 
 int main(void)
@@ -314,6 +319,8 @@ int main(void)
 
 		return -1;
 	}
+
+	path_stubs_set();
 
 	if (log_begin("~test_data_file_mgr.log", "~test_data_file_mgr_error.log") < 0)
 	{
@@ -341,76 +348,73 @@ int main(void)
 		return -1;
 	}
 
-	// #1: the save writes what the editor serializes — the regression that made it write nothing
+	// #1: the save writes what the editor serializes - the regression that made it write nothing
 	printf("Testing #1 ...\n");
 	remove_files();
-	write_file(USER_FILE, "hello\n");
+	write_file(DATA_FILE, "hello\n");
 	reset_keys();
 	push_key('X');
 	push_key(Ctrl('W'));
 	push_key('S');
 	ret = data_file_mgr(NULL);
 	check_int(ret, REDRAW, "data_file_mgr() returns REDRAW after a save");
-	read_file(USER_FILE, content, sizeof(content));
-	check_str(content, "Xhello\n", "the edited text is written to the .user copy");
-	read_file(BASE_FILE, content, sizeof(content));
-	check_str(content, "Xhello\n", "the edited text is written to the base file");
+	read_file(DATA_FILE, content, sizeof(content));
+	check_str(content, "Xhello\n", "the edited text is written to the data file");
 	section_report(1);
 
-	// #2: cancel leaves both copies untouched
+	// #2: cancel leaves the file untouched
 	printf("Testing #2 ...\n");
 	remove_files();
-	write_file(USER_FILE, "hello\n");
+	write_file(DATA_FILE, "hello\n");
 	reset_keys();
 	push_key(Ctrl('W'));
 	push_key('C');
 	ret = data_file_mgr(NULL);
 	check_int(ret, REDRAW, "data_file_mgr() returns REDRAW after a cancel");
-	read_file(USER_FILE, content, sizeof(content));
-	check_str(content, "hello\n", "the cancel leaves the .user copy alone");
-	check_int(read_file(BASE_FILE, content, sizeof(content)), -1, "the cancel creates no base file");
+	read_file(DATA_FILE, content, sizeof(content));
+	check_str(content, "hello\n", "the cancel leaves the data file alone");
 	section_report(2);
 
 	// #3: an invalid file number is refused before anything is opened
 	printf("Testing #3 ...\n");
 	remove_files();
-	write_file(USER_FILE, "hello\n");
+	write_file(DATA_FILE, "hello\n");
 	file_index = "12";
 	reset_keys();
 	ret = data_file_mgr(NULL);
 	check_int(ret, REDRAW, "data_file_mgr() returns REDRAW for an invalid file number");
-	read_file(USER_FILE, content, sizeof(content));
-	check_str(content, "hello\n", "an invalid file number leaves the .user copy alone");
+	read_file(DATA_FILE, content, sizeof(content));
+	check_str(content, "hello\n", "an invalid file number leaves the data file alone");
 	file_index = "5";
 	section_report(3);
 
 	// #4: a shutdown never saves
 	printf("Testing #4 ...\n");
 	remove_files();
-	write_file(USER_FILE, "hello\n");
+	write_file(DATA_FILE, "hello\n");
 	SYS_server_exit = 1;
 	reset_keys();
 	ret = data_file_mgr(NULL);
 	check_int(ret, REDRAW, "data_file_mgr() returns REDRAW on shutdown");
-	read_file(USER_FILE, content, sizeof(content));
-	check_str(content, "hello\n", "a shutdown leaves the .user copy alone");
+	read_file(DATA_FILE, content, sizeof(content));
+	check_str(content, "hello\n", "a shutdown leaves the data file alone");
 	SYS_server_exit = 0;
 	section_report(4);
 
 	// #5: index zero is refused as negative after subtracting one
 	printf("Testing #5 ...\n");
 	remove_files();
-	write_file(USER_FILE, "hello\n");
+	write_file(DATA_FILE, "hello\n");
 	file_index = "0";
 	reset_keys();
 	ret = data_file_mgr(NULL);
 	check_int(ret, REDRAW, "data_file_mgr() returns REDRAW for index 0");
-	read_file(USER_FILE, content, sizeof(content));
+	read_file(DATA_FILE, content, sizeof(content));
 	check_str(content, "hello\n", "index 0 leaves the file untouched");
 	file_index = "5";
 	section_report(5);
 
-	// #6: neither the .user copy nor the base file exists
+	// #6: the data file does not exist
 	printf("Testing #6 ...\n");
 	remove_files();
 	reset_keys();
@@ -418,109 +422,84 @@ int main(void)
 	check_int(ret, REDRAW, "missing data file still returns REDRAW");
 	section_report(6);
 
-	// #7: the base-file write fails after the .user copy was written
-	if (access("/dev/full", W_OK) == 0)
+	// #7: a read-only data file cannot be saved over
+	printf("Testing #7 ...\n");
+	remove_files();
+	write_file(DATA_FILE, "hello\n");
+	if (chmod(DATA_FILE, 0444) == 0)
 	{
-		printf("Testing #7 ...\n");
-		remove_files();
-		write_file(USER_FILE, "hello\n");
-		if (symlink("/dev/full", BASE_FILE) == 0)
-		{
-			reset_keys();
-			push_key('S');
-			ret = data_file_mgr(NULL);
-			check_int(ret, REDRAW, "base write failure returns REDRAW");
-			read_file(USER_FILE, content, sizeof(content));
-			check_str(content, "hello\n", ".user copy survives base write failure");
-			unlink(BASE_FILE);
-		}
-		section_report(7);
+		reset_keys();
+		push_key(Ctrl('X'));
+		push_key('S');
+		ret = data_file_mgr(NULL);
+		check_int(ret, REDRAW, "read-only data file save returns REDRAW");
+		read_file(DATA_FILE, content, sizeof(content));
+		check_str(content, "hello\n", "read-only data file is preserved");
+		chmod(DATA_FILE, 0644);
 	}
+	section_report(7);
 
-	// #8: the base copy cannot be opened for writing
+	// #8: a directory where the data file should be
 	printf("Testing #8 ...\n");
 	remove_files();
-	if (mkdir(BASE_FILE, 0755) == 0)
+	if (mkdir(DATA_FILE, 0755) == 0)
 	{
-		write_file(USER_FILE, "hello\n");
 		reset_keys();
 		push_key('S');
 		ret = data_file_mgr(NULL);
-		check_int(ret, REDRAW, "base open failure returns REDRAW");
-		read_file(USER_FILE, content, sizeof(content));
-		check_str(content, "hello\n", ".user copy survives base open failure");
-		rmdir(BASE_FILE);
+		check_int(ret, REDRAW, "directory data path returns REDRAW");
+		rmdir(DATA_FILE);
 	}
 	section_report(8);
 
-	// #9: only the base file exists, so the editor opens that copy
+	// #9: an unmodified save rewrites the same content
 	printf("Testing #9 ...\n");
 	remove_files();
-	write_file(BASE_FILE, "base\n");
+	write_file(DATA_FILE, "base\n");
 	reset_keys();
 	push_key(Ctrl('X'));
 	push_key('S');
 	ret = data_file_mgr(NULL);
-	check_int(ret, REDRAW, "base-only file still saves");
-	read_file(USER_FILE, content, sizeof(content));
-	check_str(content, "base\n", "base-only load creates and saves the .user copy");
-	read_file(BASE_FILE, content, sizeof(content));
-	check_str(content, "base\n", "base-only load preserves the base file");
+	check_int(ret, REDRAW, "unmodified file still saves");
+	read_file(DATA_FILE, content, sizeof(content));
+	check_str(content, "base\n", "the save preserves the untouched text");
 	section_report(9);
 
 	// #10: an empty file cannot be mapped and is refused without touching it
 	printf("Testing #10 ...\n");
 	remove_files();
-	write_file(USER_FILE, "");
+	write_file(DATA_FILE, "");
 	reset_keys();
 	push_key('S');
 	ret = data_file_mgr(NULL);
 	check_int(ret, REDRAW, "empty file still returns REDRAW");
-	read_file(USER_FILE, content, sizeof(content));
+	read_file(DATA_FILE, content, sizeof(content));
 	check_str(content, "", "empty file is left empty");
 	section_report(10);
 
 	// #11: an invalid key re-prompts; timeout exits without saving
 	printf("Testing #11 ...\n");
 	remove_files();
-	write_file(USER_FILE, "hello\n");
+	write_file(DATA_FILE, "hello\n");
 	reset_keys();
 	push_key(Ctrl('X'));
 	push_key('?');
 	push_key('S');
 	ret = data_file_mgr(NULL);
 	check_int(ret, REDRAW, "invalid key then save returns REDRAW");
-	read_file(USER_FILE, content, sizeof(content));
+	read_file(DATA_FILE, content, sizeof(content));
 	check_str(content, "hello\n", "invalid key preserves the text before save");
 
 	remove_files();
-	write_file(USER_FILE, "hello\n");
+	write_file(DATA_FILE, "hello\n");
 	reset_keys();
 	push_key(Ctrl('X'));
 	push_key(KEY_TIMEOUT);
 	ret = data_file_mgr(NULL);
 	check_int(ret, REDRAW, "timeout returns REDRAW");
-	read_file(USER_FILE, content, sizeof(content));
-	check_str(content, "hello\n", "timeout leaves the .user copy alone");
+	read_file(DATA_FILE, content, sizeof(content));
+	check_str(content, "hello\n", "timeout leaves the data file alone");
 	section_report(11);
-
-	// #12: the .user copy cannot be opened for writing
-	printf("Testing #12 ...\n");
-	remove_files();
-	write_file(USER_FILE, "hello\n");
-	if (chmod(USER_FILE, 0444) == 0)
-	{
-		reset_keys();
-		push_key(Ctrl('X'));
-		push_key('S');
-		ret = data_file_mgr(NULL);
-		check_int(ret, REDRAW, "read-only .user save returns REDRAW");
-		read_file(USER_FILE, content, sizeof(content));
-		check_str(content, "hello\n", "read-only .user copy is preserved");
-		check_int(read_file(BASE_FILE, content, sizeof(content)), -1, "read-only .user save creates no base file");
-		chmod(USER_FILE, 0644);
-	}
-	section_report(12);
 
 	remove_files();
 	rmdir("data");

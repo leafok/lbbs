@@ -82,10 +82,10 @@ int BBS_editor_scroll_region = 0;
 // The recovery files are named after the logged-in user; empty keeps every test off the disk
 char BBS_username[BBS_username_max_len + 1] = "";
 
-const char DATA_EDITOR_HELP[] = "data/editor_help.txt";
-const char VAR_EDIT_TEMP_DIR[] = "var/edit_temp";
-const char DATA_ARTICLE_HELP[] = "data/article_help.txt";
-const char DATA_READER_HELP[] = "data/reader_help.txt";
+char DATA_EDITOR_HELP[] = "data/editor_help.txt";
+char VAR_EDIT_TEMP_DIR[] = "var/edit_temp";
+char DATA_ARTICLE_HELP[] = "data/article_help.txt";
+char DATA_READER_HELP[] = "data/reader_help.txt";
 
 // Backing file of the LML tag dictionary, removed when the suite ends
 static const char TRIE_SHM_FILE[] = "~test_editor_trie.dat";

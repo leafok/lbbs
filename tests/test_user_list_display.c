@@ -48,7 +48,7 @@ int screen_cols = 80;
 volatile int SYS_server_exit = 0;
 time_t BBS_last_access_tm = 0;
 char BBS_name[BBS_name_max_len + 1] = "TestBBS";
-const char DATA_USER_HELP[] = "data/user_help.txt";
+char DATA_USER_HELP[] = "data/user_help.txt";
 
 int mail_compose_to_user(int32_t uid)
 {

@@ -47,49 +47,64 @@ extern const char APP_INFO[];
 extern const char COPYRIGHT_INFO[];
 
 // Enviroment
-extern const char CONF_BBSD[];
-extern const char CONF_MENU[];
-extern const char CONF_BBSNET[];
-extern const char CONF_BWF[];
-extern const char CONF_DENY_REG[];
-extern const char CONF_TOP10_MENU[];
-extern const char SSH_HOST_RSA_KEY_FILE[];
-extern const char SSH_HOST_ED25519_KEY_FILE[];
-extern const char SSH_HOST_ECDSA_KEY_FILE[];
-extern const char SSH_KNOWN_HOSTS_FILE[];
+extern char CONF_BBSD[];
+extern char CONF_MENU[];
+extern char CONF_BBSNET[];
+extern char CONF_BWF[];
+extern char CONF_DENY_REG[];
+extern char CONF_TOP10_MENU[];
+extern char SSH_HOST_RSA_KEY_FILE[];
+extern char SSH_HOST_ED25519_KEY_FILE[];
+extern char SSH_HOST_ECDSA_KEY_FILE[];
+extern char SSH_KNOWN_HOSTS_FILE[];
 
-extern const char LOG_FILE_INFO[];
-extern const char LOG_FILE_ERROR[];
+extern char LOG_FILE_INFO[FILE_PATH_LEN];
+extern char LOG_FILE_ERROR[FILE_PATH_LEN];
+extern char LOG_FILE_INNBBSD_INFO[FILE_PATH_LEN];
+extern char LOG_FILE_INNBBSD_ERROR[FILE_PATH_LEN];
 
-extern const char DATA_WELCOME[];
-extern const char DATA_GOODBYE[];
-extern const char DATA_EULA[];
-extern const char DATA_LICENSE[];
-extern const char DATA_COPYRIGHT[];
-extern const char DATA_VERSION[];
-extern const char DATA_LOGIN_ERROR[];
-extern const char DATA_ACTIVE_BOARD[];
-extern const char DATA_ARTICLE_HELP[];
-extern const char DATA_READER_HELP[];
-extern const char DATA_USER_HELP[];
-extern const char DATA_MAIL_HELP[];
-extern const char DATA_EDITOR_HELP[];
+extern char DATA_WELCOME[];
+extern char DATA_GOODBYE[];
+extern char DATA_EULA[];
+extern char DATA_LICENSE[];
+extern char DATA_COPYRIGHT[];
+extern char DATA_VERSION[];
+extern char DATA_LOGIN_ERROR[];
+extern char DATA_ACTIVE_BOARD[];
+extern char DATA_ARTICLE_HELP[];
+extern char DATA_READER_HELP[];
+extern char DATA_USER_HELP[];
+extern char DATA_MAIL_HELP[];
+extern char DATA_EDITOR_HELP[];
 
-extern const char VAR_BBS_TOP[];
+extern char VAR_BBS_TOP[];
 
-extern const char VAR_ARTICLE_BLOCK_SHM[];
-extern const char VAR_SECTION_LIST_SHM[];
-extern const char VAR_TRIE_DICT_SHM[];
-extern const char VAR_USER_LIST_SHM[];
-extern const char VAR_MAIL_UNREAD_SHM[];
+extern char VAR_ARTICLE_BLOCK_SHM[];
+extern char VAR_SECTION_LIST_SHM[];
+extern char VAR_TRIE_DICT_SHM[];
+extern char VAR_USER_LIST_SHM[];
+extern char VAR_MAIL_UNREAD_SHM[];
+
+// Its own shm: trie_dict_init() unlinks and recreates the object, so sharing
+// VAR_TRIE_DICT_SHM would wipe bbsd's tag/word dictionaries
+extern char VAR_TRIE_DICT_SHM_INNBBSD[];
 
 // The lock that keeps one install directory to a single bbsd, see bbsd_instance_lock()
-extern const char VAR_BBSD_LOCK[];
+extern char VAR_BBSD_LOCK[];
 
-extern const char VAR_ARTICLE_CACHE_DIR[];
-extern const char VAR_EDIT_TEMP_DIR[];
-extern const char VAR_GEN_EX_MENU_DIR[];
-extern const char VAR_SECTION_AID_LOC_DIR[];
+extern char VAR_ARTICLE_CACHE_DIR[];
+extern char VAR_EDIT_TEMP_DIR[];
+extern char VAR_GEN_EX_MENU_DIR[];
+extern char VAR_SECTION_AID_LOC_DIR[];
+
+// Startup directories, settable with the bbsd and innbbsd --config-dir / --data-dir / --log-dir arguments
+extern char BBS_config_dir[FILE_PATH_LEN];
+extern char BBS_data_dir[FILE_PATH_LEN];
+extern char BBS_log_dir[FILE_PATH_LEN];
+
+// Point every relocatable path above at those directories and seed the editable data screens
+// under <data_dir>/data from the install tree. Returns 0, or -1 when the data directory is unusable
+extern int paths_init(void);
 
 // File loader
 extern const char *data_files_load_startup[];
