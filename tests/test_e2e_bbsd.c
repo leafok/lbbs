@@ -3028,6 +3028,8 @@ int main(int argc, char *argv[])
 	{
 		char eula_path[PATH_LEN_MAX];
 		char eula_bak[PATH_LEN_MAX];
+		char eula_var[PATH_LEN_MAX];
+		char eula_var_bak[PATH_LEN_MAX];
 		char refused_out[PATH_LEN_MAX];
 		char refused_buf[4096];
 		char err_buf[65536];
@@ -3036,9 +3038,14 @@ int main(int argc, char *argv[])
 		int reaped = 0;
 		long long deadline;
 
+		// The daemon stats the seeded copy at var/data/eula.txt, so moving only the shipped
+		// data/eula.txt aside would leave the started daemon's EULA in place
 		path_join(eula_path, sizeof(eula_path), path_data, "eula.txt");
 		path_join(eula_bak, sizeof(eula_bak), path_data, "eula.txt.bak");
+		path_join(eula_var, sizeof(eula_var), path_var, "data/eula.txt");
+		path_join(eula_var_bak, sizeof(eula_var_bak), path_var, "data/eula.txt.bak");
 		check_true(rename(eula_path, eula_bak) == 0, "EULA file is moved aside");
+		check_true(rename(eula_var, eula_var_bak) == 0, "seeded EULA copy is moved aside");
 		path_join(refused_out, sizeof(refused_out), path_log, "refused.out");
 		refused_pid = spawn_bbsd(path_bbsd, refused_out);
 		check_true(refused_pid > 0, "refusing bbsd forks");
@@ -3066,9 +3073,10 @@ int main(int argc, char *argv[])
 					   "startup refusal names the error log");
 			path_join(path_tmp, sizeof(path_tmp), path_log, "error.log");
 			(void)read_file_head(path_tmp, err_buf, sizeof(err_buf));
-			check_true(strstr(err_buf, "stat(data/eula.txt) error") != NULL,
+			check_true(strstr(err_buf, "stat(var/data/eula.txt) error") != NULL,
 					   "missing EULA is recorded in the error log");
 		}
+		check_true(rename(eula_var_bak, eula_var) == 0, "seeded EULA copy is restored");
 		check_true(rename(eula_bak, eula_path) == 0, "EULA file is restored");
 	}
 
