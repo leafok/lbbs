@@ -1493,7 +1493,7 @@ int main(int argc, char *argv[])
 
 		gen_argv[0] = "php";
 		gen_argv[1] = generator_path;
-		gen_argv[2] = path_menu;
+		gen_argv[2] = path_var;
 		gen_argv[3] = NULL;
 		if (run_command(gen_argv, out, sizeof(out), err, sizeof(err), &status) != 0)
 		{

@@ -4,12 +4,18 @@
  * Also writes the empty TOP10 placeholder files (bbs_top.txt and
  * bbs_top_menu.conf) required by bbsd in phpBB mode.
  *
- * Usage: LBBS_PHPBB_ROOT=/path/to/phpBB3 php gen_section_menu_phpbb.php [output]
+ * Usage: LBBS_PHPBB_ROOT=/path/to/phpBB3 php gen_section_menu_phpbb.php [data-dir]
  */
 
 if (!isset($_SERVER['argc']))
 {
 	echo "Invalid usage\n";
+	exit(-1);
+}
+
+if ($_SERVER['argc'] > 2 || ($_SERVER['argc'] == 2 && $_SERVER['argv'][1] === ''))
+{
+	echo "Usage: php gen_section_menu_phpbb.php [data-dir]\n";
 	exit(-1);
 }
 
@@ -20,7 +26,18 @@ if (!$worker || !is_file($worker))
 	$worker = realpath($lbbs_root . '/../lbbs-connector-phpbb/bin/lbbs-worker.php');
 }
 $phpbb_root = getenv('LBBS_PHPBB_ROOT');
-$output_path = isset($argv[1]) ? $argv[1] : $lbbs_root . '/var/menu_merged.conf';
+
+// The optional [data-dir] is the output directory of the generated files, default the tree's var/;
+// a relative name resolves against the repository root like the built-in path does
+if ($_SERVER['argc'] == 2)
+{
+	$data_dir = str_starts_with($_SERVER['argv'][1], '/') ? $_SERVER['argv'][1] : $lbbs_root . '/' . $_SERVER['argv'][1];
+}
+else
+{
+	$data_dir = $lbbs_root . '/var';
+}
+$output_path = $data_dir . '/menu_merged.conf';
 
 if (!$worker || !is_file($worker))
 {
@@ -36,6 +53,11 @@ if (!function_exists('mb_strlen'))
 {
 	fwrite(STDERR, "mbstring extension is required\n");
 	exit(-2);
+}
+if (!is_dir($data_dir) && !mkdir($data_dir, 0750, true))
+{
+	echo "mkdir($data_dir) error\n";
+	exit(-7);
 }
 
 function worker_request($worker, $phpbb_root, $request)
@@ -375,10 +397,9 @@ $top_menu = "#------------------------------------------------------------------
 	. $top_banner . "\n"
 	. "%\n";
 
-$var_dir = dirname($output_path);
 $outputs = array(
-	$var_dir . '/bbs_top.txt' => $top_text,
-	$var_dir . '/bbs_top_menu.conf' => $top_menu,
+	$data_dir . '/bbs_top.txt' => $top_text,
+	$data_dir . '/bbs_top_menu.conf' => $top_menu,
 	$output_path => $out,
 );
 foreach ($outputs as $path => $content)
