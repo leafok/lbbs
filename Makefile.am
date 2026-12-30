@@ -18,8 +18,7 @@ dist_lbbsconf_DATA = conf/bbsd.conf.default conf/bbsnet.conf.default conf/badwor
 
 # These are the seed material for <data-dir>/data: bbsd copies a screen there only when the runtime
 # copy does not exist yet, and the runtime copies are then maintained on the site, so an ordinary
-# install overwriting them here is harmless. That covers eula.txt too: the site copy and its mtime,
-# which is BBS_eula_tm, survive upgrades because bbsd never re-seeds it.
+# install overwriting them here is harmless
 lbsdatafiles = data/active_board.txt data/active_board.txt.eaw data/copyright.txt data/editor_help.txt data/editor_help.txt.eaw data/eula.txt data/goodbye.txt data/license.txt data/login_error.txt data/mail_help.txt data/mail_help.txt.eaw data/article_help.txt data/article_help.txt.eaw data/reader_help.txt data/reader_help.txt.eaw data/user_help.txt data/user_help.txt.eaw data/version.txt data/welcome.txt data/welcome.txt.eaw
 EXTRA_DIST += $(lbsdatafiles)
 
