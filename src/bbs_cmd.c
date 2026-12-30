@@ -18,6 +18,7 @@
 
 static const BBS_CMD bbs_cmd_list[] = {
 	{"LIST_SECTION", list_section},
+	{"UNAVAILABLE", feature_unavailable},
 	{"RunMBEM", exec_mbem},
 	{"EXITBBS", exit_bbs},
 	{"EULA", eula},

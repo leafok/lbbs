@@ -77,6 +77,7 @@ static void check_str(const char *actual, const char *expected, const char *what
 // is asked to do and hand back a scripted sequence of keystrokes.
 volatile int SYS_server_exit = 0;
 time_t BBS_last_access_tm = 0;
+int BBS_backend = BBS_backend_leafok;
 int BBS_editor_scroll_region = 0;
 // The recovery files are named after the logged-in user; empty keeps every test off the disk
 char BBS_username[BBS_username_max_len + 1] = "";
@@ -5788,6 +5789,32 @@ static void test_ansi_preview(void)
 	check_int(pager_start, 0, "#34 an empty document starts at its only line");
 	check_str(save_joined(p_ed, "typed after the preview"), "X", "#34 typing continues after the preview");
 	editor_data_cleanup(p_ed);
+
+	// Under the phpBB backend the editor keeps BBCode: the preview maps it to LML before
+	// rendering, so the colours and link annotation match what the reader will show
+	{
+		BBS_backend = BBS_backend_phpbb;
+		p_ed = editor_data_load("[b]bold[/b]\n[color=red]red[/color]\n[url=http://example.com]site[/url]");
+		check_true(p_ed != NULL, "#34 the phpBB preview fixture loads");
+		reset_keys();
+		reset_screen_log();
+		push_esc('P');
+		push_key(Ctrl('W'));
+		ret = editor_display(p_ed);
+		check_int(ret, Ctrl('W'), "#34 editor_display() exits after a phpBB preview");
+		check_int(pager_count, 1, "#34 phpBB ESC P enters the pager once");
+		check_true(strstr(pager_data, "\033[1mbold\033[22m") != NULL,
+				   "#34 phpBB BBCode bold is rendered to ANSI");
+		check_true(strstr(pager_data, "\033[1;31mred\033[m") != NULL,
+				   "#34 phpBB BBCode colour is rendered to ANSI");
+		check_true(strstr(pager_data, "[b]") == NULL && strstr(pager_data, "[color=") == NULL &&
+					   strstr(pager_data, "[url=") == NULL,
+				   "#34 phpBB BBCode tags do not reach the pager");
+		check_true(strstr(pager_data, "site（链接: http://example.com）") != NULL,
+				   "#34 phpBB BBCode URL is rendered via LML");
+		BBS_backend = BBS_backend_leafok;
+		editor_data_cleanup(p_ed);
+	}
 
 	// ANSI sequences take no columns in the preview layout: 8 bytes of sequence plus 78 columns of
 	// text is one line here, while the editor's own layout (which counts them) already wrapped it

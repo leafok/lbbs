@@ -2,7 +2,7 @@
 # Process this file with autoconf to produce a configure script.
 
 AC_PREREQ([2.69])
-AC_INIT([lbbs],[1.14.6])
+AC_INIT([lbbs],[1.15.0])
 AC_CONFIG_SRCDIR([src/])
 AC_CONFIG_HEADERS([config.h])
 AM_INIT_AUTOMAKE([foreign])
@@ -163,8 +163,10 @@ AC_CONFIG_FILES([Makefile
                  utils/Makefile
                  utils/game/Makefile
                  utils/innbbsd/Makefile
+                 utils/phpbb/Makefile
                  conf/lbbs.service
                  conf/lbbs-innbbsd.service
+                 conf/lbbs-phpbbd.service
                  conf/lbbs.logrotate])
 
 AC_OUTPUT

@@ -70,6 +70,7 @@ int screen_rows = SCREEN_ROWS;
 int screen_cols = SCREEN_COLS;
 time_t BBS_last_access_tm = 0;
 int BBS_editor_scroll_region = 0;
+int BBS_backend = BBS_backend_leafok;
 int KEY_ESC_arg = 0;
 
 void moveto(int row, int col)

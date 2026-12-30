@@ -6,7 +6,7 @@ DISTCHECK_CONFIGURE_FLAGS = --with-systemdsystemunitdir='$${sysconfdir}/systemd/
 # The docker inputs are listed one by one like the configuration templates below: an archive has to be able to
 # run the Docker installation section, and a directory entry would be copied with cp -fpR together with any local
 # file placed in it.
-EXTRA_DIST = README.md README.zh_CN.md INSTALL.md INSTALL.zh_CN.md ChangeLog.md ChangeLog.zh_CN.md Tutorial.md Tutorial.zh_CN.md LICENSE \
+EXTRA_DIST = README.md README.zh_CN.md INSTALL.md INSTALL.zh_CN.md ChangeLog.md ChangeLog.zh_CN.md Tutorial.md Tutorial.zh_CN.md PHPBB.md PHPBB.zh_CN.md LICENSE \
 	docker-compose.yml .dockerignore Dockerfile/dockerfile.bbsd Dockerfile/php.ini
 SUBDIRS = utils src tests
 
@@ -39,7 +39,8 @@ install-data-local:
 	@if test -n "$(SYSTEMD_UNIT_DIR)"; then \
 		install -d -m 755 $(DESTDIR)$(SYSTEMD_UNIT_DIR) && \
 		install -m 644 -p conf/lbbs.service $(DESTDIR)$(SYSTEMD_UNIT_DIR)/lbbs.service && \
-		install -m 644 -p conf/lbbs-innbbsd.service $(DESTDIR)$(SYSTEMD_UNIT_DIR)/lbbs-innbbsd.service; \
+		install -m 644 -p conf/lbbs-innbbsd.service $(DESTDIR)$(SYSTEMD_UNIT_DIR)/lbbs-innbbsd.service && \
+		install -m 644 -p conf/lbbs-phpbbd.service $(DESTDIR)$(SYSTEMD_UNIT_DIR)/lbbs-phpbbd.service; \
 	fi
 
 uninstall-local:
@@ -48,5 +49,5 @@ uninstall-local:
 		rm -f "$(DESTDIR)$(lbsdatadir)/`basename $$f`"; \
 	done
 	@if test -n "$(SYSTEMD_UNIT_DIR)"; then \
-		rm -f $(DESTDIR)$(SYSTEMD_UNIT_DIR)/lbbs.service $(DESTDIR)$(SYSTEMD_UNIT_DIR)/lbbs-innbbsd.service; \
+		rm -f $(DESTDIR)$(SYSTEMD_UNIT_DIR)/lbbs.service $(DESTDIR)$(SYSTEMD_UNIT_DIR)/lbbs-innbbsd.service $(DESTDIR)$(SYSTEMD_UNIT_DIR)/lbbs-phpbbd.service; \
 	fi

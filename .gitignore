@@ -68,8 +68,10 @@ lt_*.c
 conf/lbbs.logrotate
 conf/lbbs.service
 conf/lbbs-innbbsd.service
+conf/lbbs-phpbbd.service
 conf/lbbs.service~
 conf/lbbs-innbbsd.service~
+conf/lbbs-phpbbd.service~
 conf/lbbs.logrotate~
 
 # Runtime state and per-user config overrides
@@ -101,6 +103,7 @@ utils/conf/db_conn.conf.php
 # Installed daemon binary
 src/bbsd
 utils/innbbsd/innbbsd
+utils/phpbb/phpbbd
 
 # Test tree: only track sources; ignore build & runtime artifacts
 /tests/*
@@ -108,6 +111,7 @@ utils/innbbsd/innbbsd
 !/tests/test_*.c
 !/tests/test_*.sh
 !/tests/e2e_schema.sql
+!/tests/e2e_phpbb_helper.php
 !/tests/gcov_report.py
 !/tests/fuzz/
 

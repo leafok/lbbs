@@ -753,6 +753,13 @@ int show_top10_menu(void *param)
 	return 0;
 }
 
+int feature_unavailable(void *param)
+{
+	(void)param;
+
+	return REDRAW;
+}
+
 SECTION_LIST_POOL *p_section_list_pool = NULL;
 
 int article_cache_width_select(int cols)

@@ -31,6 +31,10 @@
 10. 支持 systemd 服务、logrotate 配置片段与 Docker 部署。
 11. 面向浏览器的 WebSocket 终端（`bbs_ws_port`，未配置时不开放），经站点的 `/wss` 路径接入；页面随 leafok_bbs 的 `term/` 目录提供。
 
+## phpBB 后端（POC）
+
+LBBS 也可以直接基于现有 phpBB 3.3.x 论坛提供服务，无需迁移数据。安装与配置、行为、限制与端到端测试见 [PHPBB.zh_CN.md](PHPBB.zh_CN.md)。
+
 ## 系统需求
 
 1. GNU C 编译器 (版本 13.3 或更高)
@@ -56,6 +60,7 @@ sudo make install
 ## 文档
 
 - 安装指南：[INSTALL.md](INSTALL.md)、[INSTALL.zh_CN.md](INSTALL.zh_CN.md)
+- phpBB 后端（POC）：[PHPBB.md](PHPBB.md)、[PHPBB.zh_CN.md](PHPBB.zh_CN.md)
 - 教程视频，涵盖安装过程与技术设计：[Tutorial.md](Tutorial.md)、[Tutorial.zh_CN.md](Tutorial.zh_CN.md)
 - 版本历史：[ChangeLog.md](ChangeLog.md)、[ChangeLog.zh_CN.md](ChangeLog.zh_CN.md)
 

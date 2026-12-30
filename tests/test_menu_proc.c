@@ -758,6 +758,62 @@ int main(int argc, char *argv[])
 		CHECK(shutdown_bbs(NULL) == REDRAW && kill_count == 1, "shutdown signal failure still returns REDRAW");
 	}
 
+	printf("Testing #8: phpBB feature availability ...\n");
+	BBS_backend = BBS_backend_phpbb;
+	reset_state();
+	memset(&item, 0, sizeof(item));
+	item.priv = 5;
+	item.level = P_USER;
+	setpriv(&BBS_priv, 5, S_LIST, 0);
+	CHECK(favor_section_filter(&item) == 0, "favorite filter hides sections when is_favor is clear");
+	{
+		static const struct
+		{
+			const char *name;
+			int (*fn)(void *);
+		} cases[] = {
+			{"view_ex_article", view_ex_article},
+			{"list_ex_section", list_ex_section},
+			{"show_top10_menu", show_top10_menu},
+			{"edit_intro", edit_intro},
+			{"edit_sign", edit_sign},
+			{"mail_inbox", mail_inbox},
+			{"mail_sent", mail_sent},
+			{"mail_reply_articles", mail_reply_articles},
+			{"mail_compose", mail_compose},
+		};
+		size_t i;
+
+		for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
+		{
+			reset_state();
+			CHECK(cases[i].fn(NULL) == REDRAW && press_count == 1 && strstr(print_buf, "不可用") != NULL,
+				  "phpBB mode reports the feature unavailable");
+			if (!(press_count == 1 && strstr(print_buf, "不可用") != NULL))
+			{
+				printf("  case: %s\n", cases[i].name);
+			}
+		}
+	}
+	reset_state();
+	CHECK(list_online_user(NULL) == REDRAW && user_list_display_count == 1 &&
+			  user_list_display_online == 1 && press_count == 0,
+		  "phpBB mode opens the online user list");
+	reset_state();
+	CHECK(list_user(NULL) == REDRAW && user_list_display_count == 1 &&
+			  user_list_display_online == 0 && press_count == 0,
+		  "phpBB mode opens the registered user list");
+	reset_state();
+	CHECK(search_user(NULL) == REDRAW && user_search_count == 1 && press_count == 0,
+		  "phpBB mode opens user search");
+	reset_state();
+	CHECK(list_friend(NULL) == REDRAW && friend_display_count == 1 && press_count == 0,
+		  "phpBB mode opens the friend list");
+	reset_state();
+	CHECK(favor_topic(NULL) == REDRAW && favor_display_count == 1,
+		  "phpBB mode opens the favorite topic list");
+	BBS_backend = BBS_backend_leafok;
+
 	printf("menu_proc: %d of %d checks passed\n", check_count - failed_count, check_count);
 
 	log_end();

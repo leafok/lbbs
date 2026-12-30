@@ -28,6 +28,10 @@ enum article_favor_set_result_t
 	ARTICLE_FAVOR_SET_LIMITED = 3,
 };
 
+struct article_favor_t;
+typedef struct article_favor_t ARTICLE_FAVOR;
+typedef int (*article_favor_save_cb)(const ARTICLE_FAVOR *p_favor);
+
 struct article_favor_t
 {
 	int uid;
@@ -35,8 +39,9 @@ struct article_favor_t
 	int aid_base_cnt;
 	int32_t aid_inc[MAX_FAVOR_AID_INC_CNT];
 	int aid_inc_cnt;
+	// Optional incremental-save hook; when NULL, a local DB connection is used
+	article_favor_save_cb save_inc;
 };
-typedef struct article_favor_t ARTICLE_FAVOR;
 
 extern ARTICLE_FAVOR BBS_article_favor;
 

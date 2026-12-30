@@ -45,6 +45,7 @@ int article_favor_load_db(MYSQL *db, int uid, ARTICLE_FAVOR *p_favor, int keep_i
 	}
 
 	p_favor->uid = uid;
+	p_favor->save_inc = NULL;
 	article_favor_init_view(&view, p_favor);
 	return xor_id_list_load_db(db, &view, keep_inc);
 }
@@ -104,6 +105,48 @@ static int article_favor_save_inc_local(const ARTICLE_FAVOR *p_favor)
 	mysql_close(db);
 
 	return ret;
+}
+
+static int article_favor_save_inc(const ARTICLE_FAVOR *p_favor)
+{
+	if (p_favor == NULL)
+	{
+		log_error("NULL pointer error");
+		return -1;
+	}
+
+	if (p_favor->save_inc != NULL)
+	{
+		return p_favor->save_inc(p_favor);
+	}
+
+	return article_favor_save_inc_local(p_favor);
+}
+
+static int article_favor_in_inc(int32_t aid, const ARTICLE_FAVOR *p_favor)
+{
+	int left = 0;
+	int right = p_favor->aid_inc_cnt - 1;
+	int mid;
+
+	while (left <= right)
+	{
+		mid = left + (right - left) / 2;
+		if (aid < p_favor->aid_inc[mid])
+		{
+			right = mid - 1;
+		}
+		else if (aid > p_favor->aid_inc[mid])
+		{
+			left = mid + 1;
+		}
+		else
+		{
+			return 1;
+		}
+	}
+
+	return 0;
 }
 
 int article_favor_merge_inc(ARTICLE_FAVOR *p_favor)
@@ -172,13 +215,13 @@ int article_favor_set(int32_t aid, ARTICLE_FAVOR *p_favor, int state)
 		return -1;
 	}
 
+	ret = article_favor_check(aid, p_favor);
+	if (ret < 0)
+	{
+		return ret;
+	}
 	if (state)
 	{
-		ret = article_favor_check(aid, p_favor);
-		if (ret < 0)
-		{
-			return ret;
-		}
 		if (ret)
 		{
 			return ARTICLE_FAVOR_SET_NO_CHANGE;
@@ -192,6 +235,25 @@ int article_favor_set(int32_t aid, ARTICLE_FAVOR *p_favor, int state)
 		if (ret >= MAX_FAVOR_AID_BASE_CNT)
 		{
 			return ARTICLE_FAVOR_SET_LIMITED;
+		}
+	}
+	else if (!ret)
+	{
+		return ARTICLE_FAVOR_SET_NO_CHANGE;
+	}
+
+	if (p_favor->aid_inc_cnt >= MAX_FAVOR_AID_INC_CNT &&
+		!article_favor_in_inc(aid, p_favor))
+	{
+		if (article_favor_save_inc(p_favor) < 0)
+		{
+			log_error("article_favor_save_inc() error");
+			return -2;
+		}
+		if (article_favor_merge_inc(p_favor) < 0)
+		{
+			log_error("article_favor_merge_inc() error");
+			return -2;
 		}
 	}
 
@@ -216,7 +278,7 @@ int query_favor_articles(ARTICLE_FAVOR *p_favor, int page_id, int page_size, con
 		return -1;
 	}
 
-	if (article_favor_save_inc_local(p_favor) < 0)
+	if (article_favor_save_inc(p_favor) < 0)
 	{
 		log_error("article_favor_save_inc() error");
 		return -2;
@@ -287,7 +349,7 @@ int query_favor_articles(ARTICLE_FAVOR *p_favor, int page_id, int page_size, con
 	{
 		log_common("Skipped %d unavailable favorite articles for uid=%d", skipped_count, p_favor->uid);
 
-		if (article_favor_save_inc_local(p_favor) < 0)
+		if (article_favor_save_inc(p_favor) < 0)
 		{
 			log_error("article_favor_save_inc() error");
 		}

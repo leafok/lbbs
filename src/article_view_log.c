@@ -34,6 +34,7 @@ int article_view_log_load_db(MYSQL *db, int uid, ARTICLE_VIEW_LOG *p_view_log, i
 	}
 
 	p_view_log->uid = uid;
+	p_view_log->save_inc = NULL;
 
 	if (uid == 0)
 	{
@@ -378,7 +379,15 @@ int article_view_log_set_viewed(int32_t aid, ARTICLE_VIEW_LOG *p_view_log)
 	if (p_view_log->aid_inc_cnt >= MAX_VIEWED_AID_INC_CNT)
 	{
 		// Save incremental article view log
-		if (article_view_log_save_inc_local(p_view_log) < 0)
+		if (p_view_log->save_inc != NULL)
+		{
+			if (p_view_log->save_inc(p_view_log) < 0)
+			{
+				log_error("article_view_log_save_inc() error");
+				return -2;
+			}
+		}
+		else if (article_view_log_save_inc_local(p_view_log) < 0)
 		{
 			log_error("article_view_log_save_inc() error");
 			return -2;

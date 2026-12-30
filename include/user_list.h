@@ -85,7 +85,19 @@ extern void user_list_pool_cleanup(void);
 extern int set_user_list_pool_shm_readonly(void);
 extern int detach_user_list_pool_shm(void);
 
+extern int user_list_load(USER_LIST *p_list);
+extern int user_list_reload(void);
+extern int user_online_list_load(USER_ONLINE_LIST *p_online_list, int *p_login_count);
+extern int user_online_list_reload(void);
 extern int user_list_pool_reload(int online_user);
+extern int user_list_pool_replace_online(const USER_ONLINE_LIST *src);
+
+extern USER_LIST *user_list_pool_get_new_list(void);
+extern USER_ONLINE_LIST *user_list_pool_get_new_online_list(void);
+extern int user_list_pool_publish_list(void);
+extern int user_list_pool_publish_online_list(const int *p_login_count);
+extern int user_list_prepare(USER_LIST *p_list);
+extern int user_online_list_prepare(USER_ONLINE_LIST *p_online_list);
 
 extern int query_user_list(int page_id, int page_size, USER_INFO *p_users, int *p_user_count, int *p_page_count);
 extern int query_user_online_list(int page_id, int page_size, USER_ONLINE_INFO *p_online_users, int *p_user_count, int *p_page_count);

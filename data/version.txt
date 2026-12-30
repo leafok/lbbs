@@ -2,6 +2,14 @@
 
 英文版本的更新日志位于 [ChangeLog.md](ChangeLog.md)。
 
+## 2026-12-26 v1.15
+
+### 新增主要功能
+
+1. 新增可插拔的 backend 层，将文章、loader、登录、会话与功能可用性操作分发到后端，原有 leafok_bbs MySQL 实现保留为 `leafok` 后端
+2. 新增 phpBB 后端 POC（`backend phpbb`），通过独立的 `lbbs-connector-phpbb` phpBB 扩展与常驻 CLI worker 访问现有 phpBB 3.3.x 站点，phpBB 数据库仍是唯一数据源
+3. 支持 phpBB 终端登录与 SSH 认证、在线状态更新、版块加载、文章初始快照与变更日志轮询，并通过 phpBB API 完成发帖、回复、修改和删除
+
 ## 2026-12-22 v1.14
 
 ### 新增主要功能

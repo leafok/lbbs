@@ -11,6 +11,7 @@
 #endif
 
 #include "link_page.h"
+#include "backend.h"
 #include "bbs.h"
 #include "common.h"
 #include "io.h"
@@ -124,6 +125,7 @@ int link_page_show(const TEXT_META *meta)
 	long line_total;
 	long line_start = 0;
 	const ARTICLE *jump_articles[TEXT_META_MAX_ARTICLES];
+	char url[BBS_BACKEND_URL_MAX_LEN];
 	int jump_count = 0;
 	int i;
 	int ret = 0;
@@ -174,9 +176,19 @@ int link_page_show(const TEXT_META *meta)
 		{
 			const TEXT_META_ATTACHMENT *att = &meta->attachments[i];
 
+			if (bbs_backend_attachment_url(att->file_aid, url, sizeof(url)) < 0)
+			{
+				log_error("bbs_backend_attachment_url(aid=%d) error", att->file_aid);
+				if (link_page_append(&buf, &buf_len, &buf_cap, "  * %s (%ld 字节)\n",
+									 att->filename, att->size) < 0)
+				{
+					goto cleanup;
+				}
+				continue;
+			}
 			if (link_page_append(&buf, &buf_len, &buf_cap,
-								 "  * %s (%ld 字节)\n    \033[4mhttps://%s/bbs/dl_file.php?aid=%d\033[m\n",
-								 att->filename, att->size, BBS_server, att->file_aid) < 0)
+								 "  * %s (%ld 字节)\n    \033[4m%s\033[m\n",
+								 att->filename, att->size, url) < 0)
 			{
 				goto cleanup;
 			}

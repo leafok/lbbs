@@ -36,7 +36,7 @@ static MYSQL *test_db = NULL;
 #define db_open() test_db
 #define mysql_close(conn) ((void)(conn))
 #include <section_list.c>
-#include <section_list_loader.c>
+#include <backend_leafok_loader.c>
 #undef db_open
 #undef mysql_close
 
@@ -60,6 +60,16 @@ static int failed_count = 0;
 	} while (0)
 
 // External stubs
+int user_list_reload(void)
+{
+	return 0;
+}
+
+int user_online_list_reload(void)
+{
+	return 0;
+}
+
 ARTICLE_VIEW_LOG BBS_article_view_log;
 MENU_SET bbs_menu;
 MENU_SET top10_menu;

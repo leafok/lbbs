@@ -10,6 +10,8 @@
 
 强烈建议先完成 Web 版本的配置步骤，并确保这些功能正常工作。终端注册还依赖第 6.1 节所述的 leafok_bbs 邮件队列发送进程。
 
+如果要连接现有 phpBB 论坛而不是 leafok_bbs，可跳过 leafok_bbs 数据库初始化与邮件队列步骤，在完成通用的编译与安装步骤后按 [PHPBB.zh_CN.md](PHPBB.zh_CN.md) 配置。
+
 ## 1. 通用要求
 
 - gcc >= 13.3
@@ -91,15 +93,22 @@ cp utils/conf/db_conn.conf.php.default utils/conf/db_conn.conf.php
 
 ### bbsd.conf
 需要调整的关键设置：
-- `db_host`, `db_username`, `db_password`, `db_database`: MySQL 连接详情
+- `backend`: 后端实现，`leafok`（默认；也接受别名 `mysql`）或 `phpbb`
+- `db_host`, `db_username`, `db_password`, `db_database`: `leafok` 后端的 MySQL 连接详情；`backend phpbb` 从 phpBB 的 `config.php` 读取数据库设置
+- `phpbb_worker`, `phpbb_root`: phpBB 后端路径（见 [PHPBB.zh_CN.md](PHPBB.zh_CN.md)）
+- `phpbb_daemon`, `phpbb_worker_count`: 可选的共享 phpBB worker 守护进程 socket 与进程池大小，`1`-`64`（默认 `4`）；`phpbb_daemon` 留空时保持每进程直连 worker
+- `phpbb_batch_limit`: 每次 phpBB 快照/变更请求读取的记录数，`1`-`1000`（默认 `1000`）
+- `section_list_load_interval`: loader 轮询间隔（秒），`1`-`3600`（默认 `1`）
 - `bbs_server`, `bbs_port`, `bbs_ssh_port`: 网络设置
 - `bbs_ws_port`: 浏览器终端的 WebSocket 监听端口；`0` 表示不开放
 - `bbs_name`: 您的 BBS 名称
 - `bbs_max_client`: 最大并发连接数（根据服务器容量调整）
 
 ### db_conn.conf.php
-设置数据库连接参数：
+供第 8 节的 leafok_bbs 工具脚本使用；`bbsd` 不读取此文件。设置：
 - `$DB_hostname`, `$DB_username`, `$DB_password`, `$DB_database`
+
+`backend phpbb` 不需要此文件。
 
 ### bbsnet.conf & badwords.conf
 根据您的 BBS 策略进行审查和自定义。
@@ -118,9 +127,13 @@ cp utils/conf/db_conn.conf.php.default utils/conf/db_conn.conf.php
 * * * * * www-data /usr/bin/php /path/to/leafok_bbs/manage/send_mail_queue.php >/dev/null 2>&1
 ```
 
+此步骤仅在使用默认 `leafok` 后端时需要。使用 `backend phpbb` 时，帐号在 phpBB Web 端注册，终端注册已禁用。
+
 ## 7. 复制 MySQL CA 证书
 
 将 MySQL 服务器的 CA 证书文件复制到 `$LBBS_HOME_DIR/conf/ca_cert.pem`。
+
+仅当 LBBS 直接连接 leafok_bbs MySQL 数据库时需要。使用 `backend phpbb` 时，数据库连接由 PHP 按 phpBB 的 `config.php` 建立。
 
 ## 7.1 （可选）浏览器终端（WebSocket）
 
@@ -162,13 +175,19 @@ Debian/Ubuntu 用 `a2enmod proxy proxy_wstunnel headers` 启用同样的模块�
 
 ## 8. 生成菜单配置文件
 
-运行以下脚本以生成包含版块数据的菜单配置文件：
+使用默认 `leafok` 后端时，运行以下脚本以生成包含版块数据的菜单配置文件：
 
 ```bash
 sudo -u bbs php $LBBS_HOME_DIR/utils/bin/gen_section_menu.php
 sudo -u bbs php $LBBS_HOME_DIR/utils/bin/gen_ex_list.php
 sudo -u bbs php $LBBS_HOME_DIR/utils/bin/gen_top.php
 ```
+
+使用 `backend phpbb` 时，跳过上述三个脚本，按 [PHPBB.zh_CN.md](PHPBB.zh_CN.md) 用 `gen_section_menu_phpbb.php` 生成菜单；该生成器也会创建 `bbsd` 所需的空 TOP10 占位文件。
+
+## 8.1 （可选）使用现有 phpBB 论坛作为后端
+
+phpBB 模式所需的 connector 扩展、`bbsd.conf` 配置、菜单生成器和可选 `phpbbd` 守护进程见 [PHPBB.zh_CN.md](PHPBB.zh_CN.md)，行为、限制与端到端测试也见该文档。完成 phpBB 专用步骤后，继续按下面的第 9、10 节操作。
 
 ## 9. 创建 SSH2 证书
 

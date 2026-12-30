@@ -62,7 +62,11 @@ enum
 	PATH_LEN_MAX = 1024,
 	STEP_PAUSE_MS = 200,
 	CONNECT_TIMEOUT_MS = 15000,
+	E2E_EULA_LINE_COUNT = 40,
 };
+
+#define E2E_EULA_START "E2E EULA START"
+#define E2E_EULA_END "E2E EULA END"
 
 static int check_count = 0;
 static int failed_count = 0;
@@ -319,7 +323,7 @@ static void drop_tables(MYSQL *db)
 }
 
 // The DDL starts with DROP TABLE IF EXISTS, so running against a database that already holds
-// these tables would erase them. CI hands every DB job an empty lbbs_test; anything else may be
+// these tables would erase them. CI hands every DB job an empty test_lbbs; anything else may be
 // someone's data and is refused before a single statement runs. Returns 1 when refused.
 static int check_existing_tables(MYSQL *db, const char *database)
 {
@@ -1899,13 +1903,44 @@ int main(int argc, char *argv[])
 			}
 		}
 
-		// Seed rows get last_login_dt = NOW() before the copy; backdate the copied EULA so a
-		// slow setup cannot make its mtime later than the seeded login and force every user
-		// through the EULA prompt. e2eold's 2020 login still predates it.
+		// Write a deterministic multi-page EULA so the paging assertions do not depend on the
+		// wording or length of the shipped sample. Seed rows get last_login_dt = NOW() before
+		// the copy; backdate it so a slow setup cannot make its mtime later than the seeded
+		// login and force every user through the EULA prompt. e2eold's 2020 login still
+		// predates it.
 		{
 			struct utimbuf eula_tm;
+			char eula_text[2048];
+			size_t off = 0;
+			int n;
+			int line_no;
 
+			n = snprintf(eula_text + off, sizeof(eula_text) - off, "%s\n", E2E_EULA_START);
+			if (n < 0 || (size_t)n >= sizeof(eula_text) - off)
+			{
+				goto cleanup;
+			}
+			off += (size_t)n;
+			for (line_no = 1; line_no <= E2E_EULA_LINE_COUNT; line_no++)
+			{
+				n = snprintf(eula_text + off, sizeof(eula_text) - off,
+							 "E2E EULA line %d\n", line_no);
+				if (n < 0 || (size_t)n >= sizeof(eula_text) - off)
+				{
+					goto cleanup;
+				}
+				off += (size_t)n;
+			}
+			n = snprintf(eula_text + off, sizeof(eula_text) - off, "%s\n", E2E_EULA_END);
+			if (n < 0 || (size_t)n >= sizeof(eula_text) - off)
+			{
+				goto cleanup;
+			}
 			path_join(path_tmp, sizeof(path_tmp), path_data, "eula.txt");
+			if (write_text(path_tmp, eula_text) != 0)
+			{
+				goto cleanup;
+			}
 			eula_tm.actime = eula_tm.modtime = time(NULL) - 86400;
 			if (utime(path_tmp, &eula_tm) != 0)
 			{
@@ -2433,7 +2468,7 @@ int main(int argc, char *argv[])
 		if (open_telnet_login(bbsd_port, &client_fd) == 0)
 		{
 			step(client_fd, "new\r", 4, "填写注册单前", 5000, "new user opens the registration EULA");
-			step(client_fd, " ", 1, "(2025", 5000, "registration EULA text opens");
+			step(client_fd, " ", 1, E2E_EULA_START, 5000, "registration EULA text opens");
 			step(client_fd, "\x1b[F", 3, "按任意键继续", 5000, "registration EULA text reaches its end");
 			step(client_fd, " ", 1, "是否接受", 5000, "registration EULA accept prompt");
 			step(client_fd, "A", 1, "新用户注册", 5000, "EULA acceptance opens the registration form");
@@ -2451,7 +2486,7 @@ int main(int argc, char *argv[])
 			char sql[512];
 
 			step(client_fd, "new\r", 4, "填写注册单前", 5000, "telnet registration EULA intro");
-			step(client_fd, " ", 1, "(2025", 5000, "telnet registration EULA text opens");
+			step(client_fd, " ", 1, E2E_EULA_START, 5000, "telnet registration EULA text opens");
 			step(client_fd, "\x1b[F", 3, "按任意键继续", 5000, "telnet registration EULA text ends");
 			step(client_fd, " ", 1, "是否接受", 5000, "telnet registration EULA accept prompt");
 			step(client_fd, "A", 1, "新用户注册", 5000, "telnet registration form opens");
@@ -2529,7 +2564,7 @@ int main(int argc, char *argv[])
 			 "\xe8\xaf\xb7\xe8\xbe\x93\xe5\x85\xa5\xe5\xaf\x86\xe7\xa0\x81", 5000, "EULA username");
 		step(client_fd, "e2epass\r", 8,
 			 "\xe6\x8c\x89\xe4\xbb\xbb\xe6\x84\x8f\xe9\x94\xae", 8000, "EULA update notice");
-		step(client_fd, " ", 1, "(2025", 5000, "EULA agreement text opens");
+		step(client_fd, " ", 1, E2E_EULA_START, 5000, "EULA agreement text opens");
 		step(client_fd, "\x1b[F", 3,
 			 "\xe6\x8c\x89\xe4\xbb\xbb\xe6\x84\x8f\xe9\x94\xae", 5000, "EULA text reaches its end");
 		step(client_fd, " ", 1, "\xe6\x98\xaf\xe5\x90\xa6\xe6\x8e\xa5\xe5\x8f\x97", 5000, "EULA accept prompt");
@@ -2656,7 +2691,7 @@ int main(int argc, char *argv[])
 			check_true(ssh_wait_marker(&sc, "[U]: ", 8000, NULL, 0), "SSH new user charset prompt");
 			ssh_step(&sc, "U\r", 2, "[V]: ", 5000, "SSH new user UTF-8 selection");
 			ssh_step(&sc, "F\r", 2, "填写注册单前", 5000, "SSH new user opens the registration EULA");
-			ssh_step(&sc, " ", 1, "(2025", 5000, "SSH registration EULA text opens");
+			ssh_step(&sc, " ", 1, E2E_EULA_START, 5000, "SSH registration EULA text opens");
 			ssh_step(&sc, "\x1b[F", 3, "按任意键继续", 5000, "SSH registration EULA text reaches its end");
 			ssh_step(&sc, " ", 1, "是否接受", 5000, "SSH registration EULA accept prompt");
 			ssh_step(&sc, "A", 1, "新用户注册", 5000, "SSH EULA acceptance opens the registration form");
@@ -2679,7 +2714,7 @@ int main(int argc, char *argv[])
 			check_true(ssh_wait_marker(&sc, "[U]: ", 8000, NULL, 0), "SSH registration charset prompt");
 			ssh_step(&sc, "U\r", 2, "[V]: ", 5000, "SSH registration UTF-8 selection");
 			ssh_step(&sc, "F\r", 2, "填写注册单前", 5000, "SSH registration EULA intro");
-			ssh_step(&sc, " ", 1, "(2025", 5000, "SSH registration EULA text opens");
+			ssh_step(&sc, " ", 1, E2E_EULA_START, 5000, "SSH registration EULA text opens");
 			ssh_step(&sc, "\x1b[F", 3, "按任意键继续", 5000, "SSH registration EULA text ends");
 			ssh_step(&sc, " ", 1, "是否接受", 5000, "SSH registration EULA accept prompt");
 			ssh_step(&sc, "A", 1, "新用户注册", 5000, "SSH registration form opens");

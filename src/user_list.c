@@ -11,7 +11,6 @@
 #endif
 
 #include "common.h"
-#include "database.h"
 #include "lbbs_sem.h"
 #include "log.h"
 #include "shm_name.h"
@@ -23,6 +22,7 @@
 #include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 #include <unistd.h>
 #include <sys/mman.h>
@@ -130,10 +130,6 @@ static int user_list_rw_lock(void);
 static int user_list_reset_lock(void);
 #endif
 
-static int user_list_load(MYSQL *db, USER_LIST *p_list);
-static int user_online_list_load(MYSQL *db, USER_ONLINE_LIST *p_online_list);
-static int user_login_count_load(MYSQL *db);
-
 static int user_info_index_uid_comp(const void *ptr1, const void *ptr2)
 {
 	const USER_INFO_INDEX_UID *p1 = ptr1;
@@ -155,272 +151,6 @@ static int user_info_index_uid_comp(const void *ptr1, const void *ptr2)
 	{
 		return 1;
 	}
-	return 0;
-}
-
-int user_list_load(MYSQL *db, USER_LIST *p_list)
-{
-	MYSQL_RES *rs = NULL;
-	MYSQL_ROW row;
-	char sql[SQL_BUFFER_LEN];
-	int ret = 0;
-	int i;
-	int j;
-	int32_t last_uid;
-	size_t intro_buf_offset;
-	size_t intro_len;
-
-	if (db == NULL || p_list == NULL)
-	{
-		log_error("NULL pointer error");
-		return -1;
-	}
-
-	if (p_list->user_count > 0)
-	{
-		last_uid = p_list->users[p_list->user_count - 1].uid;
-	}
-	else
-	{
-		last_uid = -1;
-	}
-
-	snprintf(sql, sizeof(sql),
-			 "SELECT user_list.UID AS UID, username, nickname, gender, gender_pub, life, exp, visit_count, "
-			 "UNIX_TIMESTAMP(signup_dt), UNIX_TIMESTAMP(last_login_dt), UNIX_TIMESTAMP(last_logout_dt), "
-			 "UNIX_TIMESTAMP(birthday), `introduction` "
-			 "FROM user_list INNER JOIN user_pubinfo ON user_list.UID = user_pubinfo.UID "
-			 "INNER JOIN user_reginfo ON user_list.UID = user_reginfo.UID "
-			 "WHERE enable ORDER BY username");
-
-	if (mysql_query(db, sql) != 0)
-	{
-		log_error("Query user info error: %s", mysql_error(db));
-		ret = -1;
-		goto cleanup;
-	}
-
-	if ((rs = mysql_use_result(db)) == NULL)
-	{
-		log_error("Get user info data failed");
-		ret = -1;
-		goto cleanup;
-	}
-
-	intro_buf_offset = 0;
-	i = 0;
-	while ((row = mysql_fetch_row(rs)))
-	{
-		// record
-		p_list->users[i].id = i;
-		p_list->users[i].uid = atoi(row[0]);
-		strncpy(p_list->users[i].username, row[1], sizeof(p_list->users[i].username) - 1);
-		p_list->users[i].username[sizeof(p_list->users[i].username) - 1] = '\0';
-		strncpy(p_list->users[i].nickname, row[2], sizeof(p_list->users[i].nickname) - 1);
-		p_list->users[i].nickname[sizeof(p_list->users[i].nickname) - 1] = '\0';
-		p_list->users[i].gender = (row[3] == NULL ? '\0' : row[3][0]);
-		p_list->users[i].gender_pub = (int8_t)(row[4] == NULL ? 0 : atoi(row[4]));
-		p_list->users[i].life = (row[5] == NULL ? 0 : atoi(row[5]));
-		p_list->users[i].exp = (row[6] == NULL ? 0 : atoi(row[6]));
-		p_list->users[i].visit_count = (row[7] == NULL ? 0 : atoi(row[7]));
-		p_list->users[i].signup_dt = db_row_time(row[8]);
-		p_list->users[i].last_login_dt = db_row_time(row[9]);
-		p_list->users[i].last_logout_dt = db_row_time(row[10]);
-		p_list->users[i].birthday = db_row_time(row[11]);
-		intro_len = strlen((row[12] == NULL ? "" : row[12]));
-		if (intro_len >= sizeof(p_list->user_intro_buf) - 1 - intro_buf_offset)
-		{
-			log_error("OOM for user introduction: len=%zu, i=%d", intro_len, i);
-			break;
-		}
-		memcpy(p_list->user_intro_buf + intro_buf_offset,
-			   (row[12] == NULL ? "" : row[12]),
-			   intro_len + 1);
-		p_list->users[i].intro = p_list->user_intro_buf + intro_buf_offset;
-		intro_buf_offset += (intro_len + 1);
-
-		i++;
-		if (i >= BBS_max_user_count)
-		{
-			log_error("Too many users, exceed limit %d", BBS_max_user_count);
-			break;
-		}
-	}
-	mysql_free_result(rs);
-	rs = NULL;
-
-	if (i != p_list->user_count || p_list->users[i - 1].uid != last_uid) // Count of users changed
-	{
-		// Rebuild index
-		for (j = 0; j < i; j++)
-		{
-			p_list->index_uid[j].uid = p_list->users[j].uid;
-			p_list->index_uid[j].id = j;
-		}
-
-		qsort(p_list->index_uid, (size_t)i, sizeof(USER_INFO_INDEX_UID), user_info_index_uid_comp);
-
-		log_debug("Rebuild index of %d users, last_uid=%d", i, p_list->users[i - 1].uid);
-	}
-
-	p_list->user_count = i;
-
-	log_debug("Loaded %d users", p_list->user_count);
-
-cleanup:
-	mysql_free_result(rs);
-
-	return ret;
-}
-
-int user_online_list_load(MYSQL *db, USER_ONLINE_LIST *p_online_list)
-{
-	MYSQL_RES *rs = NULL;
-	MYSQL_ROW row;
-	char sql[SQL_BUFFER_LEN];
-	int ret = 0;
-	int i;
-	int j;
-	int user_cnt;
-	int guest_cnt;
-
-	if (db == NULL || p_online_list == NULL)
-	{
-		log_error("NULL pointer error");
-		return -1;
-	}
-
-	snprintf(sql, sizeof(sql),
-			 "SELECT SID, UID, ip, current_action, UNIX_TIMESTAMP(login_tm), "
-			 "UNIX_TIMESTAMP(last_tm) FROM user_online "
-			 "WHERE last_tm >= SUBDATE(NOW(), INTERVAL %d SECOND) "
-			 "ORDER BY last_tm DESC",
-			 BBS_user_off_line);
-
-	if (mysql_query(db, sql) != 0)
-	{
-		log_error("Query user online error: %s", mysql_error(db));
-		ret = -1;
-		goto cleanup;
-	}
-
-	if ((rs = mysql_use_result(db)) == NULL)
-	{
-		log_error("Get user online data failed");
-		ret = -1;
-		goto cleanup;
-	}
-
-	i = 0;
-	user_cnt = 0;
-	guest_cnt = 0;
-	while ((row = mysql_fetch_row(rs)))
-	{
-		if (atoi(row[1]) == 0) // guest
-		{
-			guest_cnt++;
-			continue;
-		}
-		else
-		{
-			user_cnt++;
-		}
-
-		p_online_list->users[i].id = i;
-		strncpy(p_online_list->users[i].session_id, row[0], sizeof(p_online_list->users[i].session_id) - 1);
-		p_online_list->users[i].session_id[sizeof(p_online_list->users[i].session_id) - 1] = '\0';
-
-		if ((ret = query_user_info_by_uid(atoi(row[1]), &(p_online_list->users[i].user_info), NULL, 0)) <= 0)
-		{
-			log_error("query_user_info_by_uid(%d) error", atoi(row[1]));
-			continue;
-		}
-
-		strncpy(p_online_list->users[i].ip, row[2], sizeof(p_online_list->users[i].ip) - 1);
-		p_online_list->users[i].ip[sizeof(p_online_list->users[i].ip) - 1] = '\0';
-
-		strncpy(p_online_list->users[i].current_action, row[3], sizeof(p_online_list->users[i].current_action) - 1);
-		p_online_list->users[i].current_action[sizeof(p_online_list->users[i].current_action) - 1] = '\0';
-		p_online_list->users[i].current_action_title = NULL;
-		if (p_online_list->users[i].current_action[0] == '\0')
-		{
-			p_online_list->users[i].current_action_title = "";
-		}
-		else if (trie_dict_get(p_trie_action_dict, p_online_list->users[i].current_action, (int64_t *)(&(p_online_list->users[i].current_action_title))) < 0)
-		{
-			log_error("trie_dict_get(p_trie_action_dict, %s) error on session_id=%s",
-					  p_online_list->users[i].current_action, p_online_list->users[i].session_id);
-			continue;
-		}
-
-		p_online_list->users[i].login_tm = db_row_time(row[4]);
-		p_online_list->users[i].last_tm = db_row_time(row[5]);
-
-		i++;
-		if (i >= BBS_max_user_online_count)
-		{
-			log_error("Too many online users, exceed limit %d", BBS_max_user_online_count);
-			break;
-		}
-	}
-	mysql_free_result(rs);
-	rs = NULL;
-
-	if (user_cnt > 0)
-	{
-		// Rebuild index
-		for (j = 0; j < user_cnt; j++)
-		{
-			p_online_list->index_uid[j].uid = p_online_list->users[j].user_info.uid;
-			p_online_list->index_uid[j].id = j;
-		}
-
-		qsort(p_online_list->index_uid, (size_t)user_cnt, sizeof(USER_INFO_INDEX_UID), user_info_index_uid_comp);
-	}
-
-	p_online_list->user_count = user_cnt;
-	p_online_list->guest_count = guest_cnt;
-
-cleanup:
-	mysql_free_result(rs);
-
-	return ret;
-}
-
-int user_login_count_load(MYSQL *db)
-{
-	MYSQL_RES *rs = NULL;
-	MYSQL_ROW row;
-	char sql[SQL_BUFFER_LEN];
-
-	if (db == NULL)
-	{
-		log_error("NULL pointer error");
-		return -1;
-	}
-
-	snprintf(sql, sizeof(sql),
-			 "SELECT ID FROM user_login_log ORDER BY ID DESC LIMIT 1");
-	if (mysql_query(db, sql) != 0)
-	{
-		log_error("Query user_login_log error: %s", mysql_error(db));
-		return -2;
-	}
-	if ((rs = mysql_store_result(db)) == NULL)
-	{
-		log_error("Get user_login_log data failed");
-		return -2;
-	}
-	if ((row = mysql_fetch_row(rs)))
-	{
-		p_user_list_pool->user_login_count = atoi(row[0]);
-	}
-	else
-	{
-		p_user_list_pool->user_login_count = 0;
-	}
-	mysql_free_result(rs);
-
 	return 0;
 }
 
@@ -674,87 +404,368 @@ int detach_user_list_pool_shm(void)
 	return 0;
 }
 
-int user_list_pool_reload(int online_user)
+static int user_info_username_comp(const void *ptr1, const void *ptr2)
 {
-	MYSQL *db = NULL;
-	int tmp;
+	const USER_INFO *p1 = ptr1;
+	const USER_INFO *p2 = ptr2;
+	int comp;
+
+	comp = strcasecmp(p1->username, p2->username);
+	if (comp != 0)
+	{
+		return comp;
+	}
+	else if (p1->uid < p2->uid)
+	{
+		return -1;
+	}
+	else if (p1->uid > p2->uid)
+	{
+		return 1;
+	}
+	return 0;
+}
+
+static void user_online_copy_str(char *dst, size_t dst_size, const char *src)
+{
+	size_t len;
+
+	if (dst_size == 0)
+	{
+		return;
+	}
+	if (src == NULL)
+	{
+		dst[0] = '\0';
+		return;
+	}
+	len = strnlen(src, dst_size - 1);
+	memcpy(dst, src, len);
+	dst[len] = '\0';
+}
+
+int user_list_prepare(USER_LIST *p_list)
+{
+	int i;
+	int in_cnt;
+	int out_cnt;
 	int ret = 0;
+	size_t *intro_offsets = NULL;
+	char *intro_temp = NULL;
+	size_t intro_total_len = 0;
+	size_t intro_len;
+	const char *intro;
+
+	if (p_list == NULL)
+	{
+		log_error("NULL pointer error");
+		return -1;
+	}
+	if (p_list->user_count < 0 || p_list->user_count > BBS_max_user_count)
+	{
+		log_error("Invalid user count %d", p_list->user_count);
+		return -1;
+	}
+
+	in_cnt = p_list->user_count;
+	out_cnt = 0;
+	for (i = 0; i < in_cnt; i++)
+	{
+		if (p_list->users[i].uid <= 0)
+		{
+			continue;
+		}
+		if (out_cnt != i)
+		{
+			p_list->users[out_cnt] = p_list->users[i];
+		}
+		p_list->users[out_cnt].username[sizeof(p_list->users[out_cnt].username) - 1] = '\0';
+		p_list->users[out_cnt].nickname[sizeof(p_list->users[out_cnt].nickname) - 1] = '\0';
+		out_cnt++;
+	}
+
+	if (out_cnt > 0)
+	{
+		qsort(p_list->users, (size_t)out_cnt, sizeof(USER_INFO), user_info_username_comp);
+
+		intro_offsets = malloc((size_t)out_cnt * sizeof(*intro_offsets));
+		if (intro_offsets == NULL)
+		{
+			log_error("OOM for user introduction offsets");
+			ret = -1;
+			goto cleanup;
+		}
+
+		for (i = 0; i < out_cnt; i++)
+		{
+			p_list->users[i].id = i;
+			intro = (p_list->users[i].intro != NULL ? p_list->users[i].intro : "");
+			intro_len = strnlen(intro, BBS_user_intro_max_len);
+			if (intro_total_len + intro_len + 1 <= sizeof(p_list->user_intro_buf) - 1)
+			{
+				intro_offsets[i] = intro_total_len;
+				intro_total_len += intro_len + 1;
+			}
+			else
+			{
+				intro_offsets[i] = SIZE_MAX;
+			}
+		}
+
+		if (intro_total_len > 0)
+		{
+			// Copy via a temporary buffer: source intros may already point into user_intro_buf
+			intro_temp = malloc(intro_total_len);
+			if (intro_temp == NULL)
+			{
+				log_error("OOM for user introduction data: len=%zu", intro_total_len);
+				ret = -1;
+				goto cleanup;
+			}
+			for (i = 0; i < out_cnt; i++)
+			{
+				if (intro_offsets[i] == SIZE_MAX)
+				{
+					continue;
+				}
+				intro = (p_list->users[i].intro != NULL ? p_list->users[i].intro : "");
+				intro_len = strnlen(intro, BBS_user_intro_max_len);
+				memcpy(intro_temp + intro_offsets[i], intro, intro_len);
+				intro_temp[intro_offsets[i] + intro_len] = '\0';
+			}
+			memcpy(p_list->user_intro_buf, intro_temp, intro_total_len);
+		}
+	}
+
+	p_list->user_intro_buf[sizeof(p_list->user_intro_buf) - 1] = '\0';
+	for (i = 0; i < out_cnt; i++)
+	{
+		if (intro_offsets == NULL || intro_offsets[i] == SIZE_MAX)
+		{
+			p_list->users[i].intro = p_list->user_intro_buf + sizeof(p_list->user_intro_buf) - 1;
+		}
+		else
+		{
+			p_list->users[i].intro = p_list->user_intro_buf + intro_offsets[i];
+		}
+		p_list->index_uid[i].uid = p_list->users[i].uid;
+		p_list->index_uid[i].id = i;
+	}
+	if (out_cnt > 0)
+	{
+		qsort(p_list->index_uid, (size_t)out_cnt, sizeof(USER_INFO_INDEX_UID), user_info_index_uid_comp);
+	}
+	p_list->user_count = out_cnt;
+
+cleanup:
+	free(intro_temp);
+	free(intro_offsets);
+
+	return ret;
+}
+
+int user_online_list_prepare(USER_ONLINE_LIST *p_online_list)
+{
+	int i;
+	int out_cnt;
+
+	if (p_online_list == NULL)
+	{
+		log_error("NULL pointer error");
+		return -1;
+	}
+	if (p_online_list->user_count < 0 || p_online_list->user_count > BBS_max_user_online_count)
+	{
+		log_error("Invalid online user count %d", p_online_list->user_count);
+		return -1;
+	}
+	if (p_online_list->guest_count < 0)
+	{
+		log_error("Invalid online guest count %d", p_online_list->guest_count);
+		return -1;
+	}
+	if (p_trie_action_dict == NULL)
+	{
+		log_error("p_trie_action_dict not initialized");
+		return -1;
+	}
+
+	out_cnt = 0;
+	for (i = 0; i < p_online_list->user_count; i++)
+	{
+		USER_ONLINE_INFO s = p_online_list->users[i];
+		USER_ONLINE_INFO d;
+
+		if (s.user_info.uid <= 0)
+		{
+			continue;
+		}
+		memset(&d, 0, sizeof(d));
+		d.id = out_cnt;
+		user_online_copy_str(d.session_id, sizeof(d.session_id), s.session_id);
+		d.user_info = s.user_info;
+		d.user_info.id = out_cnt;
+		user_online_copy_str(d.user_info.username, sizeof(d.user_info.username), s.user_info.username);
+		user_online_copy_str(d.user_info.nickname, sizeof(d.user_info.nickname), s.user_info.nickname);
+		d.user_info.intro = "";
+		user_online_copy_str(d.ip, sizeof(d.ip), s.ip);
+		user_online_copy_str(d.current_action, sizeof(d.current_action), s.current_action);
+		d.current_action_title = NULL;
+		if (d.current_action[0] == '\0')
+		{
+			d.current_action_title = "";
+		}
+		else if (trie_dict_get(p_trie_action_dict, d.current_action,
+							   (int64_t *)(&(d.current_action_title))) <= 0)
+		{
+			log_error("trie_dict_get(p_trie_action_dict, %s) error on session_id=%s",
+					  d.current_action, d.session_id);
+			continue;
+		}
+		d.login_tm = s.login_tm;
+		d.last_tm = s.last_tm;
+		p_online_list->users[out_cnt] = d;
+		out_cnt++;
+	}
+
+	for (i = 0; i < out_cnt; i++)
+	{
+		p_online_list->index_uid[i].uid = p_online_list->users[i].user_info.uid;
+		p_online_list->index_uid[i].id = i;
+	}
+	if (out_cnt > 0)
+	{
+		qsort(p_online_list->index_uid, (size_t)out_cnt, sizeof(USER_INFO_INDEX_UID), user_info_index_uid_comp);
+	}
+	p_online_list->user_count = out_cnt;
+
+	return 0;
+}
+
+USER_LIST *user_list_pool_get_new_list(void)
+{
+	if (p_user_list_pool == NULL)
+	{
+		log_error("p_user_list_pool not initialized");
+		return NULL;
+	}
+	return &(p_user_list_pool->user_list[p_user_list_pool->user_list_index_new]);
+}
+
+USER_ONLINE_LIST *user_list_pool_get_new_online_list(void)
+{
+	if (p_user_list_pool == NULL)
+	{
+		log_error("p_user_list_pool not initialized");
+		return NULL;
+	}
+	return &(p_user_list_pool->user_online_list[p_user_list_pool->user_online_list_index_new]);
+}
+
+int user_list_pool_publish_list(void)
+{
+	int tmp;
 
 	if (p_user_list_pool == NULL)
 	{
 		log_error("p_user_list_pool not initialized");
 		return -1;
 	}
-
-	db = db_open();
-	if (db == NULL)
-	{
-		log_error("db_open() error");
-		return -1;
-	}
-
-	if (online_user)
-	{
-		if (user_online_list_load(db, &(p_user_list_pool->user_online_list[p_user_list_pool->user_online_list_index_new])) < 0)
-		{
-			log_error("user_online_list_load() error");
-			ret = -2;
-			goto cleanup;
-		}
-
-		if (user_login_count_load(db) < 0)
-		{
-			log_error("user_login_count_load() error");
-			ret = -2;
-			goto cleanup;
-		}
-	}
-	else
-	{
-		if (user_list_load(db, &(p_user_list_pool->user_list[p_user_list_pool->user_list_index_new])) < 0)
-		{
-			log_error("user_list_load() error");
-			ret = -2;
-			goto cleanup;
-		}
-	}
-
-	mysql_close(db);
-	db = NULL;
-
 	if (user_list_rw_lock() < 0)
 	{
 		log_error("user_list_rw_lock() error");
-		ret = -3;
-		goto cleanup;
+		return -3;
 	}
 
-	if (online_user)
+	tmp = p_user_list_pool->user_list_index_current;
+	p_user_list_pool->user_list_index_current = p_user_list_pool->user_list_index_new;
+	p_user_list_pool->user_list_index_new = tmp;
+
+	if (user_list_rw_unlock() < 0)
 	{
-		// Swap p_online_current and p_online_new
-		tmp = p_user_list_pool->user_online_list_index_current;
-		p_user_list_pool->user_online_list_index_current = p_user_list_pool->user_online_list_index_new;
-		p_user_list_pool->user_online_list_index_new = tmp;
+		log_error("user_list_rw_unlock() error");
+		return -3;
 	}
-	else
+	return 0;
+}
+
+int user_list_pool_publish_online_list(const int *p_login_count)
+{
+	int tmp;
+
+	if (p_user_list_pool == NULL)
 	{
-		// Swap index_current and index_new
-		tmp = p_user_list_pool->user_list_index_current;
-		p_user_list_pool->user_list_index_current = p_user_list_pool->user_list_index_new;
-		p_user_list_pool->user_list_index_new = tmp;
+		log_error("p_user_list_pool not initialized");
+		return -1;
+	}
+	if (user_list_rw_lock() < 0)
+	{
+		log_error("user_list_rw_lock() error");
+		return -3;
+	}
+
+	tmp = p_user_list_pool->user_online_list_index_current;
+	p_user_list_pool->user_online_list_index_current = p_user_list_pool->user_online_list_index_new;
+	p_user_list_pool->user_online_list_index_new = tmp;
+	if (p_login_count != NULL)
+	{
+		p_user_list_pool->user_login_count = *p_login_count;
 	}
 
 	if (user_list_rw_unlock() < 0)
 	{
 		log_error("user_list_rw_unlock() error");
-		ret = -3;
-		goto cleanup;
+		return -3;
+	}
+	return 0;
+}
+
+int user_list_pool_replace_online(const USER_ONLINE_LIST *src)
+{
+	USER_ONLINE_LIST *dst;
+	int i;
+
+	if (p_user_list_pool == NULL)
+	{
+		log_error("p_user_list_pool not initialized");
+		return -1;
+	}
+	if (src == NULL)
+	{
+		log_error("NULL pointer error");
+		return -1;
+	}
+	if (src->user_count < 0 || src->user_count > BBS_max_user_online_count)
+	{
+		log_error("Invalid online user count %d", src->user_count);
+		return -1;
+	}
+	if (src->guest_count < 0)
+	{
+		log_error("Invalid online guest count %d", src->guest_count);
+		return -1;
 	}
 
-cleanup:
-	mysql_close(db);
+	dst = user_list_pool_get_new_online_list();
+	if (dst == NULL)
+	{
+		return -1;
+	}
 
-	return ret;
+	for (i = 0; i < src->user_count; i++)
+	{
+		USER_ONLINE_INFO row = src->users[i];
+		dst->users[i] = row;
+	}
+	dst->user_count = src->user_count;
+	dst->guest_count = src->guest_count;
+
+	if (user_online_list_prepare(dst) != 0)
+	{
+		log_error("user_online_list_prepare() error");
+		return -1;
+	}
+	return user_list_pool_publish_online_list(NULL);
 }
 
 int user_list_try_rd_lock(int wait_sec)

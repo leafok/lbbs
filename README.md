@@ -31,6 +31,10 @@ The terminal server reads the same database as the web site, and keeps the artic
 10. systemd service, logrotate drop-in and Docker deployment.
 11. A WebSocket listener for a browser terminal (`bbs_ws_port`, closed until set), served through the site's `/wss` path; the page ships with leafok_bbs under `term/`.
 
+## phpBB Backend (POC)
+
+LBBS can also serve an existing phpBB 3.3.x board without migrating its data. See [PHPBB.md](PHPBB.md) for installation and configuration, behaviour, limitations and the end-to-end test.
+
 ## System Requirements
 
 1. GNU C Compiler (version 13.3 or higher)
@@ -56,6 +60,7 @@ A container can be built and started from the same tree with `docker compose up 
 ## Documentation
 
 - Installation guide: [INSTALL.md](INSTALL.md), [INSTALL.zh_CN.md](INSTALL.zh_CN.md)
+- phpBB backend (POC): [PHPBB.md](PHPBB.md), [PHPBB.zh_CN.md](PHPBB.zh_CN.md)
 - Tutorial videos, covering installation and the technical design: [Tutorial.md](Tutorial.md), [Tutorial.zh_CN.md](Tutorial.zh_CN.md)
 - Release history: [ChangeLog.md](ChangeLog.md), [ChangeLog.zh_CN.md](ChangeLog.zh_CN.md)
 

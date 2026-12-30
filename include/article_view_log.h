@@ -17,6 +17,10 @@ enum article_view_log_constant_t
 	MAX_VIEWED_AID_INC_CNT = 1000,
 };
 
+struct article_view_log_t;
+typedef struct article_view_log_t ARTICLE_VIEW_LOG;
+typedef int (*article_view_log_save_cb)(const ARTICLE_VIEW_LOG *p_view_log);
+
 struct article_view_log_t
 {
 	int uid;
@@ -24,8 +28,9 @@ struct article_view_log_t
 	int aid_base_cnt;
 	int32_t aid_inc[MAX_VIEWED_AID_INC_CNT];
 	int aid_inc_cnt;
+	// Optional incremental-save hook; when NULL, a local DB connection is used
+	article_view_log_save_cb save_inc;
 };
-typedef struct article_view_log_t ARTICLE_VIEW_LOG;
 
 extern ARTICLE_VIEW_LOG BBS_article_view_log;
 

@@ -34,6 +34,14 @@ int BBS_editor_scroll_region;
 char BBS_start_dt[BBS_start_dt_max_len + 1];
 int BBS_sys_id;
 
+int BBS_backend;
+char BBS_phpbb_worker[BBS_backend_path_max_len];
+char BBS_phpbb_root[BBS_backend_path_max_len];
+char BBS_phpbb_daemon[BBS_backend_path_max_len];
+int BBS_phpbb_batch_limit;
+int BBS_phpbb_worker_count;
+int BBS_section_list_load_interval;
+
 char NEWS_server[NEWS_server_max_len + 1];
 in_port_t NEWS_port;
 in_port_t INND_port;
@@ -117,6 +125,12 @@ static void reset_globals(void)
 	DB_database[0] = '\0';
 	DB_timezone[0] = '\0';
 	DB_use_tls = 0;
+	BBS_backend = BBS_backend_leafok;
+	BBS_phpbb_worker[0] = '\0';
+	BBS_phpbb_root[0] = '\0';
+	BBS_phpbb_daemon[0] = '\0';
+	BBS_phpbb_batch_limit = BBS_phpbb_batch_limit_default;
+	BBS_phpbb_worker_count = BBS_phpbb_worker_count_default;
 }
 
 // Each test writes a fresh fixture and calls load_conf once against it
@@ -205,6 +219,37 @@ static void test_db_use_tls(void)
 	check_int(DB_use_tls, 0, "invalid db_use_tls falls back to off");
 
 	section_report(13);
+}
+
+static void test_phpbb_config(void)
+{
+	printf("Testing #14 ...\n");
+
+	reset_globals();
+	check_true(write_conf("backend phpbb\n"
+						  "phpbb_worker /opt/lbbs-connector-phpbb/bin/lbbs-worker.php\n"
+						  "phpbb_root /opt/phpBB3\n"
+						  "phpbb_daemon /opt/lbbs/var/phpbbd.sock\n"
+						  "phpbb_batch_limit 900\n"
+						  "phpbb_worker_count 7\n") == 0,
+			   "write_conf(phpbb)");
+	check_int(load_conf(CONF_FILE), 0, "load_conf(phpbb)");
+	check_int(BBS_backend, BBS_backend_phpbb, "backend phpbb");
+	check_str(BBS_phpbb_worker, "/opt/lbbs-connector-phpbb/bin/lbbs-worker.php", "phpbb_worker");
+	check_str(BBS_phpbb_root, "/opt/phpBB3", "phpbb_root");
+	check_str(BBS_phpbb_daemon, "/opt/lbbs/var/phpbbd.sock", "phpbb_daemon");
+	check_int(BBS_phpbb_batch_limit, 900, "phpbb_batch_limit");
+	check_int(BBS_phpbb_worker_count, 7, "phpbb_worker_count");
+
+	reset_globals();
+	check_true(write_conf("phpbb_worker_count 0\n"
+						  "phpbb_worker_count 65\n") == 0,
+			   "write_conf(phpbb-bad)");
+	check_int(load_conf(CONF_FILE), 0, "load_conf(phpbb-bad)");
+	check_int(BBS_phpbb_worker_count, BBS_phpbb_worker_count_default,
+			  "bad phpbb_worker_count -> default");
+
+	section_report(14);
 }
 
 static void test_missing_file(void)
@@ -480,6 +525,7 @@ int main(void)
 	test_empty_file();
 	test_bridge_config();
 	test_db_use_tls();
+	test_phpbb_config();
 
 	remove(CONF_FILE);
 
