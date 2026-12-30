@@ -46,7 +46,7 @@ section_list_load_interval 1
 
 `phpbb_root` is passed to the worker as `LBBS_PHPBB_ROOT`. `phpbb_batch_limit` sets how many snapshot or change-log records the loader requests per worker call (`1`-`1000`, default `1000`). `section_list_load_interval` sets the loader polling interval in seconds (`1`-`3600`, default `1`).
 
-When `phpbb_daemon` is non-empty, `bbsd` and the loader connect to that Unix socket instead of starting a worker per process. Run `bin/phpbbd` as the `bbs` user; it owns `phpbb_worker_count` persistent `lbbs-worker.php` processes (`1`-`64`, default `4`), serves one request per connection in FIFO order, and creates the socket with mode `0660`. The socket directory must exist and be writable by `bbs`. An empty `phpbb_daemon` keeps the default direct per-process worker mode.
+When `phpbb_daemon` is non-empty, `bbsd` and the loader connect to that Unix socket instead of starting a worker per process. Run `bin/phpbbd` as the `bbs` user; it owns `phpbb_worker_count` persistent `lbbs-worker.php` processes (`1`-`64`, default `4`), serves one request per connection in FIFO order, and creates the socket with mode `0660`. The socket directory must exist and be writable by `bbs`: the daemon only creates its own data directory (`--data-dir`, default `var`) and does so before binding, so a relocated instance should pair `--data-dir DIR` with `phpbb_daemon DIR/phpbbd.sock`; a socket path outside the data directory is never created for you. An empty `phpbb_daemon` keeps the default direct per-process worker mode.
 
 ### Generate the menu configuration
 
@@ -72,7 +72,7 @@ sudo systemctl enable --now lbbs-phpbbd.service
 journalctl -u lbbs-phpbbd -f
 ```
 
-The daemon writes `log/phpbbd.log` and `log/phpbbd_error.log`, which are covered by the existing logrotate drop-in. `SIGHUP` reopens its log files; configuration changes need a restart. If `phpbb_daemon` is left empty, `bbsd` keeps using direct per-process workers and `phpbbd` is not needed.
+The daemon writes `phpbbd.log` and `phpbbd_error.log` into its log directory (`--log-dir`, default `log`), which are covered by the existing logrotate drop-in. `SIGHUP` reopens its log files; configuration changes need a restart. If `phpbb_daemon` is left empty, `bbsd` keeps using direct per-process workers and `phpbbd` is not needed.
 
 After these phpBB-specific steps, continue with Steps 9 and 10 of [INSTALL.md](INSTALL.md) to create SSH keys and start `bbsd`.
 

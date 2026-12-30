@@ -215,7 +215,7 @@ Log will be output to console for troubleshooting.
 
 ## 10.1 (Optional) Run Multiple Instances
 
-Both `bbsd` and `innbbsd` accept `--config-dir DIR`, `--data-dir DIR` and `--log-dir DIR` (defaults `conf`, `var`, `log`, which reproduce the install layout). Each daemon first changes into the install root, so a relative directory resolves against that root regardless of the caller's working directory; absolute paths are the safer choice.
+All three daemons — `bbsd`, `innbbsd` and, in phpBB mode, `phpbbd` — accept `--config-dir DIR`, `--data-dir DIR` and `--log-dir DIR` (defaults `conf`, `var`, `log`, which reproduce the install layout). Each daemon first changes into the install root, so a relative directory resolves against that root regardless of the caller's working directory; absolute paths are the safer choice.
 
 The data directory holds everything instance-local: the shared-memory pool anchors (the pool names and SysV keys are derived from it), `bbsd.lock`, the merged menu files, `bbs_top.txt`, the article cache and the editor temp directories, and the runtime `data/` screens, which are seeded from the install tree only while missing. Two instances can therefore share one install as long as their data directories differ: each gets its own pools and its own lock, and starting a second instance on the same data directory is refused.
 

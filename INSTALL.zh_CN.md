@@ -209,7 +209,7 @@ sudo -u bbs $LBBS_HOME_DIR/bin/bbsd -f --display-log --display-error-log
 
 ## 10.1 （可选）多实例部署
 
-`bbsd` 和 `innbbsd` 都接受 `--config-dir DIR`、`--data-dir DIR` 和 `--log-dir DIR` 三个选项（默认值 `conf`、`var`、`log`，即安装目录的标准布局）。守护进程启动时会先切换到安装根目录，因此相对路径无论从哪里调用都会相对于安装根目录解析；使用绝对路径更稳妥。
+`bbsd`、`innbbsd` 以及 phpBB 模式下的 `phpbbd` 三个守护进程都接受 `--config-dir DIR`、`--data-dir DIR` 和 `--log-dir DIR` 三个选项（默认值 `conf`、`var`、`log`，即安装目录的标准布局）。守护进程启动时会先切换到安装根目录，因此相对路径无论从哪里调用都会相对于安装根目录解析；使用绝对路径更稳妥。
 
 数据目录集中存放所有实例私有状态：共享内存池锚文件（池名和 SysV key 都由数据目录派生）、`bbsd.lock`、合并后的菜单文件、`bbs_top.txt`、文章缓存和编辑器临时目录，以及运行时 `data/` 下的界面文本——仅在目标缺失时才从安装树播种。因此两个实例只要数据目录不同，就可以共用同一份安装：各自拥有独立的内存池和实例锁；对同一数据目录启动第二个实例会被拒绝。
 

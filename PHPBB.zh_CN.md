@@ -46,7 +46,7 @@ section_list_load_interval 1
 
 `phpbb_root` 会以 `LBBS_PHPBB_ROOT` 环境变量传给 worker。`phpbb_batch_limit` 设置 loader 每次 worker 调用读取的快照或变更日志记录数（`1`-`1000`，默认 `1000`）。`section_list_load_interval` 设置 loader 轮询间隔（秒，`1`-`3600`，默认 `1`）。
 
-`phpbb_daemon` 非空时，`bbsd` 与 loader 会连接该 Unix socket，而不是为每个进程单独启动 worker。以 `bbs` 用户运行 `bin/phpbbd`；它管理 `phpbb_worker_count` 个常驻 `lbbs-worker.php` 进程（`1`-`64`，默认 `4`），每个连接按 FIFO 顺序处理一个请求，并以 `0660` 权限创建 socket。socket 所在目录必须存在且对 `bbs` 可写。`phpbb_daemon` 留空则保持默认的每进程直连 worker 模式。
+`phpbb_daemon` 非空时，`bbsd` 与 loader 会连接该 Unix socket，而不是为每个进程单独启动 worker。以 `bbs` 用户运行 `bin/phpbbd`；它管理 `phpbb_worker_count` 个常驻 `lbbs-worker.php` 进程（`1`-`64`，默认 `4`），每个连接按 FIFO 顺序处理一个请求，并以 `0660` 权限创建 socket。socket 所在目录必须存在且对 `bbs` 可写：守护进程只会创建自己的数据目录（`--data-dir`，默认 `var`），且创建发生在 bind 之前，因此迁移到新目录的实例应成对配置 `--data-dir DIR` 与 `phpbb_daemon DIR/phpbbd.sock`；数据目录之外的 socket 路径不会被代为创建。`phpbb_daemon` 留空则保持默认的每进程直连 worker 模式。
 
 ### 生成菜单配置
 
@@ -72,7 +72,7 @@ sudo systemctl enable --now lbbs-phpbbd.service
 journalctl -u lbbs-phpbbd -f
 ```
 
-守护进程写入 `log/phpbbd.log` 与 `log/phpbbd_error.log`，由现有的 logrotate 配置片段覆盖。`SIGHUP` 会重新打开日志文件；修改配置需要重启。若 `phpbb_daemon` 留空，`bbsd` 保持每进程直连 worker 模式，无需运行 `phpbbd`。
+守护进程将 `phpbbd.log` 与 `phpbbd_error.log` 写入其日志目录（`--log-dir`，默认 `log`），由现有的 logrotate 配置片段覆盖。`SIGHUP` 会重新打开日志文件；修改配置需要重启。若 `phpbb_daemon` 留空，`bbsd` 保持每进程直连 worker 模式，无需运行 `phpbbd`。
 
 完成上述 phpBB 专用步骤后，继续按 [INSTALL.zh_CN.md](INSTALL.zh_CN.md) 第 9、10 节创建 SSH 密钥并启动 `bbsd`。
 
