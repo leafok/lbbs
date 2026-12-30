@@ -388,10 +388,10 @@ int main(int argc, char *argv[])
 			src->guest_count = 7;
 
 			CHECK(user_list_pool_replace_online(src) == 0, "external online list publish succeeds");
-			CHECK(get_user_online_list_count(&cnt, &guest_cnt) == 0 && cnt == 3 && guest_cnt == 7,
-				  "invalid rows are skipped and guest count is preserved");
+			CHECK(get_user_online_list_count(&cnt, &guest_cnt) == 0 && cnt == 5 && guest_cnt == 7,
+				  "invalid rows are skipped and unknown actions are kept");
 			CHECK(query_user_online_list(0, 20, online_users, &user_count, &page_count) == 0 &&
-					  user_count == 3 && page_count == 1,
+					  user_count == 5 && page_count == 1,
 				  "published online list is queryable");
 
 			CHECK(online_users[0].id == 0 && online_users[0].user_info.id == 0 &&
@@ -412,18 +412,32 @@ int main(int argc, char *argv[])
 					  online_users[1].current_action_title != NULL &&
 					  online_users[1].current_action_title[0] == '\0',
 				  "empty action gets an empty title");
-			CHECK(online_users[2].id == 2 && online_users[2].user_info.uid == 5 &&
+			CHECK(online_users[2].id == 2 && online_users[2].user_info.uid == 2 &&
 					  online_users[2].user_info.id == 2 &&
-					  strcmp(online_users[2].session_id, "s-alicia") == 0 &&
-					  strcmp(online_users[2].ip, "3.3.3.3") == 0 &&
-					  strcmp(online_users[2].current_action_title, "进入大厅") == 0,
-				  "valid rows after skipped rows are compacted");
+					  strcmp(online_users[2].user_info.username, "bob") == 0 &&
+					  strcmp(online_users[2].session_id, "s-unknown") == 0 &&
+					  strcmp(online_users[2].current_action, "NOT_REAL") == 0 &&
+					  online_users[2].current_action_title == NULL,
+				  "unknown action keeps user row with raw action and NULL title");
+			CHECK(online_users[3].id == 3 && online_users[3].user_info.uid == 5 &&
+					  online_users[3].user_info.id == 3 &&
+					  strcmp(online_users[3].session_id, "s-alicia") == 0 &&
+					  strcmp(online_users[3].ip, "3.3.3.3") == 0 &&
+					  strcmp(online_users[3].current_action_title, "进入大厅") == 0,
+				  "valid rows after kept rows are compacted");
+			CHECK(online_users[4].id == 4 && online_users[4].user_info.uid == 6 &&
+					  strcmp(online_users[4].session_id, "s-long-action") == 0 &&
+					  strlen(online_users[4].current_action) == BBS_current_action_max_len &&
+					  online_users[4].current_action_title == NULL,
+				  "long action is truncated with NUL termination and kept");
 			CHECK(query_user_online_info_by_uid(5, online_users, &user_count, 0) == 1 && user_count == 1 &&
 					  strcmp(online_users[0].session_id, "s-alicia") == 0 &&
-					  online_users[0].id == 2,
+					  online_users[0].id == 3,
 				  "published uid index finds the published row");
-			CHECK(query_user_online_info_by_uid(2, online_users, &user_count, 0) == 0,
-				  "skipped uid is not present in the index");
+			CHECK(query_user_online_info_by_uid(2, online_users, &user_count, 0) == 1 && user_count == 1 &&
+					  strcmp(online_users[0].session_id, "s-unknown") == 0 &&
+					  online_users[0].current_action_title == NULL,
+				  "unknown-action row is present in the index");
 
 			src->user_count = 0;
 			src->guest_count = 0;
