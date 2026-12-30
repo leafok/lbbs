@@ -592,9 +592,9 @@ int main(int argc, char *argv[])
 			printf("user_online_list_prepare() failed\n");
 			return -13;
 		}
-		if (prep_online->user_count != 3 || prep_online->guest_count != 6)
+		if (prep_online->user_count != 4 || prep_online->guest_count != 6)
 		{
-			printf("prepared online list should skip invalid rows and keep guest count\n");
+			printf("prepared online list should skip invalid rows and keep unknown actions\n");
 			return -13;
 		}
 		if (prep_online->users[0].id != 0 || prep_online->users[0].user_info.id != 0 ||
@@ -616,15 +616,19 @@ int main(int argc, char *argv[])
 		if (prep_online->users[1].id != 1 || prep_online->users[1].user_info.uid != 3 ||
 			prep_online->users[1].current_action_title == NULL ||
 			strcmp(prep_online->users[1].current_action_title, "阅读文章") != 0 ||
-			prep_online->users[2].id != 2 || prep_online->users[2].user_info.uid != 9 ||
-			strcmp(prep_online->users[2].current_action_title, "进入大厅") != 0)
+			prep_online->users[2].id != 2 || prep_online->users[2].user_info.uid != 5 ||
+			strcmp(prep_online->users[2].current_action, "UNKNOWN_ACTION") != 0 ||
+			prep_online->users[2].current_action_title != NULL ||
+			prep_online->users[3].id != 3 || prep_online->users[3].user_info.uid != 9 ||
+			strcmp(prep_online->users[3].current_action_title, "进入大厅") != 0)
 		{
-			printf("prepared online rows should resolve action titles after compaction\n");
+			printf("prepared online rows should resolve known action titles and keep unknown actions as-is\n");
 			return -13;
 		}
 		if (prep_online->index_uid[0].uid != 3 || prep_online->index_uid[0].id != 1 ||
-			prep_online->index_uid[1].uid != 7 || prep_online->index_uid[1].id != 0 ||
-			prep_online->index_uid[2].uid != 9 || prep_online->index_uid[2].id != 2)
+			prep_online->index_uid[1].uid != 5 || prep_online->index_uid[1].id != 2 ||
+			prep_online->index_uid[2].uid != 7 || prep_online->index_uid[2].id != 0 ||
+			prep_online->index_uid[3].uid != 9 || prep_online->index_uid[3].id != 3)
 		{
 			printf("prepared online uid index should be sorted\n");
 			return -13;
@@ -637,7 +641,7 @@ int main(int argc, char *argv[])
 			return -13;
 		}
 		if (get_user_online_list_count(&online_users_count, &guest_count) != 0 ||
-			online_users_count != 3 || guest_count != 6 ||
+			online_users_count != 4 || guest_count != 6 ||
 			get_user_login_count(&login_count) != 0 || login_count != 321)
 		{
 			printf("published online list counts and login count should match (count=%d guest=%d login=%d)\n",

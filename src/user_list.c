@@ -615,12 +615,23 @@ int user_online_list_prepare(USER_ONLINE_LIST *p_online_list)
 		{
 			d.current_action_title = "";
 		}
-		else if (trie_dict_get(p_trie_action_dict, d.current_action,
-							   (int64_t *)(&(d.current_action_title))) <= 0)
+		else
 		{
-			log_error("trie_dict_get(p_trie_action_dict, %s) error on session_id=%s",
-					  d.current_action, d.session_id);
-			continue;
+			int action_ret = trie_dict_get(p_trie_action_dict, d.current_action,
+										   (int64_t *)(&(d.current_action_title)));
+
+			if (action_ret < 0)
+			{
+				log_error("trie_dict_get(p_trie_action_dict, %s) error on session_id=%s",
+						  d.current_action, d.session_id);
+				continue;
+			}
+			// action_ret == 0: section names are stored as the current action when a user
+			// enters a board; keep the row and show the raw action instead of dropping the user.
+			if (action_ret == 0)
+			{
+				d.current_action_title = NULL;
+			}
 		}
 		d.login_tm = s.login_tm;
 		d.last_tm = s.last_tm;
