@@ -130,9 +130,6 @@ struct _phpbbd_poll_item_t
 
 static const char WORKER_END_PREFIX[PHPBBD_WORKER_END_PREFIX_LEN] = "{\"type\":\"end\"";
 
-static const char LOG_FILE_PHPBBD_INFO[] = "log/phpbbd.log";
-static const char LOG_FILE_PHPBBD_ERROR[] = "log/phpbbd_error.log";
-
 static PHPBBD_WORKER *phpbbd_workers = NULL;
 static int phpbbd_worker_count = 0;
 static PHPBBD_CLIENT *phpbbd_clients = NULL;
@@ -1503,50 +1500,91 @@ struct arg_option_t
 	const char *short_arg;
 	const char *long_arg;
 	const char *description;
-	void (*handler)(void);
+	int takes_value;
+	void (*handler)(const char *value);
 };
 
 static int daemon_service = 1;
 static int std_log_redir = 0;
 static int error_log_redir = 0;
 
-static void arg_foreground(void)
+static void arg_error(void);
+
+static void arg_foreground(const char *value)
 {
+	(void)value;
+
 	daemon_service = 0;
 }
 
 static void arg_usage(void)
 {
-	fprintf(stderr, "Usage: phpbbd [-fhv] [--display-log] [--display-error-log]\n\n");
+	fprintf(stderr, "Usage: phpbbd [-fhv] [--display-log] [--display-error-log] [--config-dir DIR] [--data-dir DIR] [--log-dir DIR]\n\n");
 	fprintf(stderr, "  -f      --foreground            Run in foreground\n");
 	fprintf(stderr, "  -h      --help                  Display help message\n");
 	fprintf(stderr, "  -v      --version               Display version information\n");
 	fprintf(stderr, "          --display-log           Display standard log information\n");
 	fprintf(stderr, "          --display-error-log     Display error log information\n");
+	fprintf(stderr, "          --config-dir DIR        Configuration directory [conf]\n");
+	fprintf(stderr, "          --data-dir DIR          Data directory [var]\n");
+	fprintf(stderr, "          --log-dir DIR           Log directory [log]\n");
 	fprintf(stderr, "\n    If meet any bug, please report to <leaflet@leafok.com>\n\n");
 }
 
-static void arg_help(void)
+static void arg_help(const char *value)
 {
+	(void)value;
+
 	arg_usage();
 	exit(0);
 }
 
-static void arg_version(void)
+static void arg_version(const char *value)
 {
+	(void)value;
+
 	fprintf(stderr, "phpbbd %s\n", APP_INFO);
 	fprintf(stderr, "%s\n", COPYRIGHT_INFO);
 	exit(0);
 }
 
-static void arg_display_log(void)
+static void arg_display_log(const char *value)
 {
+	(void)value;
+
 	std_log_redir = 1;
 }
 
-static void arg_display_error_log(void)
+static void arg_display_error_log(const char *value)
 {
+	(void)value;
+
 	error_log_redir = 1;
+}
+
+static void arg_dir_set(char *dst, const char *value)
+{
+	if (value == NULL || value[0] == '\0' || strlen(value) >= FILE_PATH_LEN)
+	{
+		arg_error();
+	}
+
+	snprintf(dst, FILE_PATH_LEN, "%s", value);
+}
+
+static void arg_config_dir(const char *value)
+{
+	arg_dir_set(BBS_config_dir, value);
+}
+
+static void arg_data_dir(const char *value)
+{
+	arg_dir_set(BBS_data_dir, value);
+}
+
+static void arg_log_dir(const char *value)
+{
+	arg_dir_set(BBS_log_dir, value);
 }
 
 static void arg_error(void)
@@ -1561,12 +1599,15 @@ static int phpbbd_parse_args(int argc, char *argv[])
 	int i;
 	int j;
 
-	struct arg_option_t arg_options[5] = {
-		{"-f", "--foreground", "Run in foreground", arg_foreground},
-		{"-h", "--help", "Display help message", arg_help},
-		{"-v", "--version", "Display version information", arg_version},
-		{NULL, "--display-log", "Display standard log information", arg_display_log},
-		{NULL, "--display-error-log", "Display error log information", arg_display_error_log}};
+	struct arg_option_t arg_options[8] = {
+		{"-f", "--foreground", "Run in foreground", 0, arg_foreground},
+		{"-h", "--help", "Display help message", 0, arg_help},
+		{"-v", "--version", "Display version information", 0, arg_version},
+		{NULL, "--display-log", "Display standard log information", 0, arg_display_log},
+		{NULL, "--display-error-log", "Display error log information", 0, arg_display_error_log},
+		{NULL, "--config-dir", "Configuration directory [conf]", 1, arg_config_dir},
+		{NULL, "--data-dir", "Data directory [var]", 1, arg_data_dir},
+		{NULL, "--log-dir", "Log directory [log]", 1, arg_log_dir}};
 	int arg_options_count = (int)(sizeof(arg_options) / sizeof(arg_options[0]));
 
 	for (i = 1; i < argc; i++)
@@ -1576,7 +1617,8 @@ static int phpbbd_parse_args(int argc, char *argv[])
 			if ((arg_options[j].short_arg != NULL && strcmp(argv[i], arg_options[j].short_arg) == 0) ||
 				(arg_options[j].long_arg != NULL && strcmp(argv[i], arg_options[j].long_arg) == 0))
 			{
-				arg_options[j].handler();
+				// A value-taking option consumes the next argument as its directory
+				arg_options[j].handler(arg_options[j].takes_value ? argv[++i] : NULL);
 				break;
 			}
 		}

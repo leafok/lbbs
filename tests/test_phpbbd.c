@@ -58,6 +58,14 @@ static char worker_log_path[PATH_CAP];
 static char socket_path[PATH_CAP];
 static char error_log_path[PATH_CAP];
 static char daemon_out_path[PATH_CAP];
+static char alt_conf_dir[PATH_CAP];
+static char alt_conf_path[PATH_CAP];
+static char alt_var_dir[PATH_CAP];
+static char alt_log_dir[PATH_CAP];
+static char alt_info_path[PATH_CAP];
+static char alt_error_path[PATH_CAP];
+
+static char config_text[PATH_CAP * 5];
 
 static pid_t daemon_pid = -1;
 
@@ -510,10 +518,17 @@ static long parse_pid(const char *resp)
 	return strtol(p + 6, NULL, 10);
 }
 
-static int start_daemon(void)
+static int start_daemon_with_args(const char *const *extra, int nextra)
 {
 	pid_t pid;
+	char *argvv[16];
+	int k = 0;
+	int i;
 
+	if (nextra > 12)
+	{
+		return -1;
+	}
 	pid = fork();
 	if (pid < 0)
 	{
@@ -533,11 +548,75 @@ static int start_daemon(void)
 			}
 		}
 		(void)setenv("LBBS_PHP_CLI", "/bin/sh", 1);
-		execl(bin_path, bin_path, "-f", (char *)NULL);
+		argvv[k++] = bin_path;
+		argvv[k++] = "-f";
+		for (i = 0; i < nextra; i++)
+		{
+			argvv[k++] = (char *)extra[i];
+		}
+		argvv[k] = NULL;
+		execv(bin_path, argvv);
 		_exit(127);
 	}
 	daemon_pid = pid;
 	return 0;
+}
+
+static int start_daemon(void)
+{
+	return start_daemon_with_args(NULL, 0);
+}
+
+// One short-lived invocation for the argument-parsing cases: the daemons exit before touching the socket
+static int run_cli(const char *const *args, int nargs, char *out, size_t outsz)
+{
+	pid_t pid;
+	char *argvv[8];
+	char cli_out[PATH_CAP];
+	int k = 0;
+	int i;
+	int status;
+
+	if (nargs > 6)
+	{
+		return -1;
+	}
+	make_path(cli_out, sizeof(cli_out), root_dir, "cli.out");
+	pid = fork();
+	if (pid < 0)
+	{
+		return -1;
+	}
+	if (pid == 0)
+	{
+		int fd = open(cli_out, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+
+		if (fd >= 0)
+		{
+			(void)dup2(fd, STDOUT_FILENO);
+			(void)dup2(fd, STDERR_FILENO);
+			if (fd > STDERR_FILENO)
+			{
+				close(fd);
+			}
+		}
+		(void)setenv("LBBS_PHP_CLI", "/bin/sh", 1);
+		argvv[k++] = bin_path;
+		for (i = 0; i < nargs; i++)
+		{
+			argvv[k++] = (char *)args[i];
+		}
+		argvv[k] = NULL;
+		execv(bin_path, argvv);
+		_exit(127);
+	}
+	while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
+	{
+	}
+	read_file(cli_out, out, outsz, NULL);
+	unlink(cli_out);
+
+	return WEXITSTATUS(status);
 }
 
 static int wait_daemon_ready(void)
@@ -872,6 +951,52 @@ static void test_restart_and_stale_socket(void)
 	check_int(access(socket_path, F_OK) != 0, 1, "graceful shutdown removes socket");
 }
 
+static void test_dir_options(void)
+{
+	const char *missing_value[] = {"--data-dir"};
+	const char *empty_value[] = {"--data-dir", ""};
+	const char *unknown_option[] = {"--no-such-option"};
+	const char *help[] = {"-h"};
+	const char *relocated[] = {"--config-dir", alt_conf_dir, "--data-dir", alt_var_dir, "--log-dir", alt_log_dir};
+	char out[4096];
+
+	printf("Testing #11: command-line directory options ...\n");
+
+	// A value-taking option must not let a malformed command line reach the daemon
+	check_int(run_cli(missing_value, 1, out, sizeof(out)), 1, "--data-dir without a value exits 1");
+	check_contains(out, "Invalid arguments", "the missing value is reported");
+	check_int(run_cli(empty_value, 2, out, sizeof(out)), 1, "--data-dir with an empty value exits 1");
+	check_int(run_cli(unknown_option, 1, out, sizeof(out)), 1, "an unknown option exits 1");
+	check_int(run_cli(help, 1, out, sizeof(out)), 0, "-h exits 0");
+	check_contains(out, "--config-dir DIR", "the usage lists the directory options");
+
+	// A full boot on the relocated layout: only --config-dir is prepared, paths_init() creates the rest
+	ensure_dir(alt_conf_dir);
+	if (write_text_file(alt_conf_path, config_text) != 0)
+	{
+		check_true(0, "the relocated config was written");
+		return;
+	}
+	check_int(start_daemon_with_args(relocated, 6), 0, "start phpbbd on relocated directories");
+	if (wait_daemon_ready() >= 0)
+	{
+		char buf[512];
+		size_t len;
+
+		check_true(access(alt_info_path, F_OK) == 0, "phpbbd.log opens under --log-dir");
+		check_true(access(alt_error_path, F_OK) == 0, "phpbbd_error.log opens under --log-dir");
+		check_int(raw_request("{\"action\":\"ping\"}", buf, sizeof(buf), &len), 0, "ping the relocated daemon");
+		check_contains(buf, "\"ok\":true", "relocated daemon ping ok");
+		check_int(stop_daemon(1), 0, "graceful shutdown of the relocated daemon");
+	}
+	else
+	{
+		read_file(daemon_out_path, out, sizeof(out), NULL);
+		check_true(0, "relocated daemon is ready");
+		printf("%s\n", out);
+	}
+}
+
 static void cleanup_files(void)
 {
 	unlink(worker_path);
@@ -886,6 +1011,19 @@ static void cleanup_files(void)
 		make_path(path, sizeof(path), log_dir, "phpbbd.log");
 		unlink(path);
 	}
+	// The relocated boot leaves alt_var/data behind if paths_init() got that far
+	unlink(alt_conf_path);
+	rmdir(alt_conf_dir);
+	unlink(alt_info_path);
+	unlink(alt_error_path);
+	rmdir(alt_log_dir);
+	{
+		char path[PATH_CAP];
+
+		make_path(path, sizeof(path), alt_var_dir, "data");
+		rmdir(path);
+	}
+	rmdir(alt_var_dir);
 	unlink(bin_path);
 	unlink(socket_path);
 	rmdir(log_dir);
@@ -898,7 +1036,6 @@ static void cleanup_files(void)
 int main(void)
 {
 	char tmpl_root[] = "/tmp/lbbs_phpbbd_test_XXXXXX";
-	char config_text[PATH_CAP * 5];
 	int n;
 
 	if (mkdtemp(tmpl_root) == NULL)
@@ -920,6 +1057,12 @@ int main(void)
 	make_path(socket_path, sizeof(socket_path), root_dir, "var/phpbbd.sock");
 	make_path(error_log_path, sizeof(error_log_path), root_dir, "log/phpbbd_error.log");
 	make_path(daemon_out_path, sizeof(daemon_out_path), root_dir, "daemon.out");
+	make_path(alt_conf_dir, sizeof(alt_conf_dir), root_dir, "alt_conf");
+	make_path(alt_conf_path, sizeof(alt_conf_path), alt_conf_dir, "bbsd.conf");
+	make_path(alt_var_dir, sizeof(alt_var_dir), root_dir, "alt_var");
+	make_path(alt_log_dir, sizeof(alt_log_dir), root_dir, "alt_log");
+	make_path(alt_info_path, sizeof(alt_info_path), alt_log_dir, "phpbbd.log");
+	make_path(alt_error_path, sizeof(alt_error_path), alt_log_dir, "phpbbd_error.log");
 
 	ensure_dir(bin_dir);
 	ensure_dir(conf_dir);
@@ -974,6 +1117,7 @@ int main(void)
 	test_raw_protocol();
 	test_client_transport();
 	test_restart_and_stale_socket();
+	test_dir_options();
 
 	if (daemon_pid > 0)
 	{

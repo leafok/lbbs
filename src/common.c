@@ -61,6 +61,8 @@ static const struct path_reloc_t log_file_paths[] = {
 	{LOG_FILE_ERROR, "error.log"},
 	{LOG_FILE_INNBBSD_INFO, "innbbsd.log"},
 	{LOG_FILE_INNBBSD_ERROR, "innbbsd_error.log"},
+	{LOG_FILE_PHPBBD_INFO, "phpbbd.log"},
+	{LOG_FILE_PHPBBD_ERROR, "phpbbd_error.log"},
 };
 
 // Generated and runtime state, rebased onto BBS_data_dir
@@ -117,6 +119,8 @@ char LOG_FILE_INFO[FILE_PATH_LEN];
 char LOG_FILE_ERROR[FILE_PATH_LEN];
 char LOG_FILE_INNBBSD_INFO[FILE_PATH_LEN];
 char LOG_FILE_INNBBSD_ERROR[FILE_PATH_LEN];
+char LOG_FILE_PHPBBD_INFO[FILE_PATH_LEN];
+char LOG_FILE_PHPBBD_ERROR[FILE_PATH_LEN];
 
 char DATA_WELCOME[FILE_PATH_LEN];
 char DATA_GOODBYE[FILE_PATH_LEN];
