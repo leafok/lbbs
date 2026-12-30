@@ -207,6 +207,22 @@ sudo -u bbs $LBBS_HOME_DIR/bin/bbsd -f --display-log --display-error-log
 
 日志将输出到控制台，便于排查问题。
 
+## 10.1 （可选）多实例部署
+
+`bbsd` 和 `innbbsd` 都接受 `--config-dir DIR`、`--data-dir DIR` 和 `--log-dir DIR` 三个选项（默认值 `conf`、`var`、`log`，即安装目录的标准布局）。守护进程启动时会先切换到安装根目录，因此相对路径无论从哪里调用都会相对于安装根目录解析；使用绝对路径更稳妥。
+
+数据目录集中存放所有实例私有状态：共享内存池锚文件（池名和 SysV key 都由数据目录派生）、`bbsd.lock`、合并后的菜单文件、`bbs_top.txt`、文章缓存和编辑器临时目录，以及运行时 `data/` 下的界面文本——仅在目标缺失时才从安装树播种。因此两个实例只要数据目录不同，就可以共用同一份安装：各自拥有独立的内存池和实例锁；对同一数据目录启动第二个实例会被拒绝。
+
+第二个实例还应使用自己的配置目录——端口、站点地址和数据库设置都来自其中的 `bbsd.conf`——并且通常需要独立的数据库。菜单生成脚本接受可选的目标数据目录参数，指向新实例即可：
+
+```bash
+sudo -u bbs php $LBBS_HOME_DIR/utils/bin/gen_section_menu.php /usr/local/lbbs/instance2/var
+sudo -u bbs php $LBBS_HOME_DIR/utils/bin/gen_ex_list.php /usr/local/lbbs/instance2/var
+sudo -u bbs php $LBBS_HOME_DIR/utils/bin/gen_top.php /usr/local/lbbs/instance2/var
+```
+
+使用 systemd 时，可为每个实例安装一份 `lbbs.service` 副本（例如 `lbbs-instance2.service`），在 `ExecStart` 后追加上述三个目录选项，再按第 11 步的方式启用。
+
 ## 11. （可选）设置 systemd
 
 `make install` 会将完成变量替换后的 `lbbs.service` 安装到 configure 阶段探测到的 systemd unit 目录。pkg-config 从 `systemd.pc` 读取该路径；未安装时 configure 会输出提示并回退到 `${sysconfdir}/systemd/system`。可通过 `--with-systemdsystemunitdir=DIR` 覆盖目标路径，或使用 `--disable-systemd` 跳过安装。

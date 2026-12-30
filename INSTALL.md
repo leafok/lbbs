@@ -213,6 +213,22 @@ sudo -u bbs $LBBS_HOME_DIR/bin/bbsd -f --display-log --display-error-log
 
 Log will be output to console for troubleshooting.
 
+## 10.1 (Optional) Run Multiple Instances
+
+Both `bbsd` and `innbbsd` accept `--config-dir DIR`, `--data-dir DIR` and `--log-dir DIR` (defaults `conf`, `var`, `log`, which reproduce the install layout). Each daemon first changes into the install root, so a relative directory resolves against that root regardless of the caller's working directory; absolute paths are the safer choice.
+
+The data directory holds everything instance-local: the shared-memory pool anchors (the pool names and SysV keys are derived from it), `bbsd.lock`, the merged menu files, `bbs_top.txt`, the article cache and the editor temp directories, and the runtime `data/` screens, which are seeded from the install tree only while missing. Two instances can therefore share one install as long as their data directories differ: each gets its own pools and its own lock, and starting a second instance on the same data directory is refused.
+
+Give the second instance its own config directory too — ports, the site address and the database settings come from the `bbsd.conf` inside it — and normally its own database. The menu generators take the target data directory as an optional argument, so point them at the new instance:
+
+```bash
+sudo -u bbs php $LBBS_HOME_DIR/utils/bin/gen_section_menu.php /usr/local/lbbs/instance2/var
+sudo -u bbs php $LBBS_HOME_DIR/utils/bin/gen_ex_list.php /usr/local/lbbs/instance2/var
+sudo -u bbs php $LBBS_HOME_DIR/utils/bin/gen_top.php /usr/local/lbbs/instance2/var
+```
+
+For systemd, install a copy of `lbbs.service` per instance (for example `lbbs-instance2.service`) with the three directory options appended to `ExecStart`, then enable it as in Step 11.
+
 ## 11. (Optional) Set Up systemd
 
 `make install` drops the substituted `lbbs.service` into the systemd unit directory detected at configure time. pkg-config reads `systemd.pc`; when that package is missing, configure falls back to `${sysconfdir}/systemd/system` and prints a notice. Override the destination with `--with-systemdsystemunitdir=DIR`, or skip the install entirely with `--disable-systemd`.
