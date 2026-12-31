@@ -452,6 +452,10 @@ int main(int argc, char *argv[])
 		  "top line names the favorite list");
 	CHECK(any_line_contains(" 编  号   发 布 者"), "by-topic layout has the author column");
 	CHECK(!any_line_contains(" 编  号   版块名称"), "by-topic layout has no section column");
+	CHECK(any_line_contains("离开["), "KBS-style exit hint");
+	CHECK(any_line_contains("定位["), "locate hint");
+	CHECK(any_line_contains("移除["), "remove hint");
+	CHECK(any_line_contains("求助"), "help hint");
 
 	reset_state();
 	article_favor_draw_screen(1);
@@ -640,6 +644,63 @@ int main(int argc, char *argv[])
 		const int k[] = {'-'};
 		set_keys(k, 1);
 		CHECK(article_favor_select(1, 3, &page_id, &sel) == UNSET_FAVOR, "- returns UNSET_FAVOR");
+	}
+
+	reset_state();
+	{
+		int page_id = 0;
+		int sel = 0;
+		const int k[] = {'d'};
+		set_keys(k, 1);
+		CHECK(article_favor_select(1, 3, &page_id, &sel) == UNSET_FAVOR, "d removes favorite like KBS");
+	}
+
+	reset_state();
+	{
+		int page_id = 0;
+		int sel = 0;
+		const int k[] = {'e'};
+		set_keys(k, 1);
+		CHECK(article_favor_select(1, 3, &page_id, &sel) == EXIT_LIST, "e exits like KBS");
+	}
+
+	reset_state();
+	{
+		int page_id = 0;
+		int sel = 0;
+		const int k[] = {'r'};
+		set_keys(k, 1);
+		CHECK(article_favor_select(1, 3, &page_id, &sel) == LOCATE_ARTICLE, "r locates like KBS");
+	}
+
+	reset_state();
+	{
+		int page_id = 0;
+		int sel = 0;
+		const int k[] = {' '};
+		set_keys(k, 1);
+		CHECK(article_favor_select(2, 5, &page_id, &sel) == CHANGE_PAGE, "Space moves to next page");
+		CHECK(page_id == 1 && sel == 0, "Space page head");
+	}
+
+	reset_state();
+	{
+		int page_id = 0;
+		int sel = 0;
+		const int k[] = {Ctrl('F')};
+		set_keys(k, 1);
+		CHECK(article_favor_select(2, 5, &page_id, &sel) == CHANGE_PAGE, "Ctrl-F moves to next page");
+		CHECK(page_id == 1 && sel == 0, "Ctrl-F page head");
+	}
+
+	reset_state();
+	{
+		int page_id = 1;
+		int sel = 0;
+		const int k[] = {Ctrl('B')};
+		set_keys(k, 1);
+		CHECK(article_favor_select(2, 5, &page_id, &sel) == CHANGE_PAGE, "Ctrl-B moves to previous page");
+		CHECK(page_id == 0 && sel == 19, "Ctrl-B page tail");
 	}
 
 	reset_state();

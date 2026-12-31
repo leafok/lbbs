@@ -41,9 +41,9 @@ static int article_favor_draw_screen(int display_sname)
 	clearscr();
 	show_top("[主题收藏]", BBS_name, "");
 	moveto(2, 0);
-	prints("返回[\033[1;32m←\033[0;37m,\033[1;32mESC\033[0;37m] 选择[\033[1;32m↑\033[0;37m,\033[1;32m↓\033[0;37m] "
-		   "定位[\033[1;32m→\033[0;37m,\033[1;32mENTER\033[0;37m] 移除[\033[1;32m-\033[0;37m\033[0;37m] "
-		   "%s[\033[1;32mn\033[0;37m] 帮助[\033[1;32mh\033[0;37m]\033[m",
+	prints("离开[\033[1;32m←\033[0;37m,\033[1;32me\033[0;37m] 选择[\033[1;32m↑\033[0;37m,\033[1;32m↓\033[0;37m] "
+		   "定位[\033[1;32m→\033[0;37m,\033[1;32mr\033[0;37m] 移除[\033[1;32md\033[0;37m] "
+		   "%s[\033[1;32mn\033[0;37m] 求助[\033[1;32mh\033[0;37m]\033[m",
 		   (display_sname ? "用户名" : "版块名称"));
 	moveto(3, 0);
 	if (display_sname)
@@ -200,6 +200,7 @@ static enum select_cmd_t article_favor_select(int total_page, int item_count, in
 			log_debug("KEY_NULL");
 		case KEY_ESC:
 		case KEY_LEFT:
+		case 'e':
 			return EXIT_LIST; // exit list
 		case KEY_TIMEOUT:
 			if (time(NULL) - BBS_last_access_tm >= BBS_max_user_idle_time)
@@ -211,6 +212,7 @@ static enum select_cmd_t article_favor_select(int total_page, int item_count, in
 		case 'n':
 			return SWITCH_NAME;
 		case '-':
+		case 'd':
 			if (item_count > 0)
 			{
 				return UNSET_FAVOR;
@@ -218,6 +220,7 @@ static enum select_cmd_t article_favor_select(int total_page, int item_count, in
 			break;
 		case CR:
 		case KEY_RIGHT:
+		case 'r':
 			if (item_count > 0)
 			{
 				return LOCATE_ARTICLE;
@@ -226,6 +229,7 @@ static enum select_cmd_t article_favor_select(int total_page, int item_count, in
 		case KEY_HOME:
 			*p_page_id = 0;
 		case 'P':
+		case Ctrl('B'):
 		case KEY_PGUP:
 			*p_selected_index = 0;
 		case 'k':
@@ -261,6 +265,8 @@ static enum select_cmd_t article_favor_select(int total_page, int item_count, in
 				*p_page_id = total_page - 1;
 			}
 		case 'N':
+		case Ctrl('F'):
+		case ' ':
 		case KEY_PGDN:
 			if (item_count > 0)
 			{
