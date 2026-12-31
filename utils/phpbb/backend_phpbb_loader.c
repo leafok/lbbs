@@ -156,19 +156,96 @@ static void phpbb_build_master_list(const BBS_BACKEND_BOARD *board, char *master
 	}
 }
 
+typedef struct _phpbb_section_ctx_t
+{
+	int *count;
+	SECTION_CLASS classes[BBS_max_class];
+	int class_count;
+	int32_t next_class_order;
+	int32_t next_section_order;
+	int need_reorder;
+} PHPBB_SECTION_CTX;
+
+static SECTION_CLASS *phpbb_find_class(PHPBB_SECTION_CTX *ctx, int32_t class_id)
+{
+	int i;
+
+	for (i = 0; i < ctx->class_count; i++)
+	{
+		if (ctx->classes[i].cid == class_id)
+		{
+			return &ctx->classes[i];
+		}
+	}
+	return NULL;
+}
+
+static SECTION_CLASS *phpbb_add_class(PHPBB_SECTION_CTX *ctx, int32_t class_id,
+									  const char *name, const char *title)
+{
+	SECTION_CLASS *p_class;
+
+	if (ctx->class_count >= BBS_max_class)
+	{
+		log_error("phpBB section class count reached limit %d", BBS_max_class);
+		return NULL;
+	}
+	p_class = &ctx->classes[ctx->class_count++];
+	memset(p_class, 0, sizeof(*p_class));
+	p_class->cid = class_id;
+	p_class->sort_order = ctx->next_class_order++;
+	copy_utf8_limit(p_class->name, sizeof(p_class->name), name);
+	copy_utf8_limit(p_class->title, sizeof(p_class->title), title);
+	return p_class;
+}
+
 static int phpbb_section_cb(void *ctx, const BBS_BACKEND_BOARD *board)
 {
-	int *count = ctx;
+	PHPBB_SECTION_CTX *p_ctx = ctx;
+	SECTION_CLASS *p_class;
 	SECTION_LIST *p_section;
 	char sname[BBS_section_name_max_len + 1];
 	char stitle[BBS_section_title_max_len + 1];
 	char master_list[(BBS_username_max_len + 1) * 3 + 1];
+	char fallback[BBS_section_class_name_max_len + 1];
 	int ret;
 	int existed;
 
-	if (board->type != 1) // FORUM_POST; skip category (0) and link (2)
+	if (board->type == 0) // FORUM_CAT
+	{
+		p_class = phpbb_find_class(p_ctx, board->board_id);
+		if (p_class == NULL)
+		{
+			p_class = phpbb_add_class(p_ctx, board->board_id, board->name,
+									  board->title[0] != '\0' ? board->title : board->name);
+			return (p_class != NULL ? 0 : -1);
+		}
+		copy_utf8_limit(p_class->name, sizeof(p_class->name), board->name);
+		copy_utf8_limit(p_class->title, sizeof(p_class->title),
+						board->title[0] != '\0' ? board->title : board->name);
+		return 0;
+	}
+	if (board->type != 1) // FORUM_POST; skip link (2)
 	{
 		return 0;
+	}
+
+	p_class = phpbb_find_class(p_ctx, board->parent_id);
+	if (p_class == NULL)
+	{
+		if (board->parent_id == 0)
+		{
+			snprintf(fallback, sizeof(fallback), "默认");
+		}
+		else
+		{
+			snprintf(fallback, sizeof(fallback), "分类%d", (int)board->parent_id);
+		}
+		p_class = phpbb_add_class(p_ctx, board->parent_id, fallback, fallback);
+		if (p_class == NULL)
+		{
+			return -1;
+		}
 	}
 
 	copy_utf8_limit(sname, sizeof(sname), board->name);
@@ -189,6 +266,7 @@ static int phpbb_section_cb(void *ctx, const BBS_BACKEND_BOARD *board)
 			log_error("section_list_create(sid=%d) error", (int)board->board_id);
 			return -1;
 		}
+		p_ctx->need_reorder = 1;
 	}
 
 	if (section_list_rw_lock(p_section) < 0)
@@ -205,16 +283,22 @@ static int phpbb_section_cb(void *ctx, const BBS_BACKEND_BOARD *board)
 			return -1;
 		}
 	}
+	if (p_section->class_id != board->parent_id ||
+		p_section->section_sort_order != p_ctx->next_section_order)
+	{
+		p_ctx->need_reorder = 1;
+	}
 	p_section->class_id = board->parent_id;
 	p_section->read_user_level = board->can_read ? 0 : P_USER;
 	p_section->write_user_level = (board->can_post || board->can_reply) ? 0 : P_USER;
 	p_section->enable = 1;
+	p_section->section_sort_order = p_ctx->next_section_order++;
 	if (section_list_rw_unlock(p_section) < 0)
 	{
 		return -1;
 	}
 
-	(*count)++;
+	(*p_ctx->count)++;
 	return 0;
 }
 
@@ -222,14 +306,40 @@ int phpbb_loader_load_sections(BBS_BACKEND_PHPBB *backend)
 {
 	char err[512];
 	int count = 0;
+	int ret;
+	int ret_sync;
+	PHPBB_SECTION_CTX ctx;
 
-	if (bbs_backend_phpbb_boards(backend, 0, "127.0.0.1", phpbb_section_cb, &count, NULL, err, sizeof(err)) != 0)
+	memset(&ctx, 0, sizeof(ctx));
+	ctx.count = &count;
+
+	if (bbs_backend_phpbb_boards(backend, 0, "127.0.0.1", phpbb_section_cb, &ctx, NULL, err, sizeof(err)) != 0)
 	{
 		log_error("phpbb_loader_load_sections() error: %s", err);
-		return -1;
+		ret = -1;
 	}
-	log_common("Loaded %d phpBB forum section(s)", count);
-	return 0;
+	else
+	{
+		ret = 0;
+	}
+
+	// Section updates stay per-section; only class table changes, new sections or changed
+	// section order make section_list_sync_classes take the global write lock.
+	ret_sync = section_list_sync_classes(ctx.classes, ctx.class_count, ctx.need_reorder);
+	if (ret_sync < 0)
+	{
+		log_error("section_list_sync_classes() error (%d)", ret_sync);
+		if (ret >= 0)
+		{
+			ret = ret_sync;
+		}
+	}
+
+	if (ret == 0)
+	{
+		log_common("Loaded %d phpBB forum section(s)", count);
+	}
+	return ret;
 }
 
 static void prepare_article(const BBS_BACKEND_ARTICLE *rec, SECTION_LIST *p_section, ARTICLE *article,

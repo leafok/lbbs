@@ -36,6 +36,57 @@ static int32_t mail_unread_watermark;
 static time_t tm_user_list_reload;
 static time_t tm_user_online_list_reload;
 
+static void copy_utf8_limit(char *dst, size_t dst_size, const char *src)
+{
+	const unsigned char *p = (const unsigned char *)(src != NULL ? src : "");
+	size_t n = 0;
+
+	if (dst_size == 0)
+	{
+		return;
+	}
+
+	dst[dst_size - 1] = '\0';
+
+	while (*p != 0 && n + 1 < dst_size)
+	{
+		size_t clen = 1;
+		unsigned char c = *p;
+
+		if ((c & 0xe0) == 0xc0)
+		{
+			clen = 2;
+		}
+		else if ((c & 0xf0) == 0xe0)
+		{
+			clen = 3;
+		}
+		else if ((c & 0xf8) == 0xf0)
+		{
+			clen = 4;
+		}
+		if (n + clen >= dst_size)
+		{
+			break;
+		}
+		{
+			size_t i;
+			for (i = 1; i < clen; i++)
+			{
+				if ((p[i] & 0xc0) != 0x80)
+				{
+					clen = 1;
+					break;
+				}
+			}
+		}
+		memcpy(dst + n, p, clen);
+		n += clen;
+		p += clen;
+	}
+	dst[n] = '\0';
+}
+
 static int load_article_attachments_from_db(MYSQL *db, int32_t article_aid, TEXT_META *meta)
 {
 	MYSQL_RES *rs = NULL;
@@ -191,9 +242,13 @@ int load_section_config_from_db(int update_gen_ex)
 	char sql[SQL_BUFFER_LEN];
 	int32_t sid;
 	char master_list[(BBS_username_max_len + 1) * 3 + 1];
+	SECTION_CLASS classes[BBS_max_class];
 	SECTION_LIST *p_section;
 	char ex_menu_conf[FILE_PATH_LEN];
+	int class_cnt = 0;
+	int need_reorder = 0;
 	int ret = 0;
+	int ret_sync;
 
 	db = db_open();
 	if (db == NULL)
@@ -206,7 +261,8 @@ int load_section_config_from_db(int update_gen_ex)
 	snprintf(sql, sizeof(sql),
 			 "SELECT section_config.SID, sname, section_config.title, section_config.CID, "
 			 "read_user_level, write_user_level, section_config.enable * section_class.enable AS enable, "
-			 "UNIX_TIMESTAMP(ex_menu_tm) AS ex_menu_tm "
+			 "UNIX_TIMESTAMP(ex_menu_tm) AS ex_menu_tm, "
+			 "section_config.sort_order, section_class.cname, section_class.title, section_class.sort_order "
 			 "FROM section_config INNER JOIN section_class ON section_config.CID = section_class.CID "
 			 "ORDER BY section_config.SID");
 
@@ -251,7 +307,37 @@ int load_section_config_from_db(int update_gen_ex)
 	ret = 0;
 	while ((row = mysql_fetch_row(rs)))
 	{
+		int created = 0;
+		int old_class_id = 0;
+		int old_section_sort_order = 0;
+		int32_t class_id;
+		int class_idx;
+
 		sid = atoi(row[0]);
+		class_id = atoi(row[3]);
+
+		for (class_idx = 0; class_idx < class_cnt; class_idx++)
+		{
+			if (classes[class_idx].cid == class_id)
+			{
+				break;
+			}
+		}
+		if (class_idx >= class_cnt)
+		{
+			if (class_cnt >= BBS_max_class)
+			{
+				log_error("section class count reach limit %d >= %d", class_cnt, BBS_max_class);
+				ret = -5;
+				break;
+			}
+			memset(&classes[class_idx], 0, sizeof(classes[class_idx]));
+			classes[class_idx].cid = class_id;
+			class_cnt++;
+		}
+		classes[class_idx].sort_order = (int32_t)(row[11] != NULL ? atoi(row[11]) : 0);
+		copy_utf8_limit(classes[class_idx].name, sizeof(classes[class_idx].name), row[9]);
+		copy_utf8_limit(classes[class_idx].title, sizeof(classes[class_idx].title), row[10]);
 
 		master_list[0] = '\0';
 		// section_config is read in ascending SID and so are the masters, so the two merge in one pass
@@ -277,6 +363,8 @@ int load_section_config_from_db(int update_gen_ex)
 				ret = -4;
 				break;
 			}
+			created = 1;
+			need_reorder = 1;
 
 			// acquire rw lock
 			ret = section_list_rw_lock(p_section);
@@ -294,6 +382,9 @@ int load_section_config_from_db(int update_gen_ex)
 				break;
 			}
 
+			old_class_id = p_section->class_id;
+			old_section_sort_order = p_section->section_sort_order;
+
 			if (section_list_update(p_section, row[1], row[2], master_list) < 0)
 			{
 				log_error("section_list_update(sid=%d) error", p_section->sid);
@@ -306,10 +397,17 @@ int load_section_config_from_db(int update_gen_ex)
 			}
 		}
 
-		p_section->class_id = atoi(row[3]);
+		p_section->class_id = class_id;
 		p_section->read_user_level = atoi(row[4]);
 		p_section->write_user_level = atoi(row[5]);
 		p_section->enable = (int8_t)atoi(row[6]);
+		p_section->section_sort_order = (int32_t)(row[8] != NULL ? atoi(row[8]) : 0);
+		if (!created &&
+			(p_section->class_id != old_class_id ||
+			 p_section->section_sort_order != old_section_sort_order))
+		{
+			need_reorder = 1;
+		}
 
 		// Update gen_ex menu set
 		if (update_gen_ex && p_section->enable && db_row_time(row[7]) > p_section->ex_menu_tm)
@@ -335,6 +433,18 @@ int load_section_config_from_db(int update_gen_ex)
 		if (ret < 0)
 		{
 			break;
+		}
+	}
+
+	// Only class table changes or a new section / changed section order require the shared
+	// order index to be rebuilt; section_list_sync_classes takes the global lock only then.
+	ret_sync = section_list_sync_classes(classes, class_cnt, need_reorder);
+	if (ret_sync < 0)
+	{
+		log_error("section_list_sync_classes() error (%d)", ret_sync);
+		if (ret >= 0)
+		{
+			ret = ret_sync;
 		}
 	}
 

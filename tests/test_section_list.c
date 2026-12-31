@@ -1292,6 +1292,94 @@ int main(int argc, char *argv[])
 	}
 	printf("Completed testing #9\n");
 
+	printf("Testing #10 ...\n");
+	{
+		SECTION_CLASS classes[3];
+		SECTION_CLASS *p_class;
+
+		memset(classes, 0, sizeof(classes));
+		classes[0].cid = 9;
+		classes[0].sort_order = -2;
+		snprintf(classes[0].name, sizeof(classes[0].name), "c9");
+		snprintf(classes[0].title, sizeof(classes[0].title), "C9");
+		classes[1].cid = 1;
+		classes[1].sort_order = -1;
+		snprintf(classes[1].name, sizeof(classes[1].name), "c1");
+		snprintf(classes[1].title, sizeof(classes[1].title), "C1");
+		classes[2].cid = 2;
+		classes[2].sort_order = -1;
+		snprintf(classes[2].name, sizeof(classes[2].name), "c2");
+		snprintf(classes[2].title, sizeof(classes[2].title), "C2");
+
+		p_section[2]->class_id = 9;
+		p_section[2]->section_sort_order = 5;
+		p_section[1]->class_id = 1;
+		p_section[1]->section_sort_order = 20;
+		p_section[0]->class_id = 2;
+		p_section[0]->section_sort_order = 10;
+
+		if (section_list_sync_classes(classes, 3, 1) != 0 ||
+			p_section_list_pool->class_count != 3 ||
+			section_class_find_by_id(9) == NULL ||
+			p_section_list_pool->order_index_count != section_count ||
+			p_section_list_pool->order_indexes[0] != 2 ||
+			p_section_list_pool->order_indexes[1] != 1 ||
+			p_section_list_pool->order_indexes[2] != 0 ||
+			p_section_list_pool->order_indexes[3] != 3 ||
+			p_section_list_pool->order_indexes[section_count - 1] != section_count - 1)
+		{
+			printf("section_list_sync_classes() did not populate classes and sort order\n");
+			return -10;
+		}
+		p_class = section_class_find_by_id(9);
+		if (p_class == NULL || p_class->sort_order != -2 || strcmp(p_class->name, "c9") != 0 ||
+			strcmp(p_class->title, "C9") != 0)
+		{
+			printf("section_class_find_by_id() returned the wrong class fields\n");
+			return -10;
+		}
+
+		// No-op sync needs no rebuild; a class sort change triggers one; info-only change does not
+		if (section_list_sync_classes(classes, 3, 0) != 0 ||
+			p_section_list_pool->order_indexes[0] != 2)
+		{
+			printf("unchanged class sync changed the order\n");
+			return -10;
+		}
+		classes[1].sort_order = -3;
+		if (section_list_sync_classes(classes, 3, 0) != 0 ||
+			p_section_list_pool->order_indexes[0] != 1)
+		{
+			printf("class sort order change did not rebuild the order\n");
+			return -10;
+		}
+		snprintf(classes[2].name, sizeof(classes[2].name), "c2new");
+		if (section_list_sync_classes(classes, 3, 0) != 0 ||
+			p_section_list_pool->order_indexes[0] != 1 ||
+			strcmp(section_class_find_by_id(2)->name, "c2new") != 0)
+		{
+			printf("class info update was not applied or reordered unexpectedly\n");
+			return -10;
+		}
+
+		// Section sort order changes within a class reorder those sections
+		p_section[3]->class_id = 9;
+		p_section[3]->section_sort_order = 1;
+		p_section[4]->class_id = 9;
+		p_section[4]->section_sort_order = 3;
+		if (section_list_rebuild_order() != 0 ||
+			p_section_list_pool->order_indexes[0] != 1 ||
+			p_section_list_pool->order_indexes[1] != 3 ||
+			p_section_list_pool->order_indexes[2] != 4 ||
+			p_section_list_pool->order_indexes[3] != 2 ||
+			p_section_list_pool->order_indexes[4] != 0)
+		{
+			printf("section order rebuild did not follow section_sort_order within a class\n");
+			return -10;
+		}
+	}
+	printf("Completed testing #10\n");
+
 	user_list_pool_cleanup();
 	section_list_cleanup();
 	article_block_cleanup();

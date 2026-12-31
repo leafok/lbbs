@@ -115,6 +115,11 @@ static int section_update_unlocked_calls = 0;
 static int global_lock_calls = 0;
 static int global_unlock_calls = 0;
 static int global_lock_fail = 0;
+static int order_rebuild_calls = 0;
+static int order_rebuild_rc = 0;
+static int order_rebuild_global_locked = 0;
+static SECTION_CLASS test_classes[BBS_max_class];
+static int test_class_count = 0;
 static int section_lock_fail = 0;
 static int unlock_fail = 0;
 
@@ -476,6 +481,11 @@ static void reset_fake(void)
 	global_lock_calls = 0;
 	global_unlock_calls = 0;
 	global_lock_fail = 0;
+	order_rebuild_calls = 0;
+	order_rebuild_rc = 0;
+	order_rebuild_global_locked = 0;
+	memset(test_classes, 0, sizeof(test_classes));
+	test_class_count = 0;
 	section_lock_fail = 0;
 	unlock_fail = 0;
 	append_calls = 0;
@@ -805,6 +815,120 @@ int section_list_rw_unlock(SECTION_LIST *p_section)
 	return unlock_fail ? -1 : 0;
 }
 
+int section_list_rebuild_order(void)
+{
+	order_rebuild_calls++;
+	order_rebuild_global_locked = (global_lock_calls > global_unlock_calls ? 1 : 0);
+	return order_rebuild_rc;
+}
+
+static SECTION_CLASS *test_find_class(int32_t cid)
+{
+	int i;
+
+	for (i = 0; i < test_class_count; i++)
+	{
+		if (test_classes[i].cid == cid)
+		{
+			return &test_classes[i];
+		}
+	}
+	return NULL;
+}
+
+int section_list_sync_classes(const SECTION_CLASS classes[], int class_count, int need_reorder)
+{
+	int classes_changed = 0;
+	int ret = 0;
+	int lock_ret;
+	int i;
+
+	if (class_count < 0 || (class_count > 0 && classes == NULL))
+	{
+		return -1;
+	}
+	if (class_count > BBS_max_class)
+	{
+		class_count = BBS_max_class;
+	}
+
+	if (class_count > 0 && !need_reorder)
+	{
+		for (i = 0; i < class_count; i++)
+		{
+			SECTION_CLASS *p_existing = test_find_class(classes[i].cid);
+
+			if (p_existing == NULL ||
+				p_existing->sort_order != classes[i].sort_order ||
+				strcmp(p_existing->name, classes[i].name) != 0 ||
+				strcmp(p_existing->title, classes[i].title) != 0)
+			{
+				classes_changed = 1;
+				break;
+			}
+		}
+	}
+	else if (class_count > 0)
+	{
+		classes_changed = 1;
+	}
+
+	if (!classes_changed && !need_reorder)
+	{
+		return 0;
+	}
+
+	lock_ret = section_list_rw_lock(NULL);
+	if (lock_ret < 0)
+	{
+		return lock_ret;
+	}
+
+	if (classes_changed)
+	{
+		for (i = 0; i < class_count; i++)
+		{
+			SECTION_CLASS *p_existing = test_find_class(classes[i].cid);
+
+			if (p_existing == NULL)
+			{
+				if (test_class_count >= BBS_max_class)
+				{
+					ret = -1;
+					break;
+				}
+				p_existing = &test_classes[test_class_count++];
+				memset(p_existing, 0, sizeof(*p_existing));
+				p_existing->cid = classes[i].cid;
+				p_existing->sort_order = classes[i].sort_order;
+			}
+			else if (p_existing->sort_order != classes[i].sort_order)
+			{
+				p_existing->sort_order = classes[i].sort_order;
+				need_reorder = 1;
+			}
+			snprintf(p_existing->name, sizeof(p_existing->name), "%s", classes[i].name);
+			snprintf(p_existing->title, sizeof(p_existing->title), "%s", classes[i].title);
+		}
+	}
+
+	if (need_reorder)
+	{
+		int rebuild_ret = section_list_rebuild_order();
+
+		if (rebuild_ret < 0 && ret >= 0)
+		{
+			ret = rebuild_ret;
+		}
+	}
+
+	if (section_list_rw_unlock(NULL) < 0 && ret >= 0)
+	{
+		ret = -1;
+	}
+	return ret;
+}
+
 ARTICLE *article_block_find_by_aid(int32_t aid)
 {
 	return fake_find_article(aid);
@@ -1097,6 +1221,17 @@ int article_cache_update_meta_attachments(const char *cache_dir, const ARTICLE *
 	return 0;
 }
 
+static void test_seed_class(int32_t cid, const char *name, const char *title, int32_t sort_order)
+{
+	SECTION_CLASS *p_class = &test_classes[test_class_count++];
+
+	memset(p_class, 0, sizeof(*p_class));
+	p_class->cid = cid;
+	p_class->sort_order = sort_order;
+	snprintf(p_class->name, sizeof(p_class->name), "%s", name);
+	snprintf(p_class->title, sizeof(p_class->title), "%s", title);
+}
+
 static void test_load_sections(void)
 {
 	SECTION_LIST *p;
@@ -1106,6 +1241,7 @@ static void test_load_sections(void)
 	reset_fake();
 	fake_add_section(2, "f2");
 	add_board(1, 0, 0, 1, 0, 0, 0, "Category");
+	set_last_board_title("Category Title");
 	add_board(2, 1, 1, 1, 0, 1, 0, "Forum Two");
 	set_last_board_title("站长工作室");
 	set_last_board_moderators("alice", "bob1234567890123", "张三李四王五");
@@ -1118,6 +1254,10 @@ static void test_load_sections(void)
 	check_int(boards_calls, 1, "boards called once");
 	check_int(boards_last_uid, 0, "boards queried as guest");
 	check_str(boards_last_ip, "127.0.0.1", "boards queried with loopback ip");
+	check_int(global_lock_calls, 1, "board snapshot applies under global lock");
+	check_int(global_unlock_calls, 1, "global lock released after section load");
+	check_int(order_rebuild_calls, 1, "display order rebuilt after section load");
+	check_int(order_rebuild_global_locked, 1, "display order rebuilt under global lock");
 	check_int(section_create_calls, 2, "two new sections created");
 	check_int(section_update_calls, 1, "existing section updated");
 	check_int(section_update_unlocked_calls, 0, "section update runs under section write lock");
@@ -1131,6 +1271,17 @@ static void test_load_sections(void)
 		check_str(p->stitle, "站长工作室", "existing section title refreshed");
 		check_str(p->master_list, "alice bob123456789 张三李四 ", "existing section master list loaded");
 		check_int(p->class_id, 1, "existing section class is parent id");
+		{
+			SECTION_CLASS *p_class = test_find_class(1);
+			check_int(p_class != NULL ? 1 : 0, 1, "category class exists");
+			if (p_class != NULL)
+			{
+				check_str(p_class->name, "Category", "category class name loaded");
+				check_str(p_class->title, "Category Title", "category class title loaded");
+				check_int(p_class->sort_order, 0, "category class sort order");
+			}
+		}
+		check_int(p->section_sort_order, 0, "existing section sort order");
 		check_int(p->read_user_level, 0, "readable board level 0");
 		check_int(p->write_user_level, 0, "post/reply board write level 0");
 		check_int(p->enable, 1, "existing section enabled");
@@ -1141,6 +1292,16 @@ static void test_load_sections(void)
 	{
 		check_str(p->sname, "论坛标题longlong", "section name truncated to 20 UTF-8 bytes");
 		check_int(p->class_id, 1, "new section class is parent id");
+		{
+			SECTION_CLASS *p_class = test_find_class(1);
+			check_int(p_class != NULL ? 1 : 0, 1, "category class exists for new section");
+			if (p_class != NULL)
+			{
+				check_str(p_class->name, "Category", "new section inherits category name");
+				check_str(p_class->title, "Category Title", "new section inherits category title");
+			}
+		}
+		check_int(p->section_sort_order, 1, "new section keeps worker left_id order");
 		check_int(p->read_user_level, P_USER, "unreadable board requires user level");
 		check_int(p->write_user_level, P_USER, "read-only board requires user level to write");
 		check_int(p->enable, 1, "new section enabled");
@@ -1153,17 +1314,23 @@ static void test_load_sections(void)
 	{
 		check_str(p->sname, "f5", "blank section name falls back to f<id>");
 		check_str(p->stitle, "Fallback Title", "blank forum name uses board title");
+		check_int(p->section_sort_order, 2, "blank named forum keeps record order");
 	}
 
 	reset_fake();
 	add_board(2, 1, 1, 1, 0, 0, 0, "Forum");
 	boards_rc = -1;
 	check_int(phpbb_loader_load_sections(&test_backend), -1, "boards failure fails load_sections");
+	check_int(global_lock_calls, 0, "boards failure takes no global lock");
+	check_int(order_rebuild_calls, 0, "boards failure skips order rebuild");
 
 	reset_fake();
 	add_board(2, 1, 1, 1, 0, 0, 0, "Forum");
 	section_create_fail = 1;
 	check_int(phpbb_loader_load_sections(&test_backend), -1, "section create failure fails load_sections");
+	check_int(global_lock_calls, 1, "section create failure still syncs the collected category");
+	check_int(global_unlock_calls, 1, "section create failure releases the class sync global lock");
+	check_int(order_rebuild_calls, 0, "section create failure makes no order change");
 
 	reset_fake();
 	fake_add_section(2, "f2");
@@ -1173,11 +1340,83 @@ static void test_load_sections(void)
 	check_int(section_update_unlocked_calls, 0, "failing section update is still under write lock");
 	check_int(section_unlock_calls, 1, "section update failure releases section write lock");
 	check_int(section_lock_depth, 0, "no section write lock leaked on update failure");
+	check_int(global_lock_calls, 1, "section update failure syncs the collected category");
+	check_int(global_unlock_calls, 1, "section update failure releases the class sync global lock");
+	check_int(order_rebuild_calls, 0, "section update failure changes no sort key so order rebuild is skipped");
 
 	reset_fake();
 	add_board(2, 1, 1, 1, 0, 0, 0, "Forum");
 	section_lock_fail = 1;
 	check_int(phpbb_loader_load_sections(&test_backend), -1, "section lock failure fails load_sections");
+	check_int(global_unlock_calls, 1, "section lock failure releases global lock");
+	check_int(order_rebuild_calls, 1, "section lock failure still rebuilds display order");
+
+	reset_fake();
+	add_board(2, 1, 1, 1, 0, 0, 0, "Forum");
+	global_lock_fail = 1;
+	check_int(phpbb_loader_load_sections(&test_backend), -1, "global lock failure fails load_sections");
+	check_int(global_lock_calls, 1, "global lock failure attempted once after section updates");
+	check_int(global_unlock_calls, 0, "failed global lock is not unlocked");
+	check_int(section_create_calls, 1, "section update applied before the reorder lock");
+	check_int(order_rebuild_calls, 0, "global lock failure skips order rebuild");
+
+	reset_fake();
+	add_board(2, 1, 1, 1, 0, 0, 0, "Forum");
+	order_rebuild_rc = -9;
+	check_int(phpbb_loader_load_sections(&test_backend), -9, "order rebuild failure propagates");
+	check_int(global_unlock_calls, 1, "order rebuild failure releases global lock");
+	check_int(order_rebuild_global_locked, 1, "order rebuild failure runs under global lock");
+
+	reset_fake();
+	add_board(2, 0, 1, 1, 0, 0, 0, "Root Forum");
+	check_int(phpbb_loader_load_sections(&test_backend), 0, "load_sections with fallback class succeeds");
+	p = section_list_find_by_sid(2);
+	check_true(p != NULL, "fallback-class section found");
+	if (p != NULL)
+	{
+		SECTION_CLASS *p_class = test_find_class(0);
+		check_int(p_class != NULL ? 1 : 0, 1, "default class exists");
+		if (p_class != NULL)
+		{
+			check_str(p_class->name, "默认", "missing category falls back to default class name");
+			check_str(p_class->title, "默认", "missing category falls back to default class title");
+		}
+	}
+	reset_fake();
+	test_seed_class(1, "Category", "Category", 0);
+	p = fake_add_section(2, "f2");
+	p->class_id = 1;
+	p->section_sort_order = 0;
+	add_board(1, 0, 0, 1, 0, 0, 0, "Category");
+	add_board(2, 1, 1, 1, 0, 1, 0, "Forum Two");
+	check_int(phpbb_loader_load_sections(&test_backend), 0, "unchanged sort order reload succeeds");
+	check_int(section_update_calls, 1, "unchanged sort order reload updates the section");
+	check_int(global_lock_calls, 0, "unchanged sort keys take no global lock");
+	check_int(order_rebuild_calls, 0, "unchanged sort keys skip order rebuild");
+	check_int(section_unlock_calls, 1, "unchanged sort keys release the section lock");
+
+	reset_fake();
+	test_seed_class(1, "Category", "Category", 0);
+	p = fake_add_section(2, "f2");
+	p->class_id = 1;
+	p->section_sort_order = 0;
+	p = fake_add_section(3, "f3");
+	p->class_id = 1;
+	p->section_sort_order = 1;
+	add_board(1, 0, 0, 1, 0, 0, 0, "Category");
+	add_board(3, 1, 1, 1, 0, 1, 0, "Forum Three");
+	add_board(2, 1, 1, 1, 0, 1, 0, "Forum Two");
+	check_int(phpbb_loader_load_sections(&test_backend), 0, "section reorder reload succeeds");
+	check_int(section_create_calls, 0, "reordered existing sections are not recreated");
+	check_int(section_update_calls, 2, "reordered existing sections are updated");
+	check_int(global_lock_calls, 1, "section order change takes the reorder global lock");
+	check_int(global_unlock_calls, 1, "section order change releases the reorder global lock");
+	check_int(order_rebuild_calls, 1, "section order change rebuilds display order");
+	check_int(order_rebuild_global_locked, 1, "section order rebuild runs under global lock");
+	p = section_list_find_by_sid(3);
+	check_true(p != NULL && p->section_sort_order == 0, "first forum in new order gets sort 0");
+	p = section_list_find_by_sid(2);
+	check_true(p != NULL && p->section_sort_order == 1, "second forum in new order gets sort 1");
 	(void)log_dummy;
 }
 

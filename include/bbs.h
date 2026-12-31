@@ -16,8 +16,11 @@
 enum bbs_const_t
 {
     BBS_max_section = 200,
+    BBS_max_class = 30,
     BBS_section_name_max_len = 20,
     BBS_section_title_max_len = 40,
+    BBS_section_class_name_max_len = 20,
+    BBS_section_class_title_max_len = 40,
     BBS_username_max_len = 12,
     BBS_password_max_len = 12,
     BBS_nickname_max_len = 40,

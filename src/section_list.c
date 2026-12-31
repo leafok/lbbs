@@ -541,6 +541,8 @@ extern int section_list_init(const char *filename)
 	p_section_locks = (SECTION_LOCK *)((char *)p_shm + lbbs_sem_lock_offset(sizeof(SECTION_LIST_POOL)));
 #endif
 	p_section_list_pool->section_count = 0;
+	p_section_list_pool->class_count = 0;
+	p_section_list_pool->order_index_count = 0;
 	p_section_list_pool->last_article_op_log_mid = 0;
 
 	// Allocate semaphore as section locks
@@ -785,6 +787,8 @@ SECTION_LIST *section_list_create(int32_t sid, const char *sname, const char *st
 	p_section = p_section_list_pool->sections + p_section_list_pool->section_count;
 
 	p_section->sid = sid;
+	p_section->class_id = 0;
+	p_section->section_sort_order = 0;
 	p_section->ex_menu_tm = 0;
 
 	strncpy(p_section->sname, sname, sizeof(p_section->sname) - 1);
@@ -1847,6 +1851,301 @@ int get_section_index(SECTION_LIST *p_section)
 	}
 
 	return index;
+}
+
+static void section_class_copy_utf8_limit(char *dst, size_t dst_size, const char *src)
+{
+	const unsigned char *p = (const unsigned char *)(src != NULL ? src : "");
+	size_t n = 0;
+
+	if (dst_size == 0)
+	{
+		return;
+	}
+
+	dst[dst_size - 1] = '\0';
+
+	while (*p != 0 && n + 1 < dst_size)
+	{
+		size_t clen = 1;
+		unsigned char c = *p;
+
+		if ((c & 0xe0) == 0xc0)
+		{
+			clen = 2;
+		}
+		else if ((c & 0xf0) == 0xe0)
+		{
+			clen = 3;
+		}
+		else if ((c & 0xf8) == 0xf0)
+		{
+			clen = 4;
+		}
+		if (n + clen >= dst_size)
+		{
+			break;
+		}
+		{
+			size_t i;
+			for (i = 1; i < clen; i++)
+			{
+				if ((p[i] & 0xc0) != 0x80)
+				{
+					clen = 1;
+					break;
+				}
+			}
+		}
+		memcpy(dst + n, p, clen);
+		n += clen;
+		p += clen;
+	}
+	dst[n] = '\0';
+}
+
+static SECTION_CLASS *section_class_find_by_id_nolock(int32_t cid)
+{
+	int class_cnt;
+	int i;
+
+	class_cnt = MIN(p_section_list_pool->class_count, BBS_max_class);
+	for (i = 0; i < class_cnt; i++)
+	{
+		if (p_section_list_pool->classes[i].cid == cid)
+		{
+			return &p_section_list_pool->classes[i];
+		}
+	}
+	return NULL;
+}
+
+SECTION_CLASS *section_class_find_by_id(int32_t cid)
+{
+	if (p_section_list_pool == NULL)
+	{
+		log_error("section_list not initialized");
+		return NULL;
+	}
+	return section_class_find_by_id_nolock(cid);
+}
+
+int section_class_set(int32_t cid, const char *name, const char *title, int32_t sort_order)
+{
+	char name_f[BBS_section_class_name_max_len + 1];
+	char title_f[BBS_section_class_title_max_len + 1];
+	SECTION_CLASS *p_class;
+	int ret = 0;
+
+	if (p_section_list_pool == NULL || name == NULL || title == NULL)
+	{
+		log_error("NULL pointer error");
+		return -1;
+	}
+
+	section_class_copy_utf8_limit(name_f, sizeof(name_f), name);
+	section_class_copy_utf8_limit(title_f, sizeof(title_f), title);
+
+	p_class = section_class_find_by_id_nolock(cid);
+	if (p_class == NULL)
+	{
+		if (p_section_list_pool->class_count >= BBS_max_class)
+		{
+			log_error("section class count reach limit %d >= %d",
+					  p_section_list_pool->class_count, BBS_max_class);
+			return -1;
+		}
+		p_class = &p_section_list_pool->classes[p_section_list_pool->class_count++];
+		memset(p_class, 0, sizeof(*p_class));
+		p_class->cid = cid;
+		p_class->sort_order = sort_order;
+		memcpy(p_class->name, name_f, sizeof(p_class->name));
+		memcpy(p_class->title, title_f, sizeof(p_class->title));
+		return SECTION_CLASS_UPDATE_INFO;
+	}
+
+	if (p_class->sort_order != sort_order)
+	{
+		p_class->sort_order = sort_order;
+		ret |= SECTION_CLASS_UPDATE_ORDER;
+	}
+	if (strcmp(p_class->name, name_f) != 0)
+	{
+		memcpy(p_class->name, name_f, sizeof(p_class->name));
+		ret |= SECTION_CLASS_UPDATE_INFO;
+	}
+	if (strcmp(p_class->title, title_f) != 0)
+	{
+		memcpy(p_class->title, title_f, sizeof(p_class->title));
+		ret |= SECTION_CLASS_UPDATE_INFO;
+	}
+
+	return ret;
+}
+
+static int section_order_compare(const void *a, const void *b)
+{
+	int32_t index_a = *(const int32_t *)a;
+	int32_t index_b = *(const int32_t *)b;
+	const SECTION_LIST *p_a = p_section_list_pool->sections + index_a;
+	const SECTION_LIST *p_b = p_section_list_pool->sections + index_b;
+	const SECTION_CLASS *p_class_a = section_class_find_by_id_nolock(p_a->class_id);
+	const SECTION_CLASS *p_class_b = section_class_find_by_id_nolock(p_b->class_id);
+	int32_t class_sort_a = (p_class_a != NULL ? p_class_a->sort_order : 0);
+	int32_t class_sort_b = (p_class_b != NULL ? p_class_b->sort_order : 0);
+
+	if (class_sort_a != class_sort_b)
+	{
+		return (class_sort_a < class_sort_b ? -1 : 1);
+	}
+	if (p_a->class_id != p_b->class_id)
+	{
+		return (p_a->class_id < p_b->class_id ? -1 : 1);
+	}
+	if (p_a->section_sort_order != p_b->section_sort_order)
+	{
+		return (p_a->section_sort_order < p_b->section_sort_order ? -1 : 1);
+	}
+	if (index_a != index_b)
+	{
+		return (index_a < index_b ? -1 : 1);
+	}
+	return 0;
+}
+
+int section_list_rebuild_order(void)
+{
+	int32_t order[BBS_max_section];
+	int section_cnt;
+	int i;
+
+	if (p_section_list_pool == NULL)
+	{
+		log_error("section_list not initialized");
+		return -1;
+	}
+
+	section_cnt = MIN(p_section_list_pool->section_count, BBS_max_section);
+	for (i = 0; i < section_cnt; i++)
+	{
+		order[i] = i;
+	}
+	qsort(order, (size_t)section_cnt, sizeof(order[0]), section_order_compare);
+	memcpy(p_section_list_pool->order_indexes, order, (size_t)section_cnt * sizeof(order[0]));
+	p_section_list_pool->order_index_count = section_cnt;
+
+	return 0;
+}
+
+int section_list_sync_classes(const SECTION_CLASS classes[], int class_count, int need_reorder)
+{
+	SECTION_CLASS *p_class;
+	int classes_changed = 0;
+	int class_cnt;
+	int ret = 0;
+	int lock_ret;
+	int i;
+
+	if (p_section_list_pool == NULL)
+	{
+		log_error("section_list not initialized");
+		return -1;
+	}
+	if (class_count < 0 || (class_count > 0 && classes == NULL))
+	{
+		log_error("NULL pointer error");
+		return -1;
+	}
+	class_cnt = MIN(class_count, BBS_max_class);
+
+	if (class_cnt > 0 && !need_reorder)
+	{
+		if (section_list_rd_lock(NULL) < 0)
+		{
+			log_error("section_list_rd_lock(sid=0) error");
+			return -2;
+		}
+		for (i = 0; i < class_cnt; i++)
+		{
+			p_class = section_class_find_by_id_nolock(classes[i].cid);
+			if (p_class == NULL ||
+				p_class->sort_order != classes[i].sort_order ||
+				strcmp(p_class->name, classes[i].name) != 0 ||
+				strcmp(p_class->title, classes[i].title) != 0)
+			{
+				classes_changed = 1;
+				break;
+			}
+		}
+		if (section_list_rd_unlock(NULL) < 0)
+		{
+			log_error("section_list_rd_unlock(sid=0) error");
+			return -2;
+		}
+	}
+	else if (class_cnt > 0)
+	{
+		classes_changed = 1;
+	}
+
+	if (!classes_changed && !need_reorder)
+	{
+		return 0;
+	}
+
+	lock_ret = section_list_rw_lock(NULL);
+	if (lock_ret < 0)
+	{
+		log_error("section_list_rw_lock(sid=0) error");
+		return lock_ret;
+	}
+
+	if (classes_changed)
+	{
+		for (i = 0; i < class_cnt; i++)
+		{
+			int update = section_class_set(classes[i].cid, classes[i].name,
+										   classes[i].title, classes[i].sort_order);
+
+			if (update < 0)
+			{
+				log_error("section_class_set(cid=%d) error", (int)classes[i].cid);
+				if (ret >= 0)
+				{
+					ret = update;
+				}
+			}
+			else if ((update & SECTION_CLASS_UPDATE_ORDER) != 0)
+			{
+				need_reorder = 1;
+			}
+		}
+	}
+
+	if (need_reorder)
+	{
+		int rebuild_ret = section_list_rebuild_order();
+
+		if (rebuild_ret < 0)
+		{
+			log_error("section_list_rebuild_order() error (%d)", rebuild_ret);
+			if (ret >= 0)
+			{
+				ret = rebuild_ret;
+			}
+		}
+	}
+
+	if (section_list_rw_unlock(NULL) < 0)
+	{
+		log_error("section_list_rw_unlock(sid=0) error");
+		if (ret >= 0)
+		{
+			ret = -8;
+		}
+	}
+
+	return ret;
 }
 
 int get_section_info(SECTION_LIST *p_section, char *sname, char *stitle, char *master_list)

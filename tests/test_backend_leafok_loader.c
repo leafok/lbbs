@@ -82,6 +82,15 @@ static int unlock_sids[32];
 static int unlock_calls = 0;
 static int unlock_fail_sid = -999;
 static int unlock_fail_rc = -8;
+static int global_lock_depth = 0;
+static int order_rebuild_calls = 0;
+static int order_rebuild_rc = 0;
+static int order_rebuild_global_locked = 0;
+static SECTION_CLASS test_classes[BBS_max_class];
+static int test_class_count = 0;
+static int sync_classes_calls = 0;
+static int sync_classes_last_count = -1;
+static int sync_classes_last_need_reorder = -1;
 static int append_calls = 0;
 static int append_rc = 0;
 static int append_store_in_block = 0;
@@ -218,6 +227,15 @@ static void reset_state(void)
 	unlock_calls = 0;
 	unlock_fail_sid = -999;
 	unlock_fail_rc = -8;
+	global_lock_depth = 0;
+	order_rebuild_calls = 0;
+	order_rebuild_rc = 0;
+	order_rebuild_global_locked = 0;
+	memset(test_classes, 0, sizeof(test_classes));
+	test_class_count = 0;
+	sync_classes_calls = 0;
+	sync_classes_last_count = -1;
+	sync_classes_last_need_reorder = -1;
 	append_calls = 0;
 	append_rc = 0;
 	append_store_in_block = 0;
@@ -336,26 +354,49 @@ static void check_query_has(int index, const char *needle, const char *what)
 	check_int(fake_mysql_query_contains(index, needle), 1, what);
 }
 
-static void push_section_row(FAKE_MYSQL_RESULT *res, int sid, const char *sname,
-							 const char *title, int cid, int read_level, int write_level,
-							 int enable, const char *ex_tm)
+static void push_section_row_full(FAKE_MYSQL_RESULT *res, int sid, const char *sname,
+								  const char *title, int cid, int read_level, int write_level,
+								  int enable, const char *ex_tm, int section_sort, int class_sort)
 {
 	char sid_s[16], cid_s[16], read_s[16], write_s[16], en_s[16];
+	char sort_s[16], class_sort_s[16], class_name[32], class_title[32];
 
 	snprintf(sid_s, sizeof(sid_s), "%d", sid);
 	snprintf(cid_s, sizeof(cid_s), "%d", cid);
 	snprintf(read_s, sizeof(read_s), "%d", read_level);
 	snprintf(write_s, sizeof(write_s), "%d", write_level);
 	snprintf(en_s, sizeof(en_s), "%d", enable);
-	fake_mysql_result_row(res, sid_s, sname, title, cid_s, read_s, write_s, en_s, ex_tm);
+	snprintf(sort_s, sizeof(sort_s), "%d", section_sort);
+	snprintf(class_sort_s, sizeof(class_sort_s), "%d", class_sort);
+	snprintf(class_name, sizeof(class_name), "class%d", cid);
+	snprintf(class_title, sizeof(class_title), "Class %d", cid);
+	fake_mysql_result_row(res, sid_s, sname, title, cid_s, read_s, write_s, en_s, ex_tm,
+						  sort_s, class_name, class_title, class_sort_s);
+}
+
+static void push_section_row(FAKE_MYSQL_RESULT *res, int sid, const char *sname,
+							 const char *title, int cid, int read_level, int write_level,
+							 int enable, const char *ex_tm)
+{
+	push_section_row_full(res, sid, sname, title, cid, read_level, write_level, enable, ex_tm, sid, cid);
 }
 
 static void push_section_single(int sid, const char *sname, const char *title, int cid,
 								int read_level, int write_level, int enable, const char *ex_tm)
 {
-	FAKE_MYSQL_RESULT *res = fake_mysql_push_result(8);
+	FAKE_MYSQL_RESULT *res = fake_mysql_push_result(12);
 
 	push_section_row(res, sid, sname, title, cid, read_level, write_level, enable, ex_tm);
+}
+
+static void push_section_single_full(int sid, const char *sname, const char *title, int cid,
+									 int read_level, int write_level, int enable, const char *ex_tm,
+									 int section_sort, int class_sort)
+{
+	FAKE_MYSQL_RESULT *res = fake_mysql_push_result(12);
+
+	push_section_row_full(res, sid, sname, title, cid, read_level, write_level, enable, ex_tm,
+						  section_sort, class_sort);
 }
 
 static void push_master_row(FAKE_MYSQL_RESULT *res, int sid, const char *username)
@@ -684,6 +725,10 @@ int section_list_rw_lock(SECTION_LIST *p_section)
 	{
 		return lock_fail_rc;
 	}
+	if (sid == 0)
+	{
+		global_lock_depth++;
+	}
 	return 0;
 }
 
@@ -699,7 +744,131 @@ int section_list_rw_unlock(SECTION_LIST *p_section)
 	{
 		return unlock_fail_rc;
 	}
+	if (sid == 0 && global_lock_depth > 0)
+	{
+		global_lock_depth--;
+	}
 	return 0;
+}
+
+int section_list_rebuild_order(void)
+{
+	order_rebuild_calls++;
+	order_rebuild_global_locked = (global_lock_depth > 0 ? 1 : 0);
+	return order_rebuild_rc;
+}
+
+static SECTION_CLASS *test_find_class(int32_t cid)
+{
+	int i;
+
+	for (i = 0; i < test_class_count; i++)
+	{
+		if (test_classes[i].cid == cid)
+		{
+			return &test_classes[i];
+		}
+	}
+	return NULL;
+}
+
+int section_list_sync_classes(const SECTION_CLASS classes[], int class_count, int need_reorder)
+{
+	int classes_changed = 0;
+	int lock_calls_before = lock_calls;
+	int ret = 0;
+	int lock_ret;
+	int i;
+
+	(void)lock_calls_before;
+	sync_classes_calls++;
+	sync_classes_last_count = class_count;
+	sync_classes_last_need_reorder = need_reorder;
+
+	if (class_count < 0 || (class_count > 0 && classes == NULL))
+	{
+		return -1;
+	}
+	if (class_count > BBS_max_class)
+	{
+		class_count = BBS_max_class;
+	}
+
+	if (class_count > 0 && !need_reorder)
+	{
+		for (i = 0; i < class_count; i++)
+		{
+			SECTION_CLASS *p_existing = test_find_class(classes[i].cid);
+
+			if (p_existing == NULL ||
+				p_existing->sort_order != classes[i].sort_order ||
+				strcmp(p_existing->name, classes[i].name) != 0 ||
+				strcmp(p_existing->title, classes[i].title) != 0)
+			{
+				classes_changed = 1;
+				break;
+			}
+		}
+	}
+	else if (class_count > 0)
+	{
+		classes_changed = 1;
+	}
+
+	if (!classes_changed && !need_reorder)
+	{
+		return 0;
+	}
+
+	lock_ret = section_list_rw_lock(NULL);
+	if (lock_ret < 0)
+	{
+		return lock_ret;
+	}
+
+	if (classes_changed)
+	{
+		for (i = 0; i < class_count; i++)
+		{
+			SECTION_CLASS *p_existing = test_find_class(classes[i].cid);
+
+			if (p_existing == NULL)
+			{
+				if (test_class_count >= BBS_max_class)
+				{
+					ret = -1;
+					break;
+				}
+				p_existing = &test_classes[test_class_count++];
+				memset(p_existing, 0, sizeof(*p_existing));
+				p_existing->cid = classes[i].cid;
+				p_existing->sort_order = classes[i].sort_order;
+			}
+			else if (p_existing->sort_order != classes[i].sort_order)
+			{
+				p_existing->sort_order = classes[i].sort_order;
+				need_reorder = 1;
+			}
+			copy_text(p_existing->name, sizeof(p_existing->name), classes[i].name);
+			copy_text(p_existing->title, sizeof(p_existing->title), classes[i].title);
+		}
+	}
+
+	if (need_reorder)
+	{
+		int rebuild_ret = section_list_rebuild_order();
+
+		if (rebuild_ret < 0 && ret >= 0)
+		{
+			ret = rebuild_ret;
+		}
+	}
+
+	if (section_list_rw_unlock(NULL) < 0 && ret >= 0)
+	{
+		ret = -8;
+	}
+	return ret;
 }
 
 int section_list_append_article(SECTION_LIST *p_section, const ARTICLE *p_article_src)
@@ -954,6 +1123,17 @@ int user_stat_update(void)
 	return user_stat_rc;
 }
 
+static void test_seed_class(int32_t cid, const char *name, const char *title, int32_t sort_order)
+{
+	SECTION_CLASS *p_class = &test_classes[test_class_count++];
+
+	memset(p_class, 0, sizeof(*p_class));
+	p_class->cid = cid;
+	p_class->sort_order = sort_order;
+	copy_text(p_class->name, sizeof(p_class->name), name);
+	copy_text(p_class->title, sizeof(p_class->title), title);
+}
+
 static void test_load_section_config(void)
 {
 	SECTION_LIST *p;
@@ -982,6 +1162,8 @@ static void test_load_section_config(void)
 	fake_mysql_push_fail();
 	check_int(load_section_config_from_db(0), -3, "master query failure returns -3");
 	check_query_has(0, "FROM section_config INNER JOIN section_class", "section query SQL");
+	check_query_has(0, "section_config.sort_order, section_class.cname, section_class.title, section_class.sort_order",
+					"section query class metadata columns");
 	check_query_has(1, "ROW_NUMBER() OVER (PARTITION BY section_master.SID", "master query SQL");
 	check_int(fake_mysql.close_count, 1, "master query failure closes db");
 
@@ -997,9 +1179,35 @@ static void test_load_section_config(void)
 	check_int(load_section_config_from_db(0), 0, "empty config succeeds");
 	check_int(section_create_calls, 0, "empty config creates nothing");
 	check_int(fake_mysql.close_count, 1, "empty config closes db");
+	check_int(lock_calls, 0, "empty config takes no global lock");
+	check_int(order_rebuild_calls, 0, "empty config skips order rebuild");
 
 	reset_state();
-	res = fake_mysql_push_result(8);
+	lock_fail_sid = 0;
+	lock_fail_rc = -7;
+	push_section_single(1, "s1", "Title", 1, 0, 0, 1, NULL);
+	fake_mysql_push_empty();
+	check_int(load_section_config_from_db(0), -7, "reorder global lock failure propagates");
+	check_int(section_create_calls, 1, "section update still applied before reorder lock");
+	check_int(lock_calls, 2, "section lock and failed global lock attempted");
+	check_int(lock_sids[0], 1, "section lock precedes reorder global lock");
+	check_int(lock_sids[1], 0, "reorder global lock attempted after section update");
+	check_int(unlock_calls, 1, "failed global lock is not unlocked");
+	check_int(order_rebuild_calls, 0, "failed global lock skips order rebuild");
+
+	reset_state();
+	push_section_single(1, "s1", "Title", 1, 0, 0, 1, NULL);
+	fake_mysql_push_empty();
+	order_rebuild_rc = -9;
+	check_int(load_section_config_from_db(0), -9, "order rebuild failure propagates");
+	check_int(order_rebuild_calls, 1, "order rebuild attempted");
+	check_int(order_rebuild_global_locked, 1, "order rebuild failure runs under global lock");
+	check_int(lock_sids[0], 1, "section lock precedes rebuild lock");
+	check_int(lock_sids[1], 0, "rebuild global lock follows section unlock");
+	check_int(unlock_calls, 2, "order rebuild failure releases section and global locks");
+
+	reset_state();
+	res = fake_mysql_push_result(12);
 	push_section_row(res, 1, "s1", "Title One", 2, 1, 2, 1, "1000");
 	push_section_row(res, 2, "s2", "Title Two", 3, 0, 0, 0, "2000");
 	push_section_row(res, 3, "s3", "Title Three", 1, 0, 0, 0, NULL);
@@ -1011,8 +1219,13 @@ static void test_load_section_config(void)
 	push_master_row(res2, 2, "dave");
 	check_int(load_section_config_from_db(0), 0, "section config create succeeds");
 	check_int(section_create_calls, 3, "three sections created");
-	check_int(lock_calls, 3, "created sections locked");
-	check_int(unlock_calls, 3, "created sections unlocked");
+	check_int(lock_calls, 4, "three sections then reorder global lock");
+	check_int(unlock_calls, 4, "three sections then global lock unlocked");
+	check_int(lock_sids[0], 1, "section locks precede the reorder global lock");
+	check_int(lock_sids[3], 0, "reorder global lock comes after section updates");
+	check_int(unlock_sids[3], 0, "reorder global lock releases last");
+	check_int(order_rebuild_calls, 1, "display order rebuilt on load");
+	check_int(order_rebuild_global_locked, 1, "display order rebuilt under global lock");
 	p = section_list_find_by_sid(1);
 	check_int(p != NULL ? 1 : 0, 1, "section 1 exists");
 	if (p != NULL)
@@ -1021,6 +1234,17 @@ static void test_load_section_config(void)
 		check_str(p->stitle, "Title One", "section 1 stitle");
 		check_str(p->master_list, "alice bob carol ", "section 1 masters merged");
 		check_int(p->class_id, 2, "section 1 class id");
+		check_int(p->section_sort_order, 1, "section 1 sort order");
+		{
+			SECTION_CLASS *p_class = test_find_class(2);
+			check_int(p_class != NULL ? 1 : 0, 1, "class 2 exists");
+			if (p_class != NULL)
+			{
+				check_int(p_class->sort_order, 2, "class 2 sort order");
+				check_str(p_class->name, "class2", "class 2 name");
+				check_str(p_class->title, "Class 2", "class 2 title");
+			}
+		}
 		check_int(p->read_user_level, 1, "section 1 read level");
 		check_int(p->write_user_level, 2, "section 1 write level");
 		check_int(p->enable, 1, "section 1 enabled");
@@ -1030,6 +1254,15 @@ static void test_load_section_config(void)
 	if (p2 != NULL)
 	{
 		check_str(p2->master_list, "dave ", "section 2 master list");
+		{
+			SECTION_CLASS *p_class = test_find_class(3);
+			check_int(p_class != NULL ? 1 : 0, 1, "class 3 exists");
+			if (p_class != NULL)
+			{
+				check_int(p_class->sort_order, 3, "class 3 sort order");
+				check_str(p_class->name, "class3", "class 3 name");
+			}
+		}
 		check_int(p2->enable, 0, "section 2 disabled");
 	}
 	p = section_list_find_by_sid(3);
@@ -1057,11 +1290,80 @@ static void test_load_section_config(void)
 		check_str(p->stitle, "New Title", "section stitle updated");
 		check_str(p->master_list, "newmaster ", "section master list updated");
 		check_int(p->class_id, 4, "section class updated");
+		check_int(p->section_sort_order, 1, "section sort order updated");
+		{
+			SECTION_CLASS *p_class = test_find_class(4);
+			check_int(p_class != NULL ? 1 : 0, 1, "class 4 exists");
+			if (p_class != NULL)
+			{
+				check_int(p_class->sort_order, 4, "class 4 sort order updated");
+				check_str(p_class->name, "class4", "class 4 name updated");
+				check_str(p_class->title, "Class 4", "class 4 title updated");
+			}
+		}
 		check_int(p->read_user_level, 5, "section read level updated");
 		check_int(p->write_user_level, 6, "section write level updated");
 	}
-	check_int(lock_calls, 1, "updated section locked");
-	check_int(unlock_calls, 1, "updated section unlocked");
+	check_int(lock_calls, 2, "section lock then reorder global lock");
+	check_int(unlock_calls, 2, "section unlock then reorder global unlock");
+	check_int(lock_sids[0], 1, "section lock precedes reorder global lock");
+	check_int(lock_sids[1], 0, "reorder global lock follows section update");
+	check_int(order_rebuild_calls, 1, "display order rebuilt after sort key change");
+
+	reset_state();
+	section_add(1, 1, 0);
+	test_sections[0].class_id = 4;
+	test_sections[0].section_sort_order = 1;
+	test_seed_class(4, "class4", "Class 4", 4);
+	push_section_single(1, "s1renamed", "Renamed Title", 4, 0, 0, 1, NULL);
+	fake_mysql_push_empty();
+	check_int(load_section_config_from_db(0), 0, "non-sort metadata update succeeds");
+	check_int(section_update_calls, 1, "non-sort metadata update still updates the section");
+	check_int(lock_calls, 1, "non-sort metadata update locks only the section");
+	check_int(unlock_calls, 1, "non-sort metadata update unlocks only the section");
+	check_int(order_rebuild_calls, 0, "unchanged sort keys skip order rebuild");
+	check_int(global_lock_depth, 0, "unchanged sort keys take no global lock");
+	p = section_list_find_by_sid(1);
+	if (p != NULL)
+	{
+		check_str(p->sname, "s1renamed", "non-sort metadata update applies sname");
+		check_int(p->class_id, 4, "non-sort metadata update keeps class id");
+	}
+
+	reset_state();
+	section_add(1, 1, 0);
+	test_sections[0].class_id = 4;
+	test_sections[0].section_sort_order = 1;
+	test_seed_class(4, "class4", "Class 4", 4);
+	push_section_single_full(1, "s1order", "Order Title", 4, 0, 0, 1, NULL, 2, 4);
+	fake_mysql_push_empty();
+	check_int(load_section_config_from_db(0), 0, "section sort order change succeeds");
+	check_int(lock_calls, 2, "section sort change locks section then reorder global lock");
+	check_int(unlock_calls, 2, "section sort change unlocks section and global lock");
+	check_int(order_rebuild_calls, 1, "section sort order change rebuilds display order");
+	check_int(order_rebuild_global_locked, 1, "section sort change rebuilds under global lock");
+	p = section_list_find_by_sid(1);
+	if (p != NULL)
+	{
+		check_int(p->section_sort_order, 2, "section sort order change is applied");
+	}
+
+	reset_state();
+	section_add(1, 1, 0);
+	test_sections[0].class_id = 4;
+	test_sections[0].section_sort_order = 1;
+	test_seed_class(4, "class4", "Class 4", 4);
+	push_section_single_full(1, "s1classorder", "Class Order Title", 4, 0, 0, 1, NULL, 1, 5);
+	fake_mysql_push_empty();
+	check_int(load_section_config_from_db(0), 0, "class sort order change succeeds");
+	check_int(lock_calls, 2, "class sort change locks section then reorder global lock");
+	check_int(unlock_calls, 2, "class sort change unlocks section and global lock");
+	check_int(order_rebuild_calls, 1, "class sort order change rebuilds display order");
+	check_int(order_rebuild_global_locked, 1, "class sort change rebuilds under global lock");
+	if (test_find_class(4) != NULL)
+	{
+		check_int(test_find_class(4)->sort_order, 5, "class sort order change is applied");
+	}
 
 	reset_state();
 	section_add(1, 1, 0);
@@ -1070,8 +1372,9 @@ static void test_load_section_config(void)
 	fake_mysql_push_empty();
 	check_int(load_section_config_from_db(0), -4, "section update failure returns -4");
 	check_int(section_update_calls, 1, "update attempted");
-	check_int(lock_calls, 1, "update failure locks section");
-	check_int(unlock_calls, 1, "update failure unlocks section");
+	check_int(lock_calls, 2, "update failure locks section then sync global lock for the new class");
+	check_int(unlock_calls, 2, "update failure unlocks section and sync global lock");
+	check_int(order_rebuild_calls, 0, "update failure changes no sort key so order rebuild is skipped");
 	check_int(fake_mysql.close_count, 1, "update failure closes db");
 
 	reset_state();
@@ -1080,7 +1383,9 @@ static void test_load_section_config(void)
 	fake_mysql_push_empty();
 	check_int(load_section_config_from_db(0), -4, "section create failure returns -4");
 	check_int(section_create_calls, 1, "create attempted");
-	check_int(lock_calls, 0, "create failure locks nothing");
+	check_int(lock_calls, 1, "create failure still syncs the collected class under the global lock");
+	check_int(unlock_calls, 1, "create failure releases the sync global lock");
+	check_int(order_rebuild_calls, 0, "create failure creates no order change");
 	check_int(log_count > 0 ? 1 : 0, 1, "create failure logged");
 	check_int(fake_mysql.close_count, 1, "create failure closes db");
 
@@ -1089,8 +1394,9 @@ static void test_load_section_config(void)
 	push_section_single(1, "s1", "Title", 1, 0, 0, 1, NULL);
 	fake_mysql_push_empty();
 	check_int(load_section_config_from_db(0), -7, "create lock failure propagates");
-	check_int(lock_calls, 1, "create lock attempted");
-	check_int(unlock_calls, 0, "failed create lock not unlocked");
+	check_int(lock_calls, 2, "failed section lock then reorder global lock");
+	check_int(unlock_calls, 1, "failed section lock leaves only global unlock");
+	check_int(order_rebuild_calls, 1, "new section still rebuilds display order");
 	check_int(fake_mysql.close_count, 1, "create lock failure closes db");
 
 	reset_state();
@@ -1100,8 +1406,9 @@ static void test_load_section_config(void)
 	fake_mysql_push_empty();
 	check_int(load_section_config_from_db(0), -7, "update lock failure propagates");
 	check_int(section_update_calls, 0, "update skipped on lock failure");
-	check_int(lock_calls, 1, "update lock attempted");
-	check_int(unlock_calls, 0, "failed update lock not unlocked");
+	check_int(lock_calls, 2, "failed update lock still syncs the collected class under the global lock");
+	check_int(unlock_calls, 1, "failed update lock leaves only the global unlock");
+	check_int(order_rebuild_calls, 0, "failed update lock leaves sort keys unchanged");
 	check_int(fake_mysql.close_count, 1, "update lock failure closes db");
 
 	reset_state();
@@ -1110,8 +1417,9 @@ static void test_load_section_config(void)
 	push_section_single(1, "s1", "Title", 1, 0, 0, 1, NULL);
 	fake_mysql_push_empty();
 	check_int(load_section_config_from_db(0), -8, "unlock failure propagates");
-	check_int(lock_calls, 1, "unlock failure lock attempted");
-	check_int(unlock_calls, 1, "unlock failure unlock attempted");
+	check_int(lock_calls, 2, "unlock failure locks section then reorder global");
+	check_int(unlock_calls, 2, "unlock failure tries section unlock then global unlock");
+	check_int(order_rebuild_calls, 1, "unlock failure after a sort key change still rebuilds order");
 	check_int(fake_mysql.close_count, 1, "unlock failure closes db");
 
 	reset_state();

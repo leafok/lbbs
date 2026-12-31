@@ -55,10 +55,20 @@ struct article_t
 };
 typedef struct article_t ARTICLE;
 
+struct section_class_t
+{
+	int32_t cid;
+	int32_t sort_order;
+	char name[BBS_section_class_name_max_len + 1];
+	char title[BBS_section_class_title_max_len + 1];
+};
+typedef struct section_class_t SECTION_CLASS;
+
 struct section_list_t
 {
 	int32_t sid;
 	int32_t class_id;
+	int32_t section_sort_order;
 	int8_t enable;
 	char sname[BBS_section_name_max_len + 1];
 	char stitle[BBS_section_title_max_len + 1];
@@ -86,6 +96,10 @@ struct section_list_pool_t
 	size_t shm_size;
 	SECTION_LIST sections[BBS_max_section];
 	int section_count;
+	SECTION_CLASS classes[BBS_max_class];
+	int class_count;
+	int32_t order_indexes[BBS_max_section];
+	int order_index_count;
 	int last_article_op_log_mid;
 #ifdef HAVE_SYSTEM_V
 	int semid;
@@ -134,6 +148,25 @@ extern void section_list_reset_articles(SECTION_LIST *p_section);
 extern SECTION_LIST *section_list_find_by_name(const char *sname);
 extern SECTION_LIST *section_list_find_by_sid(int32_t sid);
 extern int get_section_index(SECTION_LIST *p_section);
+
+enum section_class_update_t
+{
+	SECTION_CLASS_UPDATE_INFO = 1 << 0,
+	SECTION_CLASS_UPDATE_ORDER = 1 << 1,
+};
+
+// Caller must hold the global section write lock for section_class_set; reads must hold
+// the global read lock (snapshots already do).
+extern SECTION_CLASS *section_class_find_by_id(int32_t cid);
+extern int section_class_set(int32_t cid, const char *name, const char *title, int32_t sort_order);
+
+// Synchronize the loader's class table into the pool. Unchanged classes only take the global
+// read lock; the global write lock is taken only when a class changed or need_reorder is set.
+extern int section_list_sync_classes(const SECTION_CLASS classes[], int class_count, int need_reorder);
+
+// Rebuild the display order index over all pool sections. The caller must hold
+// the global section write lock (section_list_rw_lock(NULL)).
+extern int section_list_rebuild_order(void);
 
 // sname could be NULL, or pointer to char[] in size >= sizeof(SECTION_LIST.sname)
 // stitle could be NULL, or pointer to char[] in size >= sizeof(SECTION_LIST.stitle)
