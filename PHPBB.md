@@ -11,7 +11,7 @@ The phpBB extension and persistent CLI worker live in the separate `lbbs-connect
 Requirements:
 
 - a working phpBB 3.3.x installation;
-- PHP CLI with the same extensions as phpBB, plus `mbstring` for the menu generator;
+- PHP CLI with the same extensions as phpBB;
 - the Unix user running `bbsd` must be able to read the worker and phpBB files (including `config.php`) and connect to the phpBB database;
 - `php` must be in the `PATH` of the `bbsd` process.
 
@@ -59,7 +59,7 @@ sudo -u bbs env \
   php $LBBS_HOME_DIR/utils/bin/gen_section_menu_phpbb.php
 ```
 
-The generator requires `mbstring`. If `LBBS_PHPBB_WORKER` is omitted, it looks for `../lbbs-connector-phpbb/bin/lbbs-worker.php` next to the LBBS directory. It rebuilds the top menu and forum lists from phpBB categories and forums (`sname` is the phpBB forum name, truncated to 20 bytes, falling back to `f<forum_id>` when blank), keeps the backend-independent static menus, and marks phpBB-unavailable top-level entries with `@UNAVAILABLE`. Re-run it after adding, renaming or removing phpBB forums or changing their permissions.
+If `LBBS_PHPBB_WORKER` is omitted, it looks for `../lbbs-connector-phpbb/bin/lbbs-worker.php` next to the LBBS directory. It rebuilds the top menu, keeps the backend-independent static menus, marks phpBB-unavailable top-level entries with `@UNAVAILABLE`, and sets the top-level entry visibility from whether any forum is guest-readable. Board lists are loaded natively from the phpBB forum data at runtime, so the generator no longer emits board list menus.
 
 TOP10 is unavailable in phpBB mode, but `bbsd` still loads `var/bbs_top_menu.conf` and `var/bbs_top.txt` at startup. The generator writes format-valid empty placeholder files for both in the directory of the generated menu (by default `$LBBS_HOME_DIR/var/`).
 
@@ -116,4 +116,4 @@ add/list and logout); it verifies the phpBB session and bookmark rows and remove
 the temporary rows afterwards. `LBBS_PHPBB_TEST_UID` (resolved from the username
 when unset or `0`) and `LBBS_PHPBB_TEST_FORUM` (source forum copied for the
 temporary forum, default `2`) are optional. The test requires PHP CLI with the
-phpBB database extensions and `mbstring`.
+phpBB database extensions.

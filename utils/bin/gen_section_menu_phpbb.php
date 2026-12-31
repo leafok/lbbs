@@ -49,11 +49,6 @@ if (!$phpbb_root || !is_file(rtrim($phpbb_root, '/') . '/config.php'))
 	fwrite(STDERR, "phpBB root not found (set LBBS_PHPBB_ROOT)\n");
 	exit(-2);
 }
-if (!function_exists('mb_strlen'))
-{
-	fwrite(STDERR, "mbstring extension is required\n");
-	exit(-2);
-}
 if (!is_dir($data_dir) && !mkdir($data_dir, 0750, true))
 {
 	echo "mkdir($data_dir) error\n";
@@ -127,105 +122,29 @@ if ($records === false)
 	exit(-3);
 }
 
-// LBBS menus only gate on user level (P_GUEST=0, P_USER=1): guest-unreadable
-// forums stay visible to registered users and are checked per section at open time.
 define('MENU_LEVEL_GUEST', 0);
 define('MENU_LEVEL_USER', 1);
-define('MENU_SECTION_NAME_MAX_BYTES', 20);
 
-function menu_plain_text($s)
-{
-	$s = strip_tags($s);
-	$s = html_entity_decode($s, ENT_QUOTES | ENT_HTML5, 'UTF-8');
-	return trim(preg_replace('/\s+/u', ' ', $s));
-}
-
-function menu_section_name($rec)
-{
-	$name = mb_strcut((string) ($rec['name'] ?? ''), 0, MENU_SECTION_NAME_MAX_BYTES, 'UTF-8');
-	return $name !== '' ? $name : ('f' . (int) $rec['board_id']);
-}
-
-define('MENU_MODERATOR_MAX', 3);
-define('MENU_MODERATOR_NAME_MAX_BYTES', 12);
-
-function menu_masters($rec)
-{
-	$names = array();
-	for ($i = 1; $i <= MENU_MODERATOR_MAX; $i++)
-	{
-		$name = mb_strcut((string) ($rec['moderator_' . $i] ?? ''), 0, MENU_MODERATOR_NAME_MAX_BYTES, 'UTF-8');
-		if ($name !== '')
-		{
-			$names[] = $name;
-		}
-	}
-	return implode(' ', $names);
-}
-
-$categories = array();
-$forums = array();
+$forum_count = 0;
+$top_menu_level = MENU_LEVEL_USER;
 foreach ($records as $rec)
 {
-	if (($rec['type'] ?? '') !== 'board')
+	if (($rec['type'] ?? '') !== 'board' || (int) ($rec['forum_type'] ?? -1) !== 1)
 	{
 		continue;
 	}
-	if ((int) $rec['forum_type'] === 0)
-	{
-		$category_name = (string) $rec['name'];
-		$category_title = menu_plain_text((string) ($rec['description'] ?? ''));
-		$categories[(int) $rec['board_id']] = array(
-			'name' => $category_name,
-			'title' => $category_title !== '' ? $category_title : $category_name,
-		);
-	}
-	else if ((int) $rec['forum_type'] === 1)
-	{
-		$forums[] = array(
-			'id' => (int) $rec['board_id'],
-			'parent_id' => (int) $rec['parent_id'],
-			'name' => (string) $rec['name'],
-			'description' => menu_plain_text((string) ($rec['description'] ?? '')),
-			'sname' => menu_section_name($rec),
-			'masters' => menu_masters($rec),
-			'article_count' => (int) ($rec['article_count'] ?? 0),
-			'level' => ((int) ($rec['can_read'] ?? 0)) ? MENU_LEVEL_GUEST : MENU_LEVEL_USER,
-		);
-	}
-}
-
-if (empty($forums))
-{
-	fwrite(STDERR, "No phpBB forum (forum_type=1) found\n");
-	exit(-4);
-}
-
-$by_parent = array();
-$category_levels = array();
-$top_menu_level = MENU_LEVEL_USER;
-foreach ($forums as $forum)
-{
-	$pid = $forum['parent_id'];
-	if (!isset($categories[$pid]))
-	{
-		$fallback = ($pid === 0) ? '默认' : ('分类' . $pid);
-		$categories[$pid] = array(
-			'name' => $fallback,
-			'title' => $fallback,
-		);
-	}
-	$by_parent[$pid][] = $forum;
-	if (!isset($category_levels[$pid]) || $forum['level'] < $category_levels[$pid])
-	{
-		$category_levels[$pid] = $forum['level'];
-	}
-	if ($forum['level'] === MENU_LEVEL_GUEST)
+	$forum_count++;
+	if ((int) ($rec['can_read'] ?? 0))
 	{
 		$top_menu_level = MENU_LEVEL_GUEST;
 	}
 }
-// Keep the worker's left_id order, which matches phpBB's Web category order.
+
+if ($forum_count === 0)
+{
+	fwrite(STDERR, "No phpBB forum (forum_type=1) found\n");
+	exit(-4);
+}
 
 $menu_input_path = $lbbs_root . '/conf/menu.conf';
 $buffer = file_get_contents($menu_input_path);
@@ -259,42 +178,16 @@ foreach ($lines as $line)
 	$base .= $line;
 }
 
-function menu_escape($s)
-{
-	return addslashes($s);
-}
-
-function menu_pad($s, $width)
-{
-	$s = mb_strimwidth($s, 0, $width, '', 'UTF-8');
-	return $s . str_repeat(' ', max(0, $width - mb_strwidth($s, 'UTF-8')));
-}
-
-function menu_class_title($class_title)
-{
-	return '[' . $class_title . ']' . str_repeat(' ', max(0, 10 - mb_strwidth($class_title, 'UTF-8')));
-}
-
-function menu_title($count, $class_title, $name, $description, $masters)
-{
-	$cnt = $count == 0 ? 1 : $count;
-	return str_repeat(' ', 5 - (int) log10($cnt)) . $count . ' ＋  '
-		. menu_pad($name, 20)
-		. menu_class_title($class_title)
-		. menu_pad($description, 22)
-		. ($masters !== '' ? $masters : '诚征版主中');
-}
-
 $out = '';
 $out .= <<<MENU
 #---------------------------------------------------------------------
 %menu TOPMENU
 title       0, 0, "★ 主选单 ★"
 screen      10, 0, S_MAIN
-!M_EGROUP   11, 5, 1, {$top_menu_level},   "EGroup",    "(\033[1;36mE\033[m) 【 分类讨论区 】"
+@LIST_SECTION_GROUP 11, 5, 1, {$top_menu_level},   "EGroup",    "(\033[1;36mE\033[m) 【 分类讨论区 】"
 @UNAVAILABLE 0, 0, 0, 0,   "0Announce", "(\033[1;31m0\033[m) 【 精华公布栏 】"
 !M_FAVOR    0, 0, 0, 0,    "FAVOR",     "(\033[1;32mF\033[m) 【 我的收藏夹 】"
-!M_BOARD    0, 0, 1, {$top_menu_level},    "Board",     "(\033[1;36mB\033[m) 【 所有讨论区 】"
+@LIST_SECTION_ALL   0, 0, 1, {$top_menu_level},    "Board",     "(\033[1;36mB\033[m) 【 所有讨论区 】"
 @UNAVAILABLE 0, 0, 0, 1,   "Mail",      "(\033[1;37mM\033[m) 【 处理信件区 】"
 !M_TALK     0, 0, 0, 1,    "Talk",      "(\033[1;37mT\033[m) 【 谈天说地区 】"
 !M_SERVICE  0, 0, 0, 1,    "Service",   "(\033[1;33mS\033[m) 【 特别服务区 】"
@@ -333,57 +226,6 @@ screen      10, 0, S_TALK
 MENU;
 
 $out .= $base . "\n";
-$out .= "#---------------------------------------------------------------------\n";
-$out .= "%menu M_EGROUP\n";
-$out .= "title       0, 0, \"[栏目列表]\"\n";
-$out .= "screen      2, 0, S_EGROUP\n";
-$row = 4;
-foreach ($by_parent as $cid => $list)
-{
-	$cname = 'C' . $cid;
-	$category = $categories[$cid] ?? array('name' => ('分类' . $cid), 'title' => ('分类' . $cid));
-	$title_f = str_repeat(' ', 5 - (int) log10(max(1, count($list)))) . count($list) . ' ＋  '
-		. menu_pad($category['name'], 32) . '[' . $category['title'] . ']';
-	$out .= "!M__{$cname}   {$row}, 4, 1, {$category_levels[$cid]},   \"" . menu_escape($cname) . "\",    \"" . menu_escape($title_f) . "\"\n";
-	$row = 0;
-}
-$out .= "%\n\n";
-
-foreach ($by_parent as $cid => $list)
-{
-	$cname = 'C' . $cid;
-	$ctitle = $categories[$cid]['title'] ?? ('分类' . $cid);
-	$out .= "#---------------------------------------------------------------------\n";
-	$out .= "%menu M__{$cname}\n";
-	$out .= "title       0, 0, \"[" . menu_escape($ctitle) . "]\"\n";
-	$out .= "screen      2, 0, S_BOARD\n";
-	$row = 4;
-	foreach ($list as $forum)
-	{
-		$title_f = menu_title($forum['article_count'], $ctitle, $forum['name'], $forum['description'], $forum['masters']);
-		$out .= "@LIST_SECTION   {$row}, 4, 1, {$forum['level']},   \"" . menu_escape($forum['sname']) . "\",    \"" . menu_escape($title_f) . "\"\n";
-		$row = 0;
-	}
-	$out .= "%\n\n";
-}
-
-$out .= "#---------------------------------------------------------------------\n";
-$out .= "%menu M_BOARD\n";
-$out .= "title       0, 0, \"[版块列表]\"\n";
-$out .= "screen      2, 0, S_BOARD\n";
-$out .= "page        4, 1, 20\n";
-$row = 4;
-foreach ($by_parent as $cid => $list)
-{
-	$ctitle = $categories[$cid]['title'] ?? ('分类' . $cid);
-	foreach ($list as $forum)
-	{
-		$title_f = menu_title($forum['article_count'], $ctitle, $forum['name'], $forum['description'], $forum['masters']);
-		$out .= "@LIST_SECTION   {$row}, 4, 1, {$forum['level']},   \"" . menu_escape($forum['sname']) . "\",    \"" . menu_escape($title_f) . "\"\n";
-		$row = 0;
-	}
-}
-$out .= "%\n";
 
 $top_banner = "                     \033[1;34m-----\033[37m=====\033[41;37m 本站十大热门话题 \033[40m=====\033[34m-----\033[m";
 $top_text = $top_banner . "\n\n";
@@ -410,4 +252,4 @@ foreach ($outputs as $path => $content)
 		exit(-6);
 	}
 }
-echo "Generated $output_path (" . count($forums) . " forum(s))\n";
+echo "Generated $output_path (" . $forum_count . " forum(s))\n";

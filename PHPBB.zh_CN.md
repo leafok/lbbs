@@ -11,7 +11,7 @@ phpBB 扩展和常驻 CLI worker 位于独立的 `lbbs-connector-phpbb` 仓库�
 要求：
 
 - 已安装并可正常运行的 phpBB 3.3.x；
-- PHP CLI 具备 phpBB 所需扩展，菜单生成器还需要 `mbstring`；
+- PHP CLI 具备 phpBB 所需扩展；
 - 运行 `bbsd` 的 Unix 用户必须能够读取 worker 与 phpBB 文件（包括 `config.php`）并连接 phpBB 数据库；
 - `bbsd` 进程的 `PATH` 中可以找到 `php`。
 
@@ -59,7 +59,7 @@ sudo -u bbs env \
   php $LBBS_HOME_DIR/utils/bin/gen_section_menu_phpbb.php
 ```
 
-生成器需要 `mbstring`。未设置 `LBBS_PHPBB_WORKER` 时，它会查找 LBBS 同级目录下的 `../lbbs-connector-phpbb/bin/lbbs-worker.php`。它会按 phpBB 分类和版块重建主选单与版块列表（`sname` 为 phpBB 版块名，按 20 字节截断，空名回退为 `f<forum_id>`），保留与后端无关的静态菜单，并将 phpBB 模式下不可用的顶层入口标记为 `@UNAVAILABLE`。新增、重命名、删除 phpBB 版块或调整权限后需重新运行。
+未设置 `LBBS_PHPBB_WORKER` 时，它会查找 LBBS 同级目录下的 `../lbbs-connector-phpbb/bin/lbbs-worker.php`。它会重建主选单、保留与后端无关的静态菜单、将 phpBB 模式下不可用的顶层入口标记为 `@UNAVAILABLE`，并按是否存在游客可读版块设置顶层入口可见级别。版块列表在运行时由内存池原生加载，生成器不再生成版块列表菜单。
 
 phpBB 模式下 TOP10 不可用，但 `bbsd` 启动时仍会加载 `var/bbs_top_menu.conf` 和 `var/bbs_top.txt`。生成器会在生成的菜单同目录（默认 `$LBBS_HOME_DIR/var/`）写入格式合法的空 TOP10 占位文件。
 
@@ -113,4 +113,4 @@ LBBS_PHPBB_TEST_PASS=admin-password \
 标题搜索/阅读文章、添加/查看收藏和退出）；测试会校验 phpBB 会话及收藏行，并在结束后
 清理临时数据。`LBBS_PHPBB_TEST_UID`（未设置或为 `0` 时按用户名解析）和
 `LBBS_PHPBB_TEST_FORUM`（复制为临时版块的源版块，默认 `2`）为可选变量。测试需要具备
-phpBB 数据库扩展和 `mbstring` 的 PHP CLI。
+phpBB 数据库扩展的 PHP CLI。

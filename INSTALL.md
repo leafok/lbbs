@@ -181,7 +181,7 @@ this mode.
 
 ## 8. Generate Menu Configuration Files
 
-With the default `leafok` backend, run the following scripts to generate menu configuration files with section data:
+With the default `leafok` backend, run the following scripts to generate the excerption menus and related data files (board lists are read from the shared section pool and need no generated entries):
 
 ```bash
 sudo -u bbs php $LBBS_HOME_DIR/utils/bin/gen_section_menu.php

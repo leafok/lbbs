@@ -175,7 +175,7 @@ Debian/Ubuntu 用 `a2enmod proxy proxy_wstunnel headers` 启用同样的模块�
 
 ## 8. 生成菜单配置文件
 
-使用默认 `leafok` 后端时，运行以下脚本以生成包含版块数据的菜单配置文件：
+使用默认 `leafok` 后端时，运行以下脚本以生成精华区菜单及相关数据文件（版块列表直接读取内存池，无需预生成）：
 
 ```bash
 sudo -u bbs php $LBBS_HOME_DIR/utils/bin/gen_section_menu.php

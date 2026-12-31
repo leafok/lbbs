@@ -1084,86 +1084,6 @@ static int error_log_has_unexpected_error(const char *path)
 	return 0;
 }
 
-static int find_board_index(const char *menu_path, const char *target)
-{
-	char *buf = read_file_all(menu_path);
-	const char *p;
-	int in_board = 0;
-	int index = 0;
-
-	if (buf == NULL)
-	{
-		return -1;
-	}
-
-	p = buf;
-	while (*p != '\0')
-	{
-		const char *eol = strchr(p, '\n');
-		size_t len = eol != NULL ? (size_t)(eol - p) : strlen(p);
-		char line[1024];
-		char *s;
-		char *end;
-
-		if (len >= sizeof(line))
-		{
-			len = sizeof(line) - 1;
-		}
-		memcpy(line, p, len);
-		line[len] = '\0';
-		if (len > 0 && line[len - 1] == '\r')
-		{
-			line[len - 1] = '\0';
-		}
-
-		s = line;
-		while (*s == ' ' || *s == '\t')
-		{
-			s++;
-		}
-		end = s + strlen(s);
-		while (end > s && (end[-1] == ' ' || end[-1] == '\t'))
-		{
-			end--;
-			*end = '\0';
-		}
-
-		if (strcmp(s, "%menu M_BOARD") == 0)
-		{
-			in_board = 1;
-		}
-		else if (in_board && strcmp(s, "%") == 0)
-		{
-			break;
-		}
-		else if (in_board && strncmp(s, "@LIST_SECTION", 13) == 0)
-		{
-			char *q1 = strchr(s, '"');
-			char *q2 = q1 != NULL ? strchr(q1 + 1, '"') : NULL;
-
-			if (q1 != NULL && q2 != NULL)
-			{
-				*q2 = '\0';
-				if (strcmp(q1 + 1, target) == 0)
-				{
-					free(buf);
-					return index;
-				}
-			}
-			index++;
-		}
-
-		if (eol == NULL)
-		{
-			break;
-		}
-		p = eol + 1;
-	}
-
-	free(buf);
-	return -1;
-}
-
 static int query_session_info(const char *helper, const char *phpbb_root, const char *state_file,
 							  int *p_count, char *page, size_t page_len, char *browser,
 							  size_t browser_len, char *session_id, size_t session_id_len)
@@ -1258,7 +1178,6 @@ int main(int argc, char *argv[])
 	int exit_ok = 1;
 	int temp_forum_id = 0;
 	char temp_sname[SECTION_NAME_MAX_LEN + 1];
-	int board_index;
 	int status = -1;
 	int i;
 	struct terminal term;
@@ -1483,7 +1402,7 @@ int main(int argc, char *argv[])
 		temp_sname[SECTION_NAME_MAX_LEN] = '\0';
 	}
 
-	// Generate the real phpBB menu; the temp forum must appear in M_BOARD
+	// Generate the real phpBB menu; board lists are native and no longer generated
 	{
 		const char *gen_argv[4];
 
@@ -1507,6 +1426,12 @@ int main(int argc, char *argv[])
 			check_true(menu_text != NULL && strstr(menu_text, "@LIST_FRIEND") != NULL &&
 					   strstr(menu_text, "\"FriendList\"") != NULL,
 					   "generated M_TALK enables friend list");
+			check_true(menu_text != NULL && strstr(menu_text, "@LIST_SECTION_GROUP") != NULL &&
+					   strstr(menu_text, "@LIST_SECTION_ALL") != NULL,
+					   "generated menu uses native board list commands");
+			check_true(menu_text != NULL && strstr(menu_text, "%menu M_EGROUP") == NULL &&
+					   strstr(menu_text, "%menu M_BOARD") == NULL,
+					   "generated menu does not include board list menus");
 			free(menu_text);
 		}
 		{
@@ -1528,13 +1453,6 @@ int main(int argc, char *argv[])
 			free(top_menu);
 		}
 	}
-	board_index = find_board_index(path_menu, temp_sname);
-	check_true(board_index >= 0, "M_BOARD lists the temporary phpBB forum");
-	if (board_index < 0)
-	{
-		goto cleanup;
-	}
-
 	bbsd_port = pick_free_port();
 	if (bbsd_port <= 0)
 	{
@@ -1687,19 +1605,19 @@ int main(int argc, char *argv[])
 	term_step(&term, "\x1b[D", "谈天说地区", 5000, "left returns from user list");
 	term_step(&term, "\x1b[D", "离开 BBS站", 5000, "left returns to main menu");
 
-	// Board list: navigate to the temp forum by its generated menu index, search the topic and read it
+	// Board list: use native section search to open the temp forum, then search the topic and read it
 	term_send_pause(&term, "B");
 	term_step(&term, "\r", "[版块列表]", 5000, "board list");
-	term_send_pause(&term, "\x1b[H");
-	for (i = 0; i < board_index; i++)
+	term_step(&term, "S", "查找版块: ", 5000, "board list opens section search");
 	{
-		term_send_pause(&term, "\x1b[B");
-	}
-	{
+		char cmd[128];
 		char marker[128];
 
+		// The section search prompt only accepts [A-Za-z0-9_], so use the alphanumeric head
+		// of the temp forum name; the marker still checks the full loaded section name.
+		snprintf(cmd, sizeof(cmd), "E2E\r");
 		snprintf(marker, sizeof(marker), "讨论区 [%s]", temp_sname);
-		term_step(&term, "\r", marker, 5000, "board list opens the temporary phpBB forum");
+		term_step(&term, cmd, marker, 5000, "board search opens the temporary phpBB forum");
 	}
 	term_send_pause(&term, "\x1b[F");
 	term_step(&term, "/", "↓搜寻标题: ", 5000, "section title search prompt");
