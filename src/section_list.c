@@ -23,6 +23,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <unistd.h>
 #include <sys/mman.h>
 #include <sys/param.h>
@@ -910,6 +911,84 @@ SECTION_LIST *section_list_find_by_sid(int32_t sid)
 	}
 
 	return (p_section_list_pool->sections + index);
+}
+
+typedef struct _section_name_match_t
+{
+	int32_t sid;
+	char sname[BBS_section_name_max_len + 1];
+} SECTION_NAME_MATCH;
+
+static int section_name_match_comp(const void *a, const void *b)
+{
+	return strcasecmp(((const SECTION_NAME_MATCH *)a)->sname, ((const SECTION_NAME_MATCH *)b)->sname);
+}
+
+int query_section_info_by_name_prefix(const char *sname_prefix, int max_section_cnt,
+									  int32_t sid_list[], char sname_list[][BBS_section_name_max_len + 1])
+{
+	SECTION_NAME_MATCH matches[BBS_max_section];
+	int match_cnt = 0;
+	int section_cnt;
+	int ret = 0;
+	int i;
+	size_t prefix_len;
+
+	if (sname_prefix == NULL || sid_list == NULL || sname_list == NULL || max_section_cnt <= 0)
+	{
+		log_error("NULL pointer error");
+		return -1;
+	}
+
+	if (p_section_list_pool == NULL)
+	{
+		log_error("section_list not initialized");
+		return -1;
+	}
+
+	prefix_len = strlen(sname_prefix);
+	section_cnt = MIN(p_section_list_pool->section_count, BBS_max_section);
+
+	for (i = 0; i < section_cnt; i++)
+	{
+		SECTION_LIST *p_section = p_section_list_pool->sections + i;
+
+		if (section_list_rd_lock(p_section) < 0)
+		{
+			log_error("section_list_rd_lock(sid=%d) error", p_section->sid);
+			ret = -2;
+			break;
+		}
+
+		if (p_section->enable &&
+			strncasecmp(sname_prefix, p_section->sname, prefix_len) == 0)
+		{
+			matches[match_cnt].sid = p_section->sid;
+			memcpy(matches[match_cnt].sname, p_section->sname, sizeof(matches[match_cnt].sname));
+			matches[match_cnt].sname[sizeof(matches[match_cnt].sname) - 1] = '\0';
+			match_cnt++;
+		}
+
+		if (section_list_rd_unlock(p_section) < 0)
+		{
+			log_error("section_list_rd_unlock(sid=%d) error", p_section->sid);
+			ret = -2;
+			break;
+		}
+	}
+
+	if (ret == 0)
+	{
+		qsort(matches, (size_t)match_cnt, sizeof(matches[0]), section_name_match_comp);
+		ret = MIN(match_cnt, max_section_cnt);
+		for (i = 0; i < ret; i++)
+		{
+			sid_list[i] = matches[i].sid;
+			memcpy(sname_list[i], matches[i].sname, sizeof(matches[i].sname));
+		}
+	}
+
+	return ret;
 }
 
 int section_list_append_article(SECTION_LIST *p_section, const ARTICLE *p_article_src)

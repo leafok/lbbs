@@ -149,6 +149,10 @@ int main(int argc, char *argv[])
 			return -3;
 		}
 
+		// Only the first three sections are enabled; the rest of the pool is filled with
+		// disabled duplicates so the prefix query also proves its enable filter
+		p_section[i]->enable = (i < section_conf_count ? 1 : 0);
+
 		if (get_section_index(p_section[i]) != i)
 		{
 			printf("get_section_index(i = %d) error\n", i);
@@ -178,6 +182,57 @@ int main(int argc, char *argv[])
 	if (section_list_rw_unlock(NULL) < 0)
 	{
 		printf("section_list_rw_unlock(sid = %d) error\n", 0);
+	}
+
+	printf("Testing #1b: section prefix query ...\n");
+	{
+		int32_t q_sids[4];
+		char q_snames[4][BBS_section_name_max_len + 1];
+		int qret;
+
+		qret = query_section_info_by_name_prefix("a", 4, q_sids, q_snames);
+		if (qret != 1 || q_sids[0] != 4 || strcmp(q_snames[0], "ABCDEFG") != 0)
+		{
+			printf("query prefix 'a' error: ret=%d\n", qret);
+			return -3;
+		}
+		qret = query_section_info_by_name_prefix("te", 4, q_sids, q_snames);
+		if (qret != 1 || q_sids[0] != 1 || strcmp(q_snames[0], "Test") != 0)
+		{
+			printf("query prefix 'te' error: ret=%d\n", qret);
+			return -3;
+		}
+		qret = query_section_info_by_name_prefix("_1", 4, q_sids, q_snames);
+		if (qret != 1 || q_sids[0] != 7 || strcmp(q_snames[0], "_1234_") != 0)
+		{
+			printf("query prefix '_1' error: ret=%d\n", qret);
+			return -3;
+		}
+		qret = query_section_info_by_name_prefix("", 4, q_sids, q_snames);
+		if (qret != 3 || q_sids[0] != 7 || q_sids[1] != 4 || q_sids[2] != 1 ||
+			strcmp(q_snames[0], "_1234_") != 0 || strcmp(q_snames[1], "ABCDEFG") != 0 ||
+			strcmp(q_snames[2], "Test") != 0)
+		{
+			printf("query all matches error: ret=%d\n", qret);
+			return -3;
+		}
+		qret = query_section_info_by_name_prefix("", 2, q_sids, q_snames);
+		if (qret != 2 || q_sids[0] != 7 || q_sids[1] != 4)
+		{
+			printf("query max count error: ret=%d\n", qret);
+			return -3;
+		}
+		if (query_section_info_by_name_prefix("zzz", 4, q_sids, q_snames) != 0)
+		{
+			printf("query no-match error\n");
+			return -3;
+		}
+		if (query_section_info_by_name_prefix(NULL, 4, q_sids, q_snames) != -1 ||
+			query_section_info_by_name_prefix("t", 0, q_sids, q_snames) != -1)
+		{
+			printf("query invalid argument error\n");
+			return -3;
+		}
 	}
 
 	for (j = 0; j < BBS_article_limit_per_section; j++)

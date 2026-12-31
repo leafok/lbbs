@@ -18,6 +18,7 @@
 #include "log.h"
 #include "menu.h"
 #include "screen.h"
+#include "section_list_display.h"
 #include "shm_name.h"
 #include "str_process.h"
 #include "user_priv.h"
@@ -1211,6 +1212,19 @@ int display_menu(MENU_SET *p_menu_set)
 	return 0;
 }
 
+// The board category/list screens are the ones whose hint line advertises [S]
+static int menu_allow_section_search(const MENU *p_menu)
+{
+	if (p_menu == NULL)
+	{
+		return 0;
+	}
+
+	return (strcmp(p_menu->screen_name, "S_EGROUP") == 0 ||
+			strcmp(p_menu->screen_name, "S_BOARD") == 0 ||
+			strcmp(p_menu->screen_name, "S_EX_DIR") == 0);
+}
+
 int menu_control(MENU_SET *p_menu_set, int key)
 {
 	MENU_ID menu_id;
@@ -1261,6 +1275,17 @@ int menu_control(MENU_SET *p_menu_set, int key)
 	{
 		log_error("get_menu_item_by_id(%" PRIu64 ") return NULL pointer", menu_item_id);
 		p_menu_set->menu_item_pos[p_menu_set->choose_step] = 0;
+		return REDRAW;
+	}
+
+	// Ctrl-S and uppercase S open the section search on the board-list screens that show [S];
+	// lowercase s stays available as a menu item hotkey
+	if ((key == Ctrl('S') || key == 'S') && menu_allow_section_search(p_menu))
+	{
+		if (section_list_search() < 0)
+		{
+			log_error("section_list_search() error");
+		}
 		return REDRAW;
 	}
 

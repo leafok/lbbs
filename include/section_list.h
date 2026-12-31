@@ -140,6 +140,11 @@ extern int get_section_index(SECTION_LIST *p_section);
 // master_list could be NULL, or pointer to char[] in size >= sizeof(SECTION_LIST.master_list)
 extern int get_section_info(SECTION_LIST *p_section, char *sname, char *stitle, char *master_list);
 
+// Case-insensitive prefix lookup over enabled sections, sorted by sname. Returns the number of
+// matches copied (at most max_section_cnt), or < 0 on error.
+extern int query_section_info_by_name_prefix(const char *sname_prefix, int max_section_cnt,
+											 int32_t sid_list[], char sname_list[][BBS_section_name_max_len + 1]);
+
 extern int section_list_append_article(SECTION_LIST *p_section, const ARTICLE *p_article_src);
 extern int section_list_set_article_visible(SECTION_LIST *p_section, int32_t aid, int8_t visible);
 

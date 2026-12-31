@@ -36,6 +36,7 @@
 #include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 #include <unistd.h>
 #include <sys/param.h>
@@ -1824,6 +1825,158 @@ int section_list_display(const char *sname, int32_t aid)
 	}
 
 	return 0;
+}
+
+int section_list_search_select(char *p_sname, size_t sname_size)
+{
+	const int sections_per_line = 3;
+	const int max_section_lines = 20;
+	const int max_section_cnt = BBS_max_section;
+	const int max_display_cnt = sections_per_line * max_section_lines;
+
+	char prefix[BBS_section_name_max_len + 1];
+	char sname_list[BBS_max_section][BBS_section_name_max_len + 1];
+	int32_t sid_list[BBS_max_section];
+	int ret;
+	int i;
+	int j;
+	int ok;
+	int ch;
+
+	if (p_sname == NULL || sname_size == 0)
+	{
+		log_error("NULL pointer error");
+		return -1;
+	}
+
+	*p_sname = '\0';
+	prefix[0] = '\0';
+
+	clearscr();
+
+	while (!SYS_server_exit)
+	{
+		clrline(3, screen_rows);
+		get_data(2, 1, "查找版块: ", prefix, sizeof(prefix), BBS_section_name_max_len);
+
+		if (prefix[0] == '\0')
+		{
+			return 0;
+		}
+
+		for (i = 0, ok = 1; ok && prefix[i] != '\0'; i++)
+		{
+			if (!(isalnum((unsigned char)prefix[i]) || prefix[i] == '_'))
+			{
+				ok = 0;
+			}
+		}
+		if (ok && i > BBS_section_name_max_len)
+		{
+			ok = 0;
+		}
+		if (!ok)
+		{
+			moveto(3, 1);
+			clrtoeol();
+			prints("版块名称格式非法");
+			press_any_key();
+			continue;
+		}
+
+		clrline(3, screen_rows);
+
+		ret = query_section_info_by_name_prefix(prefix, max_section_cnt, sid_list, sname_list);
+		if (ret < 0)
+		{
+			log_error("query_section_info_by_name_prefix(%s) error", prefix);
+			return -1;
+		}
+
+		// Keep only the sections this user may read
+		for (i = 0, j = 0; i < ret; i++)
+		{
+			if (checkpriv(&BBS_priv, sid_list[i], S_LIST))
+			{
+				if (j != i)
+				{
+					sid_list[j] = sid_list[i];
+					memcpy(sname_list[j], sname_list[i], sizeof(sname_list[j]));
+				}
+				j++;
+			}
+		}
+		ret = j;
+
+		if (ret > 1)
+		{
+			for (i = 0; i < MIN(ret, max_display_cnt); i++)
+			{
+				moveto(4 + i / sections_per_line, 3 + i % sections_per_line * (BBS_section_name_max_len + 3));
+				prints("%s", sname_list[i]);
+			}
+			moveto(screen_rows, 1);
+			if (ret > max_display_cnt)
+			{
+				prints("还有更多...");
+			}
+
+			moveto(3, 1);
+			prints("存在多个匹配的版块，按\033[1;33mEnter\033[m精确查找");
+			iflush();
+
+			ch = igetch_t(BBS_max_user_idle_time);
+			switch (ch)
+			{
+			case KEY_NULL:
+			case KEY_TIMEOUT:
+				return -1;
+			case KEY_ESC:
+				return 0;
+			case CR:
+				ret = (strcasecmp(sname_list[0], prefix) == 0 ? 1 : 0);
+				break;
+			default:
+				i = (int)strnlen(prefix, sizeof(prefix) - 1);
+				if (i + 1 <= BBS_section_name_max_len && (isalnum((unsigned char)ch) || ch == '_'))
+				{
+					prefix[i] = (char)ch;
+					prefix[i + 1] = '\0';
+				}
+				continue;
+			}
+		}
+
+		clrline(3, screen_rows);
+		if (ret == 0)
+		{
+			moveto(3, 1);
+			prints("没有找到符合条件的版块");
+			press_any_key();
+			return 0;
+		}
+		else // ret == 1
+		{
+			snprintf(p_sname, sname_size, "%s", sname_list[0]);
+			return 1;
+		}
+	}
+
+	return 0;
+}
+
+int section_list_search(void)
+{
+	char sname[BBS_section_name_max_len + 1];
+	int ret;
+
+	ret = section_list_search_select(sname, sizeof(sname));
+	if (ret != 1)
+	{
+		return ret;
+	}
+
+	return section_list_display(sname, 0);
 }
 
 static MENU *section_list_ex_current_menu(MENU_SET *p_menu_set)

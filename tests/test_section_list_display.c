@@ -140,6 +140,15 @@ static int query_user_by_name_ret = 0;
 static int32_t query_user_uid_value = 0;
 static int get_data_ret = -1;
 static char get_data_value[64];
+static int get_data_queue_active = 0;
+static char get_data_queue[4][64];
+static int get_data_queue_len = 0;
+static int get_data_queue_pos = 0;
+static int section_query_ret = 0;
+static int32_t section_query_sids[BBS_max_section];
+static char section_query_names[BBS_max_section][BBS_section_name_max_len + 1];
+static int section_query_calls = 0;
+static char section_query_last_prefix[64];
 static int display_data_keys[16];
 static int display_data_key_len = 1;
 static int display_data_key_pos = 0;
@@ -320,6 +329,12 @@ int igetch(int timeout)
 	return KEY_NULL;
 }
 
+int igetch_t(int sec)
+{
+	(void)sec;
+	return igetch(0);
+}
+
 int outc(char c)
 {
 	char s[2] = {c, '\0'};
@@ -385,6 +400,15 @@ int get_data(int row, int col, char *prompt, char *buffer, int buffer_length, in
 	(void)col;
 	(void)prompt;
 	(void)max_display_len;
+
+	if (get_data_queue_active)
+	{
+		if (buffer_length > 0 && get_data_queue_pos < get_data_queue_len)
+		{
+			snprintf(buffer, (size_t)buffer_length, "%s", get_data_queue[get_data_queue_pos++]);
+		}
+		return (buffer_length > 0 ? (int)strlen(buffer) : 0);
+	}
 
 	if (get_data_ret < 0 || buffer_length <= 0)
 	{
@@ -565,6 +589,29 @@ SECTION_LIST *section_list_find_by_name(const char *sname)
 	(void)sname;
 
 	return section_find_result;
+}
+
+int query_section_info_by_name_prefix(const char *sname_prefix, int max_section_cnt,
+									  int32_t sid_list[], char sname_list[][BBS_section_name_max_len + 1])
+{
+	int i;
+	int n;
+
+	section_query_calls++;
+	snprintf(section_query_last_prefix, sizeof(section_query_last_prefix), "%s",
+			 sname_prefix != NULL ? sname_prefix : "");
+	if (section_query_ret < 0)
+	{
+		return section_query_ret;
+	}
+
+	n = MIN(section_query_ret, max_section_cnt);
+	for (i = 0; i < n; i++)
+	{
+		sid_list[i] = section_query_sids[i];
+		memcpy(sname_list[i], section_query_names[i], BBS_section_name_max_len + 1);
+	}
+	return n;
 }
 
 static int section_index_result = 0;
@@ -1264,6 +1311,14 @@ static void display_reset(void)
 	query_user_uid_value = 0;
 	get_data_ret = -1;
 	get_data_value[0] = '\0';
+	get_data_queue_active = 0;
+	get_data_queue_len = 0;
+	get_data_queue_pos = 0;
+	section_query_ret = 0;
+	section_query_calls = 0;
+	section_query_last_prefix[0] = '\0';
+	memset(section_query_sids, 0, sizeof(section_query_sids));
+	memset(section_query_names, 0, sizeof(section_query_names));
 	display_data_keys[0] = KEY_LEFT;
 	display_data_key_len = 1;
 	display_data_key_pos = 0;
@@ -2733,6 +2788,150 @@ static void test_gbk_middle_dot_alignment(void)
 	UTF8_gbk_output = saved_gbk;
 }
 
+static void queue_search_data(const char *text)
+{
+	get_data_queue_active = 1;
+	if (get_data_queue_len < (int)(sizeof(get_data_queue) / sizeof(get_data_queue[0])))
+	{
+		snprintf(get_data_queue[get_data_queue_len], sizeof(get_data_queue[0]), "%s", text);
+		get_data_queue_len++;
+	}
+}
+
+static void test_section_search(void)
+{
+	char sname[BBS_section_name_max_len + 1];
+	const int k_esc[] = {KEY_ESC};
+	const int k_cr[] = {CR};
+	const int k_y_cr[] = {'y', CR};
+	const int k_timeout[] = {KEY_TIMEOUT};
+	int i;
+
+	printf("Testing #12: section search select ...\n");
+
+	// Empty input cancels
+	display_reset();
+	queue_search_data("");
+	check_int(section_list_search_select(sname, sizeof(sname)), 0, "empty search input cancels");
+	check_int(section_query_calls, 0, "empty prefix never queries");
+
+	// Invalid section name is reported and re-prompted
+	display_reset();
+	queue_search_data("bad-name");
+	queue_search_data("");
+	check_int(section_list_search_select(sname, sizeof(sname)), 0, "invalid name is re-prompted then cancelled");
+	check_int(section_query_calls, 0, "invalid name never queries");
+	check_int(press_count, 1, "invalid name waits for a key");
+	check_contains(out_buf, "版块名称格式非法", "invalid section name notice");
+
+	// Query failure
+	display_reset();
+	queue_search_data("sys");
+	section_query_ret = -1;
+	check_int(section_list_search_select(sname, sizeof(sname)), -1, "query error returns -1");
+	check_int(section_query_calls, 1, "query error came from the prefix lookup");
+
+	// No match
+	display_reset();
+	queue_search_data("zzz");
+	section_query_ret = 0;
+	check_int(section_list_search_select(sname, sizeof(sname)), 0, "no match returns 0");
+	check_int(press_count, 1, "no match waits for a key");
+	check_contains(out_buf, "没有找到符合条件的版块", "no match notice");
+
+	// Single accessible match
+	display_reset();
+	queue_search_data("sys");
+	section_query_ret = 1;
+	section_query_sids[0] = 1;
+	snprintf(section_query_names[0], sizeof(section_query_names[0]), "SysOp");
+	check_int(section_list_search_select(sname, sizeof(sname)), 1, "single match returns 1");
+	check_str(sname, "SysOp", "single match carries its section name");
+	check_int(section_query_calls, 1, "single match used one query");
+	check_str(section_query_last_prefix, "sys", "query uses the typed prefix");
+
+	// A match the user may not read is filtered out
+	display_reset();
+	queue_search_data("hid");
+	section_query_ret = 1;
+	section_query_sids[0] = 99;
+	snprintf(section_query_names[0], sizeof(section_query_names[0]), "Hidden");
+	check_int(section_list_search_select(sname, sizeof(sname)), 0, "unreadable match is treated as no match");
+	check_contains(out_buf, "没有找到符合条件的版块", "unreadable match shows the no-match notice");
+
+	// Multiple candidates can be cancelled
+	display_reset();
+	queue_search_data("s");
+	section_query_ret = 2;
+	section_query_sids[0] = 1;
+	section_query_sids[1] = 1;
+	snprintf(section_query_names[0], sizeof(section_query_names[0]), "SysOp");
+	snprintf(section_query_names[1], sizeof(section_query_names[1]), "SMTP");
+	set_select_keys(k_esc, 1);
+	check_int(section_list_search_select(sname, sizeof(sname)), 0, "multiple candidates with ESC cancel");
+	check_int(section_query_calls, 1, "multiple candidates queried once");
+	check_contains(out_buf, "存在多个匹配的版块", "multiple candidates notice");
+	check_contains(out_buf, "SysOp", "first candidate listed");
+	check_contains(out_buf, "SMTP", "second candidate listed");
+
+	// Typing a character narrows the prefix; Enter without an exact first match ends as no match
+	display_reset();
+	queue_search_data("s");
+	section_query_ret = 2;
+	section_query_sids[0] = 1;
+	section_query_sids[1] = 1;
+	snprintf(section_query_names[0], sizeof(section_query_names[0]), "SysOp");
+	snprintf(section_query_names[1], sizeof(section_query_names[1]), "SysOp2");
+	set_select_keys(k_y_cr, 2);
+	check_int(section_list_search_select(sname, sizeof(sname)), 0, "typed char then non-matching Enter returns 0");
+	check_int(section_query_calls, 2, "typed char re-queries the prefix");
+	check_str(section_query_last_prefix, "sy", "typed char is appended to the prefix");
+	check_contains(out_buf, "没有找到符合条件的版块", "non-matching Enter reports no match");
+
+	// Enter on an exact first candidate selects it
+	display_reset();
+	queue_search_data("SysOp");
+	section_query_ret = 2;
+	section_query_sids[0] = 1;
+	section_query_sids[1] = 1;
+	snprintf(section_query_names[0], sizeof(section_query_names[0]), "SysOp");
+	snprintf(section_query_names[1], sizeof(section_query_names[1]), "SysOp2");
+	set_select_keys(k_cr, 1);
+	check_int(section_list_search_select(sname, sizeof(sname)), 1, "Enter on exact first candidate selects");
+	check_str(sname, "SysOp", "exact selection name");
+
+	// Timeout at the candidate prompt is an error
+	display_reset();
+	queue_search_data("s");
+	section_query_ret = 2;
+	section_query_sids[0] = 1;
+	section_query_sids[1] = 1;
+	snprintf(section_query_names[0], sizeof(section_query_names[0]), "SysOp");
+	snprintf(section_query_names[1], sizeof(section_query_names[1]), "SMTP");
+	set_select_keys(k_timeout, 1);
+	check_int(section_list_search_select(sname, sizeof(sname)), -1, "candidate prompt timeout returns -1");
+
+	// More than 60 matches shows the overflow notice
+	display_reset();
+	queue_search_data("sec");
+	section_query_ret = 61;
+	for (i = 0; i < 61; i++)
+	{
+		section_query_sids[i] = 1;
+		snprintf(section_query_names[i], sizeof(section_query_names[i]), "Sec%03d", i);
+	}
+	set_select_keys(k_esc, 1);
+	check_int(section_list_search_select(sname, sizeof(sname)), 0, "overflow candidates cancel");
+	check_contains(out_buf, "还有更多...", "overflow candidate notice");
+	check_contains(out_buf, "Sec059", "60th candidate is listed");
+	check_int(strstr(out_buf, "Sec060") == NULL, 1, "candidate beyond the visible grid is not printed");
+
+	// Public wrapper propagates cancel
+	display_reset();
+	queue_search_data("");
+	check_int(section_list_search(), 0, "section_list_search cancels with empty input");
+}
+
 // bbsd fills these in with paths_init(); this tester links common.c but never runs it, so it pins
 // the aid-location directory that section_aid_locations_save/load() build their file names from
 static void path_stubs_set(void)
@@ -2772,6 +2971,7 @@ int main(int argc, char *argv[])
 	test_ex_article_navigation();
 	test_aid_locations_io();
 	test_gbk_middle_dot_alignment();
+	test_section_search();
 
 	if (failed_count > 0)
 	{

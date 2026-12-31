@@ -13,6 +13,11 @@
 
 extern int section_list_display(const char *sname, int32_t aid);
 
+// Interactive section-name prefix search: 1 and p_sname set when a section is chosen,
+// 0 on cancel / no match, < 0 on error.
+extern int section_list_search_select(char *p_sname, size_t sname_size);
+extern int section_list_search(void);
+
 extern int section_list_ex_dir_display(SECTION_LIST *p_section);
 
 extern int section_aid_locations_save(int uid);
