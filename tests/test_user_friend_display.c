@@ -452,8 +452,9 @@ int main(int argc, char *argv[])
 	CHECK(user_friend_draw_screen() == 0, "draw screen succeeds");
 	CHECK(strcmp(top_left, "[我的好友]") == 0 && strcmp(top_center, "FriendBBS") == 0,
 		  "top bar shows the friend list title");
-	CHECK(strstr(out_buf, "写信") != NULL && strstr(out_buf, "查看") != NULL,
-		  "hint row shows the supported keys");
+	CHECK(strstr(out_buf, "寄信") != NULL && strstr(out_buf, "看说明档") != NULL &&
+			  strstr(out_buf, "求救") != NULL,
+		  "hint row shows the KBS-style keys");
 	CHECK(strstr(out_buf, "编  号") != NULL && strstr(out_buf, "上次登陆距今") != NULL,
 		  "heading matches the user list columns");
 

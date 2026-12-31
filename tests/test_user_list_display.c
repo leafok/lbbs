@@ -547,6 +547,10 @@ int main(int argc, char *argv[])
 	const int k_esc[] = {KEY_ESC};
 	const int k_cr[] = {CR};
 	const int k_s[] = {'s'};
+	const int k_slash[] = {'/'};
+	const int k_e[] = {'e'};
+	const int k_r[] = {'r'};
+	const int k_m[] = {'m'};
 	const int k_h[] = {'h'};
 	const int k_resize[] = {KEY_RESIZE};
 	const int k_f5[] = {KEY_F5};
@@ -577,6 +581,10 @@ int main(int argc, char *argv[])
 	CHECK(strstr(out_buf, "编  号") != NULL && strstr(out_buf, "上次登陆距今") != NULL,
 		  "user list column header");
 	CHECK(strstr(out_buf, "最后活动") != NULL, "user list heading includes the last activity column");
+	CHECK(strstr(out_buf, "离开[") != NULL && strstr(out_buf, "寄信[") != NULL &&
+			  strstr(out_buf, "看说明档[") != NULL && strstr(out_buf, "求救") != NULL,
+		  "user list hint row uses KBS-style labels");
+	CHECK(strstr(out_buf, "查找[") != NULL, "searchable user list shows the search hint");
 	reset_case();
 	CHECK(user_list_draw_screen(1) == 0 && strcmp(top_left, "[线上使用者]") == 0 &&
 			  strstr(out_buf, "在线时长") != NULL,
@@ -712,12 +720,28 @@ int main(int argc, char *argv[])
 		set_keys(k_s, 1);
 		CHECK(user_list_select(1, 5, &page, &sel) == SEARCH_USER, "s starts a search");
 		reset_case();
+		set_keys(k_slash, 1);
+		CHECK(user_list_select(1, 5, &page, &sel) == SEARCH_USER, "/ starts a search like KBS");
+		reset_case();
+		set_keys(k_e, 1);
+		CHECK(user_list_select(1, 5, &page, &sel) == EXIT_LIST, "e exits like KBS");
+		reset_case();
+		set_keys(k_r, 1);
+		CHECK(user_list_select(1, 5, &page, &sel) == VIEW_USER, "r views the user like KBS");
+		reset_case();
+		set_keys(k_m, 1);
+		CHECK(user_list_select(1, 5, &page, &sel) == COMPOSE_MAIL, "m writes a mail like KBS");
+		reset_case();
 		{
 			const int k_a[] = {'a'};
+			const int k_o[] = {'o'};
 			const int k_d[] = {'d'};
 
 			set_keys(k_a, 1);
 			CHECK(user_list_select(1, 5, &page, &sel) == ADD_FRIEND, "a starts adding a friend");
+			reset_case();
+			set_keys(k_o, 1);
+			CHECK(user_list_select(1, 5, &page, &sel) == ADD_FRIEND, "o starts adding a friend like KBS");
 			reset_case();
 			set_keys(k_d, 1);
 			CHECK(user_list_select(1, 5, &page, &sel) == DEL_FRIEND, "d starts deleting a friend");

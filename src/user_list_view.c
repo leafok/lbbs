@@ -32,13 +32,14 @@ int user_list_view_draw_screen(const char *title, enum user_list_view_layout_t l
 	clearscr();
 	show_top(title, BBS_name, "");
 	moveto(2, 0);
-	prints("返回[\033[1;32m←\033[0;37m,\033[1;32mESC\033[0;37m] 选择[\033[1;32m↑\033[0;37m,\033[1;32m↓\033[0;37m] "
-		   "查看[\033[1;32m→\033[0;37m,\033[1;32mENTER\033[0;37m] ");
+	prints("离开[\033[1;32m←\033[0;37m,\033[1;32me\033[0;37m] 寄信[\033[1;32mm\033[0;37m] "
+		   "加,减朋友[\033[1;32mo\033[0;37m,\033[1;32md\033[0;37m] 看说明档[\033[1;32m→\033[0;37m,\033[1;32mr\033[0;37m] "
+		   "选择[\033[1;32m↑\033[0;37m,\033[1;32m↓\033[0;37m] ");
 	if (flags & USER_LIST_VIEW_FLAG_SEARCH)
 	{
-		prints("查找[\033[1;32ms\033[0;37m] ");
+		prints("查找[\033[1;32m/\033[0;37m] ");
 	}
-	prints("写信[\033[1;32mCtrl-P\033[0;37m] 加删好友[\033[1;32ma/d\033[0;37m] 帮助[\033[1;32mh\033[0;37m]\033[m");
+	prints("求救[\033[1;32mh\033[0;37m]\033[m");
 	moveto(3, 0);
 
 	if (layout == USER_LIST_LAYOUT_ONLINE)
@@ -191,6 +192,7 @@ enum select_cmd_t user_list_view_select(unsigned int flags, int total_page, int 
 			log_debug("KEY_NULL");
 		case KEY_ESC:
 		case KEY_LEFT:
+		case 'e':
 			return EXIT_LIST; // exit list
 		case KEY_TIMEOUT:
 			if (time(NULL) - BBS_last_access_tm >= BBS_max_user_idle_time)
@@ -201,6 +203,7 @@ enum select_cmd_t user_list_view_select(unsigned int flags, int total_page, int 
 			continue;
 		case CR:
 		case KEY_RIGHT:
+		case 'r':
 			if (item_count > 0)
 			{
 				return VIEW_USER;
@@ -270,6 +273,7 @@ enum select_cmd_t user_list_view_select(unsigned int flags, int total_page, int 
 			}
 			break;
 		case 'a':
+		case 'o':
 			if (item_count > 0 || (flags & USER_LIST_VIEW_FLAG_ADD_BY_SEARCH))
 			{
 				return ADD_FRIEND;
@@ -282,12 +286,14 @@ enum select_cmd_t user_list_view_select(unsigned int flags, int total_page, int 
 			}
 			break;
 		case 's':
+		case '/':
 			if (flags & USER_LIST_VIEW_FLAG_SEARCH)
 			{
 				return SEARCH_USER;
 			}
 			break;
 		case Ctrl('P'):
+		case 'm':
 			if (item_count > 0)
 			{
 				return COMPOSE_MAIL;
