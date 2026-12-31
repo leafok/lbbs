@@ -15,7 +15,6 @@
 #include "backend_phpbb_user_list.h"
 #include "log.h"
 #include "user_list.h"
-#include <string.h>
 
 int bbs_backend_user_list_load(USER_LIST *p_list)
 {
@@ -45,7 +44,6 @@ int user_list_load(USER_LIST *p_list)
 		return -1;
 	}
 
-	memset(p_list, 0, sizeof(*p_list));
 	ret = bbs_backend_user_list_load(p_list);
 	if (ret != 0)
 	{
@@ -90,7 +88,6 @@ int user_online_list_load(USER_ONLINE_LIST *p_online_list, int *p_login_count)
 		return -1;
 	}
 
-	memset(p_online_list, 0, sizeof(*p_online_list));
 	if (p_login_count != NULL)
 	{
 		*p_login_count = 0;

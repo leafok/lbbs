@@ -40,8 +40,8 @@ static int prepare_online_rc = 0;
 static int publish_list_rc = 0;
 static int publish_online_rc = 0;
 static int publish_online_login_count = -99;
-static int list_was_cleared = 0;
-static int online_was_cleared = 0;
+static int list_state_preserved = 0;
+static int online_state_preserved = 0;
 static int online_login_was_cleared = 0;
 static USER_LIST *seen_list = NULL;
 static USER_ONLINE_LIST *seen_online = NULL;
@@ -112,8 +112,12 @@ int backend_leafok_user_list_load(USER_LIST *p_list)
 	seen_list = p_list;
 	if (p_list != NULL)
 	{
-		list_was_cleared = (p_list->user_count == 0 && p_list->users[0].id == 0 &&
-							p_list->user_intro_buf[0] == '\0') ? 1 : 0;
+		list_state_preserved = (p_list->user_count == 123 && p_list->users[0].id == 99 &&
+								p_list->user_intro_buf[0] == 'Z') ? 1 : 0;
+		if (raw_list_rc == 0)
+		{
+			p_list->user_count = 0;
+		}
 	}
 	return raw_list_rc;
 }
@@ -124,8 +128,12 @@ int backend_phpbb_user_list_load(USER_LIST *p_list)
 	seen_list = p_list;
 	if (p_list != NULL)
 	{
-		list_was_cleared = (p_list->user_count == 0 && p_list->users[0].id == 0 &&
-							p_list->user_intro_buf[0] == '\0') ? 1 : 0;
+		list_state_preserved = (p_list->user_count == 123 && p_list->users[0].id == 99 &&
+								p_list->user_intro_buf[0] == 'Z') ? 1 : 0;
+		if (raw_list_rc == 0)
+		{
+			p_list->user_count = 0;
+		}
 	}
 	return raw_list_rc;
 }
@@ -136,8 +144,13 @@ int backend_leafok_user_online_list_load(USER_ONLINE_LIST *p_online_list, int *p
 	seen_online = p_online_list;
 	if (p_online_list != NULL)
 	{
-		online_was_cleared = (p_online_list->user_count == 0 && p_online_list->guest_count == 0 &&
-							  p_online_list->users[0].id == 0) ? 1 : 0;
+		online_state_preserved = (p_online_list->user_count == 123 && p_online_list->guest_count == 45 &&
+								  p_online_list->users[0].id == 99) ? 1 : 0;
+		if (raw_online_rc == 0)
+		{
+			p_online_list->user_count = 0;
+			p_online_list->guest_count = 0;
+		}
 	}
 	if (p_login_count != NULL)
 	{
@@ -159,8 +172,13 @@ int backend_phpbb_user_online_list_load(USER_ONLINE_LIST *p_online_list, int *p_
 	seen_online = p_online_list;
 	if (p_online_list != NULL)
 	{
-		online_was_cleared = (p_online_list->user_count == 0 && p_online_list->guest_count == 0 &&
-							  p_online_list->users[0].id == 0) ? 1 : 0;
+		online_state_preserved = (p_online_list->user_count == 123 && p_online_list->guest_count == 45 &&
+								  p_online_list->users[0].id == 99) ? 1 : 0;
+		if (raw_online_rc == 0)
+		{
+			p_online_list->user_count = 0;
+			p_online_list->guest_count = 0;
+		}
 	}
 	if (p_login_count != NULL)
 	{
@@ -231,8 +249,8 @@ static void reset_mocks(void)
 	publish_list_rc = 0;
 	publish_online_rc = 0;
 	publish_online_login_count = -99;
-	list_was_cleared = 0;
-	online_was_cleared = 0;
+	list_state_preserved = 0;
+	online_state_preserved = 0;
 	online_login_was_cleared = 0;
 	seen_list = NULL;
 	seen_online = NULL;
@@ -285,11 +303,11 @@ static void test_user_list_load(USER_LIST *list)
 	list->user_intro_buf[0] = 'Z';
 	check_int(user_list_load(list), 0, "user list load succeeds");
 	check_str(calls, "leafok_user_list_load,user_list_prepare", "user list load call order");
-	check_int(list_was_cleared, 1, "user list cleared before backend load");
+	check_int(list_state_preserved, 1, "user list state left intact before backend load");
 	check_int(seen_list == list ? 1 : 0, 1, "user list pointer forwarded to backend");
 	check_int(list->user_count, 0, "empty backend leaves list count zero");
-	check_int(list->users[0].id, 0, "user list storage cleared");
-	check_int(list->user_intro_buf[0], 0, "user intro buffer cleared");
+	check_int(list->users[0].id, 99, "stale user row left to backend");
+	check_int(list->user_intro_buf[0], 'Z', "user intro buffer left to backend");
 	check_int(error_log_count, 0, "successful user list load logs no error");
 
 	reset_mocks();
@@ -336,10 +354,11 @@ static void test_user_list_reload(USER_LIST *list)
 	fake_list = list;
 	list->user_count = 123;
 	list->users[0].id = 99;
+	list->user_intro_buf[0] = 'Z';
 	check_int(user_list_reload(), 0, "user list reload succeeds");
 	check_str(calls, "get_new_list,leafok_user_list_load,user_list_prepare,publish_list",
 			  "user list reload call order");
-	check_int(list_was_cleared, 1, "reload list cleared before backend load");
+	check_int(list_state_preserved, 1, "reload list state left intact before backend load");
 	check_int(seen_list == list ? 1 : 0, 1, "reload forwards shadow list");
 
 	reset_mocks();
@@ -385,14 +404,14 @@ static void test_user_online_list_load(USER_ONLINE_LIST *online)
 	check_int(user_online_list_load(online, &login_count), 0, "online list load succeeds");
 	check_str(calls, "leafok_user_online_list_load,user_online_list_prepare",
 			  "online list load call order");
-	check_int(online_was_cleared, 1, "online list cleared before backend load");
+	check_int(online_state_preserved, 1, "online list state left intact before backend load");
 	check_int(online_login_was_cleared, 1, "online login count cleared before backend load");
 	check_int(raw_seen_login_count, 0, "backend sees cleared online login count");
 	check_int(seen_online == online ? 1 : 0, 1, "online list pointer forwarded to backend");
 	check_int(login_count, 55, "online backend login count propagated");
 	check_int(online->user_count, 0, "empty online backend leaves count zero");
 	check_int(online->guest_count, 0, "empty online backend leaves guest count zero");
-	check_int(online->users[0].id, 0, "online list storage cleared");
+	check_int(online->users[0].id, 99, "stale online row left to backend");
 	check_int(error_log_count, 0, "successful online list load logs no error");
 
 	reset_mocks();
@@ -459,7 +478,7 @@ static void test_user_online_list_reload(USER_ONLINE_LIST *online)
 	check_int(user_online_list_reload(), 0, "online list reload succeeds");
 	check_str(calls, "get_new_online_list,leafok_user_online_list_load,user_online_list_prepare,publish_online_list",
 			  "online list reload call order");
-	check_int(online_was_cleared, 1, "online reload clears shadow list");
+	check_int(online_state_preserved, 1, "online reload leaves shadow list state intact");
 	check_int(online_login_was_cleared, 1, "online reload clears local login count before backend");
 	check_int(raw_seen_login_count, 0, "online reload backend sees cleared login count");
 	check_int(publish_online_login_count, 66, "online reload publishes backend login count");
