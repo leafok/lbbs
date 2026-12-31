@@ -317,9 +317,9 @@ static int section_list_draw_screen(const char *sname, const char *stitle, const
 	clearscr();
 	show_top(str_section_master, stitle, str_section_name);
 	moveto(2, 0);
-	prints("返回[\033[1;32m←\033[0;37m,\033[1;32mESC\033[0;37m] 选择[\033[1;32m↑\033[0;37m,\033[1;32m↓\033[0;37m] "
-		   "阅读[\033[1;32m→\033[0;37m,\033[1;32mENTER\033[0;37m] 发表[\033[1;32mCtrl-P\033[0;37m] "
-		   "%s[\033[1;32mn\033[0;37m] 精华区[\033[1;32mx\033[0;37m] 帮助[\033[1;32mh\033[0;37m]\033[m",
+	prints("离开[\033[1;32m←\033[0;37m,\033[1;32me\033[0;37m] 选择[\033[1;32m↑\033[0;37m,\033[1;32m↓\033[0;37m] "
+		   "阅读[\033[1;32m→\033[0;37m,\033[1;32mr\033[0;37m] 发表文章[\033[1;32mCtrl-P\033[0;37m] "
+		   "砍信[\033[1;32md\033[0;37m] 求助[\033[1;32mh\033[0;37m] %s[\033[1;32mn\033[0;37m]\033[m",
 		   (display_nickname ? "用户名" : "昵称"));
 	moveto(3, 0);
 	if (display_nickname)
@@ -377,6 +377,7 @@ static enum select_cmd_t section_list_select(int total_page, int item_count, int
 			continue;
 		case KEY_ESC:
 		case KEY_LEFT:
+		case 'e':
 			return EXIT_SECTION;
 		case 'n':
 			return CHANGE_NAME_DISPLAY;
@@ -435,6 +436,7 @@ static enum select_cmd_t section_list_select(int total_page, int item_count, int
 		case KEY_HOME:
 			*p_page_id = 0;
 		case 'P':
+		case Ctrl('B'):
 		case KEY_PGUP:
 			*p_selected_index = 0;
 		case 'k':
@@ -474,6 +476,8 @@ static enum select_cmd_t section_list_select(int total_page, int item_count, int
 				*p_page_id = total_page - 1;
 			}
 		case 'N':
+		case Ctrl('F'):
+		case ' ':
 		case KEY_PGDN:
 			if (item_count > 0)
 			{
@@ -2103,8 +2107,8 @@ static int section_list_ex_dir_draw_screen(MENU_SET *p_menu_set, int item_pos)
 	clearscr();
 	show_top(title, BBS_name, "");
 	moveto(2, 0);
-	prints("返回[\033[1;32m←\033[0;37m,\033[1;32mESC\033[0;37m] 选择[\033[1;32m↑\033[0;37m,\033[1;32m↓\033[0;37m] "
-		   "阅读[\033[1;32m→\033[0;37m,\033[1;32mENTER\033[0;37m] 帮助[\033[1;32mh\033[0;37m]\033[m");
+	prints("离开[\033[1;32m←\033[0;37m,\033[1;32me\033[0;37m] 选择[\033[1;32m↑\033[0;37m,\033[1;32m↓\033[0;37m] "
+		   "阅读[\033[1;32m→\033[0;37m,\033[1;32mr\033[0;37m] 求助[\033[1;32mh\033[0;37m]\033[m");
 
 	moveto(3, 0);
 	header_title_len = str_length("文章标题", 1);
@@ -2282,6 +2286,7 @@ int section_list_ex_dir_display(SECTION_LIST *p_section)
 			break;
 		case KEY_ESC:
 		case KEY_LEFT:
+		case 'e':
 			if (ex_menu_set.choose_step > 0)
 			{
 				section_list_ex_dir_leave_menu(&ex_menu_set, &item_pos);
@@ -2309,6 +2314,7 @@ int section_list_ex_dir_display(SECTION_LIST *p_section)
 			}
 			break;
 		case 'P':
+		case Ctrl('B'):
 		case KEY_PGUP:
 			new_pos = (page_id > 0 ? MIN(p_menu->item_count - 1, page_id * page_size - 1) : 0);
 			if (new_pos != item_pos)
@@ -2318,6 +2324,8 @@ int section_list_ex_dir_display(SECTION_LIST *p_section)
 			}
 			break;
 		case 'N':
+		case Ctrl('F'):
+		case ' ':
 		case KEY_PGDN:
 			new_pos = (page_id + 1 < page_count ? MIN(p_menu->item_count - 1, (page_id + 1) * page_size)
 												: p_menu->item_count - 1);

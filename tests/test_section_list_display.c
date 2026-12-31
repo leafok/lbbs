@@ -1616,6 +1616,9 @@ static void test_draw_helpers(void)
 	check_contains(top_left, "版主: mod1", "master list is shown");
 	check_str(top_right, "讨论区 [S1]", "section name is shown");
 	check_contains(out_buf, "昵称", "nickname mode hint");
+	check_contains(out_buf, "离开[", "KBS-style exit hint");
+	check_contains(out_buf, "砍信", "delete hint");
+	check_contains(out_buf, "求助", "help hint");
 	check_str(top_center, "Board Title", "title goes to show_top center");
 
 	display_reset();
@@ -1690,6 +1693,7 @@ static void test_select_commands(void)
 	const int keys_left[] = {KEY_LEFT};
 	const int keys_nul[] = {KEY_NULL};
 	const int keys_esc[] = {KEY_ESC};
+	const int keys_e[] = {'e'};
 	const int keys_timeout[] = {KEY_TIMEOUT};
 	const int keys_timeout_left[] = {KEY_TIMEOUT, KEY_LEFT};
 	const int keys_cr_left[] = {CR, KEY_LEFT};
@@ -1700,6 +1704,9 @@ static void test_select_commands(void)
 	const int keys_home[] = {KEY_HOME};
 	const int keys_pgdn[] = {KEY_PGDN, KEY_LEFT};
 	const int keys_pgup[] = {KEY_PGUP, KEY_LEFT};
+	const int keys_space[] = {' ', KEY_LEFT};
+	const int keys_ctrl_f[] = {Ctrl('F'), KEY_LEFT};
+	const int keys_ctrl_b[] = {Ctrl('B'), KEY_LEFT};
 	const int keys_j_left[] = {'j', KEY_LEFT};
 	const int keys_k_left[] = {'k', KEY_LEFT};
 	const int keys_invalid_left[] = {'q', KEY_LEFT};
@@ -1743,6 +1750,8 @@ static void test_select_commands(void)
 	check_int(section_list_select(1, 3, &page, &sel), EXIT_SECTION, "ESC exits");
 	set_select_keys(keys_left, 1);
 	check_int(section_list_select(1, 3, &page, &sel), EXIT_SECTION, "Left exits");
+	set_select_keys(keys_e, 1);
+	check_int(section_list_select(1, 3, &page, &sel), EXIT_SECTION, "e exits like KBS");
 
 	BBS_last_access_tm = time(NULL) - BBS_max_user_idle_time - 1;
 	set_select_keys(keys_timeout, 1);
@@ -1842,12 +1851,31 @@ static void test_select_commands(void)
 	check_int(section_list_select(2, 3, &page, &sel), CHANGE_PAGE, "PgDn moves to next page head");
 	check_int(page, 1, "PgDn page");
 
+	page = 0;
+	sel = 0;
+	set_select_keys(keys_space, 2);
+	check_int(section_list_select(2, 3, &page, &sel), CHANGE_PAGE, "Space moves to next page head");
+	check_int(page, 1, "Space page");
+
+	page = 0;
+	sel = 0;
+	set_select_keys(keys_ctrl_f, 2);
+	check_int(section_list_select(2, 3, &page, &sel), CHANGE_PAGE, "Ctrl-F moves to next page head");
+	check_int(page, 1, "Ctrl-F page");
+
 	page = 1;
 	sel = 2;
 	set_select_keys(keys_pgup, 2);
 	check_int(section_list_select(2, 3, &page, &sel), CHANGE_PAGE, "PgUp moves to the previous page tail");
 	check_int(page, 0, "PgUp page");
 	check_int(sel, 19, "PgUp selection");
+
+	page = 1;
+	sel = 2;
+	set_select_keys(keys_ctrl_b, 2);
+	check_int(section_list_select(2, 3, &page, &sel), CHANGE_PAGE, "Ctrl-B moves to the previous page tail");
+	check_int(page, 0, "Ctrl-B page");
+	check_int(sel, 19, "Ctrl-B selection");
 
 	page = 0;
 	sel = 0;
