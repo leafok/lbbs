@@ -2259,7 +2259,7 @@ int section_list_try_rd_lock(SECTION_LIST *p_section, int wait_sec)
 	}
 
 	if (p_section_locks[index].write_lock_count == 0 &&
-		(index != BBS_max_section && p_section_locks[BBS_max_section].write_lock_count == 0))
+		(index == BBS_max_section || p_section_locks[BBS_max_section].write_lock_count == 0))
 	{
 		p_section_locks[index].read_lock_count++;
 		if (index != BBS_max_section)
@@ -2427,14 +2427,17 @@ int section_list_rd_unlock(SECTION_LIST *p_section)
 		ret = -1;
 	}
 
-	if (index != BBS_max_section && p_section_locks[BBS_max_section].read_lock_count > 0)
+	if (index != BBS_max_section)
 	{
-		p_section_locks[BBS_max_section].read_lock_count--;
-	}
-	else
-	{
-		log_error("read_lock_count[%d] already 0", BBS_max_section);
-		ret = -1;
+		if (p_section_locks[BBS_max_section].read_lock_count > 0)
+		{
+			p_section_locks[BBS_max_section].read_lock_count--;
+		}
+		else
+		{
+			log_error("read_lock_count[%d] already 0", BBS_max_section);
+			ret = -1;
+		}
 	}
 
 	if (index != BBS_max_section)
