@@ -3,7 +3,7 @@
  * test_backend_phpbb_text
  *   - unit tester for phpBB stored text and BBCode to LML conversion
  *
- * Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
+ * Copyright (C) 2004-2005, 2025-2027  Ling YE <leaflet@leafok.com>
  */
 
 #ifdef HAVE_CONFIG_H

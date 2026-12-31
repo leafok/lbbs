@@ -3,7 +3,7 @@
  * user_friend
  *   - data model and basic operations of user friends
  *
- * Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
+ * Copyright (C) 2004-2005, 2025-2027  Ling YE <leaflet@leafok.com>
  */
 
 #ifndef _USER_FRIEND_H_

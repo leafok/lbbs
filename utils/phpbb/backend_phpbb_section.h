@@ -3,7 +3,7 @@
  * backend_phpbb_section
  *   - phpBB topic topology operations on LBBS section lists
  *
- * Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
+ * Copyright (C) 2004-2005, 2025-2027  Ling YE <leaflet@leafok.com>
  */
 
 #ifndef _BACKEND_PHPBB_SECTION_H_

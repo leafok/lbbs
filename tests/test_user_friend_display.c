@@ -3,7 +3,7 @@
  * test_user_friend_display
  *   - tester for user_friend_display.c with stubbed screen, IO and friend queries
  *
- * Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
+ * Copyright (C) 2004-2005, 2025-2027  Ling YE <leaflet@leafok.com>
  */
 
 #ifdef HAVE_CONFIG_H

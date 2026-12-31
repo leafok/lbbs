@@ -3,7 +3,7 @@
  * backend_leafok_loader
  *   - leafok_bbs MySQL loader passes for LBBS
  *
- * Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
+ * Copyright (C) 2004-2005, 2025-2027  Ling YE <leaflet@leafok.com>
  */
 
 #ifndef _BACKEND_LEAFOK_LOADER_H_

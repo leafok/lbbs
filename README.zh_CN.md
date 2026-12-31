@@ -66,7 +66,7 @@ sudo make install
 
 ## 版权信息
 
-版权所有 (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
+版权所有 (C) 2004-2005, 2025-2027  Ling YE <leaflet@leafok.com>
 
 ## 授权许可
 

@@ -3,7 +3,7 @@
  * test_backend_leafok_user_list
  *   - tester for leafok MySQL user list and online user list backend
  *
- * Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
+ * Copyright (C) 2004-2005, 2025-2027  Ling YE <leaflet@leafok.com>
  */
 
 #ifdef HAVE_CONFIG_H

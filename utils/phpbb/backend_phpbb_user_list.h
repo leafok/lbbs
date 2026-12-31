@@ -3,7 +3,7 @@
  * backend_phpbb_user_list
  *   - phpBB user list and online user list backend for LBBS
  *
- * Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
+ * Copyright (C) 2004-2005, 2025-2027  Ling YE <leaflet@leafok.com>
  */
 
 #ifndef _BACKEND_PHPBB_USER_LIST_H_

@@ -3,7 +3,7 @@
  * user_list_view
  *   - shared view engine for user, online-user and friend lists
  *
- * Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
+ * Copyright (C) 2004-2005, 2025-2027  Ling YE <leaflet@leafok.com>
  */
 
 #ifdef HAVE_CONFIG_H

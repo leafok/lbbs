@@ -3,7 +3,7 @@
  * test_e2e_phpbb
  *   - end-to-end tester for the running daemon with the phpBB backend
  *
- * Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
+ * Copyright (C) 2004-2005, 2025-2027  Ling YE <leaflet@leafok.com>
  */
 
 /*

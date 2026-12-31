@@ -3,7 +3,7 @@
  * test_backend_phpbb_client
  *   - tester for phpBB worker protocol client with a fake persistent worker
  *
- * Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
+ * Copyright (C) 2004-2005, 2025-2027  Ling YE <leaflet@leafok.com>
  */
 
 #ifdef HAVE_CONFIG_H

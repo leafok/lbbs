@@ -3,7 +3,7 @@
  * test_user_friend_db
  *   - DB-tier tester for friend_list load, incremental save and merge
  *
- * Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
+ * Copyright (C) 2004-2005, 2025-2027  Ling YE <leaflet@leafok.com>
  */
 
 #ifdef HAVE_CONFIG_H

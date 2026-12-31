@@ -3,7 +3,7 @@
  * test_backend_leafok_loader
  *   - tester for leafok loader passes and wrappers
  *
- * Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
+ * Copyright (C) 2004-2005, 2025-2027  Ling YE <leaflet@leafok.com>
  */
 
 #ifdef HAVE_CONFIG_H

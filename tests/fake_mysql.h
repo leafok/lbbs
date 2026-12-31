@@ -3,7 +3,7 @@
  * fake_mysql
  *   - scripted MySQL client stub for non-DB backend unit tests
  *
- * Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
+ * Copyright (C) 2004-2005, 2025-2027  Ling YE <leaflet@leafok.com>
  */
 
 #ifndef _FAKE_MYSQL_H_

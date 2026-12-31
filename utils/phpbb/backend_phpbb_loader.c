@@ -3,7 +3,7 @@
  * backend_phpbb_loader
  *   - project phpBB snapshot/change events into LBBS shared-memory article lists
  *
- * Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>
+ * Copyright (C) 2004-2005, 2025-2027  Ling YE <leaflet@leafok.com>
  */
 
 #ifdef HAVE_CONFIG_H
