@@ -1278,9 +1278,8 @@ int menu_control(MENU_SET *p_menu_set, int key)
 		return REDRAW;
 	}
 
-	// Ctrl-S and uppercase S open the section search on the board-list screens that show [S];
-	// lowercase s stays available as a menu item hotkey
-	if ((key == Ctrl('S') || key == 'S') && menu_allow_section_search(p_menu))
+	// s/S open the section search on the board-list screens that show [S]
+	if ((key == 's' || key == 'S') && menu_allow_section_search(p_menu))
 	{
 		if (section_list_search() < 0)
 		{

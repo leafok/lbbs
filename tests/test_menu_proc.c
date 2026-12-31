@@ -106,6 +106,9 @@ static int section_display_count = 0;
 static char section_display_name[64];
 static int32_t section_display_aid = -1;
 static int section_display_ret = 0;
+static int section_group_display_count = 0;
+static int section_all_display_count = 0;
+static int section_favor_display_count = 0;
 
 static SECTION_LIST stub_section;
 static SECTION_LIST *section_find_result = NULL;
@@ -302,6 +305,24 @@ int section_list_display(const char *sname, int32_t aid)
 	return section_display_ret;
 }
 
+int section_list_group_display(void)
+{
+	section_group_display_count++;
+	return 0;
+}
+
+int section_list_all_display(void)
+{
+	section_all_display_count++;
+	return 0;
+}
+
+int section_list_favor_display(void)
+{
+	section_favor_display_count++;
+	return 0;
+}
+
 SECTION_LIST *section_list_find_by_name(const char *sname)
 {
 	(void)sname;
@@ -491,6 +512,9 @@ static void reset_state(void)
 	wait_min_count = 0;
 	wait_min_ret = 0;
 	section_display_count = 0;
+	section_group_display_count = 0;
+	section_all_display_count = 0;
+	section_favor_display_count = 0;
 	section_display_name[0] = '\0';
 	section_display_aid = -1;
 	section_display_ret = 0;
@@ -571,6 +595,12 @@ int main(int argc, char *argv[])
 	CHECK(list_section("S1") == REDRAW && section_display_count == 1 &&
 			  strcmp(section_display_name, "S1") == 0 && section_display_aid == 0,
 		  "list_section displays the named section");
+	CHECK(list_section_group(NULL) == REDRAW && section_group_display_count == 1,
+		  "list_section_group opens the native section group list");
+	CHECK(list_section_all(NULL) == REDRAW && section_all_display_count == 1,
+		  "list_section_all opens the native all-sections list");
+	CHECK(list_section_favor(NULL) == REDRAW && section_favor_display_count == 1,
+		  "list_section_favor opens the native favorite-sections list");
 
 	CHECK(eula(NULL) == REDRAW && strcmp(file_name, DATA_EULA) == 0 && file_eof_exit == 0,
 		  "eula opens the agreement without exiting at EOF");

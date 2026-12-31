@@ -1006,29 +1006,28 @@ static void test_navigation(void)
 	check_int(load_menu(&ms_main, MAIN_CONF_FILE), 0, "load_menu() for the navigation tests");
 	check_true(get_menu(&ms_main, "TOPMENU") != NULL, "TOPMENU is there to navigate");
 
-	// Ctrl-S opens the section search only on the board-list screens that carry the [S] hint
+	// s/S open the section search only on the board-list screens that carry the [S] hint
 	{
 		MENU *p_top = get_menu(&ms_main, "TOPMENU");
 		char saved_screen[sizeof(p_top->screen_name)];
 
 		snprintf(saved_screen, sizeof(saved_screen), "%s", p_top->screen_name);
 		section_search_calls = 0;
-		check_int(menu_control(&ms_main, Ctrl('S')), NOREDRAW, "Ctrl-S on a menu without [S] is ignored");
-		check_int(section_search_calls, 0, "Ctrl-S does not search on a non-board screen");
-		snprintf(p_top->screen_name, sizeof(p_top->screen_name), "%s", "S_BOARD");
-		check_int(menu_control(&ms_main, Ctrl('S')), REDRAW, "Ctrl-S searches on the board list screen");
-		check_int(section_search_calls, 1, "Ctrl-S invokes the section search");
-		snprintf(p_top->screen_name, sizeof(p_top->screen_name), "%s", "S_EGROUP");
-		check_int(menu_control(&ms_main, Ctrl('S')), REDRAW, "Ctrl-S searches on the category screen");
-		check_int(section_search_calls, 2, "category screen Ctrl-S invokes the section search");
-		snprintf(p_top->screen_name, sizeof(p_top->screen_name), "%s", "S_EX_DIR");
-		check_int(menu_control(&ms_main, Ctrl('S')), REDRAW, "Ctrl-S searches on the excerption screen");
-		check_int(section_search_calls, 3, "excerption screen Ctrl-S invokes the section search");
+		check_int(menu_control(&ms_main, 's'), NOREDRAW, "lowercase s on a menu without [S] is ignored");
+		check_int(section_search_calls, 0, "lowercase s does not search on a non-board screen");
 		snprintf(p_top->screen_name, sizeof(p_top->screen_name), "%s", "S_BOARD");
 		check_int(menu_control(&ms_main, 'S'), REDRAW, "uppercase S searches on the board list screen");
-		check_int(section_search_calls, 4, "uppercase S invokes the section search");
-		check_int(menu_control(&ms_main, 's'), NOREDRAW, "lowercase s stays a menu hotkey");
-		check_int(section_search_calls, 4, "lowercase s does not invoke the section search");
+		check_int(section_search_calls, 1, "uppercase S invokes the section search");
+		check_int(menu_control(&ms_main, 's'), REDRAW, "lowercase s searches on the board list screen");
+		check_int(section_search_calls, 2, "lowercase s invokes the section search");
+		check_int(menu_control(&ms_main, Ctrl('S')), NOREDRAW, "Ctrl-S no longer opens the section search");
+		check_int(section_search_calls, 2, "Ctrl-S does not invoke the section search");
+		snprintf(p_top->screen_name, sizeof(p_top->screen_name), "%s", "S_EGROUP");
+		check_int(menu_control(&ms_main, 's'), REDRAW, "lowercase s searches on the category screen");
+		check_int(section_search_calls, 3, "category screen s invokes the section search");
+		snprintf(p_top->screen_name, sizeof(p_top->screen_name), "%s", "S_EX_DIR");
+		check_int(menu_control(&ms_main, 'S'), REDRAW, "uppercase S searches on the excerption screen");
+		check_int(section_search_calls, 4, "excerption screen S invokes the section search");
 		snprintf(p_top->screen_name, sizeof(p_top->screen_name), "%s", saved_screen);
 	}
 

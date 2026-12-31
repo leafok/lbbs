@@ -59,6 +59,9 @@ static int stub_handler(void *param)
 }
 
 int list_section(void *param) { return stub_handler(param); }
+int list_section_group(void *param) { return stub_handler(param); }
+int list_section_all(void *param) { return stub_handler(param); }
+int list_section_favor(void *param) { return stub_handler(param); }
 int feature_unavailable(void *param) { return stub_handler(param); }
 int exec_mbem(void *param) { return stub_handler(param); }
 int exit_bbs(void *param) { return stub_handler(param); }
@@ -124,6 +127,12 @@ static void test_lookup(void)
 
 	// Every registered command resolves to the handler named in bbs_cmd_list
 	check_ptr(get_cmd_handler("LIST_SECTION"), (bbs_cmd_handler)list_section, "\"LIST_SECTION\" maps to list_section");
+	check_ptr(get_cmd_handler("LIST_SECTION_GROUP"), (bbs_cmd_handler)list_section_group,
+			  "\"LIST_SECTION_GROUP\" maps to list_section_group");
+	check_ptr(get_cmd_handler("LIST_SECTION_ALL"), (bbs_cmd_handler)list_section_all,
+			  "\"LIST_SECTION_ALL\" maps to list_section_all");
+	check_ptr(get_cmd_handler("LIST_SECTION_FAVOR"), (bbs_cmd_handler)list_section_favor,
+			  "\"LIST_SECTION_FAVOR\" maps to list_section_favor");
 	check_ptr(get_cmd_handler("UNAVAILABLE"), (bbs_cmd_handler)feature_unavailable,
 			  "\"UNAVAILABLE\" maps to feature_unavailable");
 	check_ptr(get_cmd_handler("RunMBEM"), (bbs_cmd_handler)exec_mbem, "\"RunMBEM\" maps to exec_mbem");

@@ -10,6 +10,9 @@
 #define _MENU_PROC_H_
 
 extern int list_section(void *param);
+extern int list_section_group(void *param);
+extern int list_section_all(void *param);
+extern int list_section_favor(void *param);
 extern int feature_unavailable(void *param);
 extern int exec_mbem(void *param);
 extern int exit_bbs(void *param);

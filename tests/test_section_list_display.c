@@ -809,6 +809,91 @@ int feature_unavailable(void *param)
 
 SECTION_LIST_POOL *p_section_list_pool = NULL;
 
+SECTION_CLASS *section_class_find_by_id(int32_t cid)
+{
+	int class_cnt;
+	int i;
+
+	if (p_section_list_pool == NULL)
+	{
+		return NULL;
+	}
+	class_cnt = MIN(p_section_list_pool->class_count, BBS_max_class);
+	for (i = 0; i < class_cnt; i++)
+	{
+		if (p_section_list_pool->classes[i].cid == cid)
+		{
+			return &p_section_list_pool->classes[i];
+		}
+	}
+	return NULL;
+}
+
+static int section_rd_lock_calls = 0;
+static int section_rd_unlock_calls = 0;
+static int section_global_rd_lock_calls = 0;
+static int section_global_rd_unlock_calls = 0;
+static int section_rd_lock_ret = 0;
+static int section_rd_unlock_ret = 0;
+
+int section_list_rd_lock(SECTION_LIST *p_section)
+{
+	if (p_section == NULL)
+	{
+		section_global_rd_lock_calls++;
+	}
+	else
+	{
+		section_rd_lock_calls++;
+	}
+	return section_rd_lock_ret;
+}
+
+int section_list_rd_unlock(SECTION_LIST *p_section)
+{
+	if (p_section == NULL)
+	{
+		section_global_rd_unlock_calls++;
+	}
+	else
+	{
+		section_rd_unlock_calls++;
+	}
+	return section_rd_unlock_ret;
+}
+
+static int favor_filter_ret = 0;
+static int favor_filter_allow_sid = -1;
+static int favor_filter_calls = 0;
+static int favor_filter_last_priv = -1;
+static int favor_filter_last_level = -1;
+static int favor_filter_seen_priv[8];
+static int favor_filter_seen_level[8];
+static int favor_filter_seen_count = 0;
+
+int favor_section_filter(void *param)
+{
+	MENU_ITEM *p_item = param;
+
+	favor_filter_calls++;
+	if (p_item != NULL)
+	{
+		favor_filter_last_priv = p_item->priv;
+		favor_filter_last_level = p_item->level;
+		if (favor_filter_seen_count < (int)(sizeof(favor_filter_seen_priv) / sizeof(favor_filter_seen_priv[0])))
+		{
+			favor_filter_seen_priv[favor_filter_seen_count] = p_item->priv;
+			favor_filter_seen_level[favor_filter_seen_count] = p_item->level;
+			favor_filter_seen_count++;
+		}
+		if (favor_filter_allow_sid >= 0)
+		{
+			return (p_item->priv == favor_filter_allow_sid ? 1 : 0);
+		}
+	}
+	return favor_filter_ret;
+}
+
 int article_cache_width_select(int cols)
 {
 	(void)cols;
@@ -1330,6 +1415,20 @@ static void display_reset(void)
 	section_aid_locations[0] = 0;
 	section_index_result = 0;
 	section_topic_view_tid = -1;
+	section_rd_lock_calls = 0;
+	section_rd_unlock_calls = 0;
+	section_global_rd_lock_calls = 0;
+	section_global_rd_unlock_calls = 0;
+	section_rd_lock_ret = 0;
+	section_rd_unlock_ret = 0;
+	favor_filter_ret = 0;
+	favor_filter_allow_sid = -1;
+	favor_filter_calls = 0;
+	favor_filter_last_priv = -1;
+	favor_filter_last_level = -1;
+	memset(favor_filter_seen_priv, 0, sizeof(favor_filter_seen_priv));
+	memset(favor_filter_seen_level, 0, sizeof(favor_filter_seen_level));
+	favor_filter_seen_count = 0;
 	grid_reset(BBS_article_limit_per_page);
 }
 
@@ -2932,6 +3031,271 @@ static void test_section_search(void)
 	check_int(section_list_search(), 0, "section_list_search cancels with empty input");
 }
 
+
+static SECTION_LIST_POOL board_pool;
+
+static void board_fixture_fill(SECTION_LIST *p_section, int32_t sid, int32_t class_id,
+							   int32_t section_sort_order, int8_t enable,
+							   const char *sname, const char *stitle, const char *master_list,
+							   int32_t visible_article_count, int read_user_level)
+{
+	memset(p_section, 0, sizeof(*p_section));
+	p_section->sid = sid;
+	p_section->class_id = class_id;
+	p_section->section_sort_order = section_sort_order;
+	p_section->enable = enable;
+	p_section->visible_article_count = visible_article_count;
+	p_section->read_user_level = read_user_level;
+	snprintf(p_section->sname, sizeof(p_section->sname), "%s", sname);
+	snprintf(p_section->stitle, sizeof(p_section->stitle), "%s", stitle);
+	snprintf(p_section->master_list, sizeof(p_section->master_list), "%s", master_list);
+}
+
+static void board_fixture_class(SECTION_CLASS *p_class, int32_t cid, int32_t sort_order,
+								const char *name, const char *title)
+{
+	memset(p_class, 0, sizeof(*p_class));
+	p_class->cid = cid;
+	p_class->sort_order = sort_order;
+	snprintf(p_class->name, sizeof(p_class->name), "%s", name);
+	snprintf(p_class->title, sizeof(p_class->title), "%s", title);
+}
+
+static void board_fixture_reset(void)
+{
+	display_reset();
+	memset(&board_pool, 0, sizeof(board_pool));
+	p_section_list_pool = &board_pool;
+	setpriv(&BBS_priv, 0, S_LIST | S_POST, 0);
+
+	board_pool.section_count = 5;
+	board_pool.class_count = 3;
+	board_fixture_class(&board_pool.classes[0], 2, 10, "catB", "Cat B");
+	board_fixture_class(&board_pool.classes[1], 1, 5, "catA", "Cat A");
+	board_fixture_class(&board_pool.classes[2], 3, 1, "catC", "Cat C");
+
+	// Source order differs from the loader-maintained order index on purpose
+	board_pool.order_index_count = 5;
+	board_pool.order_indexes[0] = 3;
+	board_pool.order_indexes[1] = 2;
+	board_pool.order_indexes[2] = 1;
+	board_pool.order_indexes[3] = 0;
+	board_pool.order_indexes[4] = 4;
+
+	board_fixture_fill(&board_pool.sections[0], 10, 2, 20, 1, "sBeta", "Beta Desc", "modB1 modB2 ", 7,
+					   P_USER);
+	board_fixture_fill(&board_pool.sections[1], 20, 1, 30, 1, "Alpha", "Alpha Desc", "modA1 ", 123,
+					   P_GUEST);
+	board_fixture_fill(&board_pool.sections[2], 30, 1, 10, 1, "Zero", "Zero Desc", "", 0,
+					   P_GUEST);
+	board_fixture_fill(&board_pool.sections[3], 40, 3, 15, 1, "Hidden", "Hidden Desc", "modH ", 5,
+					   P_ADMIN_S);
+	board_fixture_fill(&board_pool.sections[4], 50, 1, 5, 0, "Disabled", "Disabled Desc", "", 99,
+					   P_GUEST);
+}
+
+static void test_native_board_list(void)
+{
+	const int k_esc[] = {KEY_ESC};
+	const int k_down_r_left_esc[] = {KEY_DOWN, 'r', KEY_LEFT, KEY_ESC};
+	const int k_cr_left_esc[] = {CR, KEY_LEFT, KEY_ESC};
+	const int k_r_left_esc[] = {'r', KEY_LEFT, KEY_ESC};
+	const int k_e[] = {'e'};
+	const int k_cr_left[] = {CR, KEY_LEFT};
+	const int k_s_esc[] = {'S', KEY_ESC};
+	const int k_slash_esc[] = {'/', KEY_ESC};
+	const int k_lower_s_esc[] = {'s', KEY_ESC};
+	const int k_ctrl_s_esc[] = {Ctrl('S'), KEY_ESC};
+	const char *row_text;
+
+	printf("Testing #13: native board lists ...\n");
+
+	// Section group list: count includes every enabled section, even unreadable ones
+	board_fixture_reset();
+	set_select_keys(k_esc, 1);
+	check_int(section_list_group_display(), 0, "group list exits on ESC");
+	check_str(top_left, "[栏目列表]", "group list uses the existing title");
+	check_contains(out_buf, "版块数量", "group list draws the existing header");
+	check_contains(out_buf,
+				   "主选单[\033[1;32m←\033[0;37m,\033[1;32me\033[0;37m] "
+				   "阅读[\033[1;32m→\033[0;37m,\033[1;32mr\033[0;37m] "
+				   "选择[\033[1;32m↑\033[0;37m,\033[1;32m↓\033[0;37m] "
+				   "查找[\033[1;32mS\033[0;37m]",
+				   "group list draws the KBS-style hint");
+	row_text = drawn_rows[4] + 3;
+	check_str(row_text, "     1 ＋  catC                            [Cat C]",
+			  "first group row follows the sort order and keeps the column layout");
+	row_text = drawn_rows[5] + 3;
+	check_str(row_text, "     2 ＋  catA                            [Cat A]",
+			  "second group counts the enabled sections of its class");
+	check_int(drawn_rows[4][1], '>', "first group row carries the cursor");
+	check_int(drawn_rows[5][1], ' ', "unselected group rows have no cursor");
+	check_int(section_rd_lock_calls, 5, "group snapshot reads every section once");
+	check_int(section_rd_unlock_calls, 5, "group snapshot releases every section");
+	check_int(section_global_rd_lock_calls, 1, "snapshot takes the global read lock once");
+	check_int(section_global_rd_unlock_calls, 1, "snapshot releases the global read lock once");
+	check_int(strstr(out_buf, "Disabled") == NULL, 1, "disabled sections are not grouped");
+
+	// Entering a class shows only that class's readable sections under its title
+	board_fixture_reset();
+	set_select_keys(k_down_r_left_esc, 4);
+	check_int(section_list_group_display(), 0, "group to class to group navigation exits");
+	check_contains(out_buf, "[Cat A]", "class screen uses the class title");
+	check_contains(out_buf, "Zero", "class screen lists its first sorted section");
+	check_contains(out_buf, "Alpha", "class screen lists its second sorted section");
+	check_int(strstr(out_buf, "sBeta") == NULL, 1, "class screen hides other classes");
+	check_str(top_left, "[栏目列表]", "returning from a class redraws the group list");
+
+	// A class with only unreadable sections shows the empty notice and stays in the group list
+	board_fixture_reset();
+	set_select_keys(k_cr_left, 2);
+	check_int(section_list_group_display(), 0, "empty class returns to the group list");
+	check_int(press_count, 1, "empty class waits for a key");
+	check_contains(out_buf, "没有可选项", "empty class shows the existing notice");
+	check_str(top_left, "[栏目列表]", "empty class notice returns to the group list");
+
+	// All boards list: live visible count and full master list, sorted by class then section
+	board_fixture_reset();
+	set_select_keys(k_esc, 1);
+	check_int(section_list_all_display(), 0, "all-boards list exits on ESC");
+	check_str(top_left, "[版块列表]", "all-boards list uses the existing title");
+	check_contains(out_buf, "文章数量", "all-boards list draws the existing header");
+	check_contains(out_buf, "查找[\033[1;32mS\033[0;37m]", "all-boards list draws the existing search hint");
+	row_text = drawn_rows[4] + 3;
+	check_contains(row_text, "Zero", "all-boards list sorts by class and section order");
+	check_contains(row_text, "诚征版主中", "empty master list falls back to the existing placeholder");
+	row_text = drawn_rows[5] + 3;
+	check_str(row_text, "   123 ＋  Alpha               [Cat A]     Alpha Desc            modA1",
+			  "visible article count, class title, description and trimmed master list align");
+	row_text = drawn_rows[6] + 3;
+	check_contains(row_text, "sBeta", "third board row follows the sort order");
+	check_contains(row_text, "[Cat B]", "third board row carries its class title");
+	check_contains(row_text, "modB1", "the highest-ranked master is shown");
+	check_int(strstr(row_text, "modB2") == NULL, 1, "only the first master is shown to keep the row width");
+	check_contains(row_text, "Beta Desc", "third board row carries its description");
+	check_int(drawn_rows[4][1], '>', "first all-boards row carries the cursor");
+	check_int(strstr(out_buf, "Hidden") == NULL, 1, "unreadable sections are hidden in the all-boards list");
+	check_int(strstr(out_buf, "Disabled") == NULL, 1, "disabled sections are hidden in the all-boards list");
+
+	// Read level filters the all-boards list live
+	board_fixture_reset();
+	BBS_priv.level = P_GUEST;
+	set_select_keys(k_esc, 1);
+	section_list_all_display();
+	check_contains(out_buf, "Zero", "guest sees guest-readable boards");
+	check_contains(out_buf, "Alpha", "guest sees guest-readable boards in order");
+	check_int(strstr(out_buf, "sBeta") == NULL, 1, "guest does not see user-level boards");
+
+	// Favorite list still calls the use_filter handler with each candidate's sid and level
+	board_fixture_reset();
+	favor_filter_allow_sid = 10;
+	set_select_keys(k_esc, 1);
+	check_int(section_list_favor_display(), 0, "favorite boards list exits on ESC");
+	check_str(top_left, "[版块收藏]", "favorite boards list uses the existing title");
+	row_text = drawn_rows[4] + 3;
+	check_contains(row_text, "sBeta", "favorite filter selects only the allowed section");
+	check_int(drawn_rows[4][1], '>', "favorite row carries the cursor");
+	check_int(strstr(out_buf, "Alpha") == NULL, 1, "favorite list hides non-favorites");
+	check_int(favor_filter_calls, 4, "favorite filter is called for every enabled section");
+	check_int(favor_filter_seen_count, 4, "favorite filter argument history recorded");
+	check_int(favor_filter_seen_priv[3], 10, "favorite filter receives the section sid");
+	check_int(favor_filter_seen_level[3], P_USER, "favorite filter receives the section read level");
+
+	// Empty favorite list shows the notice without drawing an empty screen
+	board_fixture_reset();
+	favor_filter_ret = 0;
+	check_int(section_list_favor_display(), 0, "empty favorite list returns");
+	check_int(press_count, 1, "empty favorite list waits for a key");
+	check_contains(out_buf, "没有可选项", "empty favorite list shows the existing notice");
+
+	// Global list privilege removes the category list too
+	board_fixture_reset();
+	setpriv(&BBS_priv, 0, S_POST, 0);
+	check_int(section_list_group_display(), 0, "group list without S_LIST returns");
+	check_int(press_count, 1, "group list without S_LIST shows the empty notice");
+	check_contains(out_buf, "没有可选项", "group list without S_LIST shows the existing notice");
+
+	// Enter opens the section list and ESC brings the all-boards screen back
+	board_fixture_reset();
+	section_find_result = &fake_section;
+	fake_section.sid = 1;
+	query_page_size = -1;
+	set_select_keys(k_cr_left_esc, 3);
+	check_int(section_list_all_display(), 0, "opening a board returns to the board list");
+	check_contains(out_buf, "砍信", "section list was opened from the native board list");
+	check_int(query_page_size, 20, "section list queries the current screen size");
+	check_str(top_left, "[版块列表]", "leaving the section list redraws the board list");
+
+	// s/S (and /) open section search; Ctrl-S is no longer an entry point
+	board_fixture_reset();
+	queue_search_data("");
+	set_select_keys(k_s_esc, 2);
+	section_list_all_display();
+	check_int(get_data_queue_pos, 1, "uppercase S opens the section search prompt");
+	check_str(top_left, "[版块列表]", "search cancel returns to the board list");
+
+	board_fixture_reset();
+	queue_search_data("");
+	set_select_keys(k_lower_s_esc, 2);
+	section_list_all_display();
+	check_int(get_data_queue_pos, 1, "lowercase s opens the section search prompt");
+	check_int(drawn_rows[4][1], '>', "lowercase s search cancel restores the cursor");
+	check_int(drawn_rows[6][1], ' ', "lowercase s no longer jumps by initial");
+
+	board_fixture_reset();
+	queue_search_data("");
+	set_select_keys(k_slash_esc, 2);
+	section_list_all_display();
+	check_int(get_data_queue_pos, 1, "slash opens the section search prompt");
+
+	board_fixture_reset();
+	set_select_keys(k_ctrl_s_esc, 2);
+	section_list_all_display();
+	check_int(get_data_queue_pos, 0, "Ctrl-S no longer opens the section search prompt");
+	check_int(drawn_rows[4][1], '>', "Ctrl-S leaves the cursor on the current row");
+
+	// KBS keys e/r exit and open boards
+	board_fixture_reset();
+	set_select_keys(k_e, 1);
+	check_int(section_list_group_display(), 0, "e exits the group list");
+	check_int(section_rd_lock_calls, 5, "e exits without an extra redraw");
+
+	board_fixture_reset();
+	section_find_result = &fake_section;
+	fake_section.sid = 1;
+	set_select_keys(k_r_left_esc, 3);
+	section_list_all_display();
+	check_contains(out_buf, "砍信", "r opens the selected board");
+
+	// Paging keys wrap and jump by the current window size
+	board_fixture_reset();
+	grid_reset(2);
+	check_int(section_board_move_pos(0, 3, KEY_DOWN), 1, "Down moves one row");
+	check_int(section_board_move_pos(2, 3, KEY_DOWN), 0, "Down wraps at the tail");
+	check_int(section_board_move_pos(0, 3, KEY_UP), 2, "Up wraps at the head");
+	check_int(section_board_move_pos(0, 3, KEY_PGDN), 2, "PgDn jumps to the next page");
+	check_int(section_board_move_pos(2, 3, KEY_PGDN), 0, "PgDn wraps on the last page");
+	check_int(section_board_move_pos(2, 3, KEY_PGUP), 1, "PgUp jumps to the previous page tail");
+	check_int(section_board_move_pos(0, 3, KEY_PGUP), 2, "PgUp wraps on the first page");
+	check_int(section_board_move_pos(2, 3, KEY_HOME), 0, "Home selects the first row");
+	check_int(section_board_move_pos(0, 3, KEY_END), 2, "End selects the last row");
+	check_int(section_board_move_pos(0, 3, '$'), 2, "dollar selects the last row");
+	check_int(section_board_move_pos(0, 3, ' '), 2, "space pages down like PgDn");
+	check_int(section_board_move_pos(0, 3, Ctrl('B')), 2, "Ctrl-B pages up like PgUp");
+	check_int(section_board_move_pos(0, 3, Ctrl('F')), 2, "Ctrl-F pages down like PgDn");
+
+	// Snapshot errors are reported instead of drawing stale rows
+	board_fixture_reset();
+	section_rd_lock_ret = -1;
+	set_select_keys(k_esc, 1);
+	check_int(section_list_group_display(), -1, "group list reports a read lock failure");
+	check_int(section_global_rd_lock_calls, 1, "read lock failure stops at the global lock");
+	check_int(section_rd_lock_calls, 0, "read lock failure does not lock a section");
+	check_int(section_rd_unlock_calls, 0, "read lock failure does not unlock");
+
+	p_section_list_pool = NULL;
+}
+
 // bbsd fills these in with paths_init(); this tester links common.c but never runs it, so it pins
 // the aid-location directory that section_aid_locations_save/load() build their file names from
 static void path_stubs_set(void)
@@ -2972,6 +3336,7 @@ int main(int argc, char *argv[])
 	test_aid_locations_io();
 	test_gbk_middle_dot_alignment();
 	test_section_search();
+	test_native_board_list();
 
 	if (failed_count > 0)
 	{

@@ -49,6 +49,30 @@ int list_section(void *param)
 	return REDRAW;
 }
 
+int list_section_group(void *param)
+{
+	(void)param;
+	section_list_group_display();
+
+	return REDRAW;
+}
+
+int list_section_all(void *param)
+{
+	(void)param;
+	section_list_all_display();
+
+	return REDRAW;
+}
+
+int list_section_favor(void *param)
+{
+	(void)param;
+	section_list_favor_display();
+
+	return REDRAW;
+}
+
 int feature_unavailable(void *param)
 {
 	(void)param;
