@@ -64,6 +64,7 @@ static int iflush_count = 0;
 static int moveto_count = 0;
 static int moveto_last_row = -1;
 static int moveto_last_col = -1;
+static int press_any_key_count = 0;
 static int section_display_count = 0;
 static char section_display_sname[64];
 static int32_t section_display_aid = 0;
@@ -144,6 +145,12 @@ int outc(char c)
 int iflush(void)
 {
 	iflush_count++;
+	return 0;
+}
+
+int press_any_key(void)
+{
+	press_any_key_count++;
 	return 0;
 }
 
@@ -361,6 +368,7 @@ static void reset_state(void)
 	iflush_count = 0;
 	moveto_count = 0;
 	moveto_last_row = moveto_last_col = -1;
+	press_any_key_count = 0;
 	section_display_count = 0;
 	section_display_sname[0] = '\0';
 	section_display_aid = 0;
@@ -523,6 +531,7 @@ int main(int argc, char *argv[])
 	g_excerption[6] = 1;
 	for (i = 0; i < 6; i++)
 	{
+		a[i].visible = 1;
 		pa[i] = &a[i];
 		snprintf(snames[i], sizeof(snames[i]), "S%d", i + 1);
 	}
@@ -744,6 +753,42 @@ int main(int argc, char *argv[])
 	printf("Testing #4: article_favor_display loop ...\n");
 	reset_state();
 	CHECK(article_favor_display(NULL) == -1, "NULL favorite list is rejected");
+
+	// Locating an article leaves the section list / deleted-article viewer owning the full screen;
+	// returning must restore the favorite header instead of keeping that screen's top rows
+	reset_state();
+	g_page_count = 1;
+	g_page_art_count[0] = 1;
+	g_page_art_count[1] = 0;
+	g_page_articles[0][0] = &a[0];
+	g_page_snames[0][0] = "S1";
+	{
+		const int k[] = {CR, KEY_LEFT};
+		set_keys(k, 2);
+		CHECK(article_favor_display(&BBS_article_favor) == 0, "locate then exit returns 0");
+		CHECK(section_display_count == 1 && section_display_aid == a[0].aid, "Enter locates the selected article");
+		CHECK(show_top_count == 2, "favorite header is redrawn after locating");
+		CHECK(any_line_contains(" 编  号   发 布 者"), "favorite header replaces the visited screen");
+	}
+
+	// A deleted favorite article must not enter the section list or the deleted-article viewer
+	reset_state();
+	a[0].visible = 0;
+	g_page_count = 1;
+	g_page_art_count[0] = 1;
+	g_page_art_count[1] = 0;
+	g_page_articles[0][0] = &a[0];
+	g_page_snames[0][0] = "S1";
+	{
+		const int k[] = {CR, KEY_LEFT};
+		set_keys(k, 2);
+		CHECK(article_favor_display(&BBS_article_favor) == 0, "deleted favorite exits cleanly");
+		CHECK(section_display_count == 0, "deleted favorite does not enter the section list");
+		CHECK(press_any_key_count == 1, "deleted favorite waits for a key on the notice");
+		CHECK(any_line_contains("该文章已被删除"), "deleted favorite shows the deletion notice");
+		CHECK(show_top_count == 2, "favorite header is restored after the notice");
+	}
+	a[0].visible = 1;
 
 	// Two pages; first page has two entries; drive help, switch name twice, resize, down, unset, locate, exit
 	reset_state();

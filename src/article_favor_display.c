@@ -466,11 +466,20 @@ int article_favor_display(ARTICLE_FAVOR *p_favor)
 			}
 			break;
 		case LOCATE_ARTICLE:
-			if (section_list_display(snames[selected_index], p_articles[selected_index]->aid) < 0)
+			if (p_articles[selected_index]->visible != 1)
+			{
+				clearscr();
+				moveto(1, 1);
+				prints("该文章已被删除，无法定位到所在版块");
+				press_any_key();
+			}
+			else if (section_list_display(snames[selected_index], p_articles[selected_index]->aid) < 0)
 			{
 				log_error("section_list_display(sname=%s, aid=%d) error",
 						  snames[selected_index], p_articles[selected_index]->aid);
 			}
+			// The section list or error prompt owns the whole screen while it runs
+			article_favor_draw_screen(display_sname);
 			break;
 		case SWITCH_NAME:
 			display_sname = !display_sname;
