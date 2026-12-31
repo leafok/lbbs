@@ -244,10 +244,13 @@ static int create_tables(MYSQL *db)
 {
 	static const char *ddl[] = {
 		"DROP TEMPORARY TABLE IF EXISTS section_class, section_config, section_master, user_list, bbs, bbs_content, bbs_article_op, upload_file",
-		"CREATE TEMPORARY TABLE section_class (CID smallint NOT NULL PRIMARY KEY, enable tinyint NOT NULL DEFAULT 1) ENGINE=InnoDB",
+		"CREATE TEMPORARY TABLE section_class (CID smallint NOT NULL PRIMARY KEY, "
+		" cname varchar(20) DEFAULT NULL, title varchar(40) DEFAULT NULL, "
+		" enable tinyint NOT NULL DEFAULT 1, sort_order smallint NOT NULL DEFAULT 10) ENGINE=InnoDB",
 		"CREATE TEMPORARY TABLE section_config (SID smallint NOT NULL PRIMARY KEY, sname varchar(20) NOT NULL, "
 		" title varchar(40) NOT NULL, CID smallint NOT NULL, enable tinyint NOT NULL DEFAULT 1, "
-		" read_user_level int NOT NULL DEFAULT 0, write_user_level int NOT NULL DEFAULT 0, ex_menu_tm datetime DEFAULT NULL"
+		" read_user_level int NOT NULL DEFAULT 0, write_user_level int NOT NULL DEFAULT 0, "
+		" sort_order smallint NOT NULL DEFAULT 10, ex_menu_tm datetime DEFAULT NULL"
 		") ENGINE=InnoDB",
 		"CREATE TEMPORARY TABLE section_master (SID smallint NOT NULL, UID mediumint NOT NULL, "
 		" enable tinyint NOT NULL DEFAULT 1, begin_dt datetime NOT NULL, end_dt datetime NOT NULL, "
@@ -282,9 +285,11 @@ static int create_tables(MYSQL *db)
 static void reset_db(MYSQL *db)
 {
 	CHECK(create_tables(db) == 0, "create temporary tables");
-	CHECK(run_sql(db, "INSERT INTO section_class (CID, enable) VALUES (1, 1), (2, 0)") == 0, "seed classes");
-	CHECK(run_sql(db, "INSERT INTO section_config (SID, sname, title, CID, enable, read_user_level, write_user_level) VALUES "
-					  "(1, 'S1', 'Title One', 1, 1, 0, 0), (2, 'S2', 'Title Two', 2, 1, 0, 0), (3, 'S3', 'Title Three', 1, 0, 0, 0)") == 0,
+	CHECK(run_sql(db, "INSERT INTO section_class (CID, cname, title, sort_order, enable) VALUES "
+					  "(1, 'c1', 'Class One', 10, 1), (2, 'c2', 'Class Two', 20, 0)") == 0, "seed classes");
+	CHECK(run_sql(db, "INSERT INTO section_config (SID, sname, title, CID, enable, read_user_level, write_user_level, sort_order) VALUES "
+					  "(1, 'S1', 'Title One', 1, 1, 0, 0, 30), (2, 'S2', 'Title Two', 2, 1, 0, 0, 20), "
+					  "(3, 'S3', 'Title Three', 1, 0, 0, 0, 10)") == 0,
 		  "seed sections");
 	CHECK(run_sql(db, "INSERT INTO user_list (UID, username) VALUES (1, 'alice'), (2, 'bob'), (3, 'carol'), (4, 'dave')") == 0,
 		  "seed users");
@@ -360,6 +365,7 @@ int main(int argc, char *argv[])
 	MYSQL *db;
 	SECTION_LIST *p_section;
 	SECTION_LIST *p_section2;
+	SECTION_CLASS *p_class;
 	ARTICLE *p_article;
 	int append_count;
 
@@ -420,7 +426,12 @@ int main(int argc, char *argv[])
 		CHECK(p_section->class_id == 1 && p_section->enable == 1 && p_section->read_user_level == 0 &&
 				  p_section->write_user_level == 0,
 			  "section flags are loaded");
+		CHECK(p_section->section_sort_order == 30, "section sort order is loaded");
 	}
+	p_class = section_class_find_by_id(1);
+	CHECK(p_class != NULL && strcmp(p_class->name, "c1") == 0 &&
+			  strcmp(p_class->title, "Class One") == 0 && p_class->sort_order == 10,
+		  "class metadata is loaded");
 	p_section2 = section_list_find_by_sid(2);
 	CHECK(p_section2 != NULL && p_section2->enable == 0, "disabled class disables the section");
 	p_section = section_list_find_by_sid(3);
