@@ -36,7 +36,21 @@
 // happens here: the definitions below answer them without connecting anywhere, without touching
 // a terminal and without a database. The only real system calls left are the clock and the
 // socketpair that carries the NAWS frames.
+// The remote SSH keepalive is counted in place of libssh's call because the helper is exercised
+// without a remote SSH server.
+static int ssh_keepalive_calls = 0;
+int test_ssh_send_keepalive(ssh_session session);
+#define ssh_send_keepalive test_ssh_send_keepalive
 #include <bbs_net.c>
+#undef ssh_send_keepalive
+
+int test_ssh_send_keepalive(ssh_session session)
+{
+	(void)session;
+	ssh_keepalive_calls++;
+
+	return SSH_OK;
+}
 
 static int check_count = 0;
 static int failed_count = 0;
@@ -1560,6 +1574,27 @@ static void test_bbsnet_telnet_naws(void)
 	relay_resize_fired = 0;
 }
 
+static void test_bbsnet_ssh_keepalive(void)
+{
+	long long last_ms = 5000;
+
+	printf("Testing #15: SSH keepalive scheduling ...\n");
+	check_int(bbsnet_ssh_keepalive_due(5000, &last_ms), 0, "keepalive not due at the baseline");
+	check_int(bbsnet_ssh_keepalive_due(5000 + SSH_KEEPALIVE_INTERVAL_MS - 1, &last_ms), 0,
+			  "keepalive not due just before the interval");
+	check_int(last_ms, 5000, "not-due checks keep the baseline time");
+	check_int(bbsnet_ssh_keepalive_due(5000 + SSH_KEEPALIVE_INTERVAL_MS, &last_ms), 1,
+			  "keepalive due at the interval");
+	check_int(last_ms, 5000 + SSH_KEEPALIVE_INTERVAL_MS, "due check advances the keepalive time");
+	check_int(bbsnet_ssh_keepalive_due(5000 + SSH_KEEPALIVE_INTERVAL_MS + 1, &last_ms), 0,
+			  "keepalive not due right after a send");
+	check_int(bbsnet_ssh_keepalive_due(4000, &last_ms), 0, "backward time does not trigger keepalive");
+
+	ssh_keepalive_calls = 0;
+	bbsnet_ssh_keepalive(NULL);
+	check_int(ssh_keepalive_calls, 2, "keepalive helper issues two libssh calls");
+}
+
 int main(int argc, char *argv[])
 {
 	(void)argc;
@@ -1589,6 +1624,7 @@ int main(int argc, char *argv[])
 	test_bbsnet_telnet_relay();
 	test_bbsnet_connect_failures();
 	test_bbsnet_telnet_naws();
+	test_bbsnet_ssh_keepalive();
 
 	if (failed_count > 0)
 	{

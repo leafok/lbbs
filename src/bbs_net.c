@@ -57,8 +57,9 @@ enum _bbs_net_constant_t
 	PORT_STR_MAX_LEN = 5,
 	USERNAME_MAX_LEN = 20,
 	PASSWORD_MAX_LEN = 20,
-	REMOTE_CONNECT_TIMEOUT = 10, // seconds
-	SSH_CONNECT_TIMEOUT = 5,	 // seconds
+	REMOTE_CONNECT_TIMEOUT = 10,		   // seconds
+	SSH_CONNECT_TIMEOUT = 5,			   // seconds
+	SSH_KEEPALIVE_INTERVAL_MS = 30 * 1000, // keep the remote SSH connection alive while idle
 	PROGRESS_BAR_LEN = 30,
 	RESIZE_DEBOUNCE_MS = 500, // coalesce rapid client window size changes
 
@@ -480,6 +481,25 @@ static long long bbsnet_monotonic_ms(void)
 	return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
+static int bbsnet_ssh_keepalive_due(long long now_ms, long long *p_last_ms)
+{
+	if (now_ms - *p_last_ms < SSH_KEEPALIVE_INTERVAL_MS)
+	{
+		return 0;
+	}
+
+	*p_last_ms = now_ms;
+	return 1;
+}
+
+static void bbsnet_ssh_keepalive(ssh_session session)
+{
+	// libssh leaves the previous global request's completed state until the next
+	// ssh_send_keepalive() call clears it without sending, so the second call sends
+	(void)ssh_send_keepalive(session);
+	(void)ssh_send_keepalive(session);
+}
+
 static int bbsnet_connect(int n)
 {
 	int sock = -1;
@@ -543,6 +563,7 @@ static int bbsnet_connect(int n)
 	int remote_naws = 0;
 	int size_changed = 0;
 	long long resize_tm = 0;
+	long long keepalive_tm = 0;
 	int client_rows;
 	int client_cols;
 	int input_legacy_gbk = 0;
@@ -1129,6 +1150,7 @@ static int bbsnet_connect(int n)
 #endif
 
 	BBS_last_access_tm = t_begin = time(NULL);
+	keepalive_tm = bbsnet_monotonic_ms();
 	loop = 1;
 
 	while (loop && !SYS_server_exit)
@@ -1222,6 +1244,13 @@ static int bbsnet_connect(int n)
 				}
 				size_changed = 0;
 			}
+		}
+
+		if (bbsnet_conf[n].tunnel != BBSNET_TUNNEL_TELNET && outbound_session != NULL &&
+			bbsnet_ssh_keepalive_due(bbsnet_monotonic_ms(), &keepalive_tm))
+		{
+			// The client's keepalives end at libssh, so the outbound SSH session needs its own
+			bbsnet_ssh_keepalive(outbound_session);
 		}
 
 #ifdef HAVE_SYS_EPOLL_H
