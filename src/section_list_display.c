@@ -2406,39 +2406,44 @@ static void section_list_board_display(int mode, int32_t class_id, const char *t
 	SECTION_BOARD_ENTRY entries[BBS_max_section];
 	char sname[BBS_section_name_max_len + 1];
 	int item_pos = 0;
-	int entry_count;
+	int entry_count = 0;
 	int full_redraw = 1;
+	int need_redraw = 1;
 	int ch;
 
 	while (!SYS_server_exit)
 	{
-		entry_count = section_board_snapshot(entries, BBS_max_section, mode, class_id);
-		if (entry_count < 0)
+		if (full_redraw || need_redraw)
 		{
-			log_error("section_board_snapshot() error");
-			return;
-		}
-		if (entry_count == 0)
-		{
-			section_board_notice_empty();
-			return;
-		}
-		if (item_pos >= entry_count)
-		{
-			item_pos = entry_count - 1;
-		}
-		if (item_pos < 0)
-		{
-			item_pos = 0;
-		}
+			entry_count = section_board_snapshot(entries, BBS_max_section, mode, class_id);
+			if (entry_count < 0)
+			{
+				log_error("section_board_snapshot() error");
+				return;
+			}
+			if (entry_count == 0)
+			{
+				section_board_notice_empty();
+				return;
+			}
+			if (item_pos >= entry_count)
+			{
+				item_pos = entry_count - 1;
+			}
+			if (item_pos < 0)
+			{
+				item_pos = 0;
+			}
 
-		if (full_redraw)
-		{
-			section_board_draw_screen(title, 0);
-			full_redraw = 0;
+			if (full_redraw)
+			{
+				section_board_draw_screen(title, 0);
+				full_redraw = 0;
+			}
+			section_board_draw_entries(entries, entry_count, item_pos);
+			iflush();
+			need_redraw = 0;
 		}
-		section_board_draw_entries(entries, entry_count, item_pos);
-		iflush();
 
 		ch = igetch(100);
 		if (ch != KEY_NULL && ch != KEY_TIMEOUT)
@@ -2493,7 +2498,14 @@ static void section_list_board_display(int mode, int32_t class_id, const char *t
 		case Ctrl('F'):
 		case ' ':
 		case '$':
-			item_pos = section_board_move_pos(item_pos, entry_count, ch);
+			{
+				int new_pos = section_board_move_pos(item_pos, entry_count, ch);
+				if (new_pos != item_pos)
+				{
+					item_pos = new_pos;
+					need_redraw = 1;
+				}
+			}
 			break;
 		case KEY_RESIZE:
 			if (screen_wait_min_size() < 0)
@@ -2533,43 +2545,48 @@ int section_list_group_display(void)
 	SECTION_GROUP_ENTRY groups[BBS_max_section];
 	char class_title[BBS_section_class_title_max_len + 1];
 	int item_pos = 0;
-	int group_count;
+	int group_count = 0;
 	int full_redraw = 1;
+	int need_redraw = 1;
 	int ch;
 
 	while (!SYS_server_exit)
 	{
-		group_count = section_board_group_snapshot(groups, BBS_max_section);
-		if (group_count < 0)
+		if (full_redraw || need_redraw)
 		{
-			log_error("section_board_group_snapshot() error");
-			return -1;
-		}
-		if (!section_board_group_visible())
-		{
-			group_count = 0;
-		}
-		if (group_count == 0)
-		{
-			section_board_notice_empty();
-			return 0;
-		}
-		if (item_pos >= group_count)
-		{
-			item_pos = group_count - 1;
-		}
-		if (item_pos < 0)
-		{
-			item_pos = 0;
-		}
+			group_count = section_board_group_snapshot(groups, BBS_max_section);
+			if (group_count < 0)
+			{
+				log_error("section_board_group_snapshot() error");
+				return -1;
+			}
+			if (!section_board_group_visible())
+			{
+				group_count = 0;
+			}
+			if (group_count == 0)
+			{
+				section_board_notice_empty();
+				return 0;
+			}
+			if (item_pos >= group_count)
+			{
+				item_pos = group_count - 1;
+			}
+			if (item_pos < 0)
+			{
+				item_pos = 0;
+			}
 
-		if (full_redraw)
-		{
-			section_board_draw_screen("[栏目列表]", 1);
-			full_redraw = 0;
+			if (full_redraw)
+			{
+				section_board_draw_screen("[栏目列表]", 1);
+				full_redraw = 0;
+			}
+			section_board_draw_groups(groups, group_count, item_pos);
+			iflush();
+			need_redraw = 0;
 		}
-		section_board_draw_groups(groups, group_count, item_pos);
-		iflush();
 
 		ch = igetch(100);
 		if (ch != KEY_NULL && ch != KEY_TIMEOUT)
@@ -2621,7 +2638,14 @@ int section_list_group_display(void)
 		case Ctrl('F'):
 		case ' ':
 		case '$':
-			item_pos = section_board_move_pos(item_pos, group_count, ch);
+			{
+				int new_pos = section_board_move_pos(item_pos, group_count, ch);
+				if (new_pos != item_pos)
+				{
+					item_pos = new_pos;
+					need_redraw = 1;
+				}
+			}
 			break;
 		case KEY_RESIZE:
 			if (screen_wait_min_size() < 0)

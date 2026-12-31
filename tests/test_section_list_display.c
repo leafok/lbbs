@@ -3106,6 +3106,7 @@ static void test_native_board_list(void)
 	const int k_slash_esc[] = {'/', KEY_ESC};
 	const int k_lower_s_esc[] = {'s', KEY_ESC};
 	const int k_ctrl_s_esc[] = {Ctrl('S'), KEY_ESC};
+	const int k_timeout_esc[] = {KEY_TIMEOUT, KEY_ESC};
 	const char *row_text;
 
 	printf("Testing #13: native board lists ...\n");
@@ -3135,6 +3136,17 @@ static void test_native_board_list(void)
 	check_int(section_global_rd_lock_calls, 1, "snapshot takes the global read lock once");
 	check_int(section_global_rd_unlock_calls, 1, "snapshot releases the global read lock once");
 	check_int(strstr(out_buf, "Disabled") == NULL, 1, "disabled sections are not grouped");
+
+	// Idle timeouts must not clear and redraw the list
+	board_fixture_reset();
+	set_select_keys(k_timeout_esc, 2);
+	check_int(section_list_group_display(), 0, "group list exits after an idle timeout");
+	check_int(iflush_count, 1, "group list does not redraw on idle timeout");
+
+	board_fixture_reset();
+	set_select_keys(k_timeout_esc, 2);
+	check_int(section_list_all_display(), 0, "all-boards list exits after an idle timeout");
+	check_int(iflush_count, 1, "all-boards list does not redraw on idle timeout");
 
 	// Entering a class shows only that class's readable sections under its title
 	board_fixture_reset();
