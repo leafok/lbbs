@@ -589,6 +589,19 @@ int main(int argc, char *argv[])
 
 	reset_case();
 	reset_input_events();
+	input_esc_continue = 1;
+	push_key('a');
+	push_key('b');
+	push_key('c');
+	push_key(KEY_ESC);
+	push_key('x');
+	push_key('y');
+	push_key(CR);
+	CHECK(str_input_ex(buf, 4, DOECHO, test_input_handler, NULL) == 2 && strcmp(buf, "xy") == 0,
+		  "Esc continuation resets the tracked display width");
+
+	reset_case();
+	reset_input_events();
 	input_stop_key = Ctrl('C');
 	push_key('a');
 	push_key('b');

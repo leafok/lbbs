@@ -240,6 +240,7 @@ static int _str_input(char *buffer, int buf_size, int max_display_len, enum io_e
 		{
 			buffer[0] = '\0';
 			offset = 0;
+			display_len = 0;
 			if (handler == NULL)
 			{
 				break;

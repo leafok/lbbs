@@ -181,12 +181,6 @@ static const char *user_list_view_username_online(const void *p_items, int selec
 	return ((const USER_ONLINE_INFO *)p_items)[selected_index].user_info.username;
 }
 
-static int user_list_view_search(void *p_ctx)
-{
-	(void)p_ctx;
-	return user_list_search();
-}
-
 static int user_list_view_filter_all(void *p_ctx, const char *prefix, int page_id, int page_size,
 									 void *p_items, int *p_user_count, int *p_page_count)
 {
@@ -213,7 +207,6 @@ static const USER_LIST_VIEW user_list_view_all = {
 	user_list_view_view_all,
 	user_list_view_uid_all,
 	user_list_view_username_all,
-	user_list_view_search,
 	NULL,
 	user_list_view_filter_all,
 };
@@ -228,7 +221,6 @@ static const USER_LIST_VIEW user_list_view_online = {
 	user_list_view_view_online,
 	user_list_view_uid_online,
 	user_list_view_username_online,
-	user_list_view_search,
 	NULL,
 	user_list_view_filter_online,
 };

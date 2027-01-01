@@ -1413,16 +1413,10 @@ int query_user_online_list_by_prefix(const char *prefix, int page_id, int page_s
 	{
 		const USER_ONLINE_INFO *p_user = &p_user_list_pool->user_online_list[p_user_list_pool->user_online_list_index_current].users[i];
 
-		if (strncasecmp(p_user->user_info.username, prefix, prefix_len) != 0)
+		if (strncasecmp(p_user->user_info.username, prefix, prefix_len) == 0)
 		{
-			continue;
+			match_count++;
 		}
-
-		if (match_count >= start && copy_count < page_size)
-		{
-			p_online_users[copy_count++] = *p_user;
-		}
-		match_count++;
 	}
 
 	if (match_count == 0)
@@ -1437,6 +1431,25 @@ int query_user_online_list_by_prefix(const char *prefix, int page_id, int page_s
 		log_error("Invalid page_id = %d, not in range [0, %d)", page_id, *p_page_count);
 		ret = -3;
 		goto cleanup;
+	}
+
+	for (i = 0, match_count = 0; i < p_user_list_pool->user_online_list[p_user_list_pool->user_online_list_index_current].user_count; i++)
+	{
+		const USER_ONLINE_INFO *p_user = &p_user_list_pool->user_online_list[p_user_list_pool->user_online_list_index_current].users[i];
+
+		if (strncasecmp(p_user->user_info.username, prefix, prefix_len) != 0)
+		{
+			continue;
+		}
+		if (match_count >= start && copy_count < page_size)
+		{
+			p_online_users[copy_count++] = *p_user;
+		}
+		match_count++;
+		if (copy_count >= page_size)
+		{
+			break;
+		}
 	}
 	*p_user_count = copy_count;
 

@@ -76,7 +76,6 @@ static const USER_LIST_VIEW user_friend_view = {
 	user_friend_view_view_user,
 	user_friend_view_get_uid,
 	user_friend_view_get_username,
-	NULL,
 	user_friend_view_search_select,
 	user_friend_view_filter_items,
 };

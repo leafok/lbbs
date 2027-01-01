@@ -685,14 +685,6 @@ int user_list_view_display(const USER_LIST_VIEW *p_view, void *p_ctx, void *p_it
 					selected_index = user_count - 1;
 				}
 			}
-			else if (p_view->search != NULL)
-			{
-				if (p_view->search(p_ctx) < 0)
-				{
-					log_error("user list search() error");
-				}
-				user_list_view_draw_screen(p_view->title, p_view->layout, p_view->flags);
-			}
 			break;
 		case COMPOSE_MAIL:
 		{

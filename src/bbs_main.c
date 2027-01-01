@@ -134,9 +134,14 @@ static void bbs_top_display(void)
 		snprintf(line2, sizeof(line2), "\033[0;1;36m☆ 上次连线时间为 \033[33m%s\033[m", str_time);
 
 		display_file(VAR_BBS_TOP, 2);
-		moveto(23, 0);
+		moveto(screen_rows - 1, 0);
+		clrtoeol();
 		prints("%s", line1);
-		press_any_key_ex(line2, 60);
+		moveto(screen_rows, 0);
+		clrtoeol();
+		prints("%s", line2);
+		iflush();
+		press_any_key_no_prompt(60);
 	}
 	else
 	{

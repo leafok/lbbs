@@ -51,7 +51,6 @@ struct user_list_view_t
 	void (*view_user)(const void *p_items, int selected_index);
 	int32_t (*get_uid)(const void *p_items, int selected_index);
 	const char *(*get_username)(const void *p_items, int selected_index);
-	int (*search)(void *p_ctx);
 	int (*search_select)(void *p_ctx, int32_t *p_uid, char *p_username, size_t username_size);
 	int (*filter_items)(void *p_ctx, const char *prefix, int page_id, int page_size, void *p_items,
 						int *p_user_count, int *p_page_count);
