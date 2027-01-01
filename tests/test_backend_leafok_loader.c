@@ -354,12 +354,14 @@ static void check_query_has(int index, const char *needle, const char *what)
 	check_int(fake_mysql_query_contains(index, needle), 1, what);
 }
 
+static int section_row_ex_count = 0;
+
 static void push_section_row_full(FAKE_MYSQL_RESULT *res, int sid, const char *sname,
 								  const char *title, int cid, int read_level, int write_level,
 								  int enable, const char *ex_tm, int section_sort, int class_sort)
 {
 	char sid_s[16], cid_s[16], read_s[16], write_s[16], en_s[16];
-	char sort_s[16], class_sort_s[16], class_name[32], class_title[32];
+	char sort_s[16], class_sort_s[16], class_name[32], class_title[32], ex_count_s[16];
 
 	snprintf(sid_s, sizeof(sid_s), "%d", sid);
 	snprintf(cid_s, sizeof(cid_s), "%d", cid);
@@ -370,8 +372,9 @@ static void push_section_row_full(FAKE_MYSQL_RESULT *res, int sid, const char *s
 	snprintf(class_sort_s, sizeof(class_sort_s), "%d", class_sort);
 	snprintf(class_name, sizeof(class_name), "class%d", cid);
 	snprintf(class_title, sizeof(class_title), "Class %d", cid);
+	snprintf(ex_count_s, sizeof(ex_count_s), "%d", section_row_ex_count);
 	fake_mysql_result_row(res, sid_s, sname, title, cid_s, read_s, write_s, en_s, ex_tm,
-						  sort_s, class_name, class_title, class_sort_s);
+						  sort_s, class_name, class_title, class_sort_s, ex_count_s);
 }
 
 static void push_section_row(FAKE_MYSQL_RESULT *res, int sid, const char *sname,
@@ -384,7 +387,7 @@ static void push_section_row(FAKE_MYSQL_RESULT *res, int sid, const char *sname,
 static void push_section_single(int sid, const char *sname, const char *title, int cid,
 								int read_level, int write_level, int enable, const char *ex_tm)
 {
-	FAKE_MYSQL_RESULT *res = fake_mysql_push_result(12);
+	FAKE_MYSQL_RESULT *res = fake_mysql_push_result(13);
 
 	push_section_row(res, sid, sname, title, cid, read_level, write_level, enable, ex_tm);
 }
@@ -393,7 +396,7 @@ static void push_section_single_full(int sid, const char *sname, const char *tit
 									 int read_level, int write_level, int enable, const char *ex_tm,
 									 int section_sort, int class_sort)
 {
-	FAKE_MYSQL_RESULT *res = fake_mysql_push_result(12);
+	FAKE_MYSQL_RESULT *res = fake_mysql_push_result(13);
 
 	push_section_row_full(res, sid, sname, title, cid, read_level, write_level, enable, ex_tm,
 						  section_sort, class_sort);
@@ -1424,7 +1427,9 @@ static void test_load_section_config(void)
 
 	reset_state();
 	section_add(1, 1, 1000);
+	section_row_ex_count = 7;
 	push_section_single(1, "s1", "Title", 1, 0, 0, 1, "3000");
+	section_row_ex_count = 0;
 	fake_mysql_push_empty();
 	check_int(load_section_config_from_db(1), 0, "gen_ex reload succeeds");
 	check_int(unload_menu_calls, 1, "gen_ex unloads old menu");
@@ -1437,6 +1442,7 @@ static void test_load_section_config(void)
 		check_int(p->ex_menu_set.allow_exit, 1, "gen_ex allows exit");
 		check_int(load_menu_calls, 1, "gen_ex load called once");
 		check_int(p->ex_menu_tm, 3000, "gen_ex timestamp updated");
+		check_int(p->ex_article_count, 7, "ex article count loaded");
 	}
 
 	reset_state();

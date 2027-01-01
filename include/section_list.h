@@ -88,6 +88,7 @@ struct section_list_t
 	int32_t ontop_article_count;
 	MENU_SET ex_menu_set;
 	time_t ex_menu_tm;
+	int32_t ex_article_count;
 };
 typedef struct section_list_t SECTION_LIST;
 

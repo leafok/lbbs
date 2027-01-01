@@ -292,6 +292,7 @@ static int phpbb_section_cb(void *ctx, const BBS_BACKEND_BOARD *board)
 	p_section->read_user_level = board->can_read ? 0 : P_USER;
 	p_section->write_user_level = (board->can_post || board->can_reply) ? 0 : P_USER;
 	p_section->enable = 1;
+	p_section->ex_article_count = 0;
 	p_section->section_sort_order = p_ctx->next_section_order++;
 	if (section_list_rw_unlock(p_section) < 0)
 	{
@@ -739,12 +740,12 @@ static int phpbb_apply_article(APPLY_CTX *ctx, const BBS_BACKEND_ARTICLE *rec)
 		ontop_value_changed = (p_existing->ontop != new_article.ontop);
 		ontop_changed = ((p_existing->ontop != 0) != (new_article.ontop != 0));
 		content_changed = (is_move || section_moved ||
-			p_existing->cid != new_article.cid ||
-			p_existing->title[0] == '\0' ||
-			strcmp(p_existing->title, new_article.title) != 0 ||
-			p_existing->visible != new_article.visible ||
-			p_existing->lock != new_article.lock ||
-			ontop_value_changed);
+						   p_existing->cid != new_article.cid ||
+						   p_existing->title[0] == '\0' ||
+						   strcmp(p_existing->title, new_article.title) != 0 ||
+						   p_existing->visible != new_article.visible ||
+						   p_existing->lock != new_article.lock ||
+						   ontop_value_changed);
 		attachments_changed = phpbb_attachments_differ(p_existing, &new_article, rec);
 		if (content_changed || attachments_changed)
 		{

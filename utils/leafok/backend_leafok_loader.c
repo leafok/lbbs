@@ -262,7 +262,8 @@ int load_section_config_from_db(int update_gen_ex)
 			 "SELECT section_config.SID, sname, section_config.title, section_config.CID, "
 			 "read_user_level, write_user_level, section_config.enable * section_class.enable AS enable, "
 			 "UNIX_TIMESTAMP(ex_menu_tm) AS ex_menu_tm, "
-			 "section_config.sort_order, section_class.cname, section_class.title, section_class.sort_order "
+			 "section_config.sort_order, section_class.cname, section_class.title, section_class.sort_order, "
+			 "(SELECT COUNT(*) FROM bbs WHERE bbs.SID = section_config.SID AND bbs.visible AND bbs.gen_ex) AS ex_article_count "
 			 "FROM section_config INNER JOIN section_class ON section_config.CID = section_class.CID "
 			 "ORDER BY section_config.SID");
 
@@ -402,6 +403,7 @@ int load_section_config_from_db(int update_gen_ex)
 		p_section->write_user_level = atoi(row[5]);
 		p_section->enable = (int8_t)atoi(row[6]);
 		p_section->section_sort_order = (int32_t)(row[8] != NULL ? atoi(row[8]) : 0);
+		p_section->ex_article_count = (int32_t)(row[12] != NULL ? atoi(row[12]) : 0);
 		if (!created &&
 			(p_section->class_id != old_class_id ||
 			 p_section->section_sort_order != old_section_sort_order))

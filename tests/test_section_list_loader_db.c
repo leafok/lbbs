@@ -258,7 +258,8 @@ static int create_tables(MYSQL *db)
 		"CREATE TEMPORARY TABLE user_list (UID mediumint NOT NULL PRIMARY KEY, username varchar(20) NOT NULL) ENGINE=InnoDB",
 		"CREATE TEMPORARY TABLE bbs (AID int NOT NULL PRIMARY KEY, TID mediumint NOT NULL DEFAULT 0, "
 		" SID smallint NOT NULL DEFAULT 0, CID int NOT NULL DEFAULT 0, UID mediumint NOT NULL DEFAULT 0, "
-		" visible tinyint NOT NULL DEFAULT 1, excerption tinyint NOT NULL DEFAULT 0, ontop tinyint NOT NULL DEFAULT 0, "
+		" visible tinyint NOT NULL DEFAULT 1, excerption tinyint NOT NULL DEFAULT 0, gen_ex tinyint NOT NULL DEFAULT 0, "
+		" ontop tinyint NOT NULL DEFAULT 0, "
 		" `lock` tinyint NOT NULL DEFAULT 0, transship tinyint NOT NULL DEFAULT 0, "
 		" attachment_count smallint NOT NULL DEFAULT 0, username varchar(20) DEFAULT '', "
 		" nickname varchar(20) DEFAULT '', title varchar(80) DEFAULT '', sub_dt datetime DEFAULT NULL, sub_ip varchar(45) DEFAULT ''"
@@ -415,6 +416,11 @@ int main(int argc, char *argv[])
 	CHECK(load_section_config_from_db(0) == -1, "missing connection returns -1");
 	test_db = db;
 
+	CHECK(run_sql(db, "INSERT INTO bbs (AID, TID, SID, CID, UID, visible, gen_ex, title) VALUES "
+					  "(1, 0, 1, 1, 1, 1, 1, 'Ex1'), (2, 0, 1, 1, 1, 1, 1, 'Ex2'), "
+					  "(3, 0, 1, 1, 1, 0, 1, 'HiddenEx'), (4, 0, 1, 1, 1, 1, 0, 'NotEx'), "
+					  "(5, 0, 2, 2, 1, 1, 1, 'OtherS')") == 0,
+		  "seed ex articles");
 	CHECK(load_section_config_from_db(0) == 0, "section config loads");
 	p_section = section_list_find_by_sid(1);
 	CHECK(p_section != NULL, "new section S1 is created");
@@ -427,13 +433,15 @@ int main(int argc, char *argv[])
 				  p_section->write_user_level == 0,
 			  "section flags are loaded");
 		CHECK(p_section->section_sort_order == 30, "section sort order is loaded");
+		CHECK(p_section->ex_article_count == 2, "visible gen_ex article count is loaded");
 	}
 	p_class = section_class_find_by_id(1);
 	CHECK(p_class != NULL && strcmp(p_class->name, "c1") == 0 &&
 			  strcmp(p_class->title, "Class One") == 0 && p_class->sort_order == 10,
 		  "class metadata is loaded");
 	p_section2 = section_list_find_by_sid(2);
-	CHECK(p_section2 != NULL && p_section2->enable == 0, "disabled class disables the section");
+	CHECK(p_section2 != NULL && p_section2->enable == 0 && p_section2->ex_article_count == 1,
+		  "disabled class disables the section while loading its ex count");
 	p_section = section_list_find_by_sid(3);
 	CHECK(p_section != NULL && p_section->enable == 0, "disabled section stays disabled");
 	CHECK(section_list_find_by_sid(99) == NULL, "master for unknown section is ignored");

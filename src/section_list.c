@@ -790,6 +790,7 @@ SECTION_LIST *section_list_create(int32_t sid, const char *sname, const char *st
 	p_section->class_id = 0;
 	p_section->section_sort_order = 0;
 	p_section->ex_menu_tm = 0;
+	p_section->ex_article_count = 0;
 
 	strncpy(p_section->sname, sname, sizeof(p_section->sname) - 1);
 	p_section->sname[sizeof(p_section->sname) - 1] = '\0';
