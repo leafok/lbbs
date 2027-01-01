@@ -49,8 +49,11 @@
 
 enum _bbs_net_constant_t
 {
-	MAXSTATION = 26 * 2,
-	STATION_PER_LINE = 4,
+	MAXSTATION = 45,
+	// Cterm's menu item width heuristic cannot separate more than the last item past column 40
+	STATION_PER_LINE = 3,
+	STATION_COL_SPACING = 25, // spread the three columns evenly over 80 columns
+	STATION_LETTER_COUNT = 26, // A-Z, then lowercase letters for the remaining stations
 	ORG_NAME_MAX_LEN = 40,
 	SITE_NAME_MAX_LEN = 40,
 	HOSTNAME_MAX_LEN = 253,
@@ -255,14 +258,14 @@ static int load_bbsnet_conf(const char *file_config)
 			return -3;
 		}
 
-		p_menu_item->row = (int16_t)(2 + menu_item_id / STATION_PER_LINE);
-		p_menu_item->col = (int16_t)(5 + menu_item_id % STATION_PER_LINE * 20);
+		p_menu_item->col = (int16_t)(5 + menu_item_id % STATION_PER_LINE * STATION_COL_SPACING);
 		snprintf(p_menu_item->action, sizeof(p_menu_item->action), "%d", (int16_t)menu_item_id);
 		p_menu_item->submenu = 0;
 		p_menu_item->priv = 0;
 		p_menu_item->level = 0;
 		p_menu_item->name[0] =
-			(char)(menu_item_id < MAXSTATION / 2 ? 'A' + menu_item_id : 'a' + menu_item_id - MAXSTATION / 2);
+			(char)(menu_item_id < STATION_LETTER_COUNT ? 'A' + menu_item_id
+												: 'a' + menu_item_id - STATION_LETTER_COUNT);
 		p_menu_item->name[1] = '\0';
 		snprintf(p_menu_item->text, sizeof(p_menu_item->text), "\033[1;36m%c.\033[m %s",
 				 p_menu_item->name[0], bbsnet_conf[menu_item_id].site_name);
@@ -270,6 +273,20 @@ static int load_bbsnet_conf(const char *file_config)
 		p_menu->items[p_menu->item_count] = menu_item_id;
 		p_menu->item_count++;
 		menu_item_id++;
+	}
+
+	{
+		// Cterm matches a column item only next to another item or a blank row: a full second
+		// row lets it match the first row, otherwise a blank row is kept above the first row
+		int row_base = (menu_item_id >= (MENU_ITEM_ID)(2 * STATION_PER_LINE) ? 4 : 5);
+		for (int idx = 0; idx < (int)menu_item_id; idx++)
+		{
+			p_menu_item = get_menu_item_by_id(&bbsnet_menu, (MENU_ITEM_ID)idx);
+			if (p_menu_item != NULL)
+			{
+				p_menu_item->row = (int16_t)(row_base + idx / STATION_PER_LINE);
+			}
+		}
 	}
 
 	bbsnet_menu.menu_item_count = (int16_t)menu_item_id;
@@ -621,7 +638,7 @@ static int bbsnet_connect(int n)
 	prints("\033[1;32m正在测试往 %s (%s:%s) 的%s连接，请稍候... \033[m\r\n",
 		   bbsnet_conf[n].site_name, bbsnet_conf[n].host_name, bbsnet_conf[n].port,
 		   (bbsnet_conf[n].tunnel != BBSNET_TUNNEL_TELNET ? "SSH" : "Telnet"));
-	prints("\033[1;32m连接进行中，按\033[1;33mCtrl+C\033[1;32m中断。\033[m\r\n");
+	prints("\033[1;32m连接进行中，按\033[1;33mCtrl-C\033[1;32m中断。\033[m\r\n");
 	progress_bar(0, PROGRESS_BAR_LEN);
 
 	if (clock_gettime(CLOCK_REALTIME, &ts_begin) == -1)
@@ -1864,10 +1881,11 @@ cleanup:
 static int bbsnet_refresh(void)
 {
 	clearscr();
+	show_top("站点穿梭", BBS_name, "");
 
-	moveto(1, 1);
+	moveto(3, 1);
 	prints(" ------------------------------------------------------------------------------ ");
-	for (int i = 2; i < 19; i++)
+	for (int i = 4; i < 19; i++)
 	{
 		moveto(i, 1);
 		prints("|");
@@ -1878,8 +1896,7 @@ static int bbsnet_refresh(void)
 	prints("|------------------------------------------------------------------------------|");
 	moveto(22, 1);
 	prints(" ------------------------------------------------------------------------------ ");
-	moveto(23, 1);
-	prints(" [\033[1;32mCtrl+C\033[m]退出");
+	show_bottom(" [\033[1;32mCtrl-C \033[33m退出]");
 
 	iflush();
 
@@ -1889,6 +1906,11 @@ static int bbsnet_refresh(void)
 static int bbsnet_selchange(void)
 {
 	int i = bbsnet_menu.menu_item_pos[0];
+	MENU *p_menu;
+	MENU_ITEM *p_item;
+
+	p_menu = get_menu_by_id(&bbsnet_menu, 0);
+	p_item = (p_menu != NULL ? get_menu_item_by_id(&bbsnet_menu, p_menu->items[i]) : NULL);
 
 	moveto(20, 1);
 	clrtoeol();
@@ -1904,6 +1926,11 @@ static int bbsnet_selchange(void)
 		   bbsnet_conf[i].host_name, bbsnet_conf[i].port, bbsnet_conf[i].charset);
 	moveto(21, 80);
 	prints("|");
+	// Cterm judges a menu by the cursor resting in columns 0..60, not at the info panel
+	if (p_item != NULL)
+	{
+		moveto(p_item->row, 1);
+	}
 	iflush();
 
 	return 0;

@@ -2318,7 +2318,7 @@ int main(int argc, char *argv[])
 		step(client_fd, "PING\r", 5, "PONG", 5000, "client input reaches the remote site");
 		step(client_fd, "QUIT\r", 5, "BYE", 5000, "remote reply reaches the client");
 		step(client_fd, NULL, 0, "TestSite", 8000, "relay returns to the station menu");
-		step(client_fd, "\x03", 1, "(N) Net", 5000, "Ctrl+C leaves the station menu");
+		step(client_fd, "\x03", 1, "(N) Net", 5000, "Ctrl-C leaves the station menu");
 		step(client_fd, "\x1b[D", 3, "(G) Quit", 5000, "left returns to the main menu");
 	}
 
@@ -2848,7 +2848,7 @@ int main(int argc, char *argv[])
 				ws_step(&wc, "PING\r", 5, 0x2, "PONG", 5000, "WS relay forwards client input");
 				ws_step(&wc, "QUIT\r", 5, 0x2, "BYE", 5000, "WS relay returns the remote reply");
 				ws_step(&wc, NULL, 0, 0x2, "TestSite", 8000, "WS relay returns to the station menu");
-				ws_step(&wc, "\x03", 1, 0x2, "(N) Net", 5000, "WS Ctrl+C leaves the station menu");
+				ws_step(&wc, "\x03", 1, 0x2, "(N) Net", 5000, "WS Ctrl-C leaves the station menu");
 				ws_send_pause(&wc, "\x1b[D", 3);
 				ws_step(&wc, NULL, 0, 0x2, "(G) Quit", 5000, "WS left returns to the main menu");
 			}

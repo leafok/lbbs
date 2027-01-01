@@ -103,6 +103,10 @@ static int cursor_col;
 static int record_row[RECORD_MAX];
 static int record_col[RECORD_MAX];
 static char record[RECORD_MAX][RECORD_LEN];
+static char top_left[LINE_BUFFER_LEN];
+static char top_center[LINE_BUFFER_LEN];
+static char bottom_msg[LINE_BUFFER_LEN];
+static int show_bottom_calls;
 
 static void record_reset(void)
 {
@@ -111,6 +115,25 @@ static void record_reset(void)
 	iflush_count = 0;
 	cursor_row = 0;
 	cursor_col = 0;
+	top_left[0] = '\0';
+	top_center[0] = '\0';
+	bottom_msg[0] = '\0';
+	show_bottom_calls = 0;
+}
+
+int show_top(const char *str_left, const char *str_center, const char *str_right)
+{
+	(void)str_right;
+	snprintf(top_left, sizeof(top_left), "%s", str_left != NULL ? str_left : "");
+	snprintf(top_center, sizeof(top_center), "%s", str_center != NULL ? str_center : "");
+	return 0;
+}
+
+int show_bottom(const char *msg)
+{
+	show_bottom_calls++;
+	snprintf(bottom_msg, sizeof(bottom_msg), "%s", msg != NULL ? msg : "");
+	return 0;
 }
 
 void moveto(int row, int col)
@@ -298,6 +321,7 @@ int WS_v2 = 0;
 ssh_session SSH_session = NULL;
 ssh_channel SSH_channel = NULL;
 ssh_event SSH_event = NULL;
+char BBS_name[BBS_name_max_len + 1] = "Test BBS";
 char BBS_address[BBS_address_max_len + 1] = "fenglin.test";
 char BBS_username[BBS_username_max_len + 1] = "tester";
 char stdio_charset[CHARSET_MAX_LEN + 1] = "UTF-8";
@@ -878,8 +902,10 @@ static void test_bbsnet_conf(void)
 		check_str(it[0].name, "A", "first hot key is A");
 		check_str(it[0].action, "0", "first action id is 0");
 		check_true(strstr(it[0].text, "site1") != NULL, "menu text carries the site name");
-		check_int(it[5].row, 2 + 5 / STATION_PER_LINE, "row follows station index");
-		check_int(it[5].col, 5 + (5 % STATION_PER_LINE) * 20, "column follows station index");
+		check_int(it[0].row, 4, "first station row starts under the top rule");
+		check_int(it[5].row, 4 + 5 / STATION_PER_LINE, "row follows station index");
+		check_int(it[5].col, 5 + (5 % STATION_PER_LINE) * STATION_COL_SPACING,
+				  "column follows station index");
 		check_str(it[6].name, "G", "seventh hot key is G");
 	}
 
@@ -899,8 +925,12 @@ static void test_bbsnet_conf(void)
 	if (pm != NULL && it != NULL)
 	{
 		check_int(pm->item_count, MAXSTATION, "menu item count is capped");
-		check_str(it[26].name, "a", "hot key case flips after the first half");
-		check_str(it[MAXSTATION - 1].name, "z", "last hot key is z");
+		check_str(it[25].name, "Z", "the 26th hot key is Z");
+		check_str(it[26].name, "a", "hot key case flips after the uppercase stations");
+		check_str(it[MAXSTATION - 1].name, "s", "last hot key is s");
+		check_int(it[MAXSTATION - 1].row, 4 + (MAXSTATION - 1) / STATION_PER_LINE,
+				  "all stations fit in three columns above the bottom frame");
+		check_true(it[MAXSTATION - 1].row <= 18, "the last station row stays above the bottom rule");
 	}
 	unload_bbsnet_conf();
 	check_true(bbsnet_menu.menu_count == 0 && bbsnet_menu.p_menu_pool == NULL &&
@@ -945,9 +975,13 @@ static void test_bbsnet_display(void)
 	bbsnet_menu.menu_item_pos[0] = 1;
 	record_reset();
 	bbsnet_refresh();
-	check_int(record_count, 38, "refresh draws the full frame");
+	check_int(record_count, 33, "refresh draws the full frame");
 	check_str(record[0], " ------------------------------------------------------------------------------ ", "frame top rule");
-	check_str(record[37], " [\033[1;32mCtrl+C\033[m]退出", "frame exit hint");
+	check_str(record[32], " ------------------------------------------------------------------------------ ", "frame bottom rule");
+	check_str(top_left, "站点穿梭", "title bar names the site hopper");
+	check_str(top_center, "Test BBS", "title bar carries the BBS name");
+	check_int(show_bottom_calls, 1, "refresh fills the bottom status row");
+	check_str(bottom_msg, " [\033[1;32mCtrl-C \033[33m退出]", "status bar carries the exit hint");
 
 	record_reset();
 	bbsnet_selchange();
@@ -960,6 +994,8 @@ static void test_bbsnet_display(void)
 			   "address line carries host, port and charset");
 	check_str(record[1], "|", "selection line closes with the border");
 	check_str(record[3], "|", "address line closes with the border");
+	check_int(cursor_row, 5, "cursor parks on the selected station row");
+	check_int(cursor_col, 1, "cursor parks inside Cterm's menu column range");
 
 	unload_bbsnet_conf();
 }
