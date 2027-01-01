@@ -62,6 +62,7 @@ int list_section(void *param) { return stub_handler(param); }
 int list_section_group(void *param) { return stub_handler(param); }
 int list_section_all(void *param) { return stub_handler(param); }
 int list_section_favor(void *param) { return stub_handler(param); }
+int list_ex_section_group(void *param) { return stub_handler(param); }
 int feature_unavailable(void *param) { return stub_handler(param); }
 int exec_mbem(void *param) { return stub_handler(param); }
 int exit_bbs(void *param) { return stub_handler(param); }
@@ -133,6 +134,8 @@ static void test_lookup(void)
 			  "\"LIST_SECTION_ALL\" maps to list_section_all");
 	check_ptr(get_cmd_handler("LIST_SECTION_FAVOR"), (bbs_cmd_handler)list_section_favor,
 			  "\"LIST_SECTION_FAVOR\" maps to list_section_favor");
+	check_ptr(get_cmd_handler("LIST_EX_SECTION_GROUP"), (bbs_cmd_handler)list_ex_section_group,
+			  "\"LIST_EX_SECTION_GROUP\" maps to list_ex_section_group");
 	check_ptr(get_cmd_handler("UNAVAILABLE"), (bbs_cmd_handler)feature_unavailable,
 			  "\"UNAVAILABLE\" maps to feature_unavailable");
 	check_ptr(get_cmd_handler("RunMBEM"), (bbs_cmd_handler)exec_mbem, "\"RunMBEM\" maps to exec_mbem");

@@ -21,6 +21,7 @@ static const BBS_CMD bbs_cmd_list[] = {
 	{"LIST_SECTION_GROUP", list_section_group},
 	{"LIST_SECTION_ALL", list_section_all},
 	{"LIST_SECTION_FAVOR", list_section_favor},
+	{"LIST_EX_SECTION_GROUP", list_ex_section_group},
 	{"UNAVAILABLE", feature_unavailable},
 	{"RunMBEM", exec_mbem},
 	{"EXITBBS", exit_bbs},

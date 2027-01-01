@@ -21,6 +21,7 @@ extern int section_list_search(void);
 extern int section_list_group_display(void);
 extern int section_list_all_display(void);
 extern int section_list_favor_display(void);
+extern int section_list_ex_group_display(void);
 
 extern int section_list_ex_dir_display(SECTION_LIST *p_section);
 

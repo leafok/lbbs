@@ -3223,6 +3223,17 @@ static void board_fixture_reset(void)
 					   P_ADMIN_S);
 	board_fixture_fill(&board_pool.sections[4], 50, 1, 5, 0, "Disabled", "Disabled Desc", "", 99,
 					   P_GUEST);
+
+	board_pool.sections[0].ex_article_count = 5;
+	board_pool.sections[0].ex_menu_tm = 1700000000;
+	board_pool.sections[1].ex_article_count = 0;
+	board_pool.sections[1].ex_menu_tm = 1700000000;
+	board_pool.sections[2].ex_article_count = 4;
+	board_pool.sections[2].ex_menu_tm = 1700000000;
+	board_pool.sections[3].ex_article_count = 3;
+	board_pool.sections[3].ex_menu_tm = 1700000000;
+	board_pool.sections[4].ex_article_count = 9;
+	board_pool.sections[4].ex_menu_tm = 1700000000;
 }
 
 static void test_native_board_list(void)
@@ -3632,6 +3643,225 @@ static void path_stubs_set(void)
 	snprintf(VAR_SECTION_AID_LOC_DIR, FILE_PATH_LEN, "var/section_aid_loc");
 }
 
+static void test_native_ex_section_lists(void)
+{
+	const int k_esc[] = {KEY_ESC};
+	time_t ex_tm = 1700000000;
+	struct tm tm_ex;
+	char expected_date[16];
+	const char *row_text;
+	int i;
+
+	printf("Testing #14: native excerption announcement lists ...\n");
+	localtime_r(&ex_tm, &tm_ex);
+	strftime(expected_date, sizeof(expected_date), "%Y.%m.%d", &tm_ex);
+
+	// Excerption announcement uses the same visibility rules as discussion boards.
+	board_fixture_reset();
+	set_select_keys(k_esc, 1);
+	check_int(section_list_ex_group_display(), 0, "ex group list exits on ESC");
+	check_str(top_left, "精华公布栏", "ex group list uses the legacy title");
+	check_contains(out_buf, "版块数量", "ex group list draws the group header");
+	row_text = drawn_rows[4] + 3;
+	check_str(row_text, "     2 ＋  catA                            [Cat A]",
+			  "ex group list counts readable sections including zero ex article sections");
+	row_text = drawn_rows[5] + 3;
+	check_str(row_text, "     1 ＋  catB                            [Cat B]",
+			  "ex group list keeps section order");
+	check_int(strstr(out_buf, "catC") == NULL, 1, "ex group list hides unreadable categories");
+	check_int(drawn_rows[4][0], '>', "ex group list carries the cursor");
+
+	board_fixture_reset();
+	BBS_priv.level = P_ADMIN_S;
+	set_select_keys(k_esc, 1);
+	section_list_ex_group_display();
+	check_contains(out_buf, "catC", "admin sees privileged section category with ex articles");
+
+	board_fixture_reset();
+	section_list_ex_class_display(3, "Cat C");
+	check_int(press_count == 1 && strstr(out_buf, "没有可选项") != NULL, 1,
+			  "unreadable ex section list shows the empty notice");
+
+	board_fixture_reset();
+	BBS_priv.level = P_ADMIN_S;
+	{
+		int ks[] = {KEY_ESC};
+
+		set_select_keys(ks, 1);
+		section_list_ex_class_display(3, "Cat C");
+	}
+	check_contains(out_buf, "Hidden", "admin can open privileged ex section list");
+
+	// Ex section list uses the ex count/date row format and keeps zero-count sections.
+	board_fixture_reset();
+	board_pool.sections[1].ex_menu_tm = 0;
+	set_select_keys(k_esc, 1);
+	section_list_ex_class_display(1, "Cat A");
+	check_str(top_left, "精华区 > Cat A", "ex board list uses the announce title");
+	check_contains(out_buf, "更新时间", "ex board list uses the update-time header");
+	row_text = drawn_rows[4] + 3;
+	check_contains(row_text, "4 ＋  Zero", "ex board row shows the ex article count");
+	check_contains(row_text, expected_date, "ex board row shows the ex menu date");
+	row_text = drawn_rows[5] + 3;
+	check_contains(row_text, "0 ＋  Alpha", "ex board row keeps sections with zero ex articles");
+	check_int(strstr(out_buf, "Alpha") != NULL, 1, "zero ex article section remains visible");
+
+	// Selecting a section opens its ex directory; a closed directory shows the notice.
+	board_fixture_reset();
+	section_find_result = &fake_section;
+	fake_section.sid = 30;
+	fake_section.ex_menu_tm = 0;
+	{
+		int ks[] = {KEY_DOWN, CR, CR, KEY_ESC, KEY_ESC};
+
+		set_select_keys(ks, 5);
+		check_int(section_list_ex_group_display(), 0, "ex group opens class and ex directory");
+	}
+	check_contains(out_buf, "该版块精华区未开放", "closed ex directory shows the existing notice");
+	check_int(press_count == 1, 1, "closed ex directory waits for a key");
+
+	// Inline search uses the native category search behavior.
+	board_fixture_reset();
+	{
+		int ks[] = {'/', 'c', 'a', 't', 'a', CR};
+
+		set_select_keys(ks, 6);
+		check_int(section_list_ex_group_display(), 0, "ex group inline search opens a matched category");
+	}
+	check_contains(out_buf, "Zero", "ex group search opens the ex board list");
+
+	// Section-level S_LIST controls both normal and excerption lists.
+	board_fixture_reset();
+	setpriv(&BBS_priv, 20, S_NONE, 0);
+	set_select_keys(k_esc, 1);
+	section_list_group_display();
+	check_int(drawn_rows[4][0] == '>' && strstr(drawn_rows[4] + 3, "catA") != NULL, 1,
+			  "category list still shows category with remaining readable section");
+	check_contains(drawn_rows[4] + 3, " 1 ＋  catA", "category count excludes section without S_LIST");
+	board_fixture_reset();
+	setpriv(&BBS_priv, 20, S_NONE, 0);
+	section_list_class_display(1, "Cat A");
+	check_contains(out_buf, "Zero", "board list keeps section with S_LIST");
+	check_int(strstr(out_buf, "Alpha") == NULL, 1, "board list hides section without S_LIST");
+
+	board_fixture_reset();
+	setpriv(&BBS_priv, 30, S_NONE, 0);
+	setpriv(&BBS_priv, 20, S_NONE, 0);
+	set_select_keys(k_esc, 1);
+	section_list_ex_group_display();
+	check_int(strstr(out_buf, "catA") == NULL, 1, "ex group list hides category with all section S_LIST revoked");
+	board_fixture_reset();
+	setpriv(&BBS_priv, 30, S_NONE, 0);
+	section_list_ex_class_display(1, "Cat A");
+	check_contains(out_buf, "Alpha", "ex board list keeps readable zero-count section after S_LIST revoke");
+	check_int(strstr(out_buf, "Zero") == NULL, 1, "ex board list hides zero ex section without S_LIST");
+
+	// Missing global S_LIST hides both categories and sections.
+	board_fixture_reset();
+	setpriv(&BBS_priv, 0, S_POST, 0);
+	set_select_keys(k_esc, 1);
+	check_int(section_list_ex_group_display(), 0, "ex group list requires S_LIST");
+	check_int(press_count == 1 && strstr(out_buf, "没有可选项") != NULL, 1,
+			  "ex group list without S_LIST shows the empty notice");
+
+	board_fixture_reset();
+	setpriv(&BBS_priv, 0, S_POST, 0);
+	section_list_ex_class_display(1, "Cat A");
+	check_int(press_count == 1 && strstr(out_buf, "没有可选项") != NULL, 1,
+			  "ex board list without S_LIST shows the empty notice");
+
+	// Ex group and board lists reuse native navigation/help/top10/resize handlers.
+	board_fixture_reset();
+	{
+		int ks[] = {'H', KEY_ESC};
+
+		set_select_keys(ks, 2);
+		check_int(section_list_ex_group_display(), 0, "ex group list supports Top10");
+	}
+	check_int(show_top10_count == 1, 1, "H opens Top10 from ex group list");
+
+	board_fixture_reset();
+	{
+		int ks[] = {KEY_PGDN, KEY_ESC};
+
+		list_rows = 1;
+		set_select_keys(ks, 2);
+		check_int(section_list_ex_group_display(), 0, "ex group list pages through categories");
+	}
+	check_contains(drawn_rows[4] + 3, "catB", "ex group page shows the next category page");
+
+	board_fixture_reset();
+	board_pool.sections[1].ex_article_count = 2;
+	{
+		int ks[] = {KEY_PGDN, KEY_ESC};
+
+		list_rows = 1;
+		set_select_keys(ks, 2);
+		section_list_ex_class_display(1, "Cat A");
+	}
+	check_contains(drawn_rows[4] + 3, "Alpha", "ex board list pages through sections");
+
+	board_fixture_reset();
+	{
+		int ks[] = {'h', KEY_ESC};
+
+		set_select_keys(ks, 2);
+		section_list_ex_class_display(1, "Cat A");
+	}
+	check_int(display_file_count == 1 && strcmp(file_last, DATA_ARTICLE_HELP) == 0, 1,
+			  "ex board list opens help");
+
+	board_fixture_reset();
+	{
+		int ks[] = {'H', KEY_ESC};
+
+		set_select_keys(ks, 2);
+		section_list_ex_class_display(1, "Cat A");
+	}
+	check_int(show_top10_count == 1, 1, "ex board list opens Top10");
+
+	board_fixture_reset();
+	{
+		int ks[] = {KEY_RESIZE, KEY_ESC};
+
+		set_select_keys(ks, 2);
+		section_list_ex_class_display(1, "Cat A");
+	}
+	check_int(wait_min_size_count == 1, 1, "ex board list handles resize");
+
+	board_fixture_reset();
+	board_pool.sections[1].ex_article_count = 2;
+	section_find_result = &fake_section;
+	fake_section.sid = 20;
+	fake_section.ex_menu_tm = 0;
+	{
+		int ks[] = {'/', 'a', 'l', CR};
+
+		set_select_keys(ks, 4);
+		section_list_ex_class_display(1, "Cat A");
+	}
+	check_str(last_section_find_name, "Alpha", "ex board inline search opens the matched section");
+	check_contains(out_buf, "该版块精华区未开放", "matched ex section opens its directory");
+
+	// Zero ex article counts do not hide readable sections/categories.
+	board_fixture_reset();
+	for (i = 0; i < 5; i++)
+	{
+		board_pool.sections[i].ex_article_count = 0;
+	}
+	set_select_keys(k_esc, 1);
+	check_int(section_list_ex_group_display(), 0, "zero-count ex group list still renders");
+	check_contains(out_buf, "catA", "ex group list shows readable categories with zero ex articles");
+	board_fixture_reset();
+	for (i = 0; i < 5; i++)
+	{
+		board_pool.sections[i].ex_article_count = 0;
+	}
+	set_select_keys(k_esc, 1);
+	section_list_ex_class_display(1, "Cat A");
+	check_contains(out_buf, "Zero", "ex board list shows zero-count sections");
+}
+
 int main(int argc, char *argv[])
 {
 	(void)argc;
@@ -3666,6 +3896,7 @@ int main(int argc, char *argv[])
 	test_gbk_middle_dot_alignment();
 	test_section_search();
 	test_native_board_list();
+	test_native_ex_section_lists();
 
 	if (failed_count > 0)
 	{

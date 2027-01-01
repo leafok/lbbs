@@ -85,6 +85,20 @@ int feature_unavailable(void *param)
 	return REDRAW;
 }
 
+int list_ex_section_group(void *param)
+{
+	(void)param;
+
+	if (!bbs_backend_feature_available(BBS_BACKEND_FEATURE_EXCERPTION))
+	{
+		return feature_unavailable(NULL);
+	}
+
+	section_list_ex_group_display();
+
+	return REDRAW;
+}
+
 typedef union exec_handler_t
 {
 	void *p;

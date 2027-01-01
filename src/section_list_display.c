@@ -1990,6 +1990,7 @@ enum _section_board_filter_t
 	SECTION_BOARD_FILTER_ALL,
 	SECTION_BOARD_FILTER_CLASS,
 	SECTION_BOARD_FILTER_FAVOR,
+	SECTION_BOARD_FILTER_EX_CLASS,
 };
 
 typedef struct _section_board_entry_t
@@ -2004,6 +2005,8 @@ typedef struct _section_board_entry_t
 	char sname[BBS_section_name_max_len + 1];
 	char stitle[BBS_section_title_max_len + 1];
 	char master_list[(BBS_username_max_len + 1) * 3 + 1];
+	int32_t ex_article_count;
+	time_t ex_menu_tm;
 } SECTION_BOARD_ENTRY;
 
 typedef struct _section_group_entry_t
@@ -2027,6 +2030,8 @@ static const char SECTION_GROUP_HEADER[] =
 
 static const char SECTION_BOARD_HEADER[] =
 	"\033[44;37m    \033[1;37m文章数量  版块名称              栏  目    中  文  叙  述        版  主      \033[m";
+static const char SECTION_EX_BOARD_HEADER[] =
+	"\033[44;37m    \033[1;37m文章数量  版块名称              栏  目    中  文  叙  述        更新时间    \033[m";
 
 static int section_board_group_visible(void)
 {
@@ -2036,6 +2041,7 @@ static int section_board_group_visible(void)
 static int section_board_entry_visible(const SECTION_BOARD_ENTRY *p_entry)
 {
 	return (checkpriv(&BBS_priv, 0, S_LIST) != 0 &&
+			checkpriv(&BBS_priv, p_entry->sid, S_LIST) != 0 &&
 			checklevel2(&BBS_priv, p_entry->read_user_level) != 0);
 }
 
@@ -2111,7 +2117,8 @@ static int section_board_snapshot(SECTION_BOARD_ENTRY entries[], int max_entries
 
 		include = 0;
 		if (p_section->enable &&
-			(mode != SECTION_BOARD_FILTER_CLASS || p_section->class_id == class_id))
+			((mode != SECTION_BOARD_FILTER_CLASS && mode != SECTION_BOARD_FILTER_EX_CLASS) ||
+			 p_section->class_id == class_id))
 		{
 			memset(&entry, 0, sizeof(entry));
 			entry.sid = p_section->sid;
@@ -2125,6 +2132,8 @@ static int section_board_snapshot(SECTION_BOARD_ENTRY entries[], int max_entries
 			entry.sname[sizeof(entry.sname) - 1] = '\0';
 			entry.stitle[sizeof(entry.stitle) - 1] = '\0';
 			entry.master_list[sizeof(entry.master_list) - 1] = '\0';
+			entry.ex_article_count = p_section->ex_article_count;
+			entry.ex_menu_tm = p_section->ex_menu_tm;
 			p_class = section_class_find_by_id(p_section->class_id);
 			if (p_class != NULL)
 			{
@@ -2152,7 +2161,8 @@ static int section_board_snapshot(SECTION_BOARD_ENTRY entries[], int max_entries
 		{
 			continue;
 		}
-		if (mode == SECTION_BOARD_FILTER_CLASS || mode == SECTION_BOARD_FILTER_ALL)
+		if (mode == SECTION_BOARD_FILTER_CLASS || mode == SECTION_BOARD_FILTER_ALL ||
+			mode == SECTION_BOARD_FILTER_EX_CLASS)
 		{
 			if (!section_board_entry_visible(&entry))
 			{
@@ -2245,9 +2255,17 @@ static int section_board_group_snapshot(SECTION_GROUP_ENTRY groups[], int max_gr
 			ret = -2;
 			break;
 		}
-		class_id = (p_section->enable && checklevel2(&BBS_priv, p_section->read_user_level))
-					   ? p_section->class_id
-					   : -1;
+		if (p_section->enable &&
+			section_board_group_visible() &&
+			checkpriv(&BBS_priv, p_section->sid, S_LIST) &&
+			checklevel2(&BBS_priv, p_section->read_user_level))
+		{
+			class_id = p_section->class_id;
+		}
+		else
+		{
+			class_id = -1;
+		}
 		if (section_list_rd_unlock(p_section) < 0)
 		{
 			log_error("section_list_rd_unlock(sid=%d) error", p_section->sid);
@@ -2355,6 +2373,36 @@ static void section_board_format_entry(char *buf, size_t buf_size, const SECTION
 			 (master_len > 0 ? master_list : "诚征版主中"));
 }
 
+static void section_board_format_ex_entry(char *buf, size_t buf_size, const SECTION_BOARD_ENTRY *p_entry)
+{
+	char date_str[16] = "";
+	struct tm tm_ex;
+	int sname_len;
+	int class_title_width;
+	int stitle_width;
+
+	if (p_entry->ex_menu_tm > 0 && localtime_r(&p_entry->ex_menu_tm, &tm_ex) != NULL)
+	{
+		strftime(date_str, sizeof(date_str), "%Y.%m.%d", &tm_ex);
+	}
+
+	sname_len = (int)strlen(p_entry->sname);
+	class_title_width = str_length_mode(p_entry->class_title, 1, STR_WIDTH_MODE_WIDEST);
+	stitle_width = str_length_mode(p_entry->stitle, 1, STR_WIDTH_MODE_WIDEST);
+
+	snprintf(buf, buf_size, "%6d ＋  %s%*s[%s]%*s%s%*s%s",
+			 (int)p_entry->ex_article_count,
+			 p_entry->sname,
+			 MAX(0, 20 - sname_len), "",
+			 p_entry->class_title,
+			 MAX(0, 10 - class_title_width), "",
+			 p_entry->stitle,
+			 MAX(0, 22 - stitle_width), "",
+			 date_str);
+}
+
+typedef void (*section_board_format_entry_fn)(char *buf, size_t buf_size, const SECTION_BOARD_ENTRY *p_entry);
+
 static void section_board_draw_row(int row, char *text)
 {
 	int eol = 0;
@@ -2394,7 +2442,8 @@ static void section_board_draw_groups(const SECTION_GROUP_ENTRY groups[], int gr
 	}
 }
 
-static void section_board_draw_entries(const SECTION_BOARD_ENTRY entries[], int entry_count, int item_pos)
+static void section_board_draw_entries(const SECTION_BOARD_ENTRY entries[], int entry_count, int item_pos,
+									   section_board_format_entry_fn format_entry)
 {
 	char text[LINE_BUFFER_LEN];
 	int page_size = MAX(1, screen_list_rows());
@@ -2405,7 +2454,7 @@ static void section_board_draw_entries(const SECTION_BOARD_ENTRY entries[], int 
 	clrline(4, 3 + page_size);
 	for (i = page_start; i < page_end; i++)
 	{
-		section_board_format_entry(text, sizeof(text), &entries[i]);
+		format_entry(text, sizeof(text), &entries[i]);
 		section_board_draw_row(4 + (i - page_start), text);
 	}
 	if (entry_count > 0)
@@ -2423,6 +2472,17 @@ static void section_board_draw_screen(const char *title, int group_view)
 	prints("%s", SECTION_BOARD_HINT);
 	moveto(3, 0);
 	prints("%s", group_view ? SECTION_GROUP_HEADER : SECTION_BOARD_HEADER);
+	show_bottom("");
+}
+
+static void section_ex_board_draw_screen(const char *title)
+{
+	clearscr();
+	show_top(title, BBS_name, "");
+	moveto(2, 0);
+	prints("%s", SECTION_BOARD_HINT);
+	moveto(3, 0);
+	prints("%s", SECTION_EX_BOARD_HEADER);
 	show_bottom("");
 }
 
@@ -2485,6 +2545,7 @@ typedef struct _section_board_search_ctx_t
 	int entry_count;
 	int base_item_pos;
 	SECTION_BOARD_ENTRY *p_matches;
+	section_board_format_entry_fn format_entry;
 	char sname[BBS_section_name_max_len + 1];
 	int selected;
 } SECTION_BOARD_SEARCH_CTX;
@@ -2521,7 +2582,8 @@ static int section_board_search_input_handler(char *buffer, int key, void *p_ctx
 
 	if (buffer[0] == '\0')
 	{
-		section_board_draw_entries(p_search->entries, p_search->entry_count, p_search->base_item_pos);
+		section_board_draw_entries(p_search->entries, p_search->entry_count, p_search->base_item_pos,
+								   p_search->format_entry);
 	}
 	else
 	{
@@ -2541,13 +2603,13 @@ static int section_board_search_input_handler(char *buffer, int key, void *p_ctx
 
 		if (!valid)
 		{
-			section_board_draw_entries(p_search->p_matches, 0, 0);
+			section_board_draw_entries(p_search->p_matches, 0, 0, p_search->format_entry);
 		}
 		else
 		{
 			match_count = section_board_filter_entries(p_search->entries, p_search->entry_count,
 													   buffer, p_search->p_matches);
-			section_board_draw_entries(p_search->p_matches, match_count, 0);
+			section_board_draw_entries(p_search->p_matches, match_count, 0, p_search->format_entry);
 
 			if (key == CR && match_count > 0)
 			{
@@ -2566,7 +2628,8 @@ static int section_board_search_input_handler(char *buffer, int key, void *p_ctx
 }
 
 static int section_board_inline_search(const SECTION_BOARD_ENTRY entries[], int entry_count,
-									   int base_item_pos, char *p_sname, size_t sname_size)
+									   int base_item_pos, section_board_format_entry_fn format_entry,
+									   char *p_sname, size_t sname_size)
 {
 	SECTION_BOARD_ENTRY matches[BBS_max_section];
 	SECTION_BOARD_SEARCH_CTX search_ctx;
@@ -2585,6 +2648,7 @@ static int section_board_inline_search(const SECTION_BOARD_ENTRY entries[], int 
 	search_ctx.entry_count = entry_count;
 	search_ctx.base_item_pos = base_item_pos;
 	search_ctx.p_matches = matches;
+	search_ctx.format_entry = format_entry;
 
 	moveto(2, 0);
 	clrtoeol();
@@ -2607,10 +2671,14 @@ static int section_board_inline_search(const SECTION_BOARD_ENTRY entries[], int 
 	return 0;
 }
 
+static void section_list_ex_open_section(const char *sname);
+
 static void section_list_board_display(int mode, int32_t class_id, const char *title)
 {
 	SECTION_BOARD_ENTRY entries[BBS_max_section];
 	char sname[BBS_section_name_max_len + 1];
+	int is_ex = (mode == SECTION_BOARD_FILTER_EX_CLASS);
+	section_board_format_entry_fn format_entry = (is_ex ? section_board_format_ex_entry : section_board_format_entry);
 	int item_pos = 0;
 	int entry_count = 0;
 	int full_redraw = 1;
@@ -2643,10 +2711,17 @@ static void section_list_board_display(int mode, int32_t class_id, const char *t
 
 			if (full_redraw)
 			{
-				section_board_draw_screen(title, 0);
+				if (is_ex)
+				{
+					section_ex_board_draw_screen(title);
+				}
+				else
+				{
+					section_board_draw_screen(title, 0);
+				}
 				full_redraw = 0;
 			}
-			section_board_draw_entries(entries, entry_count, item_pos);
+			section_board_draw_entries(entries, entry_count, item_pos, format_entry);
 			iflush();
 			need_redraw = 0;
 		}
@@ -2679,7 +2754,11 @@ static void section_list_board_display(int mode, int32_t class_id, const char *t
 		case KEY_RIGHT:
 		case 'r':
 			snprintf(sname, sizeof(sname), "%s", entries[item_pos].sname);
-			if (section_list_display(sname, 0) < 0)
+			if (is_ex)
+			{
+				section_list_ex_open_section(sname);
+			}
+			else if (section_list_display(sname, 0) < 0)
 			{
 				log_error("section_list_display(%s) error", sname);
 			}
@@ -2689,14 +2768,19 @@ static void section_list_board_display(int mode, int32_t class_id, const char *t
 		{
 			int search_ret;
 
-			search_ret = section_board_inline_search(entries, entry_count, item_pos, sname, sizeof(sname));
+			search_ret = section_board_inline_search(entries, entry_count, item_pos,
+													 format_entry, sname, sizeof(sname));
 			if (search_ret < 0)
 			{
 				return;
 			}
 			if (search_ret > 0)
 			{
-				if (section_list_display(sname, 0) < 0)
+				if (is_ex)
+				{
+					section_list_ex_open_section(sname);
+				}
+				else if (section_list_display(sname, 0) < 0)
 				{
 					log_error("section_list_display(%s) error", sname);
 				}
@@ -2900,7 +2984,32 @@ static int section_group_inline_search(const SECTION_GROUP_ENTRY groups[], int g
 	return 0;
 }
 
-int section_list_group_display(void)
+static void section_list_ex_open_section(const char *sname)
+{
+	SECTION_LIST *p_section;
+
+	p_section = section_list_find_by_name(sname);
+	if (p_section == NULL)
+	{
+		log_error("Section %s not found", sname != NULL ? sname : "");
+		return;
+	}
+
+	if (section_list_ex_dir_display(p_section) < 0)
+	{
+		log_error("section_list_ex_dir_display(sid=%d) error", p_section->sid);
+	}
+}
+
+static void section_list_ex_class_display(int32_t class_id, const char *class_title)
+{
+	char title[BBS_section_class_title_max_len + 16];
+
+	snprintf(title, sizeof(title), "精华区 > %s", class_title != NULL ? class_title : "");
+	section_list_board_display(SECTION_BOARD_FILTER_EX_CLASS, class_id, title);
+}
+
+static int section_list_group_display_mode(int ex_only)
 {
 	// One group per class-table slot; classes beyond BBS_max_class cannot be synced
 	SECTION_GROUP_ENTRY groups[BBS_max_class];
@@ -2941,7 +3050,7 @@ int section_list_group_display(void)
 
 			if (full_redraw)
 			{
-				section_board_draw_screen("[栏目列表]", 1);
+				section_board_draw_screen(ex_only ? "精华公布栏" : "[栏目列表]", 1);
 				full_redraw = 0;
 			}
 			section_board_draw_groups(groups, group_count, item_pos);
@@ -2977,7 +3086,14 @@ int section_list_group_display(void)
 		case KEY_RIGHT:
 		case 'r':
 			snprintf(class_title, sizeof(class_title), "%s", groups[item_pos].class_title);
-			section_list_class_display(groups[item_pos].class_id, class_title);
+			if (ex_only)
+			{
+				section_list_ex_class_display(groups[item_pos].class_id, class_title);
+			}
+			else
+			{
+				section_list_class_display(groups[item_pos].class_id, class_title);
+			}
 			full_redraw = 1;
 			break;
 		case '/':
@@ -2994,7 +3110,14 @@ int section_list_group_display(void)
 			}
 			if (search_ret > 0)
 			{
-				section_list_class_display(class_id, search_title);
+				if (ex_only)
+				{
+					section_list_ex_class_display(class_id, search_title);
+				}
+				else
+				{
+					section_list_class_display(class_id, search_title);
+				}
 			}
 			full_redraw = 1;
 		}
@@ -3039,6 +3162,16 @@ int section_list_group_display(void)
 	}
 
 	return 0;
+}
+
+int section_list_group_display(void)
+{
+	return section_list_group_display_mode(0);
+}
+
+int section_list_ex_group_display(void)
+{
+	return section_list_group_display_mode(1);
 }
 
 static MENU *section_list_ex_current_menu(MENU_SET *p_menu_set)
