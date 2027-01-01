@@ -3129,8 +3129,10 @@ static void test_native_board_list(void)
 	row_text = drawn_rows[5] + 3;
 	check_str(row_text, "     2 ＋  catA                            [Cat A]",
 			  "second group counts the enabled sections of its class");
-	check_int(drawn_rows[4][1], '>', "first group row carries the cursor");
-	check_int(drawn_rows[5][1], ' ', "unselected group rows have no cursor");
+	check_int(drawn_rows[4][0], '>', "first group row carries the cursor");
+	check_int(drawn_rows[5][0], ' ', "unselected group rows have no cursor");
+	check_int(draw_row, 4, "group list leaves the cursor on the selected row");
+	check_int(draw_col, 1, "group list leaves the cursor within the first columns");
 	check_int(section_rd_lock_calls, 5, "group snapshot reads every section once");
 	check_int(section_rd_unlock_calls, 5, "group snapshot releases every section");
 	check_int(section_global_rd_lock_calls, 1, "snapshot takes the global read lock once");
@@ -3157,6 +3159,8 @@ static void test_native_board_list(void)
 	check_contains(out_buf, "Alpha", "class screen lists its second sorted section");
 	check_int(strstr(out_buf, "sBeta") == NULL, 1, "class screen hides other classes");
 	check_str(top_left, "[栏目列表]", "returning from a class redraws the group list");
+	check_int(draw_row, 5, "the group cursor follows the selected row");
+	check_int(draw_col, 1, "the group cursor stays within the first columns");
 
 	// A class with only unreadable sections shows the empty notice and stays in the group list
 	board_fixture_reset();
@@ -3185,7 +3189,9 @@ static void test_native_board_list(void)
 	check_contains(row_text, "modB1", "the highest-ranked master is shown");
 	check_int(strstr(row_text, "modB2") == NULL, 1, "only the first master is shown to keep the row width");
 	check_contains(row_text, "Beta Desc", "third board row carries its description");
-	check_int(drawn_rows[4][1], '>', "first all-boards row carries the cursor");
+	check_int(drawn_rows[4][0], '>', "first all-boards row carries the cursor");
+	check_int(draw_row, 4, "all-boards list leaves the cursor on the selected row");
+	check_int(draw_col, 1, "all-boards list leaves the cursor within the first columns");
 	check_int(strstr(out_buf, "Hidden") == NULL, 1, "unreadable sections are hidden in the all-boards list");
 	check_int(strstr(out_buf, "Disabled") == NULL, 1, "disabled sections are hidden in the all-boards list");
 
@@ -3206,7 +3212,9 @@ static void test_native_board_list(void)
 	check_str(top_left, "[版块收藏]", "favorite boards list uses the existing title");
 	row_text = drawn_rows[4] + 3;
 	check_contains(row_text, "sBeta", "favorite filter selects only the allowed section");
-	check_int(drawn_rows[4][1], '>', "favorite row carries the cursor");
+	check_int(drawn_rows[4][0], '>', "favorite row carries the cursor");
+	check_int(draw_row, 4, "favorite list leaves the cursor on the selected row");
+	check_int(draw_col, 1, "favorite list leaves the cursor within the first columns");
 	check_int(strstr(out_buf, "Alpha") == NULL, 1, "favorite list hides non-favorites");
 	check_int(favor_filter_calls, 4, "favorite filter is called for every enabled section");
 	check_int(favor_filter_seen_count, 4, "favorite filter argument history recorded");
@@ -3251,8 +3259,8 @@ static void test_native_board_list(void)
 	set_select_keys(k_lower_s_esc, 2);
 	section_list_all_display();
 	check_int(get_data_queue_pos, 1, "lowercase s opens the section search prompt");
-	check_int(drawn_rows[4][1], '>', "lowercase s search cancel restores the cursor");
-	check_int(drawn_rows[6][1], ' ', "lowercase s no longer jumps by initial");
+	check_int(drawn_rows[4][0], '>', "lowercase s search cancel restores the cursor");
+	check_int(drawn_rows[6][0], ' ', "lowercase s no longer jumps by initial");
 
 	board_fixture_reset();
 	queue_search_data("");
@@ -3264,7 +3272,7 @@ static void test_native_board_list(void)
 	set_select_keys(k_ctrl_s_esc, 2);
 	section_list_all_display();
 	check_int(get_data_queue_pos, 0, "Ctrl-S no longer opens the section search prompt");
-	check_int(drawn_rows[4][1], '>', "Ctrl-S leaves the cursor on the current row");
+	check_int(drawn_rows[4][0], '>', "Ctrl-S leaves the cursor on the current row");
 
 	// KBS keys e/r exit and open boards
 	board_fixture_reset();

@@ -2346,7 +2346,7 @@ static void section_board_format_entry(char *buf, size_t buf_size, const SECTION
 			 (master_len > 0 ? master_list : "诚征版主中"));
 }
 
-static void section_board_draw_row(int row, int selected, char *text)
+static void section_board_draw_row(int row, char *text)
 {
 	int eol = 0;
 	int display_len = 0;
@@ -2358,8 +2358,8 @@ static void section_board_draw_row(int row, int selected, char *text)
 		text[len] = '\0';
 	}
 
-	moveto(row, 2);
-	outc(selected ? '>' : ' ');
+	moveto(row, 1);
+	outc(' ');
 	moveto(row, 4);
 	prints("%s", text);
 }
@@ -2376,8 +2376,10 @@ static void section_board_draw_groups(const SECTION_GROUP_ENTRY groups[], int gr
 	for (i = page_start; i < page_end; i++)
 	{
 		section_board_format_group(text, sizeof(text), &groups[i]);
-		section_board_draw_row(4 + (i - page_start), i == item_pos, text);
+		section_board_draw_row(4 + (i - page_start), text);
 	}
+	moveto(4 + (item_pos - page_start), 1);
+	outc('>');
 }
 
 static void section_board_draw_entries(const SECTION_BOARD_ENTRY entries[], int entry_count, int item_pos)
@@ -2392,8 +2394,10 @@ static void section_board_draw_entries(const SECTION_BOARD_ENTRY entries[], int 
 	for (i = page_start; i < page_end; i++)
 	{
 		section_board_format_entry(text, sizeof(text), &entries[i]);
-		section_board_draw_row(4 + (i - page_start), i == item_pos, text);
+		section_board_draw_row(4 + (i - page_start), text);
 	}
+	moveto(4 + (item_pos - page_start), 1);
+	outc('>');
 }
 
 static void section_board_draw_screen(const char *title, int group_view)
