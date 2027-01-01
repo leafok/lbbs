@@ -855,6 +855,16 @@ int display_data_ex(const void *p_data, long display_line_total, const long *p_l
 					}
 				}
 
+				// Cterm's article pager mouse sends Ctrl-F/Ctrl-B for page down/up
+				if (ch == Ctrl('F'))
+				{
+					ch = KEY_PGDN;
+				}
+				else if (ch == Ctrl('B'))
+				{
+					ch = KEY_PGUP;
+				}
+
 				// extended key handler
 				if (key_handler(&ch, &ctx) != 0)
 				{

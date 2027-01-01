@@ -593,6 +593,7 @@ static enum select_cmd_t section_list_select(int total_page, int item_count, int
 
 static int display_article_nav_key(int *p_key, const DISPLAY_CTX *p_ctx, int topic_view)
 {
+	// 'l'/'n' are what Cterm's mouse sends for the previous/next article areas
 	switch (*p_key)
 	{
 	case KEY_UP:
@@ -605,6 +606,7 @@ static int display_article_nav_key(int *p_key, const DISPLAY_CTX *p_ctx, int top
 		}
 		break;
 	case 'k':
+	case 'l':
 		*p_key = (topic_view ? KEY_PGUP : KEY_UP);
 		return 1;
 	case KEY_DOWN:
@@ -617,6 +619,7 @@ static int display_article_nav_key(int *p_key, const DISPLAY_CTX *p_ctx, int top
 		}
 		break;
 	case 'j':
+	case 'n':
 		*p_key = (topic_view ? KEY_PGDN : KEY_DOWN);
 		return 1;
 	}

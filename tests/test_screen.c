@@ -660,6 +660,20 @@ int main(int argc, char *argv[])
 	CHECK(BBS_last_access_tm > 0 && online_update_count > 0, "pager refreshes access and online action");
 
 	reset_case();
+	n = (int)build_lines(40);
+	keys[0] = Ctrl('F');
+	keys[1] = Ctrl('B');
+	keys[2] = KEY_LEFT;
+	set_keys(keys, 3);
+	CHECK(display_data_ex(page_data, (long)n, page_offsets, 0, handler_msg, DATA_ARTICLE_HELP, NULL) == KEY_LEFT,
+		  "pager exits on Left after Ctrl-F/B");
+	CHECK(strstr(out_buf, "L39") != NULL, "Ctrl-F pages down");
+	{
+		const char *p_first = strstr(out_buf, "L00");
+		CHECK(p_first != NULL && strstr(p_first + 1, "L00") != NULL, "Ctrl-B pages back up");
+	}
+
+	reset_case();
 	n = (int)build_lines(3);
 	push_key('K');
 	CHECK(display_data_ex(page_data, n, page_offsets, 1, handler_msg, DATA_ARTICLE_HELP, NULL) == 'K',

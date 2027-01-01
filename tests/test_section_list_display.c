@@ -1165,6 +1165,16 @@ static void test_key_handler(void)
 	check_int(display_article_key_handler(&key, &ctx), 1, "'k' moves in topic mode");
 	check_int(key, KEY_PGUP, "'k' pages up in topic mode");
 
+	memset(&ctx, 0, sizeof(ctx));
+	key = 'n';
+	check_int(display_article_key_handler(&key, &ctx), 1, "'n' moves in topic mode");
+	check_int(key, KEY_PGDN, "'n' pages down in topic mode");
+
+	memset(&ctx, 0, sizeof(ctx));
+	key = 'l';
+	check_int(display_article_key_handler(&key, &ctx), 1, "'l' moves in topic mode");
+	check_int(key, KEY_PGUP, "'l' pages up in topic mode");
+
 	// ... and one article at a time when it is off, which is what Ctrl('X') toggles back to
 	memset(&ctx, 0, sizeof(ctx));
 	key = Ctrl('X');
@@ -1180,6 +1190,16 @@ static void test_key_handler(void)
 	key = 'k';
 	check_int(display_article_key_handler(&key, &ctx), 1, "'k' moves in plain mode");
 	check_int(key, KEY_UP, "'k' steps up in plain mode");
+
+	memset(&ctx, 0, sizeof(ctx));
+	key = 'n';
+	check_int(display_article_key_handler(&key, &ctx), 1, "'n' steps to the next article");
+	check_int(key, KEY_DOWN, "'n' maps to down in plain mode");
+
+	memset(&ctx, 0, sizeof(ctx));
+	key = 'l';
+	check_int(display_article_key_handler(&key, &ctx), 1, "'l' steps to the previous article");
+	check_int(key, KEY_UP, "'l' maps to up in plain mode");
 
 	// At the edges of the list the arrows become page steps only when there is nothing left to
 	// step to; in the middle they are passed through as they arrived
@@ -1293,6 +1313,16 @@ static void test_key_handler(void)
 	key = 'k';
 	check_int(display_ex_dir_article_key_handler(&key, &ctx), 1, "ex 'k' steps up");
 	check_int(key, KEY_UP, "ex 'k' maps to up");
+
+	memset(&ctx, 0, sizeof(ctx));
+	key = 'n';
+	check_int(display_ex_dir_article_key_handler(&key, &ctx), 1, "ex 'n' steps down");
+	check_int(key, KEY_DOWN, "ex 'n' maps to down");
+
+	memset(&ctx, 0, sizeof(ctx));
+	key = 'l';
+	check_int(display_ex_dir_article_key_handler(&key, &ctx), 1, "ex 'l' steps up");
+	check_int(key, KEY_UP, "ex 'l' maps to up");
 
 	memset(&ctx, 0, sizeof(ctx));
 	key = Ctrl('A');
