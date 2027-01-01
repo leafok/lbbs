@@ -557,6 +557,9 @@ int main(int argc, char *argv[])
 	const int k_down_then_left[] = {KEY_DOWN, KEY_LEFT};
 	const int k_end_left[] = {KEY_END, KEY_LEFT};
 	const int k_pgdn_left[] = {KEY_PGDN, KEY_LEFT};
+	const int k_ctrl_b_left[] = {Ctrl('B'), KEY_LEFT};
+	const int k_ctrl_f_left[] = {Ctrl('F'), KEY_LEFT};
+	const int k_space_left[] = {' ', KEY_LEFT};
 	const int k_j_left[] = {'j', KEY_LEFT};
 	const int k_k_left[] = {'k', KEY_LEFT};
 	const int k_up_left[] = {KEY_UP, KEY_LEFT};
@@ -827,6 +830,33 @@ int main(int argc, char *argv[])
 		set_keys(k_pgdn_left, 2);
 		CHECK(user_list_select(2, 3, &page, &sel) == CHANGE_PAGE && page == 1 && sel == 0,
 			  "PgDn pages to the head of the next page");
+	}
+	reset_case();
+	{
+		int page = 0;
+		int sel = 0;
+
+		set_keys(k_space_left, 2);
+		CHECK(user_list_select(2, 3, &page, &sel) == CHANGE_PAGE && page == 1 && sel == 0,
+			  "Space pages to the next page head like Cterm mouse");
+	}
+	reset_case();
+	{
+		int page = 0;
+		int sel = 0;
+
+		set_keys(k_ctrl_f_left, 2);
+		CHECK(user_list_select(2, 3, &page, &sel) == CHANGE_PAGE && page == 1 && sel == 0,
+			  "Ctrl-F pages to the next page head");
+	}
+	reset_case();
+	{
+		int page = 1;
+		int sel = 0;
+
+		set_keys(k_ctrl_b_left, 2);
+		CHECK(user_list_select(2, 3, &page, &sel) == CHANGE_PAGE && page == 0 && sel == 19,
+			  "Ctrl-B pages to the previous page tail like Cterm mouse");
 	}
 	reset_case();
 	{

@@ -212,6 +212,7 @@ enum select_cmd_t user_list_view_select(unsigned int flags, int total_page, int 
 		case KEY_HOME:
 			*p_page_id = 0;
 		case 'P':
+		case Ctrl('B'):
 		case KEY_PGUP:
 			*p_selected_index = 0;
 		case 'k':
@@ -247,6 +248,8 @@ enum select_cmd_t user_list_view_select(unsigned int flags, int total_page, int 
 				*p_page_id = total_page - 1;
 			}
 		case 'N':
+		case Ctrl('F'):
+		case ' ':
 		case KEY_PGDN:
 			if (item_count > 0)
 			{
