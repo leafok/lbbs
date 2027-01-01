@@ -2245,7 +2245,9 @@ static int section_board_group_snapshot(SECTION_GROUP_ENTRY groups[], int max_gr
 			ret = -2;
 			break;
 		}
-		class_id = p_section->enable ? p_section->class_id : -1;
+		class_id = (p_section->enable && checklevel2(&BBS_priv, p_section->read_user_level))
+					   ? p_section->class_id
+					   : -1;
 		if (section_list_rd_unlock(p_section) < 0)
 		{
 			log_error("section_list_rd_unlock(sid=%d) error", p_section->sid);
@@ -2544,7 +2546,7 @@ static int section_board_search_input_handler(char *buffer, int key, void *p_ctx
 		else
 		{
 			match_count = section_board_filter_entries(p_search->entries, p_search->entry_count,
-													  buffer, p_search->p_matches);
+													   buffer, p_search->p_matches);
 			section_board_draw_entries(p_search->p_matches, match_count, 0);
 
 			if (key == CR && match_count > 0)
@@ -2684,24 +2686,24 @@ static void section_list_board_display(int mode, int32_t class_id, const char *t
 			full_redraw = 1;
 			break;
 		case '/':
-			{
-				int search_ret;
+		{
+			int search_ret;
 
-				search_ret = section_board_inline_search(entries, entry_count, item_pos, sname, sizeof(sname));
-				if (search_ret < 0)
-				{
-					return;
-				}
-				if (search_ret > 0)
-				{
-					if (section_list_display(sname, 0) < 0)
-					{
-						log_error("section_list_display(%s) error", sname);
-					}
-				}
-				full_redraw = 1;
+			search_ret = section_board_inline_search(entries, entry_count, item_pos, sname, sizeof(sname));
+			if (search_ret < 0)
+			{
+				return;
 			}
-			break;
+			if (search_ret > 0)
+			{
+				if (section_list_display(sname, 0) < 0)
+				{
+					log_error("section_list_display(%s) error", sname);
+				}
+			}
+			full_redraw = 1;
+		}
+		break;
 		case 'h':
 			display_file(DATA_ARTICLE_HELP, 1);
 			full_redraw = 1;
@@ -2720,15 +2722,15 @@ static void section_list_board_display(int mode, int32_t class_id, const char *t
 		case Ctrl('F'):
 		case ' ':
 		case '$':
+		{
+			int new_pos = section_board_move_pos(item_pos, entry_count, ch);
+			if (new_pos != item_pos)
 			{
-				int new_pos = section_board_move_pos(item_pos, entry_count, ch);
-				if (new_pos != item_pos)
-				{
-					item_pos = new_pos;
-					need_redraw = 1;
-				}
+				item_pos = new_pos;
+				need_redraw = 1;
 			}
-			break;
+		}
+		break;
 		case KEY_RESIZE:
 			if (screen_wait_min_size() < 0)
 			{
@@ -2832,7 +2834,7 @@ static int section_group_search_input_handler(char *buffer, int key, void *p_ctx
 		else
 		{
 			match_count = section_group_filter_entries(p_search->groups, p_search->group_count,
-													  buffer, p_search->p_matches);
+													   buffer, p_search->p_matches);
 			section_board_draw_groups(p_search->p_matches, match_count, 0);
 
 			if (key == CR && match_count > 0)
@@ -2979,24 +2981,24 @@ int section_list_group_display(void)
 			full_redraw = 1;
 			break;
 		case '/':
-			{
-				int32_t class_id = 0;
-				char search_title[BBS_section_class_title_max_len + 1];
-				int search_ret;
+		{
+			int32_t class_id = 0;
+			char search_title[BBS_section_class_title_max_len + 1];
+			int search_ret;
 
-				search_ret = section_group_inline_search(groups, group_count, item_pos,
-												  &class_id, search_title, sizeof(search_title));
-				if (search_ret < 0)
-				{
-					return 0;
-				}
-				if (search_ret > 0)
-				{
-					section_list_class_display(class_id, search_title);
-				}
-				full_redraw = 1;
+			search_ret = section_group_inline_search(groups, group_count, item_pos,
+													 &class_id, search_title, sizeof(search_title));
+			if (search_ret < 0)
+			{
+				return 0;
 			}
-			break;
+			if (search_ret > 0)
+			{
+				section_list_class_display(class_id, search_title);
+			}
+			full_redraw = 1;
+		}
+		break;
 		case 'h':
 			display_file(DATA_ARTICLE_HELP, 1);
 			full_redraw = 1;
@@ -3015,15 +3017,15 @@ int section_list_group_display(void)
 		case Ctrl('F'):
 		case ' ':
 		case '$':
+		{
+			int new_pos = section_board_move_pos(item_pos, group_count, ch);
+			if (new_pos != item_pos)
 			{
-				int new_pos = section_board_move_pos(item_pos, group_count, ch);
-				if (new_pos != item_pos)
-				{
-					item_pos = new_pos;
-					need_redraw = 1;
-				}
+				item_pos = new_pos;
+				need_redraw = 1;
 			}
-			break;
+		}
+		break;
 		case KEY_RESIZE:
 			if (screen_wait_min_size() < 0)
 			{

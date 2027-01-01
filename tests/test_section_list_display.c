@@ -3232,7 +3232,6 @@ static void test_native_board_list(void)
 	const int k_cr_left_esc[] = {CR, KEY_LEFT, KEY_ESC};
 	const int k_r_left_esc[] = {'r', KEY_LEFT, KEY_ESC};
 	const int k_e[] = {'e'};
-	const int k_cr_left[] = {CR, KEY_LEFT};
 	const int k_s_esc[] = {'S', KEY_ESC};
 	const int k_slash_esc[] = {'/', KEY_ESC};
 	const int k_h_esc[] = {'h', KEY_ESC};
@@ -3244,7 +3243,7 @@ static void test_native_board_list(void)
 
 	printf("Testing #13: native board lists ...\n");
 
-	// Section group list: count includes every enabled section, even unreadable ones
+	// Section group list: counts only readable enabled sections and omits empty groups
 	board_fixture_reset();
 	set_select_keys(k_esc, 1);
 	check_int(section_list_group_display(), 0, "group list exits on ESC");
@@ -3259,11 +3258,12 @@ static void test_native_board_list(void)
 				   "求助[\033[1;32mh\033[0;37m]",
 				   "group list draws the KBS-style hint");
 	row_text = drawn_rows[4] + 3;
-	check_str(row_text, "     1 ＋  catC                            [Cat C]",
+	check_str(row_text, "     2 ＋  catA                            [Cat A]",
 			  "first group row follows the sort order and keeps the column layout");
 	row_text = drawn_rows[5] + 3;
-	check_str(row_text, "     2 ＋  catA                            [Cat A]",
-			  "second group counts the enabled sections of its class");
+	check_str(row_text, "     1 ＋  catB                            [Cat B]",
+			  "second group counts the readable sections of its class");
+	check_int(strstr(out_buf, "catC") == NULL, 1, "group list omits categories with no readable sections");
 	check_int(drawn_rows[4][0], '>', "first group row carries the cursor");
 	check_int(drawn_rows[5][0], ' ', "unselected group rows have no cursor");
 	check_int(draw_row, 4, "group list leaves the cursor on the selected row");
@@ -3273,6 +3273,14 @@ static void test_native_board_list(void)
 	check_int(section_global_rd_lock_calls, 1, "snapshot takes the global read lock once");
 	check_int(section_global_rd_unlock_calls, 1, "snapshot releases the global read lock once");
 	check_int(strstr(out_buf, "Disabled") == NULL, 1, "disabled sections are not grouped");
+
+	board_fixture_reset();
+	BBS_priv.level = P_GUEST;
+	set_select_keys(k_esc, 1);
+	section_list_group_display();
+	check_contains(out_buf, "catA", "guest sees category with guest-readable boards");
+	check_int(strstr(out_buf, "catB") == NULL && strstr(out_buf, "catC") == NULL, 1,
+			  "guest omits categories without guest-readable boards");
 
 	// Group list inline search filters category rows and opens the first match on Enter
 	board_fixture_reset();
@@ -3315,7 +3323,7 @@ static void test_native_board_list(void)
 		set_select_keys(ks, 2);
 		check_int(section_list_group_display(), 0, "empty group search Enter cancels like Esc");
 	}
-	check_contains(last_search_row4, "catC", "empty group Enter restores the full group list");
+	check_contains(last_search_row4, "catA", "empty group Enter restores the full group list");
 
 	board_fixture_reset();
 	{
@@ -3324,7 +3332,7 @@ static void test_native_board_list(void)
 		set_select_keys(ks, 5);
 		check_int(section_list_group_display(), 0, "multiple matching groups opens first on Enter");
 	}
-	check_contains(out_buf, "没有可选项", "multiple matching groups opens the first category");
+	check_contains(out_buf, "Zero", "multiple matching groups opens the first category");
 
 	board_fixture_reset();
 	{
@@ -3333,7 +3341,7 @@ static void test_native_board_list(void)
 		set_select_keys(ks, 6);
 		check_int(section_list_group_display(), 0, "Ctrl-C cancels group inline search");
 	}
-	check_contains(drawn_rows[4] + 3, "catC", "Ctrl-C group cancel restores the full group list");
+	check_contains(drawn_rows[4] + 3, "catA", "Ctrl-C group cancel restores the full group list");
 
 	board_fixture_reset();
 	{
@@ -3359,21 +3367,18 @@ static void test_native_board_list(void)
 	board_fixture_reset();
 	set_select_keys(k_down_r_left_esc, 4);
 	check_int(section_list_group_display(), 0, "group to class to group navigation exits");
-	check_contains(out_buf, "[Cat A]", "class screen uses the class title");
-	check_contains(out_buf, "Zero", "class screen lists its first sorted section");
-	check_contains(out_buf, "Alpha", "class screen lists its second sorted section");
-	check_int(strstr(out_buf, "sBeta") == NULL, 1, "class screen hides other classes");
+	check_contains(out_buf, "[Cat B]", "class screen uses the class title");
+	check_contains(out_buf, "sBeta", "class screen lists its readable section");
+	check_int(strstr(out_buf, "Zero") == NULL, 1, "class screen hides other classes");
 	check_str(top_left, "[栏目列表]", "returning from a class redraws the group list");
 	check_int(draw_row, 5, "the group cursor follows the selected row");
 	check_int(draw_col, 1, "the group cursor stays within the first columns");
 
-	// A class with only unreadable sections shows the empty notice and stays in the group list
+	// A class with only unreadable sections shows the empty notice
 	board_fixture_reset();
-	set_select_keys(k_cr_left, 2);
-	check_int(section_list_group_display(), 0, "empty class returns to the group list");
+	section_list_class_display(3, "Cat C");
 	check_int(press_count, 1, "empty class waits for a key");
 	check_contains(out_buf, "没有可选项", "empty class shows the existing notice");
-	check_str(top_left, "[栏目列表]", "empty class notice returns to the group list");
 
 	// All boards list: live visible count and full master list, sorted by class then section
 	board_fixture_reset();
