@@ -146,6 +146,9 @@ static int login_phpbb_guest(BBS_BACKEND_PHPBB *backend)
 	BBS_nickname[sizeof(BBS_nickname) - 1] = '\0';
 	BBS_user_exp = 0;
 	BBS_user_tz[0] = '\0';
+	BBS_visit_count = 0;
+	BBS_prev_login_tm = 0;
+	BBS_prev_login_ip[0] = '\0';
 
 	return load_priv_phpbb(backend, 0, &BBS_priv);
 }
@@ -158,6 +161,9 @@ static int login_phpbb_user(BBS_BACKEND_PHPBB *backend, const BBS_BACKEND_USER *
 	login_copy_utf8(BBS_nickname, sizeof(BBS_nickname), user->username);
 	login_copy_utf8(BBS_user_tz, sizeof(BBS_user_tz), user->timezone);
 	BBS_user_exp = 0;
+	BBS_visit_count = 0;
+	BBS_prev_login_tm = 0;
+	BBS_prev_login_ip[0] = '\0';
 
 	ret = load_priv_phpbb(backend, user->uid, &BBS_priv);
 	if (ret == 0 && user->is_admin)

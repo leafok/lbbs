@@ -25,6 +25,7 @@ enum bbs_const_t
     BBS_password_max_len = 12,
     BBS_nickname_max_len = 40,
     BBS_user_tz_max_len = 50,
+    BBS_login_ip_max_len = 50,
 
     BBS_msg_max_len = 1024,
 
@@ -128,6 +129,9 @@ extern int BBS_update_eula;
 
 extern time_t BBS_login_tm;
 extern time_t BBS_last_access_tm;
+extern int BBS_visit_count;
+extern time_t BBS_prev_login_tm;
+extern char BBS_prev_login_ip[BBS_login_ip_max_len + 1];
 
 extern char BBS_current_action[BBS_current_action_max_len + 1];
 extern time_t BBS_current_action_tm;
@@ -136,9 +140,9 @@ extern const int BBS_current_action_refresh_interval;
 // Unread mail flags shown by show_top() in the middle of the top row
 enum bbs_mail_notify_t
 {
-	BBS_mail_notify_none = 0,
-	BBS_mail_notify_mail = 1 << 0,
-	BBS_mail_notify_reply = 1 << 1,
+    BBS_mail_notify_none = 0,
+    BBS_mail_notify_mail = 1 << 0,
+    BBS_mail_notify_reply = 1 << 1,
 };
 
 extern int BBS_mail_notify_flags;

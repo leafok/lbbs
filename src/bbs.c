@@ -72,6 +72,9 @@ int BBS_update_eula = 0;
 
 time_t BBS_login_tm;
 time_t BBS_last_access_tm;
+int BBS_visit_count = 0;
+time_t BBS_prev_login_tm = 0;
+char BBS_prev_login_ip[BBS_login_ip_max_len + 1];
 
 char BBS_current_action[BBS_current_action_max_len + 1];
 time_t BBS_current_action_tm;

@@ -454,6 +454,10 @@ int check_user_db(MYSQL *db, const char *username, const char *password)
 		return -1;
 	}
 
+	BBS_visit_count = 0;
+	BBS_prev_login_tm = 0;
+	BBS_prev_login_ip[0] = '\0';
+
 	// Verify format
 	for (i = 0; ok && username[i] != '\0'; i++)
 	{
@@ -633,6 +637,31 @@ int check_user_db(MYSQL *db, const char *username, const char *password)
 		mysql_free_result(rs);
 		rs = NULL;
 
+		// Read the previous login record for the post-login banner before inserting this one
+		snprintf(sql, sizeof(sql),
+				 "SELECT login_ip FROM user_login_log WHERE UID = %d "
+				 "ORDER BY login_dt DESC, ID DESC LIMIT 1",
+				 BBS_uid);
+		if (mysql_query(db, sql) != 0)
+		{
+			log_error("Query previous login log error: %s", mysql_error(db));
+			ret = -1;
+			goto cleanup;
+		}
+		if ((rs = mysql_store_result(db)) == NULL)
+		{
+			log_error("Get previous login log failed");
+			ret = -1;
+			goto cleanup;
+		}
+		if ((row = mysql_fetch_row(rs)) != NULL && row[0] != NULL)
+		{
+			strncpy(BBS_prev_login_ip, row[0], sizeof(BBS_prev_login_ip) - 1);
+			BBS_prev_login_ip[sizeof(BBS_prev_login_ip) - 1] = '\0';
+		}
+		mysql_free_result(rs);
+		rs = NULL;
+
 		// Add user login log
 		snprintf(sql, sizeof(sql),
 				 "INSERT INTO user_login_log(UID, login_dt, login_ip) "
@@ -799,7 +828,7 @@ int load_user_info(MYSQL *db, int BBS_uid)
 	int ret = 0;
 
 	snprintf(sql, sizeof(sql),
-			 "SELECT life, UNIX_TIMESTAMP(last_login_dt), user_timezone, exp, nickname "
+			 "SELECT life, UNIX_TIMESTAMP(last_login_dt), user_timezone, exp, nickname, visit_count "
 			 "FROM user_pubinfo WHERE UID = %d",
 			 BBS_uid);
 	if (mysql_query(db, sql) != 0)
@@ -818,6 +847,8 @@ int load_user_info(MYSQL *db, int BBS_uid)
 	{
 		life = (row[0] == NULL ? 0 : atoi(row[0]));
 		last_login_dt = db_row_time(row[1]); // Never signed in
+		BBS_prev_login_tm = last_login_dt;
+		BBS_visit_count = (row[5] == NULL ? 0 : atoi(row[5])) + 1;
 
 		strncpy(BBS_user_tz, (row[2] == NULL ? "" : row[2]), sizeof(BBS_user_tz) - 1);
 		BBS_user_tz[sizeof(BBS_user_tz) - 1] = '\0';
@@ -877,6 +908,10 @@ int load_guest_info_db(MYSQL *db)
 
 	strncpy(BBS_nickname, "Guest", sizeof(BBS_nickname));
 	BBS_nickname[sizeof(BBS_nickname) - 1] = '\0';
+
+	BBS_visit_count = 0;
+	BBS_prev_login_tm = 0;
+	BBS_prev_login_ip[0] = '\0';
 
 	if (load_priv(db, &BBS_priv, 0) != 0)
 	{
