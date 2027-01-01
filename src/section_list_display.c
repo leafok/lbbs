@@ -2016,7 +2016,9 @@ static const char SECTION_BOARD_HINT[] =
 	"  主选单[\033[1;32m←\033[0;37m,\033[1;32me\033[0;37m] "
 	"阅读[\033[1;32m→\033[0;37m,\033[1;32mr\033[0;37m] "
 	"选择[\033[1;32m↑\033[0;37m,\033[1;32m↓\033[0;37m] "
-	"查找[\033[1;32mS\033[0;37m]";
+	"添加[\033[1;32ma\033[0;37m,\033[1;32mA\033[0;37m] "
+	"搜寻[\033[1;32m/\033[0;37m] "
+	"求助[\033[1;32mh\033[0;37m]";
 
 static const char SECTION_GROUP_HEADER[] =
 	"\033[44;37m    \033[1;37m版块数量  栏目名称                        中  文  叙  述                    \033[m";
@@ -2545,13 +2547,19 @@ static void section_list_board_display(int mode, int32_t class_id, const char *t
 			}
 			full_redraw = 1;
 			break;
-		case 's':
-		case 'S':
 		case '/':
 			if (section_list_search() < 0)
 			{
 				log_error("section_list_search() error");
 			}
+			full_redraw = 1;
+			break;
+		case 'h':
+			display_file(DATA_ARTICLE_HELP, 1);
+			full_redraw = 1;
+			break;
+		case 'H':
+			show_top10_menu(NULL);
 			full_redraw = 1;
 			break;
 		case KEY_UP:
@@ -2686,13 +2694,19 @@ int section_list_group_display(void)
 			section_list_class_display(groups[item_pos].class_id, class_title);
 			full_redraw = 1;
 			break;
-		case 's':
-		case 'S':
 		case '/':
 			if (section_list_search() < 0)
 			{
 				log_error("section_list_search() error");
 			}
+			full_redraw = 1;
+			break;
+		case 'h':
+			display_file(DATA_ARTICLE_HELP, 1);
+			full_redraw = 1;
+			break;
+		case 'H':
+			show_top10_menu(NULL);
 			full_redraw = 1;
 			break;
 		case KEY_UP:

@@ -1608,7 +1608,7 @@ int main(int argc, char *argv[])
 	// Board list: use native section search to open the temp forum, then search the topic and read it
 	term_send_pause(&term, "B");
 	term_step(&term, "\r", "[版块列表]", 5000, "board list");
-	term_step(&term, "S", "查找版块: ", 5000, "board list opens section search");
+	term_step(&term, "/", "查找版块: ", 5000, "board list opens section search");
 	{
 		char cmd[128];
 		char marker[128];

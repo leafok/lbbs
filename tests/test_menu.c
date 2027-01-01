@@ -47,6 +47,8 @@ char BBS_name[BBS_name_max_len + 1] = "Test BBS";
 // src/str_process.c is not linked in: menu.c reads the session width mode to pick a background
 int UTF8_fixed_width = 1;
 
+char DATA_ARTICLE_HELP[FILE_PATH_LEN] = "data/article_help.txt";
+
 // src/screen.c and src/bbs_cmd.c are not linked in: menu.c only reaches them through the
 // entry points stubbed below, which record what the display layer is asked to do.
 // CTRL_SEQ_CLR_LINE mirrors the definition in src/screen.c.
@@ -139,10 +141,28 @@ static int action_calls;
 static char action_name[MAX_MENUITEM_NAME_LENGTH];
 static int filter_calls;
 static int section_search_calls;
+static int display_file_calls;
+static char display_file_last[FILE_PATH_LEN];
+static int show_top10_calls;
+
+int show_top10_menu(void *param)
+{
+	(void)param;
+	show_top10_calls++;
+	return 0;
+}
 
 int section_list_search(void)
 {
 	section_search_calls++;
+	return 0;
+}
+
+int display_file(const char *filename, int eof_exit)
+{
+	(void)eof_exit;
+	display_file_calls++;
+	snprintf(display_file_last, sizeof(display_file_last), "%s", filename != NULL ? filename : "");
 	return 0;
 }
 
@@ -1006,28 +1026,36 @@ static void test_navigation(void)
 	check_int(load_menu(&ms_main, MAIN_CONF_FILE), 0, "load_menu() for the navigation tests");
 	check_true(get_menu(&ms_main, "TOPMENU") != NULL, "TOPMENU is there to navigate");
 
-	// s/S open the section search only on the board-list screens that carry the [S] hint
+	// Generated excerpt/announcement list screens keep the / and h entry mappings; S_BOARD is gone
 	{
 		MENU *p_top = get_menu(&ms_main, "TOPMENU");
 		char saved_screen[sizeof(p_top->screen_name)];
 
 		snprintf(saved_screen, sizeof(saved_screen), "%s", p_top->screen_name);
 		section_search_calls = 0;
-		check_int(menu_control(&ms_main, 's'), NOREDRAW, "lowercase s on a menu without [S] is ignored");
-		check_int(section_search_calls, 0, "lowercase s does not search on a non-board screen");
+		display_file_calls = 0;
+		check_int(menu_control(&ms_main, '/'), NOREDRAW, "slash on a menu without a list screen is ignored");
+		check_int(section_search_calls, 0, "slash does not search on a non-list screen");
 		snprintf(p_top->screen_name, sizeof(p_top->screen_name), "%s", "S_BOARD");
-		check_int(menu_control(&ms_main, 'S'), REDRAW, "uppercase S searches on the board list screen");
-		check_int(section_search_calls, 1, "uppercase S invokes the section search");
-		check_int(menu_control(&ms_main, 's'), REDRAW, "lowercase s searches on the board list screen");
-		check_int(section_search_calls, 2, "lowercase s invokes the section search");
-		check_int(menu_control(&ms_main, Ctrl('S')), NOREDRAW, "Ctrl-S no longer opens the section search");
-		check_int(section_search_calls, 2, "Ctrl-S does not invoke the section search");
+		check_int(menu_control(&ms_main, '/'), NOREDRAW, "S_BOARD slash is ignored");
+		check_int(menu_control(&ms_main, 'h'), NOREDRAW, "S_BOARD h is ignored");
+		check_int(section_search_calls, 0, "S_BOARD does not search");
+		check_int(display_file_calls, 0, "S_BOARD does not open help");
 		snprintf(p_top->screen_name, sizeof(p_top->screen_name), "%s", "S_EGROUP");
-		check_int(menu_control(&ms_main, 's'), REDRAW, "lowercase s searches on the category screen");
-		check_int(section_search_calls, 3, "category screen s invokes the section search");
+		check_int(menu_control(&ms_main, '/'), REDRAW, "slash searches on the announcement list screen");
+		check_int(section_search_calls, 1, "announcement list slash invokes the section search");
+		check_int(menu_control(&ms_main, 'h'), REDRAW, "h opens help on the announcement list screen");
+		check_int(display_file_calls, 1, "announcement list h invokes help display");
+		check_int(strcmp(display_file_last, DATA_ARTICLE_HELP) == 0, 1, "announcement list h opens the shared help file");
+		check_int(menu_control(&ms_main, 'H'), REDRAW, "H opens Top10 on the announcement list screen");
+		check_int(show_top10_calls, 1, "announcement list H invokes Top10");
 		snprintf(p_top->screen_name, sizeof(p_top->screen_name), "%s", "S_EX_DIR");
-		check_int(menu_control(&ms_main, 'S'), REDRAW, "uppercase S searches on the excerption screen");
-		check_int(section_search_calls, 4, "excerption screen S invokes the section search");
+		check_int(menu_control(&ms_main, '/'), REDRAW, "slash searches on the excerpt list screen");
+		check_int(section_search_calls, 2, "excerpt list slash invokes the section search");
+		check_int(menu_control(&ms_main, 'h'), REDRAW, "h opens help on the excerpt list screen");
+		check_int(display_file_calls, 2, "excerpt list h invokes help display");
+		check_int(menu_control(&ms_main, 'H'), REDRAW, "H opens Top10 on the excerpt list screen");
+		check_int(show_top10_calls, 2, "excerpt list H invokes Top10");
 		snprintf(p_top->screen_name, sizeof(p_top->screen_name), "%s", saved_screen);
 	}
 

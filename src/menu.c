@@ -17,6 +17,7 @@
 #include "io.h"
 #include "log.h"
 #include "menu.h"
+#include "menu_proc.h"
 #include "screen.h"
 #include "section_list_display.h"
 #include "shm_name.h"
@@ -1212,7 +1213,7 @@ int display_menu(MENU_SET *p_menu_set)
 	return 0;
 }
 
-// The board category/list screens are the ones whose hint line advertises [S]
+// Generated excerpt/announcement menus use these legacy screens and share the /, h and H keys
 static int menu_allow_section_search(const MENU *p_menu)
 {
 	if (p_menu == NULL)
@@ -1221,7 +1222,6 @@ static int menu_allow_section_search(const MENU *p_menu)
 	}
 
 	return (strcmp(p_menu->screen_name, "S_EGROUP") == 0 ||
-			strcmp(p_menu->screen_name, "S_BOARD") == 0 ||
 			strcmp(p_menu->screen_name, "S_EX_DIR") == 0);
 }
 
@@ -1278,13 +1278,27 @@ int menu_control(MENU_SET *p_menu_set, int key)
 		return REDRAW;
 	}
 
-	// s/S open the section search on the board-list screens that show [S]
-	if ((key == 's' || key == 'S') && menu_allow_section_search(p_menu))
+	// / opens section search on the generated excerpt/announcement list screens
+	if (key == '/' && menu_allow_section_search(p_menu))
 	{
 		if (section_list_search() < 0)
 		{
 			log_error("section_list_search() error");
 		}
+		return REDRAW;
+	}
+
+	// h opens help on the generated excerpt/announcement list screens
+	if (key == 'h' && menu_allow_section_search(p_menu))
+	{
+		display_file(DATA_ARTICLE_HELP, 1);
+		return REDRAW;
+	}
+
+	// H opens Top10 on the generated excerpt/announcement list screens
+	if (key == 'H' && menu_allow_section_search(p_menu))
+	{
+		show_top10_menu(NULL);
 		return REDRAW;
 	}
 

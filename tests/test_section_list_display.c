@@ -3134,6 +3134,8 @@ static void test_native_board_list(void)
 	const int k_cr_left[] = {CR, KEY_LEFT};
 	const int k_s_esc[] = {'S', KEY_ESC};
 	const int k_slash_esc[] = {'/', KEY_ESC};
+	const int k_h_esc[] = {'h', KEY_ESC};
+	const int k_upper_h_esc[] = {'H', KEY_ESC};
 	const int k_lower_s_esc[] = {'s', KEY_ESC};
 	const int k_ctrl_s_esc[] = {Ctrl('S'), KEY_ESC};
 	const int k_timeout_esc[] = {KEY_TIMEOUT, KEY_ESC};
@@ -3151,7 +3153,9 @@ static void test_native_board_list(void)
 				   "主选单[\033[1;32m←\033[0;37m,\033[1;32me\033[0;37m] "
 				   "阅读[\033[1;32m→\033[0;37m,\033[1;32mr\033[0;37m] "
 				   "选择[\033[1;32m↑\033[0;37m,\033[1;32m↓\033[0;37m] "
-				   "查找[\033[1;32mS\033[0;37m]",
+				   "添加[\033[1;32ma\033[0;37m,\033[1;32mA\033[0;37m] "
+				   "搜寻[\033[1;32m/\033[0;37m] "
+				   "求助[\033[1;32mh\033[0;37m]",
 				   "group list draws the KBS-style hint");
 	row_text = drawn_rows[4] + 3;
 	check_str(row_text, "     1 ＋  catC                            [Cat C]",
@@ -3206,7 +3210,7 @@ static void test_native_board_list(void)
 	check_int(section_list_all_display(), 0, "all-boards list exits on ESC");
 	check_str(top_left, "[版块列表]", "all-boards list uses the existing title");
 	check_contains(out_buf, "文章数量", "all-boards list draws the existing header");
-	check_contains(out_buf, "查找[\033[1;32mS\033[0;37m]", "all-boards list draws the existing search hint");
+	check_contains(out_buf, "添加[\033[1;32ma\033[0;37m,\033[1;32mA\033[0;37m] 搜寻[\033[1;32m/\033[0;37m] 求助[\033[1;32mh\033[0;37m]", "all-boards list draws the board-list hint");
 	row_text = drawn_rows[4] + 3;
 	check_contains(row_text, "Zero", "all-boards list sorts by class and section order");
 	check_contains(row_text, "诚征版主中", "empty master list falls back to the existing placeholder");
@@ -3276,27 +3280,49 @@ static void test_native_board_list(void)
 	check_int(query_page_size, 20, "section list queries the current screen size");
 	check_str(top_left, "[版块列表]", "leaving the section list redraws the board list");
 
-	// s/S (and /) open section search; Ctrl-S is no longer an entry point
+	// / opens section search; S/s are KBS sort keys and Ctrl-S is not an entry point
 	board_fixture_reset();
 	queue_search_data("");
 	set_select_keys(k_s_esc, 2);
 	section_list_all_display();
-	check_int(get_data_queue_pos, 1, "uppercase S opens the section search prompt");
-	check_str(top_left, "[版块列表]", "search cancel returns to the board list");
+	check_int(get_data_queue_pos, 0, "uppercase S does not open the section search prompt");
+	check_int(drawn_rows[4][0], '>', "uppercase S leaves the cursor on the current row");
 
 	board_fixture_reset();
 	queue_search_data("");
 	set_select_keys(k_lower_s_esc, 2);
 	section_list_all_display();
-	check_int(get_data_queue_pos, 1, "lowercase s opens the section search prompt");
-	check_int(drawn_rows[4][0], '>', "lowercase s search cancel restores the cursor");
-	check_int(drawn_rows[6][0], ' ', "lowercase s no longer jumps by initial");
+	check_int(get_data_queue_pos, 0, "lowercase s does not open the section search prompt");
+	check_int(drawn_rows[4][0], '>', "lowercase s leaves the cursor on the current row");
+	check_int(drawn_rows[6][0], ' ', "lowercase s does not jump by initial");
 
 	board_fixture_reset();
 	queue_search_data("");
 	set_select_keys(k_slash_esc, 2);
 	section_list_all_display();
 	check_int(get_data_queue_pos, 1, "slash opens the section search prompt");
+	check_str(top_left, "[版块列表]", "search cancel returns to the board list");
+
+	board_fixture_reset();
+	set_select_keys(k_h_esc, 2);
+	section_list_all_display();
+	check_int(display_file_count, 1, "h shows board-list help");
+	check_str(file_last, DATA_ARTICLE_HELP, "h opens the shared help file");
+	check_str(top_left, "[版块列表]", "help returns to the board list");
+	check_int(drawn_rows[4][0], '>', "help return restores the board list cursor");
+
+	board_fixture_reset();
+	set_select_keys(k_upper_h_esc, 2);
+	section_list_all_display();
+	check_int(show_top10_count, 1, "H opens Top10 from the all-boards list");
+	check_str(top_left, "[版块列表]", "Top10 returns to the all-boards list");
+	check_int(drawn_rows[4][0], '>', "Top10 return restores the board list cursor");
+
+	board_fixture_reset();
+	set_select_keys(k_upper_h_esc, 2);
+	check_int(section_list_group_display(), 0, "H opens Top10 from the group list");
+	check_int(show_top10_count, 1, "H invokes the Top10 menu on the group list");
+	check_str(top_left, "[栏目列表]", "Top10 returns to the group list");
 
 	board_fixture_reset();
 	set_select_keys(k_ctrl_s_esc, 2);
