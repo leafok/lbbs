@@ -2144,7 +2144,7 @@ int main(int argc, char *argv[])
 	step(client_fd, "e2euser\r", 8,
 		 "\xe8\xaf\xb7\xe8\xbe\x93\xe5\x85\xa5\xe5\xaf\x86\xe7\xa0\x81", 5000, "username prompt");
 	step(client_fd, "e2epass\r", 8,
-		 "\xe6\x8c\x89\xe4\xbb\xbb\xe6\x84\x8f\xe9\x94\xae", 8000, "login and welcome notice");
+		 "\xe6\xac\xa1\xe4\xb8\x8a\xe7\xab\x99", 8000, "login and welcome notice");
 	step(client_fd, " ", 1, "(G) Quit", 5000, "main menu");
 
 	// Section list: main -> group -> board
@@ -2369,7 +2369,7 @@ int main(int argc, char *argv[])
 			step(client_fd, "wrongpass\r", 10, "错误的用户名或密码", 5000, "wrong password is reported");
 			step(client_fd, "e2euser\r", 8, "请输入密码", 5000, "retry password prompt");
 			step(client_fd, "e2epass\r", 8,
-				 "\xe6\x8c\x89\xe4\xbb\xbb\xe6\x84\x8f\xe9\x94\xae", 8000,
+				 "\xe6\xac\xa1\xe4\xb8\x8a\xe7\xab\x99", 8000,
 				 "correct password after retry logs in");
 			step(client_fd, " ", 1, "(G) Quit", 5000, "retry login reaches the main menu");
 			send_pause(client_fd, "G", 1);
@@ -2613,7 +2613,7 @@ int main(int argc, char *argv[])
 					 "ssh\xe6\x96\xb9\xe5\xbc\x8f\xe8\xae\xbf\xe9\x97\xae", 8000,
 					 "SSH welcome notice");
 			ssh_step(&sc, " ", 1,
-					 "\xe6\x8c\x89\xe4\xbb\xbb\xe6\x84\x8f\xe9\x94\xae", 5000, "SSH top notice");
+					 "\xe6\xac\xa1\xe4\xb8\x8a\xe7\xab\x99", 5000, "SSH top notice");
 			ssh_step(&sc, " ", 1, "(G) Quit", 5000, "SSH main menu");
 
 			ssh_send_pause(&sc, "E", 1);
@@ -2826,7 +2826,7 @@ int main(int argc, char *argv[])
 					"\xe8\xaf\xb7\xe8\xbe\x93\xe5\x85\xa5\xe5\xaf\x86\xe7\xa0\x81", 5000,
 					"WS username prompt");
 			ws_step(&wc, "e2epass\r", 8, 0x2,
-					"\xe6\x8c\x89\xe4\xbb\xbb\xe6\x84\x8f\xe9\x94\xae", 8000, "WS login notice");
+					"\xe6\xac\xa1\xe4\xb8\x8a\xe7\xab\x99", 8000, "WS login notice");
 			ws_step(&wc, " ", 1, 0x2, "(G) Quit", 5000, "WS main menu");
 
 			ws_step(&wc, "resize:100x30", 13, 0x1, "(G) Quit", 5000, "WS resize control redraws the menu");
