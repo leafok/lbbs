@@ -1019,7 +1019,8 @@ static void test_bbsnet_connect_guards(void)
 	check_int(str_input_calls, 2, "both prompts are used");
 	check_int(str_input_echo[0], DOECHO, "username prompt echoes");
 	check_int(str_input_echo[1], NOECHO, "password prompt hides input");
-	check_true(record_count > 0 && strstr(record[record_count - 1], "查找主机名失败") != NULL, "remote host failure message");
+	check_true(record_count >= 2 && strstr(record[record_count - 2], "查找主机名失败") != NULL, "remote host failure message");
+	check_str(record[record_count - 1], "\033[m", "cleanup resets terminal attributes");
 
 	// Local address resolution failure
 	strcpy(BBS_address, "bad host");
@@ -1032,7 +1033,8 @@ static void test_bbsnet_connect_guards(void)
 	set_site(BBSNET_TUNNEL_TELNET, "bad host", "23", "UTF-8");
 	record_reset();
 	check_int(bbsnet_connect(0), -1, "telnet station with unresolvable host aborts");
-	check_true(record_count > 0 && strstr(record[record_count - 1], "查找主机名失败") != NULL, "telnet host failure message");
+	check_true(record_count >= 2 && strstr(record[record_count - 2], "查找主机名失败") != NULL, "telnet host failure message");
+	check_str(record[record_count - 1], "\033[m", "telnet failure cleanup resets terminal attributes");
 
 	// Local bind to an address the host does not own fails before connecting
 	strcpy(BBS_address, "203.0.113.1");

@@ -1793,6 +1793,11 @@ static int bbsnet_connect(int n)
 			   t_used / 86400, t_used % 86400 / 3600, t_used % 3600 / 60, t_used % 60);
 
 cleanup:
+	// Restore default terminal attributes before returning: the remote site may have left
+	// an SGR color active when the relay ended
+	prints("\033[m");
+	iflush();
+
 	// Clear sensitive data
 	memset(remote_pass, 0, sizeof(remote_pass));
 	memset(remote_user, 0, sizeof(remote_user));
