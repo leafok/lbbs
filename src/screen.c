@@ -194,9 +194,12 @@ void set_input_echo(int echo)
 	iflush();
 }
 
-static int _str_input(char *buffer, int buf_size, int max_display_len, enum io_echo_t echo_mode)
+static int _str_input(char *buffer, int buf_size, int max_display_len, enum io_echo_t echo_mode,
+					  str_input_handler handler, void *p_ctx)
 {
 	int ch;
+	int key;
+	int flush_needed;
 	int offset = 0;
 	int eol;
 	int display_len;
@@ -212,25 +215,35 @@ static int _str_input(char *buffer, int buf_size, int max_display_len, enum io_e
 
 	while (!SYS_server_exit)
 	{
-		ch = igetch_t(MIN(BBS_max_user_idle_time, 60));
+		flush_needed = 0;
+		key = ch = igetch_t(MIN(BBS_max_user_idle_time, 60));
 
-		if (ch == CR)
-		{
-			break;
-		}
-		else if (ch == KEY_TIMEOUT || ch == KEY_NULL) // timeout or broken pipe
+		if (ch == KEY_TIMEOUT || ch == KEY_NULL) // timeout or broken pipe
 		{
 			return -1;
 		}
+		else if (ch == CR)
+		{
+			if (handler == NULL)
+			{
+				break;
+			}
+		}
 		else if (ch == LF || ch == '\0')
 		{
-			continue;
+			if (handler == NULL)
+			{
+				continue;
+			}
 		}
 		else if (ch == KEY_ESC)
 		{
 			buffer[0] = '\0';
 			offset = 0;
-			break;
+			if (handler == NULL)
+			{
+				break;
+			}
 		}
 		else if (ch == BACKSPACE || ch == KEY_DEL)
 		{
@@ -249,13 +262,23 @@ static int _str_input(char *buffer, int buf_size, int max_display_len, enum io_e
 				buffer[offset] = '\0';
 				display_len--;
 				prints("\033[D \033[D");
-				iflush();
+				flush_needed = 1;
 			}
-			continue;
+			if (handler == NULL)
+			{
+				if (flush_needed)
+				{
+					iflush();
+				}
+				continue;
+			}
 		}
 		else if (ch > 255 || iscntrl(ch))
 		{
-			continue;
+			if (handler == NULL)
+			{
+				continue;
+			}
 		}
 		else if ((ch & 0xff80) == 0x80) // head of multi-byte character
 		{
@@ -285,33 +308,40 @@ static int _str_input(char *buffer, int buf_size, int max_display_len, enum io_e
 
 			if (str_len == 0) // Incomplete input
 			{
-				continue;
+				if (handler == NULL)
+				{
+					continue;
+				}
 			}
-
-			if (mbstowcs(wcs, input_str, 1) == (size_t)-1)
+			else
 			{
-				log_error("mbstowcs() error");
-			}
-			if (offset + str_len > buf_size - 1 || display_len + str_char_width(UTF8_fixed_width, wcs[0]) > max_display_len) // No enough space for Chinese character
-			{
-				outc('\a');
-				iflush();
-				continue;
-			}
+				if (mbstowcs(wcs, input_str, 1) == (size_t)-1)
+				{
+					log_error("mbstowcs() error");
+				}
+				if (offset + str_len > buf_size - 1 || display_len + str_char_width(UTF8_fixed_width, wcs[0]) > max_display_len) // No enough space for Chinese character
+				{
+					outc('\a');
+					flush_needed = 1;
+				}
+				else
+				{
+					memcpy(buffer + offset, input_str, (size_t)str_len);
+					offset += str_len;
+					buffer[offset] = '\0';
+					display_len += 2;
 
-			memcpy(buffer + offset, input_str, (size_t)str_len);
-			offset += str_len;
-			buffer[offset] = '\0';
-			display_len += 2;
-
-			switch (echo_mode)
-			{
-			case DOECHO:
-				prints("%s", input_str);
-				break;
-			case NOECHO:
-				prints("**");
-				break;
+					switch (echo_mode)
+					{
+					case DOECHO:
+						prints("%s", input_str);
+						break;
+					case NOECHO:
+						prints("**");
+						break;
+					}
+					flush_needed = 1;
+				}
 			}
 		}
 		else if (ch >= 32 && ch < 127) // Printable character
@@ -319,47 +349,66 @@ static int _str_input(char *buffer, int buf_size, int max_display_len, enum io_e
 			if (offset + 1 > buf_size - 1 || display_len + 1 > max_display_len)
 			{
 				outc('\a');
-				iflush();
-				continue;
+				flush_needed = 1;
 			}
-
-			buffer[offset++] = (char)ch;
-			buffer[offset] = '\0';
-			display_len++;
-
-			switch (echo_mode)
+			else
 			{
-			case DOECHO:
-				outc((char)ch);
-				break;
-			case NOECHO:
-				outc('*');
-				break;
+				buffer[offset++] = (char)ch;
+				buffer[offset] = '\0';
+				display_len++;
+
+				switch (echo_mode)
+				{
+				case DOECHO:
+					outc((char)ch);
+					break;
+				case NOECHO:
+					outc('*');
+					break;
+				}
+				flush_needed = 1;
 			}
 		}
 		else // Invalid character
 		{
-			continue;
+			if (handler == NULL)
+			{
+				continue;
+			}
 		}
 
-		iflush();
+		if (flush_needed)
+		{
+			iflush();
+		}
+
+		if (handler != NULL && handler(buffer, key, p_ctx) == 0)
+		{
+			break;
+		}
 	}
 
 	return offset;
 }
 
-int str_input(char *buffer, int buf_size, enum io_echo_t echo_mode)
+int str_input_ex(char *buffer, int buf_size, enum io_echo_t echo_mode,
+				 str_input_handler handler, void *p_ctx)
 {
 	int len;
 
 	buffer[0] = '\0';
 
-	len = _str_input(buffer, buf_size, buf_size, echo_mode);
+	len = _str_input(buffer, buf_size, buf_size, echo_mode, handler, p_ctx);
 
 	prints("\r\n");
 	iflush();
 
 	return len;
+}
+
+int str_input(char *buffer, int buf_size, enum io_echo_t echo_mode)
+{
+	return str_input_ex(buffer, buf_size, echo_mode, NULL, NULL);
 }
 
 int get_data_ex(int row, int col, char *prompt, char *buffer, int buf_size, int max_display_len, int *p_resized)

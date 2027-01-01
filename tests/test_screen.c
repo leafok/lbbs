@@ -312,6 +312,45 @@ static void push_utf8_zhong(void)
 	push_key(0xad);
 }
 
+static int input_events[16];
+static int input_event_count = 0;
+static char input_last_buffer[32];
+static int input_cr_continue = 0;
+static int input_esc_continue = 0;
+static int input_stop_key = -1;
+
+static int test_input_handler(char *buffer, int key, void *p_ctx)
+{
+	(void)p_ctx;
+	if (input_event_count < 16)
+	{
+		input_events[input_event_count++] = key;
+	}
+	snprintf(input_last_buffer, sizeof(input_last_buffer), "%s", buffer);
+	if (key == input_stop_key)
+	{
+		return 0;
+	}
+	if (key == CR)
+	{
+		return input_cr_continue;
+	}
+	if (key == KEY_ESC)
+	{
+		return input_esc_continue;
+	}
+	return 1;
+}
+
+static void reset_input_events(void)
+{
+	input_event_count = 0;
+	input_last_buffer[0] = '\0';
+	input_cr_continue = 0;
+	input_esc_continue = 0;
+	input_stop_key = -1;
+}
+
 static char page_data[1024];
 static long page_offsets[64];
 
@@ -509,6 +548,87 @@ int main(int argc, char *argv[])
 	push_key(CR);
 	CHECK(str_input(buf, 3, DOECHO) == 2 && strcmp(buf, "ab") == 0, "buffer limit refuses extra characters");
 	CHECK(outc_bell_count == 1, "buffer limit rings the bell");
+
+	reset_case();
+	reset_input_events();
+	push_key('a');
+	push_key('b');
+	push_key(BACKSPACE);
+	push_key('c');
+	push_key(CR);
+	CHECK(str_input_ex(buf, sizeof(buf), DOECHO, test_input_handler, NULL) == 2 && strcmp(buf, "ac") == 0,
+		  "str_input_ex accepts input with callback");
+	CHECK(input_event_count == 5 && input_events[0] == 'a' && input_events[1] == 'b' &&
+			  input_events[2] == BACKSPACE && input_events[3] == 'c' && input_events[4] == CR,
+		  "callback receives keys in order including edits and CR");
+
+	reset_case();
+	reset_input_events();
+	input_cr_continue = 1;
+	push_key('a');
+	push_key(CR);
+	push_key('b');
+	push_key('c');
+	push_key(BACKSPACE);
+	push_key(KEY_ESC);
+	CHECK(str_input_ex(buf, sizeof(buf), DOECHO, test_input_handler, NULL) == 0 && buf[0] == '\0',
+		  "callback can continue on CR and Esc clears the input");
+	CHECK(input_event_count == 6 && input_events[1] == CR && input_events[4] == BACKSPACE &&
+			  input_events[5] == KEY_ESC && input_last_buffer[0] == '\0',
+		  "callback sees CR continuation, backspace and cleared Esc");
+
+	reset_case();
+	reset_input_events();
+	input_esc_continue = 1;
+	push_key('a');
+	push_key(KEY_ESC);
+	push_key('b');
+	push_key(CR);
+	CHECK(str_input_ex(buf, sizeof(buf), DOECHO, test_input_handler, NULL) == 1 && strcmp(buf, "b") == 0,
+		  "callback can continue after Esc clears the input");
+
+	reset_case();
+	reset_input_events();
+	input_stop_key = Ctrl('C');
+	push_key('a');
+	push_key('b');
+	push_key(Ctrl('C'));
+	CHECK(str_input_ex(buf, sizeof(buf), DOECHO, test_input_handler, NULL) == 2 && strcmp(buf, "ab") == 0,
+		  "handler can stop input on Ctrl-C");
+	CHECK(input_event_count == 3 && input_events[0] == 'a' && input_events[1] == 'b' &&
+			  input_events[2] == Ctrl('C'),
+		  "callback receives Ctrl-C as the last key");
+
+	reset_case();
+	reset_input_events();
+	push_key(3);
+	push_key(KEY_UP);
+	push_key('a');
+	push_key(CR);
+	CHECK(str_input_ex(buf, sizeof(buf), DOECHO, test_input_handler, NULL) == 1 && strcmp(buf, "a") == 0,
+		  "callback receives non-editing keys without changing the input");
+	CHECK(input_event_count == 4 && input_events[0] == 3 && input_events[1] == KEY_UP &&
+			  input_events[2] == 'a' && input_events[3] == CR,
+		  "handler is invoked for every non-timeout key");
+
+	reset_case();
+	reset_input_events();
+	input_stop_key = 'b';
+	push_key('a');
+	push_key('b');
+	push_key('c');
+	push_key(CR);
+	CHECK(str_input_ex(buf, sizeof(buf), DOECHO, test_input_handler, NULL) == 2 && strcmp(buf, "ab") == 0,
+		  "callback returning zero stops input");
+	CHECK(input_event_count == 2 && input_events[0] == 'a' && input_events[1] == 'b',
+		  "stopped input does not read later keys");
+
+	reset_case();
+	push_key('a');
+	push_key('b');
+	push_key(CR);
+	CHECK(str_input_ex(buf, sizeof(buf), DOECHO, NULL, NULL) == 2 && strcmp(buf, "ab") == 0,
+		  "str_input_ex without callback behaves like str_input");
 
 	printf("Testing #6: get_data editing and navigation ...\n");
 	reset_case();

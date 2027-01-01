@@ -47,7 +47,13 @@ extern int press_any_key_no_prompt(int sec);
 
 extern void set_input_echo(int echo);
 
+typedef int (*str_input_handler)(char *buffer, int key, void *p_ctx);
+
 extern int str_input(char *buffer, int buffer_length, enum io_echo_t echo_mode);
+// Like str_input(), but calls handler(buffer, key, p_ctx) whenever the input changes and on
+// CR / KEY_ESC; a non-zero return continues waiting for input, zero stops the input.
+extern int str_input_ex(char *buffer, int buffer_length, enum io_echo_t echo_mode,
+                        str_input_handler handler, void *p_ctx);
 extern int get_data(int row, int col, char *prompt, char *buffer, int buffer_length, int max_display_len);
 // Like get_data(), but when p_resized is non-NULL a KEY_RESIZE returns the current buffer
 // length with *p_resized set instead of redrawing the input line internally, so the caller
