@@ -59,10 +59,17 @@ static int user_friend_view_search_select(void *p_ctx, int32_t *p_uid, char *p_u
 	return user_list_search_select(p_uid, p_username, username_size);
 }
 
+static int user_friend_view_filter_items(void *p_ctx, const char *prefix, int page_id, int page_size,
+										 void *p_items, int *p_user_count, int *p_page_count)
+{
+	return query_friend_users_by_prefix((USER_FRIEND *)p_ctx, prefix, page_id, page_size,
+										(USER_INFO *)p_items, p_user_count, p_page_count);
+}
+
 static const USER_LIST_VIEW user_friend_view = {
 	"[我的好友]",
 	USER_LIST_LAYOUT_REGISTERED,
-	USER_LIST_VIEW_FLAG_ADD_BY_SEARCH,
+	USER_LIST_VIEW_FLAG_SEARCH | USER_LIST_VIEW_FLAG_ADD_BY_SEARCH,
 	"USER_FRIEND",
 	user_friend_view_query,
 	user_friend_view_draw_items,
@@ -71,6 +78,7 @@ static const USER_LIST_VIEW user_friend_view = {
 	user_friend_view_get_username,
 	NULL,
 	user_friend_view_search_select,
+	user_friend_view_filter_items,
 };
 
 int user_friend_display(USER_FRIEND *p_friend)

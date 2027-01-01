@@ -14,6 +14,8 @@
 #include "common.h"
 #include "log.h"
 #include "xor_id_list.h"
+#include <string.h>
+#include <strings.h>
 #include <sys/param.h>
 
 USER_FRIEND BBS_user_friend;
@@ -265,6 +267,102 @@ int query_friend_users(USER_FRIEND *p_friend, int page_id, int page_size, USER_I
 			total = new_total;
 		}
 		*p_page_count = (total + page_size - 1) / page_size;
+	}
+
+	return 0;
+}
+
+int query_friend_users_by_prefix(USER_FRIEND *p_friend, const char *prefix, int page_id, int page_size,
+								 USER_INFO *p_users, int *p_user_count, int *p_page_count)
+{
+	int32_t fuids[MAX_FRIEND_UID_BASE_CNT];
+	USER_INFO user_info;
+	int total;
+	int start;
+	int match_count = 0;
+	int copy_count = 0;
+	int skipped_count = 0;
+	int ret;
+	size_t prefix_len;
+	int i;
+
+	if (p_friend == NULL || prefix == NULL || prefix[0] == '\0' || p_users == NULL ||
+		p_user_count == NULL || p_page_count == NULL || page_size <= 0)
+	{
+		log_error("Invalid parameter error");
+		return -1;
+	}
+
+	*p_user_count = 0;
+	*p_page_count = 0;
+
+	{
+		XOR_ID_LIST view;
+
+		user_friend_init_view(&view, p_friend);
+		if (xor_id_list_merge_view(&view, fuids, MAX_FRIEND_UID_BASE_CNT, &total) < 0)
+		{
+			return -2;
+		}
+	}
+
+	if (total == 0)
+	{
+		return 0;
+	}
+
+	prefix_len = strlen(prefix);
+	start = page_id * page_size;
+
+	for (i = 0; i < total; i++)
+	{
+		int32_t fuid = fuids[i];
+
+		ret = query_user_info_by_uid(fuid, &user_info, NULL, 0);
+		if (ret <= 0)
+		{
+			if (ret < 0)
+			{
+				log_error("query_user_info_by_uid(uid=%d) error", fuid);
+			}
+			else
+			{
+				int set_ret;
+
+				log_error("friend_list uid=%d not found", fuid);
+				set_ret = user_friend_set(fuid, p_friend, 0);
+				if (set_ret < 0)
+				{
+					log_error("user_friend_set(uid=%d, 0) error", fuid);
+				}
+			}
+			skipped_count++;
+			continue;
+		}
+
+		if (strncasecmp(user_info.username, prefix, prefix_len) != 0)
+		{
+			continue;
+		}
+
+		if (match_count >= start && copy_count < page_size)
+		{
+			p_users[copy_count++] = user_info;
+		}
+		match_count++;
+	}
+
+	*p_page_count = (match_count + page_size - 1) / page_size;
+	if (match_count > 0 && (page_id < 0 || page_id >= *p_page_count))
+	{
+		log_error("Invalid page_id = %d, not in range [0, %d)", page_id, *p_page_count);
+		return -1;
+	}
+	*p_user_count = copy_count;
+
+	if (skipped_count > 0)
+	{
+		log_common("Skipped %d unavailable friend users for uid=%d", skipped_count, p_friend->uid);
 	}
 
 	return 0;

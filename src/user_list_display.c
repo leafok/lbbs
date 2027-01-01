@@ -125,7 +125,6 @@ static int user_online_list_draw_items(USER_ONLINE_INFO *p_users, int user_count
 	return 0;
 }
 
-
 static int user_list_view_query_all(void *p_ctx, int page_id, int page_size, void *p_items,
 									int *p_user_count, int *p_page_count)
 {
@@ -188,6 +187,22 @@ static int user_list_view_search(void *p_ctx)
 	return user_list_search();
 }
 
+static int user_list_view_filter_all(void *p_ctx, const char *prefix, int page_id, int page_size,
+									 void *p_items, int *p_user_count, int *p_page_count)
+{
+	(void)p_ctx;
+	return query_user_list_by_prefix(prefix, page_id, page_size, (USER_INFO *)p_items,
+									 p_user_count, p_page_count);
+}
+
+static int user_list_view_filter_online(void *p_ctx, const char *prefix, int page_id, int page_size,
+										void *p_items, int *p_user_count, int *p_page_count)
+{
+	(void)p_ctx;
+	return query_user_online_list_by_prefix(prefix, page_id, page_size, (USER_ONLINE_INFO *)p_items,
+											 p_user_count, p_page_count);
+}
+
 static const USER_LIST_VIEW user_list_view_all = {
 	"[已注册用户]",
 	USER_LIST_LAYOUT_REGISTERED,
@@ -200,6 +215,7 @@ static const USER_LIST_VIEW user_list_view_all = {
 	user_list_view_username_all,
 	user_list_view_search,
 	NULL,
+	user_list_view_filter_all,
 };
 
 static const USER_LIST_VIEW user_list_view_online = {
@@ -214,6 +230,7 @@ static const USER_LIST_VIEW user_list_view_online = {
 	user_list_view_username_online,
 	user_list_view_search,
 	NULL,
+	user_list_view_filter_online,
 };
 
 int user_list_display(int online_user)
@@ -232,73 +249,80 @@ int user_list_display(int online_user)
 	}
 }
 
-int user_list_search_select(int32_t *p_uid, char *p_username, size_t username_size)
+static const char USER_SEARCH_PROMPT[] = "查找谁: ";
+
+typedef struct _user_list_search_ctx_t
+{
+	int32_t uid;
+	char username[BBS_username_max_len + 1];
+	int selected;
+	int error;
+} USER_LIST_SEARCH_CTX;
+
+static int user_list_search_input_handler(char *buffer, int key, void *p_ctx)
 {
 	const int users_per_line = 5;
 	const int max_user_lines = 20;
 	const int max_user_cnt = users_per_line * max_user_lines + 1;
 
-	char username[BBS_username_max_len + 1];
+	USER_LIST_SEARCH_CTX *p_search = (USER_LIST_SEARCH_CTX *)p_ctx;
 	int32_t uid_list[max_user_cnt];
 	char username_list[max_user_cnt][BBS_username_max_len + 1];
 	int ret;
 	int i;
 	int ok;
-	int ch;
+	int selected = 0;
 
-	if (p_uid == NULL || p_username == NULL || username_size == 0)
+	if (key == KEY_ESC || key == Ctrl('C'))
 	{
-		log_error("NULL pointer error");
-		return -1;
+		return 0;
 	}
 
-	*p_uid = 0;
-	p_username[0] = '\0';
-	username[0] = '\0';
+	clrline(3, screen_rows);
 
-	clearscr();
-
-	while (!SYS_server_exit)
+	// Verify format
+	for (i = 0, ok = 1; ok && buffer[i] != '\0'; i++)
 	{
-		clrline(3, screen_rows);
-		get_data(2, 1, "查找谁: ", username, sizeof(username), BBS_username_max_len);
-
-		if (username[0] == '\0')
-		{
-			return 0;
-		}
-
-		// Verify format
-		for (i = 0, ok = 1; ok && username[i] != '\0'; i++)
-		{
-			if (!(isalpha((unsigned char)username[i]) || (i > 0 && (isdigit((unsigned char)username[i]) || username[i] == '_'))))
-			{
-				ok = 0;
-			}
-		}
-		if (ok && i > BBS_username_max_len)
+		if (!(isalpha((unsigned char)buffer[i]) || (i > 0 && (isdigit((unsigned char)buffer[i]) || buffer[i] == '_'))))
 		{
 			ok = 0;
 		}
-		if (!ok)
+	}
+	if (ok && i > BBS_username_max_len)
+	{
+		ok = 0;
+	}
+
+	if (buffer[0] == '\0')
+	{
+		// No input yet
+		if (key == CR)
 		{
 			moveto(3, 1);
-			clrtoeol();
-			prints("用户名格式非法");
-			press_any_key();
-			continue;
+			prints("请输入用户名或前缀");
 		}
-
-		clrline(3, screen_rows);
-
-		ret = query_user_info_by_username(username, max_user_cnt, uid_list, username_list);
+	}
+	else if (!ok)
+	{
+		moveto(3, 1);
+		prints("用户名格式非法");
+	}
+	else
+	{
+		ret = query_user_info_by_username(buffer, max_user_cnt, uid_list, username_list);
 
 		if (ret < 0)
 		{
-			log_error("query_user_info_by_username(%s) error", username);
-			return -1;
+			log_error("query_user_info_by_username(%s) error", buffer);
+			p_search->error = -1;
+			return 0;
 		}
-		else if (ret > 1)
+		else if (ret == 0)
+		{
+			moveto(3, 1);
+			prints("没有找到符合条件的用户");
+		}
+		else
 		{
 			for (i = 0; i < MIN(ret, users_per_line * max_user_lines); i++)
 			{
@@ -312,45 +336,66 @@ int user_list_search_select(int32_t *p_uid, char *p_username, size_t username_si
 			}
 
 			moveto(3, 1);
-			prints("存在多个匹配的用户，按\033[1;33mEnter\033[m精确查找");
-			iflush();
-
-			ch = igetch_t(BBS_max_user_idle_time);
-			switch (ch)
+			if (ret > 1)
 			{
-			case KEY_NULL:
-			case KEY_TIMEOUT:
-				return -1;
-			case KEY_ESC:
-				return 0;
-			case CR:
-				ret = (strcasecmp(username_list[0], username) == 0 ? 1 : 0);
-				break;
-			default:
-				i = (int)strnlen(username, sizeof(username) - 1);
-				if (i + 1 <= BBS_username_max_len && (isalnum(ch) || ch == '_'))
+				prints("存在多个匹配的用户，请继续输入或按\033[1;33mEnter\033[m选择");
+			}
+			else
+			{
+				if (key == CR)
 				{
-					username[i] = (char)ch;
-					username[i + 1] = '\0';
+					p_search->uid = uid_list[0];
+					snprintf(p_search->username, sizeof(p_search->username), "%s", username_list[0]);
+					p_search->selected = 1;
+					selected = 1;
 				}
-				continue;
+				else
+				{
+					prints("匹配到用户: %s，按\033[1;33mEnter\033[m选择", username_list[0]);
+				}
 			}
 		}
+	}
 
+	moveto(2, 1 + str_length(USER_SEARCH_PROMPT, 1) + str_length(buffer, 1));
+	iflush();
+	return (selected ? 0 : 1);
+}
+
+int user_list_search_select(int32_t *p_uid, char *p_username, size_t username_size)
+{
+	char username[BBS_username_max_len + 1];
+	USER_LIST_SEARCH_CTX search_ctx;
+	int len;
+
+	if (p_uid == NULL || p_username == NULL || username_size == 0)
+	{
+		log_error("NULL pointer error");
+		return -1;
+	}
+
+	*p_uid = 0;
+	p_username[0] = '\0';
+	username[0] = '\0';
+	memset(&search_ctx, 0, sizeof(search_ctx));
+
+	clearscr();
+	moveto(2, 1);
+	prints("%s", USER_SEARCH_PROMPT);
+	iflush();
+
+	len = str_input_ex(username, sizeof(username), DOECHO, user_list_search_input_handler, &search_ctx);
+	if (len < 0 || search_ctx.error < 0)
+	{
+		return -1;
+	}
+
+	if (search_ctx.selected)
+	{
+		*p_uid = search_ctx.uid;
+		snprintf(p_username, username_size, "%s", search_ctx.username);
 		clrline(3, screen_rows);
-		if (ret == 0)
-		{
-			moveto(3, 1);
-			prints("没有找到符合条件的用户");
-			press_any_key();
-			return 0;
-		}
-		else // ret == 1
-		{
-			*p_uid = uid_list[0];
-			snprintf(p_username, username_size, "%s", username_list[0]);
-			return 1;
-		}
+		return 1;
 	}
 
 	return 0;

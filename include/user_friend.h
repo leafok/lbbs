@@ -57,5 +57,7 @@ extern int user_friend_set(int32_t fuid, USER_FRIEND *p_friend, int state);
 
 extern int query_friend_users(USER_FRIEND *p_friend, int page_id, int page_size, USER_INFO *p_users,
 							  int *p_user_count, int *p_page_count);
+extern int query_friend_users_by_prefix(USER_FRIEND *p_friend, const char *prefix, int page_id, int page_size,
+										USER_INFO *p_users, int *p_user_count, int *p_page_count);
 
 #endif //_USER_FRIEND_H_

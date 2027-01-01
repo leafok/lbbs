@@ -186,6 +186,7 @@ static char data_queue[4][64];
 static int data_len = 0;
 static int data_pos = 0;
 static int get_data_calls = 0;
+static int str_input_ex_calls = 0;
 static char last_prompt[256];
 
 int get_data(int row, int col, char *prompt, char *buffer, int buffer_length, int max_display_len)
@@ -211,6 +212,93 @@ int get_data(int row, int col, char *prompt, char *buffer, int buffer_length, in
 		return (int)len;
 	}
 	return (int)strlen(buffer);
+}
+
+int str_input_ex(char *buffer, int buffer_length, enum io_echo_t echo_mode,
+				 str_input_handler handler, void *p_ctx)
+{
+	const char *s;
+	int len = 0;
+	int ch;
+
+	(void)echo_mode;
+	str_input_ex_calls++;
+	buffer[0] = '\0';
+
+	if (data_pos < data_len)
+	{
+		s = data_queue[data_pos++];
+		while (*s != '\0' && len + 1 < buffer_length)
+		{
+			buffer[len++] = *s++;
+			buffer[len] = '\0';
+			if (handler != NULL && handler(buffer, buffer[len - 1], p_ctx) == 0)
+			{
+				return len;
+			}
+		}
+	}
+
+	while (key_pos < key_len)
+	{
+		ch = key_queue[key_pos++];
+		if (ch == CR)
+		{
+			if (handler != NULL && handler(buffer, CR, p_ctx) != 0)
+			{
+				continue;
+			}
+			return len;
+		}
+		else if (ch == KEY_ESC)
+		{
+			buffer[0] = '\0';
+			len = 0;
+			if (handler == NULL || handler(buffer, KEY_ESC, p_ctx) == 0)
+			{
+				return 0;
+			}
+			continue;
+		}
+		else if (ch == Ctrl('C') && handler != NULL)
+		{
+			if (handler(buffer, ch, p_ctx) == 0)
+			{
+				return len;
+			}
+			continue;
+		}
+		else if (ch == KEY_TIMEOUT || ch == KEY_NULL)
+		{
+			return -1;
+		}
+		else if (ch == BACKSPACE)
+		{
+			if (len > 0)
+			{
+				buffer[--len] = '\0';
+				if (handler != NULL && handler(buffer, BACKSPACE, p_ctx) == 0)
+				{
+					return len;
+				}
+			}
+			continue;
+		}
+		else if (ch >= 32 && ch < 127)
+		{
+			if (len + 1 < buffer_length)
+			{
+				buffer[len++] = (char)ch;
+				buffer[len] = '\0';
+				if (handler != NULL && handler(buffer, ch, p_ctx) == 0)
+				{
+					return len;
+				}
+			}
+		}
+	}
+
+	return len;
 }
 
 static int list_rows = 20;
@@ -272,6 +360,7 @@ USER_FRIEND BBS_user_friend;
 BBS_user_priv BBS_priv;
 static int friend_check_ret = 0;
 static int32_t friend_check_uid = -1;
+static int friend_check_calls = 0;
 static int friend_slots_used_ret = 0;
 static int friend_set_count = 0;
 static int32_t friend_set_uid = -1;
@@ -283,6 +372,7 @@ static USER_ONLINE_INFO online_lookup_info;
 int user_friend_check(int32_t uid, const USER_FRIEND *p_friend)
 {
 	(void)p_friend;
+	friend_check_calls++;
 	if (uid == friend_check_uid)
 	{
 		return friend_check_ret;
@@ -331,6 +421,9 @@ static int stub_online_count = 0;
 static int stub_page_count = 1;
 static int query_list_calls = 0;
 static int query_online_calls = 0;
+static int filter_list_calls = 0;
+static int filter_online_calls = 0;
+static char last_filter_prefix[64] = "";
 static int last_query_page = -1;
 static int last_query_page_size = -1;
 static int query_list_result = 0;
@@ -369,6 +462,76 @@ int query_user_online_list(int page_id, int page_size, USER_ONLINE_INFO *p_onlin
 	}
 	*p_user_count = stub_online_count;
 	*p_page_count = stub_page_count;
+	return 0;
+}
+
+int query_user_list_by_prefix(const char *prefix, int page_id, int page_size,
+							 USER_INFO *p_users, int *p_user_count, int *p_page_count)
+{
+	int match_count = 0;
+	int copy_count = 0;
+	int start = page_id * page_size;
+	size_t prefix_len = prefix != NULL ? strlen(prefix) : 0;
+
+	filter_list_calls++;
+	snprintf(last_filter_prefix, sizeof(last_filter_prefix), "%s", prefix != NULL ? prefix : "");
+	if (query_list_result < 0)
+	{
+		return query_list_result;
+	}
+	for (int i = 0; i < stub_user_count; i++)
+	{
+		if (strncasecmp(stub_users[i].username, prefix, prefix_len) != 0)
+		{
+			continue;
+		}
+		if (match_count >= start && copy_count < page_size)
+		{
+			p_users[copy_count++] = stub_users[i];
+		}
+		match_count++;
+	}
+	*p_page_count = (match_count + page_size - 1) / page_size;
+	if (match_count > 0 && (page_id < 0 || page_id >= *p_page_count))
+	{
+		return -3;
+	}
+	*p_user_count = copy_count;
+	return 0;
+}
+
+int query_user_online_list_by_prefix(const char *prefix, int page_id, int page_size,
+									 USER_ONLINE_INFO *p_online_users, int *p_user_count, int *p_page_count)
+{
+	int match_count = 0;
+	int copy_count = 0;
+	int start = page_id * page_size;
+	size_t prefix_len = prefix != NULL ? strlen(prefix) : 0;
+
+	filter_online_calls++;
+	snprintf(last_filter_prefix, sizeof(last_filter_prefix), "%s", prefix != NULL ? prefix : "");
+	if (query_list_result < 0)
+	{
+		return query_list_result;
+	}
+	for (int i = 0; i < stub_online_count; i++)
+	{
+		if (strncasecmp(stub_online[i].user_info.username, prefix, prefix_len) != 0)
+		{
+			continue;
+		}
+		if (match_count >= start && copy_count < page_size)
+		{
+			p_online_users[copy_count++] = stub_online[i];
+		}
+		match_count++;
+	}
+	*p_page_count = (match_count + page_size - 1) / page_size;
+	if (match_count > 0 && (page_id < 0 || page_id >= *p_page_count))
+	{
+		return -3;
+	}
+	*p_user_count = copy_count;
 	return 0;
 }
 
@@ -499,6 +662,7 @@ static void reset_case(void)
 	data_len = 0;
 	data_pos = 0;
 	get_data_calls = 0;
+	str_input_ex_calls = 0;
 	last_prompt[0] = '\0';
 	list_rows = 20;
 	wait_min_result = 0;
@@ -512,6 +676,10 @@ static void reset_case(void)
 	stub_page_count = 1;
 	query_list_calls = 0;
 	query_online_calls = 0;
+	filter_list_calls = 0;
+	filter_online_calls = 0;
+	last_filter_prefix[0] = '\0';
+	friend_check_calls = 0;
 	last_query_page = -1;
 	last_query_page_size = -1;
 	query_list_result = 0;
@@ -896,9 +1064,9 @@ int main(int argc, char *argv[])
 	stub_page_count = 1;
 	queue_data("");
 	{
-		int ks[] = {KEY_DOWN, CR, 's', 'h', KEY_RESIZE, KEY_F5, KEY_LEFT};
+		int ks[] = {KEY_DOWN, CR, 's', KEY_ESC, 'h', KEY_RESIZE, KEY_F5, KEY_LEFT};
 
-		set_keys(ks, 7);
+		set_keys(ks, 8);
 		CHECK(user_list_display(0) == 0, "user list handles view/search/help/resize/refresh and exits");
 	}
 	CHECK(display_user_calls == 1 && display_user_uid == 1, "Enter opens the selected user detail");
@@ -1057,26 +1225,168 @@ int main(int argc, char *argv[])
 	set_keys(k_resize, 1);
 	CHECK(user_list_display(0) == 0, "resize wait failure exits the list");
 
+	printf("Testing #3b: user list inline search ...\n");
+	reset_case();
+	fill_user(&stub_users[0], 7, "alice", "Alice", now);
+	fill_user(&stub_users[1], 1, "bob", "Bob", now);
+	fill_user(&stub_users[2], 8, "alicia", "Alicia", now);
+	stub_user_count = 3;
+	stub_page_count = 1;
+	queue_data("alice");
+	{
+		int ks[] = {'s', CR, KEY_LEFT};
+
+		set_keys(ks, 3);
+		CHECK(user_list_display(0) == 0, "inline search selects a match and returns to the list");
+	}
+	CHECK(strstr(out_buf, "查找谁: ") != NULL, "inline search shows its prompt on line 2");
+	CHECK(filter_list_calls == 6 && strcmp(last_filter_prefix, "alice") == 0, "every prefix update filters the user list");
+	CHECK(display_user_calls == 1 && display_user_uid == 7, "Enter opens the unique matched user");
+	CHECK(query_list_calls >= 2, "cancelling or leaving search restores the full list");
+	CHECK(friend_check_calls == 16, "filtered rows redraw only the matching users");
+
+	reset_case();
+	fill_user(&stub_users[0], 7, "alice", "Alice", now);
+	fill_user(&stub_users[1], 8, "alicia", "Alicia", now);
+	stub_user_count = 2;
+	stub_page_count = 1;
+	queue_data("ali");
+	{
+		int ks[] = {'s', CR, KEY_LEFT};
+
+		set_keys(ks, 3);
+		CHECK(user_list_display(0) == 0, "inline search with multiple matches returns to the list after Enter");
+	}
+	CHECK(filter_list_calls == 4 && strcmp(last_filter_prefix, "ali") == 0, "multiple-match Enter uses the current prefix");
+	CHECK(display_user_calls == 1 && display_user_uid == 7, "multiple-match Enter opens the first match");
+	CHECK(query_list_calls >= 2, "returning from the first match restores the list query");
+
+	reset_case();
+	fill_user(&stub_users[0], 7, "alice", "Alice", now);
+	stub_user_count = 1;
+	stub_page_count = 1;
+	{
+		int ks[] = {'s', CR, KEY_LEFT};
+
+		set_keys(ks, 3);
+		CHECK(user_list_display(0) == 0, "empty inline search Enter cancels like Esc");
+	}
+	CHECK(filter_list_calls == 0 && display_user_calls == 0 && press_count == 0,
+		  "empty Enter neither filters nor opens a user");
+
+	reset_case();
+	fill_user(&stub_users[0], 7, "alice", "Alice", now);
+	fill_user(&stub_users[1], 1, "bob", "Bob", now);
+	stub_user_count = 2;
+	stub_page_count = 1;
+	queue_data("a ");
+	{
+		int ks[] = {'s', KEY_ESC, KEY_LEFT};
+
+		set_keys(ks, 3);
+		CHECK(user_list_display(0) == 0, "invalid inline prefix cancels cleanly");
+	}
+	CHECK(filter_list_calls == 1 && strcmp(last_filter_prefix, "a") == 0,
+		  "invalid prefix does not trigger another filter query");
+	CHECK(friend_check_calls == 5 && display_user_calls == 0,
+		  "invalid prefix clears the list instead of showing all users");
+
+	reset_case();
+	fill_user(&stub_users[0], 7, "alice", "Alice", now);
+	fill_user(&stub_users[1], 1, "bob", "Bob", now);
+	stub_user_count = 2;
+	stub_page_count = 1;
+	queue_data("ali");
+	{
+		int ks[] = {'s', KEY_ESC, KEY_LEFT};
+
+		set_keys(ks, 3);
+		CHECK(user_list_display(0) == 0, "Esc cancels inline search");
+	}
+	CHECK(filter_list_calls == 3 && strcmp(last_filter_prefix, "ali") == 0, "prefix chars filter live");
+	CHECK(display_user_calls == 0, "Esc does not open a user");
+
+	reset_case();
+	memset(&stub_online[0], 0, sizeof(stub_online[0]));
+	memset(&stub_online[1], 0, sizeof(stub_online[1]));
+	fill_user(&stub_online[0].user_info, 7, "alice", "Alice", now);
+	fill_user(&stub_online[1].user_info, 1, "bob", "Bob", now);
+	snprintf(stub_online[0].current_action, sizeof(stub_online[0].current_action), "IDLE");
+	snprintf(stub_online[1].current_action, sizeof(stub_online[1].current_action), "IDLE");
+	stub_online_count = 2;
+	stub_page_count = 1;
+	queue_data("bob");
+	{
+		int ks[] = {'s', Ctrl('C'), KEY_LEFT};
+
+		set_keys(ks, 3);
+		CHECK(user_list_display(1) == 0, "Ctrl-C cancels online list inline search");
+	}
+	CHECK(filter_online_calls == 3 && strcmp(last_filter_prefix, "bob") == 0,
+		  "online list filters by username prefix too");
+
 	printf("Testing #4: user_list_search ...\n");
 	reset_case();
 	queue_data("");
-	CHECK(user_list_search() == 0 && get_data_calls == 1, "empty search input returns 0");
+	CHECK(user_list_search() == 0 && str_input_ex_calls == 1 && get_data_calls == 0,
+		  "empty search input returns 0");
+	CHECK(strstr(out_buf, "查找谁: ") != NULL, "search displays the prompt");
 	reset_case();
 	queue_data("1bad");
-	queue_data("");
-	CHECK(user_list_search() == 0 && press_count == 1 && strstr(out_buf, "用户名格式非法") != NULL,
-		  "invalid username format is reported and re-prompted");
-	CHECK(search_query_calls == 0, "invalid format never queries");
+	{
+		int ks[] = {KEY_ESC};
+
+		set_keys(ks, 1);
+		CHECK(user_list_search() == 0 && press_count == 0 && strstr(out_buf, "用户名格式非法") != NULL,
+			  "invalid username format is reported live");
+	}
+	CHECK(search_query_calls == 0 && get_data_calls == 0, "invalid format never queries");
+	reset_case();
+	queue_data("alice");
+	{
+		int ks[] = {KEY_ESC};
+
+		set_keys(ks, 1);
+		CHECK(user_list_search() == 0 && press_count == 0, "Esc cancels search");
+	}
+	reset_case();
+	queue_data("alice");
+	search_query_ret = 1;
+	search_uids[0] = 7;
+	snprintf(search_names[0], sizeof(search_names[0]), "alice");
+	{
+		int ks[] = {Ctrl('C')};
+
+		set_keys(ks, 1);
+		CHECK(user_list_search() == 0 && uid_query_calls == 0 && press_count == 0, "Ctrl-C cancels search");
+	}
 
 	reset_case();
 	queue_data("alice");
 	search_query_ret = -1;
 	CHECK(user_list_search() == -1, "search query failure returns -1");
+	CHECK(search_query_calls == 1 && strcmp(search_last_prefix, "a") == 0, "query failure stops input");
+
+	reset_case();
+	queue_data("zzz");
+	search_query_ret = 0;
+	{
+		int ks[] = {CR, KEY_ESC};
+
+		set_keys(ks, 2);
+		CHECK(user_list_search() == 0 && strstr(out_buf, "没有找到符合条件的用户") != NULL && press_count == 0,
+			  "no match is reported live");
+	}
+	CHECK(search_query_calls == 4 && strcmp(search_last_prefix, "zzz") == 0, "each input update queries");
+
 	reset_case();
 	queue_data("alice");
-	search_query_ret = 0;
-	CHECK(user_list_search() == 0 && press_count == 1 && strstr(out_buf, "没有找到符合条件的用户") != NULL,
-		  "no match is reported");
+	search_query_ret = 1;
+	search_uids[0] = 7;
+	snprintf(search_names[0], sizeof(search_names[0]), "alice");
+	CHECK(user_list_search() == 0 && strstr(out_buf, "匹配到用户: alice") != NULL && uid_query_calls == 0,
+		  "unique match waits for Enter");
+	CHECK(search_query_calls == 5 && strcmp(search_last_prefix, "alice") == 0, "unique match updates per key");
 
 	reset_case();
 	queue_data("alice");
@@ -1085,23 +1395,37 @@ int main(int argc, char *argv[])
 	snprintf(search_names[0], sizeof(search_names[0]), "alice");
 	memset(&uid_query_user, 0, sizeof(uid_query_user));
 	snprintf(uid_query_user.username, sizeof(uid_query_user.username), "alice");
-	CHECK(user_list_search() == 1, "single match displays the user");
-	CHECK(search_query_calls == 1 && strcmp(search_last_prefix, "alice") == 0, "search uses the typed prefix");
+	{
+		int ks[] = {CR};
+
+		set_keys(ks, 1);
+		CHECK(user_list_search() == 1, "Enter selects a unique match");
+	}
+	CHECK(search_query_calls == 6 && strcmp(search_last_prefix, "alice") == 0, "Enter rechecks the unique match");
 	CHECK(uid_query_calls == 1 && display_user_calls == 1 && display_user_uid == 7, "matched user is loaded and shown");
 
 	reset_case();
 	queue_data("alice");
 	uid_query_ret = 0;
-	CHECK(user_list_search() == -2, "user detail lookup failure returns -2");
+	{
+		int ks[] = {CR};
+
+		set_keys(ks, 1);
+		CHECK(user_list_search() == -2, "user detail lookup failure returns -2");
+	}
 
 	reset_case();
 	queue_data("alice");
 	uid_query_ret = 1;
 	display_user_ret = -1;
-	CHECK(user_list_search() == -3, "user detail display failure returns -3");
+	{
+		int ks[] = {CR};
+
+		set_keys(ks, 1);
+		CHECK(user_list_search() == -3, "user detail display failure returns -3");
+	}
 
 	reset_case();
-	queue_data("ali");
 	queue_data("ali");
 	search_query_ret = 2;
 	search_uids[0] = 1;
@@ -1126,12 +1450,12 @@ int main(int argc, char *argv[])
 	snprintf(search_names[0], sizeof(search_names[0]), "alicea");
 	snprintf(search_names[1], sizeof(search_names[1]), "aliceb");
 	{
-		int ks[] = {'c', CR};
+		int ks[] = {'c', CR, KEY_ESC};
 
-		set_keys(ks, 2);
-		CHECK(user_list_search() == 0, "typed character continues the search and non-matching Enter ends it");
+		set_keys(ks, 3);
+		CHECK(user_list_search() == 0, "typed character continues the search and non-unique Enter keeps editing");
 	}
-	CHECK(search_query_calls == 2 && strcmp(search_last_prefix, "alic") == 0, "typed char is appended to the prefix");
+	CHECK(search_query_calls == 5 && strcmp(search_last_prefix, "alic") == 0, "typed char is appended to the prefix");
 
 	reset_case();
 	queue_data("alicea");
@@ -1141,25 +1465,26 @@ int main(int argc, char *argv[])
 	snprintf(search_names[0], sizeof(search_names[0]), "alicea");
 	snprintf(search_names[1], sizeof(search_names[1]), "aliceb");
 	{
-		int ks[] = {CR};
+		int ks[] = {CR, KEY_ESC};
 
-		set_keys(ks, 1);
-		CHECK(user_list_search() == 1, "Enter on an exact prefix match displays the user");
+		set_keys(ks, 2);
+		CHECK(user_list_search() == 0 && uid_query_calls == 0, "Enter with two matches does not select");
 	}
+	CHECK(search_query_calls == 7 && strstr(out_buf, "存在多个匹配的用户") != NULL,
+		  "two matches remain listed after Enter");
 
 	reset_case();
 	queue_data("alice");
 	search_query_ret = 2;
-	search_uids[0] = 2;
-	search_uids[1] = 3;
+	search_uids[0] = 1;
+	search_uids[1] = 2;
 	snprintf(search_names[0], sizeof(search_names[0]), "bob");
 	snprintf(search_names[1], sizeof(search_names[1]), "bobby");
 	{
-		int ks[] = {CR};
+		int ks[] = {CR, KEY_ESC};
 
-		set_keys(ks, 1);
-		CHECK(user_list_search() == 0 && strstr(out_buf, "没有找到符合条件的用户") != NULL,
-			  "Enter on a non-matching first candidate behaves as no match");
+		set_keys(ks, 2);
+		CHECK(user_list_search() == 0, "non-matching Enter keeps editing");
 	}
 
 	reset_case();
@@ -1171,7 +1496,7 @@ int main(int argc, char *argv[])
 		int ks[] = {KEY_TIMEOUT};
 
 		set_keys(ks, 1);
-		CHECK(user_list_search() == -1, "timeout at the multiple-match prompt returns -1");
+		CHECK(user_list_search() == -1, "timeout during input returns -1");
 	}
 
 	reset_case();

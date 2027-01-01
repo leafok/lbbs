@@ -194,6 +194,20 @@ int main(int argc, char *argv[])
 	CHECK(user_friend_check(13, &friend) == 1, "lookup error keeps the friend in the list");
 	stub_error_uid = 0;
 
+	CHECK(query_friend_users_by_prefix(NULL, "a", 0, 2, users, &fuid_count, &page_count) == -1 &&
+			query_friend_users_by_prefix(&friend, "", 0, 2, users, &fuid_count, &page_count) == -1 &&
+			query_friend_users_by_prefix(&friend, NULL, 0, 2, users, &fuid_count, &page_count) == -1,
+		  "prefix query rejects invalid parameters");
+	CHECK(query_friend_users_by_prefix(&friend, "A", 0, 2, users, &fuid_count, &page_count) == 0 &&
+			fuid_count == 1 && page_count == 1 && users[0].uid == 10,
+		  "friend prefix query is case-insensitive and paginated");
+	CHECK(query_friend_users_by_prefix(&friend, "c", 0, 2, users, &fuid_count, &page_count) == 0 &&
+			fuid_count == 1 && page_count == 1 && users[0].uid == 12,
+		  "friend prefix query matches another username");
+	CHECK(query_friend_users_by_prefix(&friend, "zz", 0, 2, users, &fuid_count, &page_count) == 0 &&
+			fuid_count == 0 && page_count == 0,
+		  "friend prefix query returns empty for no match");
+
 	// A missing friend inside the page shrinks the page count and refills from the next entry
 	memset(&friend, 0, sizeof(friend));
 	CHECK(user_friend_set(10, &friend, 1) == 1 && user_friend_set(11, &friend, 1) == 1 &&

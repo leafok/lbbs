@@ -370,9 +370,156 @@ static int user_list_view_query_page(const USER_LIST_VIEW *p_view, void *p_ctx, 
 	return ret;
 }
 
-int user_list_view_display(const USER_LIST_VIEW *p_view, void *p_ctx, void *p_items)
+static const char USER_LIST_SEARCH_PROMPT[] = "查找谁: ";
+
+typedef struct _user_list_view_search_ctx_t
+{
+	const USER_LIST_VIEW *p_view;
+	void *p_ctx;
+	void *p_items;
+	int page_size;
+	int base_page_id;
+	int base_selected_index;
+	int view_selected;
+	int view_index;
+	int error;
+} USER_LIST_VIEW_SEARCH_CTX;
+
+static void user_list_view_show_page_info(int page_id, int page_count)
 {
 	char page_info_str[LINE_BUFFER_LEN];
+
+	snprintf(page_info_str, sizeof(page_info_str),
+			 "\033[33m[第\033[36m%d\033[33m/\033[36m%d\033[33m页]",
+			 page_id + 1, MAX(page_count, 1));
+	show_bottom(page_info_str);
+}
+
+static int user_list_view_search_handler(char *buffer, int key, void *p_ctx)
+{
+	USER_LIST_VIEW_SEARCH_CTX *p_search = (USER_LIST_VIEW_SEARCH_CTX *)p_ctx;
+	int user_count = 0;
+	int page_count = 0;
+	int valid;
+	int ret;
+	int i;
+
+	if (key == KEY_ESC || key == Ctrl('C') || (key == CR && buffer[0] == '\0'))
+	{
+		return 0;
+	}
+
+	valid = (buffer[0] != '\0');
+	for (i = 0; valid && buffer[i] != '\0'; i++)
+	{
+		if (!(isalpha((unsigned char)buffer[i]) ||
+			  (i > 0 && (isdigit((unsigned char)buffer[i]) || buffer[i] == '_'))))
+		{
+			valid = 0;
+		}
+	}
+	if (valid && i > BBS_username_max_len)
+	{
+		valid = 0;
+	}
+
+	if (buffer[0] == '\0')
+	{
+		ret = p_search->p_view->query(p_search->p_ctx, p_search->base_page_id, p_search->page_size,
+									  p_search->p_items, &user_count, &page_count);
+		if (ret < 0)
+		{
+			log_error("user list query(page_id=%d) error", p_search->base_page_id);
+			p_search->error = -1;
+			return 0;
+		}
+
+		p_search->p_view->draw_items(p_search->p_items, user_count,
+									 p_search->base_page_id * p_search->page_size);
+		if (user_count > 0 && p_search->base_selected_index >= 0 &&
+			p_search->base_selected_index < user_count)
+		{
+			moveto(4 + p_search->base_selected_index, 1);
+			outc('>');
+		}
+		user_list_view_show_page_info(p_search->base_page_id, page_count);
+	}
+	else if (!valid)
+	{
+		p_search->p_view->draw_items(p_search->p_items, 0, 0);
+		user_list_view_show_page_info(0, 0);
+	}
+	else if (p_search->p_view->filter_items != NULL)
+	{
+		ret = p_search->p_view->filter_items(p_search->p_ctx, buffer, 0, p_search->page_size,
+											 p_search->p_items, &user_count, &page_count);
+		if (ret < 0)
+		{
+			log_error("user list filter_items(prefix=%s) error", buffer);
+			p_search->error = -1;
+			return 0;
+		}
+
+		p_search->p_view->draw_items(p_search->p_items, user_count, 0);
+		if (user_count > 0)
+		{
+			moveto(4, 1);
+			outc('>');
+		}
+		user_list_view_show_page_info(0, page_count);
+
+		if (key == CR && user_count > 0)
+		{
+			p_search->view_selected = 1;
+			p_search->view_index = 0;
+			moveto(2, 1 + str_length(USER_LIST_SEARCH_PROMPT, 1) + str_length(buffer, 1));
+			iflush();
+			return 0;
+		}
+	}
+
+	moveto(2, 1 + str_length(USER_LIST_SEARCH_PROMPT, 1) + str_length(buffer, 1));
+	iflush();
+	return 1;
+}
+
+static int user_list_view_search_inline(const USER_LIST_VIEW *p_view, void *p_ctx, void *p_items,
+										int page_size, int base_page_id, int base_selected_index,
+										int *p_view_selected, int *p_view_index)
+{
+	USER_LIST_VIEW_SEARCH_CTX search_ctx;
+	char prefix[BBS_username_max_len + 1];
+	int len;
+
+	memset(&search_ctx, 0, sizeof(search_ctx));
+	search_ctx.p_view = p_view;
+	search_ctx.p_ctx = p_ctx;
+	search_ctx.p_items = p_items;
+	search_ctx.page_size = page_size;
+	search_ctx.base_page_id = base_page_id;
+	search_ctx.base_selected_index = base_selected_index;
+	*p_view_selected = 0;
+	*p_view_index = 0;
+
+	moveto(2, 0);
+	clrtoeol();
+	moveto(2, 1);
+	prints("%s", USER_LIST_SEARCH_PROMPT);
+	iflush();
+
+	len = str_input_ex(prefix, sizeof(prefix), DOECHO, user_list_view_search_handler, &search_ctx);
+	if (len < 0 || search_ctx.error < 0)
+	{
+		return -1;
+	}
+
+	*p_view_selected = search_ctx.view_selected;
+	*p_view_index = search_ctx.view_index;
+	return 0;
+}
+
+int user_list_view_display(const USER_LIST_VIEW *p_view, void *p_ctx, void *p_items)
+{
 	int user_count = 0;
 	int page_count = 0;
 	int page_size = screen_list_rows();
@@ -441,11 +588,7 @@ int user_list_view_display(const USER_LIST_VIEW *p_view, void *p_ctx, void *p_it
 			return -3;
 		}
 
-		snprintf(page_info_str, sizeof(page_info_str),
-				 "\033[33m[第\033[36m%d\033[33m/\033[36m%d\033[33m页]",
-				 page_id + 1, MAX(page_count, 1));
-
-		show_bottom(page_info_str);
+		user_list_view_show_page_info(page_id, page_count);
 		iflush();
 
 		if (user_online_update(p_view->online_action) < 0)
@@ -509,7 +652,40 @@ int user_list_view_display(const USER_LIST_VIEW *p_view, void *p_ctx, void *p_it
 			user_list_view_draw_screen(p_view->title, p_view->layout, p_view->flags);
 			break;
 		case SEARCH_USER:
-			if (p_view->search != NULL)
+			if (p_view->filter_items != NULL)
+			{
+				int view_selected = 0;
+				int view_index = 0;
+
+				if (user_list_view_search_inline(p_view, p_ctx, p_items, page_size,
+												 page_id, selected_index,
+												 &view_selected, &view_index) < 0)
+				{
+					log_error("user list search() error");
+					return -2;
+				}
+				if (view_selected)
+				{
+					p_view->view_user(p_items, view_index);
+				}
+				user_list_view_draw_screen(p_view->title, p_view->layout, p_view->flags);
+				ret = user_list_view_query_page(p_view, p_ctx, p_items, &page_id, page_size,
+												&user_count, &page_count);
+				if (ret < 0)
+				{
+					log_error("user list query(page_id=%d) error", page_id);
+					return -2;
+				}
+				if (user_count == 0)
+				{
+					selected_index = 0;
+				}
+				else if (selected_index >= user_count)
+				{
+					selected_index = user_count - 1;
+				}
+			}
+			else if (p_view->search != NULL)
 			{
 				if (p_view->search(p_ctx) < 0)
 				{

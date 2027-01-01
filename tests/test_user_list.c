@@ -518,6 +518,24 @@ int main(int argc, char *argv[])
 			printf("published user list should support prefix lookup\n");
 			return -13;
 		}
+		if (query_user_list_by_prefix("al", 0, 1, users, &user_count, &page_count) != 0 ||
+			user_count != 1 || page_count != 2 || strcmp(users[0].username, "Alpha") != 0 ||
+			query_user_list_by_prefix("AL", 1, 1, users, &user_count, &page_count) != 0 ||
+			user_count != 1 || page_count != 2 || strcmp(users[0].username, "alpha") != 0 ||
+			query_user_list_by_prefix("be", 0, 1, users, &user_count, &page_count) != 0 ||
+			user_count != 1 || page_count != 1 || strcmp(users[0].username, "beta") != 0 ||
+			query_user_list_by_prefix("qq", 0, 1, users, &user_count, &page_count) != 0 ||
+			user_count != 0 || page_count != 0)
+		{
+			printf("published user list should support paginated prefix queries\n");
+			return -13;
+		}
+		if (query_user_list_by_prefix("", 0, 1, users, &user_count, &page_count) != -1 ||
+			query_user_list_by_prefix(NULL, 0, 1, users, &user_count, &page_count) != -1)
+		{
+			printf("prefix query should reject empty or NULL prefix\n");
+			return -13;
+		}
 
 		prep_online = user_list_pool_get_new_online_list();
 		if (prep_online == NULL)
@@ -659,6 +677,15 @@ int main(int argc, char *argv[])
 			strlen(queried.username) != BBS_username_max_len)
 		{
 			printf("published full list should expose the terminated longest username\n");
+			return -13;
+		}
+		if (query_user_online_list_by_prefix("U", 0, 20, online_users, &user_count, &page_count) != 0 ||
+			user_count != 1 || page_count != 1 || online_users[0].user_info.uid != 7 ||
+			query_user_online_list_by_prefix("x", 0, 20, online_users, &user_count, &page_count) != 0 ||
+			user_count != 0 || page_count != 0 ||
+			query_user_online_list_by_prefix("", 0, 20, online_users, &user_count, &page_count) != -1)
+		{
+			printf("published online list should support prefix queries\n");
 			return -13;
 		}
 

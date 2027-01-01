@@ -24,6 +24,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -31,7 +32,7 @@
 
 static int user_friend_draw_screen(void)
 {
-	return user_list_view_draw_screen("[我的好友]", USER_LIST_LAYOUT_REGISTERED, 0);
+	return user_list_view_draw_screen("[我的好友]", USER_LIST_LAYOUT_REGISTERED, user_friend_view.flags);
 }
 
 static int check_count = 0;
@@ -300,6 +301,80 @@ int igetch(int timeout)
 	return KEY_LEFT;
 }
 
+int str_input_ex(char *buffer, int buffer_length, enum io_echo_t echo_mode,
+				 str_input_handler handler, void *p_ctx)
+{
+	int len = 0;
+	int ch = 0;
+
+	(void)echo_mode;
+	if (buffer != NULL && buffer_length > 0)
+	{
+		buffer[0] = '\0';
+	}
+
+	while (key_pos < key_len)
+	{
+		ch = key_queue[key_pos++];
+		if (ch == CR)
+		{
+			if (handler != NULL && handler(buffer, CR, p_ctx) != 0)
+			{
+				continue;
+			}
+			return len;
+		}
+		else if (ch == KEY_ESC)
+		{
+			buffer[0] = '\0';
+			len = 0;
+			if (handler == NULL || handler(buffer, KEY_ESC, p_ctx) == 0)
+			{
+				return 0;
+			}
+			continue;
+		}
+		else if (ch == Ctrl('C') && handler != NULL)
+		{
+			if (handler(buffer, ch, p_ctx) == 0)
+			{
+				return len;
+			}
+			continue;
+		}
+		else if (ch == KEY_TIMEOUT || ch == KEY_NULL)
+		{
+			return -1;
+		}
+		else if (ch == BACKSPACE)
+		{
+			if (len > 0)
+			{
+				buffer[--len] = '\0';
+				if (handler != NULL && handler(buffer, BACKSPACE, p_ctx) == 0)
+				{
+					return len;
+				}
+			}
+			continue;
+		}
+		else if (ch >= 32 && ch < 127)
+		{
+			if (len + 1 < buffer_length)
+			{
+				buffer[len++] = (char)ch;
+				buffer[len] = '\0';
+				if (handler != NULL && handler(buffer, ch, p_ctx) == 0)
+				{
+					return len;
+				}
+			}
+		}
+	}
+
+	return len;
+}
+
 static int list_rows = 20;
 static int wait_min_result = 0;
 static int wait_min_count = 0;
@@ -362,6 +437,51 @@ int query_friend_users(USER_FRIEND *p_friend, int page_id, int page_size, USER_I
 	return 0;
 }
 
+static int filter_query_calls = 0;
+static char last_filter_prefix[64] = "";
+
+int query_friend_users_by_prefix(USER_FRIEND *p_friend, const char *prefix, int page_id, int page_size,
+								 USER_INFO *p_users, int *p_user_count, int *p_page_count)
+{
+	int match_count = 0;
+	int copy_count = 0;
+	int start = page_id * page_size;
+	size_t prefix_len = prefix != NULL ? strlen(prefix) : 0;
+
+	(void)p_friend;
+	filter_query_calls++;
+	snprintf(last_filter_prefix, sizeof(last_filter_prefix), "%s", prefix != NULL ? prefix : "");
+	if (query_ret < 0)
+	{
+		return query_ret;
+	}
+	for (int page = 0; page < 2; page++)
+	{
+		for (int i = 0; i < stub_user_counts[page]; i++)
+		{
+			USER_INFO *u = &stub_users[page][i];
+
+			if (strncasecmp(u->username, prefix, prefix_len) != 0)
+			{
+				continue;
+			}
+			if (match_count >= start && copy_count < page_size)
+			{
+				p_users[copy_count++] = *u;
+			}
+			match_count++;
+		}
+	}
+	*p_page_count = (match_count + page_size - 1) / page_size;
+	if (match_count > 0 && (page_id < 0 || page_id >= *p_page_count))
+	{
+		*p_user_count = 0;
+		return -3;
+	}
+	*p_user_count = copy_count;
+	return 0;
+}
+
 static void add_stub_user(int page, int idx, int32_t uid, const char *username, const char *nickname)
 {
 	USER_INFO *u = &stub_users[page][idx];
@@ -419,6 +539,8 @@ static void reset_state(void)
 	search_select_name[0] = '\0';
 	query_ret = 0;
 	query_calls = 0;
+	filter_query_calls = 0;
+	last_filter_prefix[0] = '\0';
 	last_query_page = -1;
 	last_query_page_size = -1;
 	list_rows = 20;
@@ -453,8 +575,8 @@ int main(int argc, char *argv[])
 	CHECK(strcmp(top_left, "[我的好友]") == 0 && strcmp(top_center, "FriendBBS") == 0,
 		  "top bar shows the friend list title");
 	CHECK(strstr(out_buf, "寄信") != NULL && strstr(out_buf, "看说明档") != NULL &&
-			  strstr(out_buf, "求救") != NULL,
-		  "hint row shows the KBS-style keys");
+			  strstr(out_buf, "求救") != NULL && strstr(out_buf, "查找") != NULL,
+		  "hint row shows the KBS-style keys including search");
 	CHECK(strstr(out_buf, "编  号") != NULL && strstr(out_buf, "上次登陆距今") != NULL,
 		  "heading matches the user list columns");
 
@@ -691,6 +813,48 @@ int main(int argc, char *argv[])
 	}
 	CHECK(user_friend_display(&friend) == -2, "query failure returns -2");
 	CHECK(user_friend_display(NULL) == -1, "NULL friend list is rejected");
+
+	printf("Testing #3: friend inline search ...\n");
+	reset_state();
+	add_stub_user(0, 0, 10, "alice", "Alice");
+	add_stub_user(0, 1, 11, "bob", "Bob");
+	add_stub_user(0, 2, 12, "alicia", "Alicia");
+	stub_page_count = 1;
+	{
+		const int keys[] = {'s', 'a', 'l', CR, KEY_LEFT};
+
+		set_keys(keys, 5);
+	}
+	CHECK(user_friend_display(&friend) == 0, "inline search in friend list opens the first match");
+	CHECK(strstr(out_buf, "查找谁: ") != NULL, "friend inline search shows prompt on line 2");
+	CHECK(filter_query_calls == 3 && strcmp(last_filter_prefix, "al") == 0,
+		  "friend list filters on every prefix update");
+	CHECK(user_info_count == 1 && last_user_info_uid == 10, "Enter opens the first matching friend");
+	CHECK(query_calls >= 2, "returning from friend search restores the list query");
+
+	reset_state();
+	add_stub_user(0, 0, 10, "alice", "Alice");
+	add_stub_user(0, 1, 11, "bob", "Bob");
+	stub_page_count = 1;
+	{
+		const int keys[] = {'s', 'b', KEY_ESC, KEY_LEFT};
+
+		set_keys(keys, 4);
+	}
+	CHECK(user_friend_display(&friend) == 0, "Esc cancels friend inline search");
+	CHECK(filter_query_calls == 1 && strcmp(last_filter_prefix, "b") == 0 && user_info_count == 0,
+		  "cancelled friend search does not open a user");
+
+	reset_state();
+	add_stub_user(0, 0, 10, "alice", "Alice");
+	stub_page_count = 1;
+	{
+		const int keys[] = {'s', CR, KEY_LEFT};
+
+		set_keys(keys, 3);
+	}
+	CHECK(user_friend_display(&friend) == 0, "empty friend search Enter cancels like Esc");
+	CHECK(filter_query_calls == 0 && user_info_count == 0, "empty Enter neither filters nor opens a friend");
 
 	(void)i;
 

@@ -1243,6 +1243,213 @@ cleanup:
 	return ret;
 }
 
+int query_user_list_by_prefix(const char *prefix, int page_id, int page_size,
+							  USER_INFO *p_users, int *p_user_count, int *p_page_count)
+{
+	int ret = 0;
+	int user_count;
+	int match_count = 0;
+	int copy_count = 0;
+	int left;
+	int right;
+	int mid;
+	int first;
+	int start;
+	size_t prefix_len;
+	int comp;
+	int i;
+
+	if (prefix == NULL || prefix[0] == '\0' || p_users == NULL || p_user_count == NULL ||
+		p_page_count == NULL || page_size <= 0)
+	{
+		log_error("Invalid parameter error");
+		return -1;
+	}
+
+	*p_user_count = 0;
+	*p_page_count = 0;
+	prefix_len = strlen(prefix);
+	start = page_id * page_size;
+
+	if (user_list_rd_lock() < 0)
+	{
+		log_error("user_list_rd_lock() error");
+		return -2;
+	}
+
+	user_count = p_user_list_pool->user_list[p_user_list_pool->user_list_index_current].user_count;
+	if (user_count == 0)
+	{
+		ret = 0;
+		goto cleanup;
+	}
+
+	left = 0;
+	right = user_count - 1;
+	while (left < right)
+	{
+		mid = (left + right) / 2;
+		comp = strncasecmp(prefix,
+						   p_user_list_pool->user_list[p_user_list_pool->user_list_index_current].users[mid].username,
+						   prefix_len);
+		if (comp < 0)
+		{
+			right = mid - 1;
+		}
+		else if (comp > 0)
+		{
+			left = mid + 1;
+		}
+		else
+		{
+			left = mid;
+			break;
+		}
+	}
+
+	if (strncasecmp(prefix,
+					p_user_list_pool->user_list[p_user_list_pool->user_list_index_current].users[left].username,
+					prefix_len) != 0)
+	{
+		ret = 0;
+		goto cleanup;
+	}
+
+	first = 0;
+	right = left;
+	while (first < right)
+	{
+		mid = (first + right) / 2;
+		comp = strncasecmp(prefix,
+						   p_user_list_pool->user_list[p_user_list_pool->user_list_index_current].users[mid].username,
+						   prefix_len);
+		if (comp > 0)
+		{
+			first = mid + 1;
+		}
+		else if (comp == 0)
+		{
+			right = mid;
+		}
+		else
+		{
+			log_error("Bug: left=%d right=%d mid=%d", first, right, mid);
+			ret = -2;
+			goto cleanup;
+		}
+	}
+
+	for (i = first; i < user_count; i++)
+	{
+		if (strncasecmp(prefix,
+						p_user_list_pool->user_list[p_user_list_pool->user_list_index_current].users[i].username,
+						prefix_len) != 0)
+		{
+			break;
+		}
+		match_count++;
+	}
+
+	if (match_count == 0)
+	{
+		ret = 0;
+		goto cleanup;
+	}
+
+	*p_page_count = (match_count + page_size - 1) / page_size;
+	if (page_id < 0 || page_id >= *p_page_count)
+	{
+		log_error("Invalid page_id = %d, not in range [0, %d)", page_id, *p_page_count);
+		ret = -3;
+		goto cleanup;
+	}
+
+	copy_count = MIN(page_size, match_count - start);
+	for (i = 0; i < copy_count; i++)
+	{
+		p_users[i] = p_user_list_pool->user_list[p_user_list_pool->user_list_index_current].users[first + start + i];
+	}
+	*p_user_count = copy_count;
+
+cleanup:
+	if (user_list_rd_unlock() < 0)
+	{
+		log_error("user_list_rd_unlock() error");
+		ret = -1;
+	}
+
+	return ret;
+}
+
+int query_user_online_list_by_prefix(const char *prefix, int page_id, int page_size,
+									 USER_ONLINE_INFO *p_online_users, int *p_user_count, int *p_page_count)
+{
+	int ret = 0;
+	int match_count = 0;
+	int copy_count = 0;
+	int start;
+	size_t prefix_len;
+	int i;
+
+	if (prefix == NULL || prefix[0] == '\0' || p_online_users == NULL || p_user_count == NULL ||
+		p_page_count == NULL || page_size <= 0)
+	{
+		log_error("Invalid parameter error");
+		return -1;
+	}
+
+	*p_user_count = 0;
+	*p_page_count = 0;
+	prefix_len = strlen(prefix);
+	start = page_id * page_size;
+
+	if (user_list_rd_lock() < 0)
+	{
+		log_error("user_list_rd_lock() error");
+		return -2;
+	}
+
+	for (i = 0; i < p_user_list_pool->user_online_list[p_user_list_pool->user_online_list_index_current].user_count; i++)
+	{
+		const USER_ONLINE_INFO *p_user = &p_user_list_pool->user_online_list[p_user_list_pool->user_online_list_index_current].users[i];
+
+		if (strncasecmp(p_user->user_info.username, prefix, prefix_len) != 0)
+		{
+			continue;
+		}
+
+		if (match_count >= start && copy_count < page_size)
+		{
+			p_online_users[copy_count++] = *p_user;
+		}
+		match_count++;
+	}
+
+	if (match_count == 0)
+	{
+		ret = 0;
+		goto cleanup;
+	}
+
+	*p_page_count = (match_count + page_size - 1) / page_size;
+	if (page_id < 0 || page_id >= *p_page_count)
+	{
+		log_error("Invalid page_id = %d, not in range [0, %d)", page_id, *p_page_count);
+		ret = -3;
+		goto cleanup;
+	}
+	*p_user_count = copy_count;
+
+cleanup:
+	if (user_list_rd_unlock() < 0)
+	{
+		log_error("user_list_rd_unlock() error");
+		ret = -1;
+	}
+
+	return ret;
+}
+
 int get_user_list_count(int *p_user_cnt)
 {
 	if (p_user_cnt == NULL)
