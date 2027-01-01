@@ -1714,6 +1714,30 @@ static void test_hardening(void)
 	check_int(get_cursor(&ms_main), 0, "the hot key selects its item");
 	check_int(menu_control(&ms_main, 'z'), NOREDRAW, "a hot key no item offers");
 	check_int(get_cursor(&ms_main), 0, "an unused hot key leaves the cursor alone");
+
+	// Menus naming items with both A-Z and a-z (bbs_net stations) need exact-case hot keys first
+	snprintf(path, sizeof(path), "~test_menu_hotkey_case.conf");
+	if (write_text_file(path,
+						"%S\nscreen text\n%\n"
+						"%menu CASE\nscreen 0, 0, S\n"
+						"!.. 0, 0, 0, 0, \"A\", \"A) upper\"\n"
+						"!.. 1, 0, 0, 0, \"a\", \"a) lower\"\n"
+						"%\n") == 0)
+	{
+		memset(&ms, 0, sizeof(ms));
+		check_int(load_menu(&ms, path), 0, "load_menu() of the case hot key config");
+		set_priv(P_USER, S_LIST);
+		check_int(display_menu(&ms), 0, "display_menu() of the case hot key config");
+		set_cursor(&ms, 0);
+		check_int(menu_control(&ms, 'a'), NOREDRAW, "lowercase hot key on a case-paired menu");
+		check_int(get_cursor(&ms), 1, "lowercase hot key selects the lowercase item");
+		check_int(menu_control(&ms, 'A'), NOREDRAW, "uppercase hot key on a case-paired menu");
+		check_int(get_cursor(&ms), 0, "uppercase hot key selects the uppercase item");
+		check_int(menu_control(&ms, 'b'), NOREDRAW, "unmatched hot key on a case-paired menu");
+		check_int(get_cursor(&ms), 0, "an unmatched hot key leaves the cursor alone");
+		check_int(unload_menu(&ms), 0, "unload_menu() of the case hot key config");
+		unlink(path);
+	}
 }
 
 int main(int argc, char *argv[])

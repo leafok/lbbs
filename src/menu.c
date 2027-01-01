@@ -1500,27 +1500,45 @@ int menu_control(MENU_SET *p_menu_set, int key)
 		// the range the ctype tables cover
 		if (key >= 32 && key <= 126 && isalnum(key))
 		{
-			for (menu_item_pos = 0; menu_item_pos < p_menu->item_count; menu_item_pos++)
-			{
-				menu_item_id = p_menu->items[menu_item_pos];
-				p_menu_item = get_menu_item_by_id(p_menu_set, menu_item_id);
-				if (p_menu_item == NULL)
-				{
-					log_error("get_menu_item_by_id(%" PRIu64 ") return NULL pointer", menu_item_id);
-					return -1;
-				}
+			// Prefer an exact-case hot key so menus mixing A-Z and a-z pairs (bbs_net) stay distinct
+			int pass;
+			int16_t match = -1;
 
-				if (toupper(key) == toupper((unsigned char) p_menu_item->name[0]) && p_menu_set->menu_item_display[menu_item_pos])
+			for (pass = 0; pass < 2 && match < 0; pass++)
+			{
+				for (menu_item_pos = 0; menu_item_pos < p_menu->item_count; menu_item_pos++)
 				{
-					display_menu_cursor(p_menu_set, 0);
-					p_menu_set->menu_item_pos[p_menu_set->choose_step] = menu_item_pos;
-					if (p_menu_set->menu_item_page_id[menu_item_pos] != page_id)
+					menu_item_id = p_menu->items[menu_item_pos];
+					p_menu_item = get_menu_item_by_id(p_menu_set, menu_item_id);
+					if (p_menu_item == NULL)
 					{
-						display_menu_current_page(p_menu_set);
+						log_error("get_menu_item_by_id(%" PRIu64 ") return NULL pointer", menu_item_id);
+						return -1;
 					}
-					display_menu_cursor(p_menu_set, 1);
-					break;
+
+					if (!p_menu_set->menu_item_display[menu_item_pos])
+					{
+						continue;
+					}
+
+					if (pass == 0 ? key == (unsigned char)p_menu_item->name[0]
+								  : toupper(key) == toupper((unsigned char)p_menu_item->name[0]))
+					{
+						match = menu_item_pos;
+						break;
+					}
 				}
+			}
+
+			if (match >= 0)
+			{
+				display_menu_cursor(p_menu_set, 0);
+				p_menu_set->menu_item_pos[p_menu_set->choose_step] = match;
+				if (p_menu_set->menu_item_page_id[match] != page_id)
+				{
+					display_menu_current_page(p_menu_set);
+				}
+				display_menu_cursor(p_menu_set, 1);
 			}
 		}
 		break;
