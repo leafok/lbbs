@@ -179,17 +179,17 @@ If Apache sits behind a CDN, configure `mod_remoteip` first so `REMOTE_ADDR` is 
 Sessions need a terminal of at least 80x24, and site shuttle (BBSNET) is not available in
 this mode.
 
-## 8. Generate Menu Configuration Files
+## 8. Prepare Menu Configuration and Generate Data Files
 
-With the default `leafok` backend, run the following scripts to generate the excerption menus and related data files (board lists are read from the shared section pool and need no generated entries):
+With the default `leafok` backend, copy the menu configuration and run the following scripts to generate the excerption data files (category/board lists and the excerption announcement list are read from the shared section pool and need no generated entries):
 
 ```bash
-sudo -u bbs php $LBBS_HOME_DIR/utils/bin/gen_section_menu.php
+sudo -u bbs cp $LBBS_HOME_DIR/conf/menu.conf $LBBS_HOME_DIR/var/menu_merged.conf
 sudo -u bbs php $LBBS_HOME_DIR/utils/bin/gen_ex_list.php
 sudo -u bbs php $LBBS_HOME_DIR/utils/bin/gen_top.php
 ```
 
-With `backend phpbb`, skip these three scripts and generate the menu with `gen_section_menu_phpbb.php` as described in [PHPBB.md](PHPBB.md); that generator also creates the empty TOP10 placeholder files required by `bbsd`.
+With `backend phpbb`, skip the menu copy and scripts above and generate the menu with `gen_section_menu_phpbb.php` as described in [PHPBB.md](PHPBB.md); that generator also creates the empty TOP10 placeholder files required by `bbsd`.
 
 ## 8.1 (Optional) Use an Existing phpBB Board as the Backend
 
@@ -219,10 +219,10 @@ All three daemons — `bbsd`, `innbbsd` and, in phpBB mode, `phpbbd` — accept 
 
 The data directory holds everything instance-local: the shared-memory pool anchors (the pool names and SysV keys are derived from it), `bbsd.lock`, the merged menu files, `bbs_top.txt`, the article cache and the editor temp directories, and the runtime `data/` screens, which are seeded from the install tree only while missing. Two instances can therefore share one install as long as their data directories differ: each gets its own pools and its own lock, and starting a second instance on the same data directory is refused.
 
-Give the second instance its own config directory too — ports, the site address and the database settings come from the `bbsd.conf` inside it — and normally its own database. The menu generators take the target data directory as an optional argument, so point them at the new instance:
+Give the second instance its own config directory too — ports, the site address and the database settings come from the `bbsd.conf` inside it — and normally its own database. The data generation scripts take the target data directory as an optional argument, so point them at the new instance:
 
 ```bash
-sudo -u bbs php $LBBS_HOME_DIR/utils/bin/gen_section_menu.php /usr/local/lbbs/instance2/var
+sudo -u bbs cp $LBBS_HOME_DIR/conf/menu.conf /usr/local/lbbs/instance2/var/menu_merged.conf
 sudo -u bbs php $LBBS_HOME_DIR/utils/bin/gen_ex_list.php /usr/local/lbbs/instance2/var
 sudo -u bbs php $LBBS_HOME_DIR/utils/bin/gen_top.php /usr/local/lbbs/instance2/var
 ```

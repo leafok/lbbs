@@ -173,17 +173,17 @@ Debian/Ubuntu 用 `a2enmod proxy proxy_wstunnel headers` 启用同样的模块�
 `limit_conn`），并保证该端口不直接暴露；Apache 前面还有 CDN 时，先配置 `mod_remoteip`，
 使 `REMOTE_ADDR` 就是访客地址。会话要求终端至少 80x24，此模式下暂不支持站际穿梭（BBSNET）。
 
-## 8. 生成菜单配置文件
+## 8. 准备菜单配置并生成数据文件
 
-使用默认 `leafok` 后端时，运行以下脚本以生成精华区菜单及相关数据文件（版块列表直接读取内存池，无需预生成）：
+使用默认 `leafok` 后端时，先复制菜单配置，再运行以下脚本生成精华区数据文件（栏目/版块及精华公布栏直接读取内存池，无需预生成）：
 
 ```bash
-sudo -u bbs php $LBBS_HOME_DIR/utils/bin/gen_section_menu.php
+sudo -u bbs cp $LBBS_HOME_DIR/conf/menu.conf $LBBS_HOME_DIR/var/menu_merged.conf
 sudo -u bbs php $LBBS_HOME_DIR/utils/bin/gen_ex_list.php
 sudo -u bbs php $LBBS_HOME_DIR/utils/bin/gen_top.php
 ```
 
-使用 `backend phpbb` 时，跳过上述三个脚本，按 [PHPBB.zh_CN.md](PHPBB.zh_CN.md) 用 `gen_section_menu_phpbb.php` 生成菜单；该生成器也会创建 `bbsd` 所需的空 TOP10 占位文件。
+使用 `backend phpbb` 时，跳过上述菜单复制和脚本，按 [PHPBB.zh_CN.md](PHPBB.zh_CN.md) 用 `gen_section_menu_phpbb.php` 生成菜单；该生成器也会创建 `bbsd` 所需的空 TOP10 占位文件。
 
 ## 8.1 （可选）使用现有 phpBB 论坛作为后端
 
@@ -213,10 +213,10 @@ sudo -u bbs $LBBS_HOME_DIR/bin/bbsd -f --display-log --display-error-log
 
 数据目录集中存放所有实例私有状态：共享内存池锚文件（池名和 SysV key 都由数据目录派生）、`bbsd.lock`、合并后的菜单文件、`bbs_top.txt`、文章缓存和编辑器临时目录，以及运行时 `data/` 下的界面文本——仅在目标缺失时才从安装树播种。因此两个实例只要数据目录不同，就可以共用同一份安装：各自拥有独立的内存池和实例锁；对同一数据目录启动第二个实例会被拒绝。
 
-第二个实例还应使用自己的配置目录——端口、站点地址和数据库设置都来自其中的 `bbsd.conf`——并且通常需要独立的数据库。菜单生成脚本接受可选的目标数据目录参数，指向新实例即可：
+第二个实例还应使用自己的配置目录——端口、站点地址和数据库设置都来自其中的 `bbsd.conf`——并且通常需要独立的数据库。数据生成脚本接受可选的目标数据目录参数，指向新实例即可：
 
 ```bash
-sudo -u bbs php $LBBS_HOME_DIR/utils/bin/gen_section_menu.php /usr/local/lbbs/instance2/var
+sudo -u bbs cp $LBBS_HOME_DIR/conf/menu.conf /usr/local/lbbs/instance2/var/menu_merged.conf
 sudo -u bbs php $LBBS_HOME_DIR/utils/bin/gen_ex_list.php /usr/local/lbbs/instance2/var
 sudo -u bbs php $LBBS_HOME_DIR/utils/bin/gen_top.php /usr/local/lbbs/instance2/var
 ```
