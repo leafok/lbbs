@@ -2,6 +2,13 @@
 
 The Chinese version of this changelog is available at [ChangeLog.zh_CN.md](ChangeLog.zh_CN.md).
 
+## 2027-01-01 v1.16
+
+### Major Features Added
+
+1. Add prefix search by section name in board and category lists.
+2. Improve user search by username.
+
 ## 2026-12-26 v1.15
 
 ### Major Features Added
