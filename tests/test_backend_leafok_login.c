@@ -57,6 +57,9 @@ int BBS_sys_id;
 time_t BBS_eula_tm;
 int BBS_update_eula;
 time_t BBS_login_tm;
+int BBS_visit_count = 0;
+time_t BBS_prev_login_tm = 0;
+char BBS_prev_login_ip[BBS_login_ip_max_len + 1];
 time_t BBS_last_access_tm;
 char BBS_current_action[BBS_current_action_max_len + 1];
 time_t BBS_current_action_tm;
@@ -359,11 +362,11 @@ static void push_login_row(const char *uid, const char *username, const char *p_
 }
 
 static void push_user_info_row(const char *life, const char *last_login, const char *tz,
-							   const char *exp, const char *nickname)
+							   const char *exp, const char *nickname, const char *visit_count)
 {
-	FAKE_MYSQL_RESULT *res = fake_mysql_push_result(5);
+	FAKE_MYSQL_RESULT *res = fake_mysql_push_result(6);
 
-	fake_mysql_result_row(res, life, last_login, tz, exp, nickname);
+	fake_mysql_result_row(res, life, last_login, tz, exp, nickname, visit_count);
 }
 
 char DATA_EULA[] = "data/eula.txt";
@@ -810,6 +813,7 @@ static void test_check_user_db(void)
 	reset_state();
 	push_auth_prefix();
 	push_login_row("42", "alice", "0", "1", "0");
+	fake_mysql_push_empty();
 	fake_mysql_push_ok(0);
 	fake_mysql_push_ok(0);
 	check_int(check_user_db(&fake_mysql.db, "alice", "Pass123"), 1, "p_login=0 login returns 1");
@@ -822,10 +826,15 @@ static void test_check_user_db(void)
 	BBS_eula_tm = 0;
 	push_auth_prefix();
 	push_login_row("42", "alice", "1", "1", "0");
+	{
+		FAKE_MYSQL_RESULT *res = fake_mysql_push_result(1);
+
+		fake_mysql_result_row(res, "10.1.2.3");
+	}
 	fake_mysql_push_ok(0);
 	fake_mysql_push_ok(0);
 	fake_mysql_push_ok(0);
-	push_user_info_row("999", "1000", "UTC", "123", "Alice");
+	push_user_info_row("999", "1000", "UTC", "123", "Alice", "313");
 	fake_mysql_push_empty();
 	fake_mysql_push_ok(0);
 	fake_mysql_push_ok(0);
@@ -841,13 +850,17 @@ static void test_check_user_db(void)
 	check_int(BBS_priv.uid, 42, "login sets priv uid");
 	check_int(BBS_login_tm > 0, 1, "login sets login time");
 	check_int(BBS_last_access_tm > 0, 1, "login sets last access time");
-	check_query_has(5, "INSERT INTO user_login_log(UID, login_dt, login_ip) VALUES(42", "login log inserted");
-	check_query_has(8, "SELECT life, UNIX_TIMESTAMP(last_login_dt), user_timezone, exp, nickname", "user info query");
-	check_query_has(9, "toUID = 42", "mail watermark query uses loaded uid");
-	check_query_has(10, "UPDATE user_pubinfo SET visit_count = visit_count + 1", "visit count updated");
-	check_query_has(11, "INSERT INTO visit_log", "visit log added");
-	check_query_has(12, "DELETE FROM user_online", "old online row deleted");
-	check_query_has(13, "INSERT INTO user_online", "online row inserted");
+	check_int(BBS_visit_count, 314, "login sets visit count");
+	check_int(BBS_prev_login_tm, 1000, "login sets previous login time");
+	check_str(BBS_prev_login_ip, "10.1.2.3", "login sets previous login ip");
+	check_query_has(5, "SELECT login_ip FROM user_login_log WHERE UID = 42", "previous login query");
+	check_query_has(6, "INSERT INTO user_login_log(UID, login_dt, login_ip) VALUES(42", "login log inserted");
+	check_query_has(9, "SELECT life, UNIX_TIMESTAMP(last_login_dt), user_timezone, exp, nickname, visit_count", "user info query");
+	check_query_has(10, "toUID = 42", "mail watermark query uses loaded uid");
+	check_query_has(11, "UPDATE user_pubinfo SET visit_count = visit_count + 1", "visit count updated");
+	check_query_has(12, "INSERT INTO visit_log", "visit log added");
+	check_query_has(13, "DELETE FROM user_online", "old online row deleted");
+	check_query_has(14, "INSERT INTO user_online", "online row inserted");
 	check_str(getenv("TZ") != NULL ? getenv("TZ") : "", ":UTC", "TZ env updated");
 
 	reset_state();
@@ -1325,8 +1338,9 @@ static void test_ssh_auth(void)
 	BBS_eula_tm = 1000;
 	push_auth_prefix();
 	push_login_row("42", "alice", "1", "1", "0");
+	fake_mysql_push_empty();
 	push_ok_n(3);
-	push_user_info_row("999", "100", "UTC", "50", "Alice");
+	push_user_info_row("999", "100", "UTC", "50", "Alice", "0");
 	check_int(backend_leafok_ssh_auth("alice", "Pass123"), 0, "ssh agreement required returns 0");
 	check_int(BBS_update_eula, 1, "ssh agreement sets update flag");
 	check_int(load_priv_calls, 1, "ssh agreement loads priv");
@@ -1337,7 +1351,7 @@ static void test_ssh_auth(void)
 	check_int(BBS_user_exp, 50, "ssh agreement exp");
 	check_int(leafok_ssh_db == &fake_mysql.db ? 1 : 0, 1, "ssh agreement keeps db");
 	check_int(fake_mysql.close_count, 0, "ssh agreement does not close db");
-	check_query_has(8, "FROM user_pubinfo WHERE UID = 42", "ssh agreement user info query");
+	check_query_has(9, "FROM user_pubinfo WHERE UID = 42", "ssh agreement user info query");
 
 	reset_state();
 	push_auth_prefix();
