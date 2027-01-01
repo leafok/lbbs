@@ -1830,6 +1830,8 @@ int section_list_display(const char *sname, int32_t aid)
 	return 0;
 }
 
+static const char SECTION_SEARCH_PROMPT[] = "查找版块: ";
+
 int section_list_search_select(char *p_sname, size_t sname_size)
 {
 	const int sections_per_line = 3;
@@ -2383,8 +2385,11 @@ static void section_board_draw_groups(const SECTION_GROUP_ENTRY groups[], int gr
 		section_board_format_group(text, sizeof(text), &groups[i]);
 		section_board_draw_row(4 + (i - page_start), text);
 	}
-	moveto(4 + (item_pos - page_start), 1);
-	outc('>');
+	if (group_count > 0)
+	{
+		moveto(4 + (item_pos - page_start), 1);
+		outc('>');
+	}
 }
 
 static void section_board_draw_entries(const SECTION_BOARD_ENTRY entries[], int entry_count, int item_pos)
@@ -2401,8 +2406,11 @@ static void section_board_draw_entries(const SECTION_BOARD_ENTRY entries[], int 
 		section_board_format_entry(text, sizeof(text), &entries[i]);
 		section_board_draw_row(4 + (i - page_start), text);
 	}
-	moveto(4 + (item_pos - page_start), 1);
-	outc('>');
+	if (entry_count > 0)
+	{
+		moveto(4 + (item_pos - page_start), 1);
+		outc('>');
+	}
 }
 
 static void section_board_draw_screen(const char *title, int group_view)
@@ -2467,6 +2475,134 @@ static int section_board_move_pos(int item_pos, int item_count, int ch)
 	}
 
 	return item_pos;
+}
+
+typedef struct _section_board_search_ctx_t
+{
+	const SECTION_BOARD_ENTRY *entries;
+	int entry_count;
+	int base_item_pos;
+	SECTION_BOARD_ENTRY *p_matches;
+	char sname[BBS_section_name_max_len + 1];
+	int selected;
+} SECTION_BOARD_SEARCH_CTX;
+
+static int section_board_filter_entries(const SECTION_BOARD_ENTRY entries[], int entry_count,
+										const char *prefix, SECTION_BOARD_ENTRY matches[])
+{
+	size_t prefix_len = strlen(prefix);
+	int match_count = 0;
+	int i;
+
+	for (i = 0; i < entry_count; i++)
+	{
+		if (strncasecmp(entries[i].sname, prefix, prefix_len) == 0)
+		{
+			matches[match_count++] = entries[i];
+		}
+	}
+
+	return match_count;
+}
+
+static int section_board_search_input_handler(char *buffer, int key, void *p_ctx)
+{
+	SECTION_BOARD_SEARCH_CTX *p_search = (SECTION_BOARD_SEARCH_CTX *)p_ctx;
+	int match_count = 0;
+	int valid;
+	int i;
+
+	if (key == KEY_ESC || key == Ctrl('C') || (key == CR && buffer[0] == '\0'))
+	{
+		return 0;
+	}
+
+	if (buffer[0] == '\0')
+	{
+		section_board_draw_entries(p_search->entries, p_search->entry_count, p_search->base_item_pos);
+	}
+	else
+	{
+		valid = 1;
+		for (i = 0; buffer[i] != '\0'; i++)
+		{
+			if (!(isalnum((unsigned char)buffer[i]) || buffer[i] == '_'))
+			{
+				valid = 0;
+				break;
+			}
+		}
+		if (valid && i > BBS_section_name_max_len)
+		{
+			valid = 0;
+		}
+
+		if (!valid)
+		{
+			section_board_draw_entries(p_search->p_matches, 0, 0);
+		}
+		else
+		{
+			match_count = section_board_filter_entries(p_search->entries, p_search->entry_count,
+													  buffer, p_search->p_matches);
+			section_board_draw_entries(p_search->p_matches, match_count, 0);
+
+			if (key == CR && match_count > 0)
+			{
+				snprintf(p_search->sname, sizeof(p_search->sname), "%s", p_search->p_matches[0].sname);
+				p_search->selected = 1;
+				moveto(2, 1 + str_length(SECTION_SEARCH_PROMPT, 1) + str_length(buffer, 1));
+				iflush();
+				return 0;
+			}
+		}
+	}
+
+	moveto(2, 1 + str_length(SECTION_SEARCH_PROMPT, 1) + str_length(buffer, 1));
+	iflush();
+	return 1;
+}
+
+static int section_board_inline_search(const SECTION_BOARD_ENTRY entries[], int entry_count,
+									   int base_item_pos, char *p_sname, size_t sname_size)
+{
+	SECTION_BOARD_ENTRY matches[BBS_max_section];
+	SECTION_BOARD_SEARCH_CTX search_ctx;
+	char prefix[BBS_section_name_max_len + 1];
+	int len;
+
+	if (p_sname == NULL || sname_size == 0)
+	{
+		log_error("NULL pointer error");
+		return -1;
+	}
+
+	p_sname[0] = '\0';
+	memset(&search_ctx, 0, sizeof(search_ctx));
+	search_ctx.entries = entries;
+	search_ctx.entry_count = entry_count;
+	search_ctx.base_item_pos = base_item_pos;
+	search_ctx.p_matches = matches;
+
+	moveto(2, 0);
+	clrtoeol();
+	moveto(2, 1);
+	prints("%s", SECTION_SEARCH_PROMPT);
+	iflush();
+
+	len = str_input_ex(prefix, sizeof(prefix), DOECHO, section_board_search_input_handler, &search_ctx);
+	if (len < 0)
+	{
+		return -1;
+	}
+
+	if (search_ctx.selected)
+	{
+		snprintf(p_sname, sname_size, "%s", search_ctx.sname);
+		return 1;
+	}
+
+	return 0;
 }
 
 static void section_list_board_display(int mode, int32_t class_id, const char *title)
@@ -2548,11 +2684,23 @@ static void section_list_board_display(int mode, int32_t class_id, const char *t
 			full_redraw = 1;
 			break;
 		case '/':
-			if (section_list_search() < 0)
 			{
-				log_error("section_list_search() error");
+				int search_ret;
+
+				search_ret = section_board_inline_search(entries, entry_count, item_pos, sname, sizeof(sname));
+				if (search_ret < 0)
+				{
+					return;
+				}
+				if (search_ret > 0)
+				{
+					if (section_list_display(sname, 0) < 0)
+					{
+						log_error("section_list_display(%s) error", sname);
+					}
+				}
+				full_redraw = 1;
 			}
-			full_redraw = 1;
 			break;
 		case 'h':
 			display_file(DATA_ARTICLE_HELP, 1);
@@ -2611,6 +2759,142 @@ int section_list_all_display(void)
 int section_list_favor_display(void)
 {
 	section_list_board_display(SECTION_BOARD_FILTER_FAVOR, 0, "[版块收藏]");
+	return 0;
+}
+
+static const char SECTION_GROUP_SEARCH_PROMPT[] = "查找栏目: ";
+
+typedef struct _section_group_search_ctx_t
+{
+	const SECTION_GROUP_ENTRY *groups;
+	int group_count;
+	int base_item_pos;
+	SECTION_GROUP_ENTRY *p_matches;
+	int32_t class_id;
+	char class_title[BBS_section_class_title_max_len + 1];
+	int selected;
+} SECTION_GROUP_SEARCH_CTX;
+
+static int section_group_filter_entries(const SECTION_GROUP_ENTRY groups[], int group_count,
+										const char *prefix, SECTION_GROUP_ENTRY matches[])
+{
+	size_t prefix_len = strlen(prefix);
+	int match_count = 0;
+	int i;
+
+	for (i = 0; i < group_count; i++)
+	{
+		if (strncasecmp(groups[i].class_name, prefix, prefix_len) == 0)
+		{
+			matches[match_count++] = groups[i];
+		}
+	}
+
+	return match_count;
+}
+
+static int section_group_search_input_handler(char *buffer, int key, void *p_ctx)
+{
+	SECTION_GROUP_SEARCH_CTX *p_search = (SECTION_GROUP_SEARCH_CTX *)p_ctx;
+	int match_count = 0;
+	int valid;
+	int i;
+
+	if (key == KEY_ESC || key == Ctrl('C') || (key == CR && buffer[0] == '\0'))
+	{
+		return 0;
+	}
+
+	if (buffer[0] == '\0')
+	{
+		section_board_draw_groups(p_search->groups, p_search->group_count, p_search->base_item_pos);
+	}
+	else
+	{
+		valid = 1;
+		for (i = 0; buffer[i] != '\0'; i++)
+		{
+			if (!(isalnum((unsigned char)buffer[i]) || buffer[i] == '_'))
+			{
+				valid = 0;
+				break;
+			}
+		}
+		if (valid && i > BBS_section_class_name_max_len)
+		{
+			valid = 0;
+		}
+
+		if (!valid)
+		{
+			section_board_draw_groups(p_search->p_matches, 0, 0);
+		}
+		else
+		{
+			match_count = section_group_filter_entries(p_search->groups, p_search->group_count,
+													  buffer, p_search->p_matches);
+			section_board_draw_groups(p_search->p_matches, match_count, 0);
+
+			if (key == CR && match_count > 0)
+			{
+				p_search->class_id = p_search->p_matches[0].class_id;
+				snprintf(p_search->class_title, sizeof(p_search->class_title), "%s",
+						 p_search->p_matches[0].class_title);
+				p_search->selected = 1;
+				moveto(2, 1 + str_length(SECTION_GROUP_SEARCH_PROMPT, 1) + str_length(buffer, 1));
+				iflush();
+				return 0;
+			}
+		}
+	}
+
+	moveto(2, 1 + str_length(SECTION_GROUP_SEARCH_PROMPT, 1) + str_length(buffer, 1));
+	iflush();
+	return 1;
+}
+
+static int section_group_inline_search(const SECTION_GROUP_ENTRY groups[], int group_count,
+									   int base_item_pos, int32_t *p_class_id,
+									   char *p_class_title, size_t title_size)
+{
+	SECTION_GROUP_ENTRY matches[BBS_max_class];
+	SECTION_GROUP_SEARCH_CTX search_ctx;
+	char prefix[BBS_section_class_name_max_len + 1];
+	int len;
+
+	if (p_class_id == NULL || p_class_title == NULL || title_size == 0)
+	{
+		log_error("NULL pointer error");
+		return -1;
+	}
+
+	*p_class_id = 0;
+	p_class_title[0] = '\0';
+	memset(&search_ctx, 0, sizeof(search_ctx));
+	search_ctx.groups = groups;
+	search_ctx.group_count = group_count;
+	search_ctx.base_item_pos = base_item_pos;
+	search_ctx.p_matches = matches;
+
+	moveto(2, 0);
+	clrtoeol();
+	moveto(2, 1);
+	prints("%s", SECTION_GROUP_SEARCH_PROMPT);
+	iflush();
+
+	len = str_input_ex(prefix, sizeof(prefix), DOECHO, section_group_search_input_handler, &search_ctx);
+	if (len < 0)
+	{
+		return -1;
+	}
+
+	if (search_ctx.selected)
+	{
+		*p_class_id = search_ctx.class_id;
+		snprintf(p_class_title, title_size, "%s", search_ctx.class_title);
+		return 1;
+	}
+
 	return 0;
 }
 
@@ -2695,11 +2979,23 @@ int section_list_group_display(void)
 			full_redraw = 1;
 			break;
 		case '/':
-			if (section_list_search() < 0)
 			{
-				log_error("section_list_search() error");
+				int32_t class_id = 0;
+				char search_title[BBS_section_class_title_max_len + 1];
+				int search_ret;
+
+				search_ret = section_group_inline_search(groups, group_count, item_pos,
+												  &class_id, search_title, sizeof(search_title));
+				if (search_ret < 0)
+				{
+					return 0;
+				}
+				if (search_ret > 0)
+				{
+					section_list_class_display(class_id, search_title);
+				}
+				full_redraw = 1;
 			}
-			full_redraw = 1;
 			break;
 		case 'h':
 			display_file(DATA_ARTICLE_HELP, 1);

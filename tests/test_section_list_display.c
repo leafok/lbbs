@@ -335,6 +335,102 @@ int igetch_t(int sec)
 	return igetch(0);
 }
 
+static int str_input_ex_calls = 0;
+static char last_search_row4[SCREEN_COLS_MAX + 1] = "";
+static char last_search_row5[SCREEN_COLS_MAX + 1] = "";
+
+int str_input_ex(char *buffer, int buffer_length, enum io_echo_t echo_mode,
+				 str_input_handler handler, void *p_ctx)
+{
+	int len = 0;
+	int ch = 0;
+
+	(void)echo_mode;
+	str_input_ex_calls++;
+	if (buffer != NULL && buffer_length > 0)
+	{
+		buffer[0] = '\0';
+	}
+
+	while (key_pos < key_len)
+	{
+		ch = key_queue[key_pos++];
+		if (ch == CR)
+		{
+			if (handler != NULL && handler(buffer, CR, p_ctx) != 0)
+			{
+				continue;
+			}
+			snprintf(last_search_row4, sizeof(last_search_row4), "%.*s", (int)(sizeof(last_search_row4) - 1), drawn_rows[4] + 3);
+			snprintf(last_search_row5, sizeof(last_search_row5), "%.*s", (int)(sizeof(last_search_row5) - 1), drawn_rows[5] + 3);
+			return len;
+		}
+		else if (ch == KEY_ESC)
+		{
+			buffer[0] = '\0';
+			len = 0;
+			if (handler == NULL || handler(buffer, KEY_ESC, p_ctx) == 0)
+			{
+				snprintf(last_search_row4, sizeof(last_search_row4), "%.*s", (int)(sizeof(last_search_row4) - 1), drawn_rows[4] + 3);
+				snprintf(last_search_row5, sizeof(last_search_row5), "%.*s", (int)(sizeof(last_search_row5) - 1), drawn_rows[5] + 3);
+				return 0;
+			}
+			continue;
+		}
+		else if (ch == Ctrl('C') && handler != NULL)
+		{
+			if (handler(buffer, ch, p_ctx) == 0)
+			{
+				snprintf(last_search_row4, sizeof(last_search_row4), "%.*s", (int)(sizeof(last_search_row4) - 1), drawn_rows[4] + 3);
+				snprintf(last_search_row5, sizeof(last_search_row5), "%.*s", (int)(sizeof(last_search_row5) - 1), drawn_rows[5] + 3);
+				return len;
+			}
+			continue;
+		}
+		else if (ch == KEY_TIMEOUT || ch == KEY_NULL)
+		{
+			return -1;
+		}
+		else if (ch == BACKSPACE)
+		{
+			if (len > 0)
+			{
+				buffer[--len] = '\0';
+				if (handler != NULL && handler(buffer, BACKSPACE, p_ctx) == 0)
+				{
+					snprintf(last_search_row4, sizeof(last_search_row4), "%.*s", (int)(sizeof(last_search_row4) - 1), drawn_rows[4] + 3);
+					snprintf(last_search_row5, sizeof(last_search_row5), "%.*s", (int)(sizeof(last_search_row5) - 1), drawn_rows[5] + 3);
+					return len;
+				}
+				else
+				{
+					snprintf(last_search_row4, sizeof(last_search_row4), "%.*s", (int)(sizeof(last_search_row4) - 1), drawn_rows[4] + 3);
+					snprintf(last_search_row5, sizeof(last_search_row5), "%.*s", (int)(sizeof(last_search_row5) - 1), drawn_rows[5] + 3);
+				}
+			}
+			continue;
+		}
+		else if (ch >= 32 && ch < 127)
+		{
+			if (len + 1 < buffer_length)
+			{
+				buffer[len++] = (char)ch;
+				buffer[len] = '\0';
+				if (handler != NULL && handler(buffer, ch, p_ctx) == 0)
+				{
+					snprintf(last_search_row4, sizeof(last_search_row4), "%.*s", (int)(sizeof(last_search_row4) - 1), drawn_rows[4] + 3);
+					snprintf(last_search_row5, sizeof(last_search_row5), "%.*s", (int)(sizeof(last_search_row5) - 1), drawn_rows[5] + 3);
+					return len;
+				}
+				snprintf(last_search_row4, sizeof(last_search_row4), "%.*s", (int)(sizeof(last_search_row4) - 1), drawn_rows[4] + 3);
+				snprintf(last_search_row5, sizeof(last_search_row5), "%.*s", (int)(sizeof(last_search_row5) - 1), drawn_rows[5] + 3);
+			}
+		}
+	}
+
+	return len;
+}
+
 int outc(char c)
 {
 	char s[2] = {c, '\0'};
@@ -562,6 +658,7 @@ ARTICLE_FAVOR BBS_article_favor;
 ARTICLE_VIEW_LOG BBS_article_view_log;
 
 static SECTION_LIST *section_find_result = NULL;
+static char last_section_find_name[BBS_section_name_max_len + 1] = "";
 static ARTICLE *article_find_result = NULL;
 static ARTICLE *article_map[8];
 static int article_map_count = 0;
@@ -586,7 +683,7 @@ ARTICLE *article_block_find_by_aid(int32_t aid)
 
 SECTION_LIST *section_list_find_by_name(const char *sname)
 {
-	(void)sname;
+	snprintf(last_section_find_name, sizeof(last_section_find_name), "%s", sname != NULL ? sname : "");
 
 	return section_find_result;
 }
@@ -1369,9 +1466,13 @@ static void display_reset(void)
 	user_info_display_count = 0;
 	key_len = 0;
 	key_pos = 0;
+	str_input_ex_calls = 0;
+	last_search_row4[0] = '\0';
+	last_search_row5[0] = '\0';
 	favor_check_ret = 0;
 	view_check_ret = 0;
 	section_find_result = NULL;
+	last_section_find_name[0] = '\0';
 	article_find_result = NULL;
 	memset(article_map, 0, sizeof(article_map));
 	article_map_count = 0;
@@ -3173,6 +3274,49 @@ static void test_native_board_list(void)
 	check_int(section_global_rd_unlock_calls, 1, "snapshot releases the global read lock once");
 	check_int(strstr(out_buf, "Disabled") == NULL, 1, "disabled sections are not grouped");
 
+	// Group list inline search filters category rows and opens the first match on Enter
+	board_fixture_reset();
+	{
+		int ks[] = {'/', 'c', 'a', 't', 'a', KEY_ESC};
+
+		set_select_keys(ks, 6);
+		check_int(section_list_group_display(), 0, "group list inline filter returns to groups");
+	}
+	check_int(str_input_ex_calls == 1, 1, "slash opens inline group search");
+	check_contains(out_buf, "查找栏目: ", "group inline search shows its prompt");
+	check_contains(last_search_row4, "catA", "filtered group row keeps its layout");
+	check_int(strstr(last_search_row4, "catB") == NULL && strstr(last_search_row4, "catC") == NULL, 1,
+			  "filtered group list hides non-matching categories");
+	check_int(last_search_row5[0] == '\0', 1, "filtered group list clears rows below matches");
+
+	board_fixture_reset();
+	{
+		int ks[] = {'/', 'c', 'a', 't', 'a', CR};
+
+		set_select_keys(ks, 6);
+		check_int(section_list_group_display(), 0, "group inline search opens the first matching category");
+	}
+	check_contains(out_buf, "[Cat A]", "Enter opens the first matching category");
+	check_contains(out_buf, "Zero", "matching category opens its board list");
+
+	board_fixture_reset();
+	{
+		int ks[] = {'/', 'c', ' ', KEY_ESC};
+
+		set_select_keys(ks, 4);
+		check_int(section_list_group_display(), 0, "invalid group prefix clears rows");
+	}
+	check_int(last_search_row4[0] == '\0', 1, "invalid group prefix shows no categories");
+
+	board_fixture_reset();
+	{
+		int ks[] = {'/', CR};
+
+		set_select_keys(ks, 2);
+		check_int(section_list_group_display(), 0, "empty group search Enter cancels like Esc");
+	}
+	check_contains(last_search_row4, "catC", "empty group Enter restores the full group list");
+
 	// Idle timeouts must not clear and redraw the list
 	board_fixture_reset();
 	set_select_keys(k_timeout_esc, 2);
@@ -3297,11 +3441,56 @@ static void test_native_board_list(void)
 	check_int(drawn_rows[6][0], ' ', "lowercase s does not jump by initial");
 
 	board_fixture_reset();
-	queue_search_data("");
 	set_select_keys(k_slash_esc, 2);
 	section_list_all_display();
-	check_int(get_data_queue_pos, 1, "slash opens the section search prompt");
+	check_int(str_input_ex_calls, 1, "slash opens inline board search");
+	check_contains(out_buf, "查找版块: ", "inline board search shows its prompt");
 	check_str(top_left, "[版块列表]", "search cancel returns to the board list");
+	check_contains(drawn_rows[4] + 3, "Zero", "search cancel restores the full board list");
+
+	board_fixture_reset();
+	section_find_result = &fake_section;
+	fake_section.sid = 1;
+	{
+		int ks[] = {'/', 's', CR};
+
+		set_select_keys(ks, 3);
+		check_int(section_list_all_display(), 0, "inline board search opens the first matching board");
+	}
+	check_str(last_section_find_name, "sBeta", "Enter opens the first board matching the prefix");
+	check_contains(out_buf, "查找版块: ", "board search shows prompt before opening");
+	check_contains(out_buf, "砍信", "matched board section list opens");
+
+	board_fixture_reset();
+	{
+		int ks[] = {'/', 'a', KEY_ESC};
+
+		set_select_keys(ks, 3);
+		check_int(section_list_all_display(), 0, "inline board filter redraws matching rows");
+	}
+	check_contains(last_search_row4, "Alpha", "filtered board row keeps its layout");
+	check_int(strstr(last_search_row4, "Zero") == NULL && strstr(last_search_row4, "sBeta") == NULL, 1,
+			  "filtered board list hides non-matching rows");
+	check_int(last_search_row5[0] == '\0', 1, "filtered board list clears rows below matches");
+
+	board_fixture_reset();
+	{
+		int ks[] = {'/', 'a', ' ', KEY_ESC};
+
+		set_select_keys(ks, 4);
+		check_int(section_list_all_display(), 0, "invalid board prefix clears the list");
+	}
+	check_int(last_search_row4[0] == '\0', 1, "invalid board prefix shows no rows");
+
+	board_fixture_reset();
+	{
+		int ks[] = {'/', CR, KEY_ESC};
+
+		set_select_keys(ks, 3);
+		check_int(section_list_all_display(), 0, "empty board search Enter cancels like Esc");
+	}
+	check_int(str_input_ex_calls == 1 && last_section_find_name[0] == '\0', 1,
+			  "empty board search Enter opens no board");
 
 	board_fixture_reset();
 	set_select_keys(k_h_esc, 2);
