@@ -536,6 +536,15 @@ int main(int argc, char *argv[])
 			printf("prefix query should reject empty or NULL prefix\n");
 			return -13;
 		}
+		if (query_user_list_by_prefix("al", 0, 1, NULL, &user_count, &page_count) != -1 ||
+			query_user_list_by_prefix("al", 0, 1, users, NULL, &page_count) != -1 ||
+			query_user_list_by_prefix("al", 0, 1, users, &user_count, NULL) != -1 ||
+			query_user_list_by_prefix("al", 0, 0, users, &user_count, &page_count) != -1 ||
+			query_user_list_by_prefix("al", 2, 1, users, &user_count, &page_count) != -3)
+		{
+			printf("prefix query should validate parameters and page range\n");
+			return -13;
+		}
 
 		prep_online = user_list_pool_get_new_online_list();
 		if (prep_online == NULL)
@@ -686,6 +695,15 @@ int main(int argc, char *argv[])
 			query_user_online_list_by_prefix("", 0, 20, online_users, &user_count, &page_count) != -1)
 		{
 			printf("published online list should support prefix queries\n");
+			return -13;
+		}
+		if (query_user_online_list_by_prefix("U", 0, 20, NULL, &user_count, &page_count) != -1 ||
+			query_user_online_list_by_prefix("U", 0, 20, online_users, NULL, &page_count) != -1 ||
+			query_user_online_list_by_prefix("U", 0, 20, online_users, &user_count, NULL) != -1 ||
+			query_user_online_list_by_prefix("U", 0, 0, online_users, &user_count, &page_count) != -1 ||
+			query_user_online_list_by_prefix("U", 1, 20, online_users, &user_count, &page_count) != -3)
+		{
+			printf("online prefix query should validate parameters and page range\n");
 			return -13;
 		}
 

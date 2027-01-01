@@ -28,7 +28,7 @@ static int failed_count = 0;
 		}                                                     \
 	} while (0)
 
-static USER_INFO stub_users[4];
+static USER_INFO stub_users[8];
 static int stub_user_count = 0;
 static int stub_error_uid = 0;
 
@@ -220,6 +220,41 @@ int main(int argc, char *argv[])
 		  "missing friend refills the page and shrinks the page count");
 	CHECK(user_friend_check(11, &friend) == 0 && friend.fuid_inc_cnt == 3,
 		  "removed friend is dropped from the incremental view");
+
+	// Prefix query edge cases: missing cleanup, lookup error, multiple pages, invalid page
+	stub_users[3].uid = 14;
+	snprintf(stub_users[3].username, sizeof(stub_users[3].username), "anna");
+	stub_users[4].uid = 15;
+	snprintf(stub_users[4].username, sizeof(stub_users[4].username), "alicia");
+	stub_user_count = 5;
+	stub_error_uid = 0;
+	memset(&friend, 0, sizeof(friend));
+	CHECK(user_friend_set(10, &friend, 1) == 1 && user_friend_set(11, &friend, 1) == 1 &&
+			user_friend_set(12, &friend, 1) == 1 && user_friend_set(13, &friend, 1) == 1,
+		  "queue friends for prefix edge cases");
+	CHECK(query_friend_users_by_prefix(&friend, "a", 0, 10, users, &fuid_count, &page_count) == 0 &&
+			fuid_count == 1 && page_count == 1 && users[0].uid == 10 &&
+			user_friend_check(11, &friend) == 0,
+		  "prefix query skips and removes missing friends");
+
+	stub_error_uid = 10;
+	CHECK(query_friend_users_by_prefix(&friend, "a", 0, 10, users, &fuid_count, &page_count) == 0 &&
+			fuid_count == 0 && page_count == 0 && user_friend_check(10, &friend) == 1,
+		  "prefix query skips lookup errors without removing friends");
+	stub_error_uid = 0;
+
+	memset(&friend, 0, sizeof(friend));
+	CHECK(user_friend_set(10, &friend, 1) == 1 && user_friend_set(14, &friend, 1) == 1 &&
+			user_friend_set(15, &friend, 1) == 1,
+		  "queue matching friends for pagination");
+	CHECK(query_friend_users_by_prefix(&friend, "a", 0, 2, users, &fuid_count, &page_count) == 0 &&
+			fuid_count == 2 && page_count == 2,
+		  "prefix query paginates matching friends");
+	CHECK(query_friend_users_by_prefix(&friend, "a", 1, 2, users, &fuid_count, &page_count) == 0 &&
+			fuid_count == 1 && page_count == 2,
+		  "prefix query returns the last page of matching friends");
+	CHECK(query_friend_users_by_prefix(&friend, "a", 2, 2, users, &fuid_count, &page_count) == -1,
+		  "prefix query rejects a page past the end");
 
 	// A user cannot add themselves as a friend
 	{

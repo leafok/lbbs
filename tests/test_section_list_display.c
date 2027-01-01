@@ -3317,6 +3317,33 @@ static void test_native_board_list(void)
 	}
 	check_contains(last_search_row4, "catC", "empty group Enter restores the full group list");
 
+	board_fixture_reset();
+	{
+		int ks[] = {'/', 'c', 'a', 't', CR};
+
+		set_select_keys(ks, 5);
+		check_int(section_list_group_display(), 0, "multiple matching groups opens first on Enter");
+	}
+	check_contains(out_buf, "没有可选项", "multiple matching groups opens the first category");
+
+	board_fixture_reset();
+	{
+		int ks[] = {'/', 'c', 'a', 't', 'a', Ctrl('C')};
+
+		set_select_keys(ks, 6);
+		check_int(section_list_group_display(), 0, "Ctrl-C cancels group inline search");
+	}
+	check_contains(drawn_rows[4] + 3, "catC", "Ctrl-C group cancel restores the full group list");
+
+	board_fixture_reset();
+	{
+		int ks[] = {'/', KEY_NULL};
+
+		set_select_keys(ks, 2);
+		check_int(section_list_group_display(), 0, "group search disconnect exits the group list");
+	}
+	check_int(str_input_ex_calls == 1, 1, "group search disconnect stops input");
+
 	// Idle timeouts must not clear and redraw the list
 	board_fixture_reset();
 	set_select_keys(k_timeout_esc, 2);
@@ -3491,6 +3518,38 @@ static void test_native_board_list(void)
 	}
 	check_int(str_input_ex_calls == 1 && last_section_find_name[0] == '\0', 1,
 			  "empty board search Enter opens no board");
+
+	board_fixture_reset();
+	snprintf(board_pool.sections[0].sname, sizeof(board_pool.sections[0].sname), "Alpha2");
+	section_find_result = &fake_section;
+	fake_section.sid = 1;
+	{
+		int ks[] = {'/', 'a', 'l', 'p', 'h', 'a', CR};
+
+		set_select_keys(ks, 7);
+		check_int(section_list_all_display(), 0, "board search with multiple matches opens first");
+	}
+	check_str(last_section_find_name, "Alpha", "multiple matching boards opens the first row");
+
+	board_fixture_reset();
+	{
+		int ks[] = {'/', 'a', Ctrl('C')};
+
+		set_select_keys(ks, 3);
+		check_int(section_list_all_display(), 0, "Ctrl-C cancels board inline search");
+	}
+	check_int(last_section_find_name[0] == '\0', 1, "Ctrl-C board cancel opens no section");
+	check_str(top_left, "[版块列表]", "Ctrl-C board cancel returns to the board list");
+
+	board_fixture_reset();
+	{
+		int ks[] = {'/', KEY_TIMEOUT};
+
+		set_select_keys(ks, 2);
+		check_int(section_list_all_display(), 0, "board search timeout exits the board list");
+	}
+	check_int(str_input_ex_calls == 1 && last_section_find_name[0] == '\0', 1,
+			  "board search timeout opens no section");
 
 	board_fixture_reset();
 	set_select_keys(k_h_esc, 2);

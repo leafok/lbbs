@@ -423,6 +423,7 @@ static int query_list_calls = 0;
 static int query_online_calls = 0;
 static int filter_list_calls = 0;
 static int filter_online_calls = 0;
+static int filter_list_ret = 0;
 static char last_filter_prefix[64] = "";
 static int last_query_page = -1;
 static int last_query_page_size = -1;
@@ -475,6 +476,10 @@ int query_user_list_by_prefix(const char *prefix, int page_id, int page_size,
 
 	filter_list_calls++;
 	snprintf(last_filter_prefix, sizeof(last_filter_prefix), "%s", prefix != NULL ? prefix : "");
+	if (filter_list_ret < 0)
+	{
+		return filter_list_ret;
+	}
 	if (query_list_result < 0)
 	{
 		return query_list_result;
@@ -678,6 +683,7 @@ static void reset_case(void)
 	query_online_calls = 0;
 	filter_list_calls = 0;
 	filter_online_calls = 0;
+	filter_list_ret = 0;
 	last_filter_prefix[0] = '\0';
 	friend_check_calls = 0;
 	last_query_page = -1;
@@ -1290,6 +1296,20 @@ int main(int argc, char *argv[])
 		  "invalid prefix does not trigger another filter query");
 	CHECK(friend_check_calls == 5 && display_user_calls == 0,
 		  "invalid prefix clears the list instead of showing all users");
+
+	reset_case();
+	fill_user(&stub_users[0], 7, "alice", "Alice", now);
+	stub_user_count = 1;
+	stub_page_count = 1;
+	filter_list_ret = -1;
+	{
+		int ks[] = {'s', 'a'};
+
+		set_keys(ks, 2);
+		CHECK(user_list_display(0) == -2, "inline filter query failure returns -2");
+	}
+	CHECK(filter_list_calls == 1 && display_user_calls == 0,
+		  "inline filter query failure stops searching");
 
 	reset_case();
 	fill_user(&stub_users[0], 7, "alice", "Alice", now);
