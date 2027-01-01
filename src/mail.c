@@ -744,6 +744,7 @@ static int mail_list_select(int total_page, int item_count, int *p_page_id, int 
 			*p_selected_index = 0;
 			break;
 		case 'P':
+		case Ctrl('B'):
 		case KEY_PGUP:
 			if (*p_page_id > 0)
 			{
@@ -763,6 +764,8 @@ static int mail_list_select(int total_page, int item_count, int *p_page_id, int 
 			break;
 		case 'n':
 			return MAIL_CMD_CHANGE_NAME;
+		case Ctrl('F'):
+		case ' ':
 		case KEY_PGDN:
 			if (*p_page_id + 1 < total_page)
 			{
