@@ -110,6 +110,40 @@ int bbs_welcome(void)
 	return 0;
 }
 
+static void bbs_top_display(void)
+{
+	char line1[LINE_BUFFER_LEN];
+	char line2[LINE_BUFFER_LEN];
+	char str_time[64];
+	struct tm tm_prev;
+
+	if (BBS_visit_count > 0)
+	{
+		if (BBS_prev_login_tm > 0 && localtime_r(&BBS_prev_login_tm, &tm_prev) != NULL)
+		{
+			strftime(str_time, sizeof(str_time), "%a %b %e %H:%M:%S %Y %Z", &tm_prev);
+		}
+		else
+		{
+			snprintf(str_time, sizeof(str_time), "%s", "未知");
+		}
+
+		snprintf(line1, sizeof(line1), "\033[0;1;36m☆ 这是您第 \033[33m%d \033[36m次上站，上次您是从 \033[33m%s \033[36m连往本站。\033[m",
+				 BBS_visit_count,
+				 (BBS_prev_login_ip[0] != '\0' ? BBS_prev_login_ip : "未知"));
+		snprintf(line2, sizeof(line2), "\033[0;1;36m☆ 上次连线时间为 \033[33m%s\033[m", str_time);
+
+		display_file(VAR_BBS_TOP, 2);
+		moveto(23, 0);
+		prints("%s", line1);
+		press_any_key_ex(line2, 60);
+	}
+	else
+	{
+		display_file(VAR_BBS_TOP, 1);
+	}
+}
+
 int bbs_center(void)
 {
 	int ch;
@@ -423,8 +457,8 @@ int bbs_main(void)
 
 	clearscr();
 
-	// BBS Top 10
-	display_file(VAR_BBS_TOP, 1);
+	// BBS Top 10 with login summary lines below it
+	bbs_top_display();
 
 	// Main
 	bbs_center();
