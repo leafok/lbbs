@@ -2183,31 +2183,77 @@ static int section_board_snapshot(SECTION_BOARD_ENTRY entries[], int max_entries
 
 static int section_board_group_snapshot(SECTION_GROUP_ENTRY groups[], int max_groups)
 {
-	SECTION_BOARD_ENTRY entries[BBS_max_section];
+	SECTION_LIST *p_section;
+	SECTION_CLASS *p_class;
 	SECTION_GROUP_ENTRY *p_group;
-	int entry_cnt;
+	int section_cnt;
+	int order_cnt;
 	int group_cnt = 0;
+	int global_locked = 0;
+	int ret = 0;
 	int i;
 	int j;
+	int32_t index;
+	int32_t class_id;
 
 	if (groups == NULL || max_groups <= 0)
 	{
 		log_error("NULL pointer error");
 		return -1;
 	}
-
-	entry_cnt = section_board_snapshot(entries, BBS_max_section, SECTION_BOARD_FILTER_GROUP, 0);
-	if (entry_cnt < 0)
+	if (p_section_list_pool == NULL)
 	{
-		return entry_cnt;
+		log_error("section_list not initialized");
+		return -1;
 	}
 
-	for (i = 0; i < entry_cnt; i++)
+	if (section_list_rd_lock(NULL) < 0)
 	{
+		log_error("section_list_rd_lock(sid=0) error");
+		return -2;
+	}
+	global_locked = 1;
+
+	section_cnt = MIN(p_section_list_pool->section_count, BBS_max_section);
+	order_cnt = MIN(p_section_list_pool->order_index_count, section_cnt);
+	if (order_cnt < 0)
+	{
+		order_cnt = 0;
+	}
+
+	for (i = 0; i < order_cnt; i++)
+	{
+		index = p_section_list_pool->order_indexes[i];
+		if (index < 0 || index >= section_cnt)
+		{
+			log_error("Invalid section order index %d at %d", (int)index, i);
+			ret = -2;
+			break;
+		}
+		p_section = p_section_list_pool->sections + index;
+
+		if (section_list_rd_lock(p_section) < 0)
+		{
+			log_error("section_list_rd_lock(sid=%d) error", p_section->sid);
+			ret = -2;
+			break;
+		}
+		class_id = p_section->enable ? p_section->class_id : -1;
+		if (section_list_rd_unlock(p_section) < 0)
+		{
+			log_error("section_list_rd_unlock(sid=%d) error", p_section->sid);
+			ret = -2;
+			break;
+		}
+		if (class_id < 0)
+		{
+			continue;
+		}
+
 		p_group = NULL;
 		for (j = 0; j < group_cnt; j++)
 		{
-			if (groups[j].class_id == entries[i].class_id)
+			if (groups[j].class_id == class_id)
 			{
 				p_group = &groups[j];
 				break;
@@ -2221,14 +2267,27 @@ static int section_board_group_snapshot(SECTION_GROUP_ENTRY groups[], int max_gr
 			}
 			p_group = &groups[group_cnt++];
 			memset(p_group, 0, sizeof(*p_group));
-			p_group->class_id = entries[i].class_id;
-			memcpy(p_group->class_name, entries[i].class_name, sizeof(p_group->class_name));
-			memcpy(p_group->class_title, entries[i].class_title, sizeof(p_group->class_title));
+			p_group->class_id = class_id;
+			p_class = section_class_find_by_id(class_id);
+			if (p_class != NULL)
+			{
+				memcpy(p_group->class_name, p_class->name, sizeof(p_group->class_name));
+				memcpy(p_group->class_title, p_class->title, sizeof(p_group->class_title));
+			}
 		}
 		p_group->section_count++;
 	}
 
-	return group_cnt;
+	if (global_locked && section_list_rd_unlock(NULL) < 0)
+	{
+		log_error("section_list_rd_unlock(sid=0) error");
+		if (ret == 0)
+		{
+			ret = -2;
+		}
+	}
+
+	return (ret < 0 ? ret : group_cnt);
 }
 
 static void section_board_format_group(char *buf, size_t buf_size, const SECTION_GROUP_ENTRY *p_group)
@@ -2542,7 +2601,8 @@ int section_list_favor_display(void)
 
 int section_list_group_display(void)
 {
-	SECTION_GROUP_ENTRY groups[BBS_max_section];
+	// One group per class-table slot; classes beyond BBS_max_class cannot be synced
+	SECTION_GROUP_ENTRY groups[BBS_max_class];
 	char class_title[BBS_section_class_title_max_len + 1];
 	int item_pos = 0;
 	int group_count = 0;
@@ -2554,7 +2614,7 @@ int section_list_group_display(void)
 	{
 		if (full_redraw || need_redraw)
 		{
-			group_count = section_board_group_snapshot(groups, BBS_max_section);
+			group_count = section_board_group_snapshot(groups, BBS_max_class);
 			if (group_count < 0)
 			{
 				log_error("section_board_group_snapshot() error");
