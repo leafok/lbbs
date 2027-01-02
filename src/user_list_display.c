@@ -328,23 +328,20 @@ static int user_list_search_input_handler(char *buffer, int key, void *p_ctx)
 			}
 
 			moveto(3, 1);
-			if (ret > 1)
+			if (key == CR)
 			{
-				prints("存在多个匹配的用户，请继续输入或按\033[1;33mEnter\033[m选择");
+				p_search->uid = uid_list[0];
+				snprintf(p_search->username, sizeof(p_search->username), "%s", username_list[0]);
+				p_search->selected = 1;
+				selected = 1;
+			}
+			else if (ret > 1)
+			{
+				prints("存在多个匹配的用户，请继续输入或按\033[1;33mEnter\033[m选择第一个");
 			}
 			else
 			{
-				if (key == CR)
-				{
-					p_search->uid = uid_list[0];
-					snprintf(p_search->username, sizeof(p_search->username), "%s", username_list[0]);
-					p_search->selected = 1;
-					selected = 1;
-				}
-				else
-				{
-					prints("匹配到用户: %s，按\033[1;33mEnter\033[m选择", username_list[0]);
-				}
+				prints("匹配到用户: %s，按\033[1;33mEnter\033[m选择", username_list[0]);
 			}
 		}
 	}

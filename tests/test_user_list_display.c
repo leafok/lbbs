@@ -1473,9 +1473,10 @@ int main(int argc, char *argv[])
 		int ks[] = {'c', CR, KEY_ESC};
 
 		set_keys(ks, 3);
-		CHECK(user_list_search() == 0, "typed character continues the search and non-unique Enter keeps editing");
+		CHECK(user_list_search() == 1, "typed character continues the search and Enter selects the first match");
 	}
 	CHECK(search_query_calls == 5 && strcmp(search_last_prefix, "alic") == 0, "typed char is appended to the prefix");
+	CHECK(uid_query_calls == 1 && display_user_uid == 1, "multi-match Enter selects the first user");
 
 	reset_case();
 	queue_data("alicea");
@@ -1488,10 +1489,11 @@ int main(int argc, char *argv[])
 		int ks[] = {CR, KEY_ESC};
 
 		set_keys(ks, 2);
-		CHECK(user_list_search() == 0 && uid_query_calls == 0, "Enter with two matches does not select");
+		CHECK(user_list_search() == 1 && uid_query_calls == 1 && display_user_calls == 1 && display_user_uid == 1,
+			  "Enter with two matches selects the first user");
 	}
 	CHECK(search_query_calls == 7 && strstr(out_buf, "存在多个匹配的用户") != NULL,
-		  "two matches remain listed after Enter");
+		  "two matches are listed before Enter selects the first");
 
 	reset_case();
 	queue_data("alice");
@@ -1504,7 +1506,8 @@ int main(int argc, char *argv[])
 		int ks[] = {CR, KEY_ESC};
 
 		set_keys(ks, 2);
-		CHECK(user_list_search() == 0, "non-matching Enter keeps editing");
+		CHECK(user_list_search() == 1 && uid_query_calls == 1 && display_user_uid == 1,
+			  "Enter selects the first match even when its name differs from the prefix");
 	}
 
 	reset_case();
