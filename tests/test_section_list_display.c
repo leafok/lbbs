@@ -3031,135 +3031,197 @@ static void queue_search_data(const char *text)
 static void test_section_search(void)
 {
 	char sname[BBS_section_name_max_len + 1];
-	const int k_esc[] = {KEY_ESC};
-	const int k_cr[] = {CR};
-	const int k_y_cr[] = {'y', CR};
 	const int k_timeout[] = {KEY_TIMEOUT};
 	int i;
 
 	printf("Testing #12: section search select ...\n");
 
-	// Empty input cancels
+	// Empty input Enter prompts, Esc cancels
 	display_reset();
-	queue_search_data("");
-	check_int(section_list_search_select(sname, sizeof(sname)), 0, "empty search input cancels");
-	check_int(section_query_calls, 0, "empty prefix never queries");
+	{
+		int ks[] = {CR, KEY_ESC};
 
-	// Invalid section name is reported and re-prompted
+		set_select_keys(ks, 2);
+		check_int(section_list_search_select(sname, sizeof(sname)), 0, "empty search input cancels");
+	}
+	check_int(section_query_calls, 0, "empty prefix never queries");
+	check_contains(out_buf, "请输入版块名称或前缀", "empty Enter shows input hint");
+
+	// Invalid section name is reported live
 	display_reset();
-	queue_search_data("bad-name");
-	queue_search_data("");
-	check_int(section_list_search_select(sname, sizeof(sname)), 0, "invalid name is re-prompted then cancelled");
+	{
+		int ks[] = {'-', KEY_ESC};
+
+		set_select_keys(ks, 2);
+		check_int(section_list_search_select(sname, sizeof(sname)), 0, "invalid name cancels on Esc");
+	}
 	check_int(section_query_calls, 0, "invalid name never queries");
-	check_int(press_count, 1, "invalid name waits for a key");
+	check_int(press_count, 0, "invalid name does not block on a key");
 	check_contains(out_buf, "版块名称格式非法", "invalid section name notice");
 
-	// Query failure
+	// Esc cancels typed input
 	display_reset();
-	queue_search_data("sys");
-	section_query_ret = -1;
-	check_int(section_list_search_select(sname, sizeof(sname)), -1, "query error returns -1");
-	check_int(section_query_calls, 1, "query error came from the prefix lookup");
-
-	// No match
-	display_reset();
-	queue_search_data("zzz");
-	section_query_ret = 0;
-	check_int(section_list_search_select(sname, sizeof(sname)), 0, "no match returns 0");
-	check_int(press_count, 1, "no match waits for a key");
-	check_contains(out_buf, "没有找到符合条件的版块", "no match notice");
-
-	// Single accessible match
-	display_reset();
-	queue_search_data("sys");
 	section_query_ret = 1;
 	section_query_sids[0] = 1;
 	snprintf(section_query_names[0], sizeof(section_query_names[0]), "SysOp");
-	check_int(section_list_search_select(sname, sizeof(sname)), 1, "single match returns 1");
-	check_str(sname, "SysOp", "single match carries its section name");
-	check_int(section_query_calls, 1, "single match used one query");
-	check_str(section_query_last_prefix, "sys", "query uses the typed prefix");
+	{
+		int ks[] = {'s', KEY_ESC};
+
+		set_select_keys(ks, 2);
+		check_int(section_list_search_select(sname, sizeof(sname)), 0, "Esc cancels search");
+	}
+	check_int(section_query_calls, 1, "typed char queried once before Esc");
+	check_int(str_input_ex_calls, 1, "section search uses str_input_ex");
+
+	// Ctrl-C cancels typed input
+	display_reset();
+	section_query_ret = 1;
+	section_query_sids[0] = 1;
+	snprintf(section_query_names[0], sizeof(section_query_names[0]), "SysOp");
+	{
+		int ks[] = {'s', Ctrl('C')};
+
+		set_select_keys(ks, 2);
+		check_int(section_list_search_select(sname, sizeof(sname)), 0, "Ctrl-C cancels search");
+	}
+	check_int(section_query_calls, 1, "typed char queried once before Ctrl-C");
+
+	// Query failure
+	display_reset();
+	section_query_ret = -1;
+	{
+		int ks[] = {'s'};
+
+		set_select_keys(ks, 1);
+		check_int(section_list_search_select(sname, sizeof(sname)), -1, "query error returns -1");
+	}
+	check_int(section_query_calls, 1, "query error came from the prefix lookup");
+	check_str(section_query_last_prefix, "s", "query failure stops on the typed prefix");
+
+	// No match is reported live
+	display_reset();
+	section_query_ret = 0;
+	{
+		int ks[] = {'z', 'z', 'z', CR, KEY_ESC};
+
+		set_select_keys(ks, 5);
+		check_int(section_list_search_select(sname, sizeof(sname)), 0, "no match returns 0");
+	}
+	check_int(section_query_calls, 4, "each input update queries the prefix");
+	check_str(section_query_last_prefix, "zzz", "query uses the latest typed prefix");
+	check_int(press_count, 0, "no match does not block on a key");
+	check_contains(out_buf, "没有找到符合条件的版块", "no match notice");
+
+	// Unique match is shown live and waits for Enter
+	display_reset();
+	section_query_ret = 1;
+	section_query_sids[0] = 1;
+	snprintf(section_query_names[0], sizeof(section_query_names[0]), "SysOp");
+	{
+		int ks[] = {'s', 'y'};
+
+		set_select_keys(ks, 2);
+		check_int(section_list_search_select(sname, sizeof(sname)), 0, "unique match waits for Enter");
+	}
+	check_int(section_query_calls, 2, "each typed char re-queries the unique match");
+	check_str(section_query_last_prefix, "sy", "unique match tracks the typed prefix");
+	check_contains(out_buf, "匹配到版块: SysOp", "unique match candidate is shown immediately");
+
+	// Enter selects a unique match
+	display_reset();
+	section_query_ret = 1;
+	section_query_sids[0] = 1;
+	snprintf(section_query_names[0], sizeof(section_query_names[0]), "SysOp");
+	{
+		int ks[] = {'s', 'y', CR};
+
+		set_select_keys(ks, 3);
+		check_int(section_list_search_select(sname, sizeof(sname)), 1, "Enter selects a unique match");
+	}
+	check_str(sname, "SysOp", "selected section name");
+	check_int(section_query_calls, 3, "Enter rechecks the unique match");
+	check_str(section_query_last_prefix, "sy", "selection uses the typed prefix");
 
 	// A match the user may not read is filtered out
 	display_reset();
-	queue_search_data("hid");
 	section_query_ret = 1;
 	section_query_sids[0] = 99;
 	snprintf(section_query_names[0], sizeof(section_query_names[0]), "Hidden");
-	check_int(section_list_search_select(sname, sizeof(sname)), 0, "unreadable match is treated as no match");
-	check_contains(out_buf, "没有找到符合条件的版块", "unreadable match shows the no-match notice");
+	{
+		int ks[] = {'h', KEY_ESC};
 
-	// Multiple candidates can be cancelled
+		set_select_keys(ks, 2);
+		check_int(section_list_search_select(sname, sizeof(sname)), 0, "unreadable match is treated as no match");
+	}
+	check_contains(out_buf, "没有找到符合条件的版块", "unreadable match shows the no-match notice");
+	check_int(strstr(out_buf, "Hidden") == NULL, 1, "unreadable candidate is not shown");
+
+	// Multiple candidates are listed immediately and can be cancelled
 	display_reset();
-	queue_search_data("s");
 	section_query_ret = 2;
 	section_query_sids[0] = 1;
 	section_query_sids[1] = 1;
 	snprintf(section_query_names[0], sizeof(section_query_names[0]), "SysOp");
 	snprintf(section_query_names[1], sizeof(section_query_names[1]), "SMTP");
-	set_select_keys(k_esc, 1);
-	check_int(section_list_search_select(sname, sizeof(sname)), 0, "multiple candidates with ESC cancel");
-	check_int(section_query_calls, 1, "multiple candidates queried once");
+	{
+		int ks[] = {'s', 'y', KEY_ESC};
+
+		set_select_keys(ks, 3);
+		check_int(section_list_search_select(sname, sizeof(sname)), 0, "multiple candidates with ESC cancel");
+	}
+	check_int(section_query_calls, 2, "each typed char updates the candidate list");
+	check_str(section_query_last_prefix, "sy", "multiple candidate query uses the typed prefix");
 	check_contains(out_buf, "存在多个匹配的版块", "multiple candidates notice");
 	check_contains(out_buf, "SysOp", "first candidate listed");
 	check_contains(out_buf, "SMTP", "second candidate listed");
 
-	// Typing a character narrows the prefix; Enter without an exact first match ends as no match
+	// Enter with multiple matches selects the first match
 	display_reset();
-	queue_search_data("s");
 	section_query_ret = 2;
 	section_query_sids[0] = 1;
 	section_query_sids[1] = 1;
 	snprintf(section_query_names[0], sizeof(section_query_names[0]), "SysOp");
 	snprintf(section_query_names[1], sizeof(section_query_names[1]), "SysOp2");
-	set_select_keys(k_y_cr, 2);
-	check_int(section_list_search_select(sname, sizeof(sname)), 0, "typed char then non-matching Enter returns 0");
-	check_int(section_query_calls, 2, "typed char re-queries the prefix");
-	check_str(section_query_last_prefix, "sy", "typed char is appended to the prefix");
-	check_contains(out_buf, "没有找到符合条件的版块", "non-matching Enter reports no match");
+	{
+		int ks[] = {'s', CR};
 
-	// Enter on an exact first candidate selects it
-	display_reset();
-	queue_search_data("SysOp");
-	section_query_ret = 2;
-	section_query_sids[0] = 1;
-	section_query_sids[1] = 1;
-	snprintf(section_query_names[0], sizeof(section_query_names[0]), "SysOp");
-	snprintf(section_query_names[1], sizeof(section_query_names[1]), "SysOp2");
-	set_select_keys(k_cr, 1);
-	check_int(section_list_search_select(sname, sizeof(sname)), 1, "Enter on exact first candidate selects");
-	check_str(sname, "SysOp", "exact selection name");
+		set_select_keys(ks, 2);
+		check_int(section_list_search_select(sname, sizeof(sname)), 1, "Enter with multiple matches selects the first");
+	}
+	check_str(sname, "SysOp", "Enter selects the first matching section");
+	check_int(section_query_calls, 2, "Enter re-queries the multiple matches");
 
-	// Timeout at the candidate prompt is an error
+	// Timeout during input is an error
 	display_reset();
-	queue_search_data("s");
-	section_query_ret = 2;
-	section_query_sids[0] = 1;
-	section_query_sids[1] = 1;
-	snprintf(section_query_names[0], sizeof(section_query_names[0]), "SysOp");
-	snprintf(section_query_names[1], sizeof(section_query_names[1]), "SMTP");
 	set_select_keys(k_timeout, 1);
-	check_int(section_list_search_select(sname, sizeof(sname)), -1, "candidate prompt timeout returns -1");
+	check_int(section_list_search_select(sname, sizeof(sname)), -1, "timeout during input returns -1");
 
 	// More than 60 matches shows the overflow notice
 	display_reset();
-	queue_search_data("sec");
 	section_query_ret = 61;
 	for (i = 0; i < 61; i++)
 	{
 		section_query_sids[i] = 1;
 		snprintf(section_query_names[i], sizeof(section_query_names[i]), "Sec%03d", i);
 	}
-	set_select_keys(k_esc, 1);
-	check_int(section_list_search_select(sname, sizeof(sname)), 0, "overflow candidates cancel");
+	{
+		int ks[] = {'s', KEY_ESC};
+
+		set_select_keys(ks, 2);
+		check_int(section_list_search_select(sname, sizeof(sname)), 0, "overflow candidates cancel");
+	}
 	check_contains(out_buf, "还有更多...", "overflow candidate notice");
 	check_contains(out_buf, "Sec059", "60th candidate is listed");
 	check_int(strstr(out_buf, "Sec060") == NULL, 1, "candidate beyond the visible grid is not printed");
 
 	// Public wrapper propagates cancel
 	display_reset();
-	queue_search_data("");
-	check_int(section_list_search(), 0, "section_list_search cancels with empty input");
+	{
+		int ks[] = {KEY_ESC};
+
+		set_select_keys(ks, 1);
+		check_int(section_list_search(), 0, "section_list_search cancels on Esc");
+	}
 }
 
 

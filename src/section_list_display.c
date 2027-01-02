@@ -1832,70 +1832,69 @@ int section_list_display(const char *sname, int32_t aid)
 
 static const char SECTION_SEARCH_PROMPT[] = "查找版块: ";
 
-int section_list_search_select(char *p_sname, size_t sname_size)
+typedef struct _section_list_search_ctx_t
+{
+	char sname[BBS_section_name_max_len + 1];
+	int selected;
+	int error;
+} SECTION_LIST_SEARCH_CTX;
+
+static int section_list_search_input_handler(char *buffer, int key, void *p_ctx)
 {
 	const int sections_per_line = 3;
 	const int max_section_lines = 20;
 	const int max_section_cnt = BBS_max_section;
 	const int max_display_cnt = sections_per_line * max_section_lines;
 
-	char prefix[BBS_section_name_max_len + 1];
+	SECTION_LIST_SEARCH_CTX *p_search = (SECTION_LIST_SEARCH_CTX *)p_ctx;
 	char sname_list[BBS_max_section][BBS_section_name_max_len + 1];
 	int32_t sid_list[BBS_max_section];
 	int ret;
 	int i;
 	int j;
 	int ok;
-	int ch;
+	int selected = 0;
 
-	if (p_sname == NULL || sname_size == 0)
+	if (key == KEY_ESC || key == Ctrl('C'))
 	{
-		log_error("NULL pointer error");
-		return -1;
+		return 0;
 	}
 
-	*p_sname = '\0';
-	prefix[0] = '\0';
+	clrline(3, screen_rows);
 
-	clearscr();
-
-	while (!SYS_server_exit)
+	for (i = 0, ok = 1; ok && buffer[i] != '\0'; i++)
 	{
-		clrline(3, screen_rows);
-		get_data(2, 1, "查找版块: ", prefix, sizeof(prefix), BBS_section_name_max_len);
-
-		if (prefix[0] == '\0')
-		{
-			return 0;
-		}
-
-		for (i = 0, ok = 1; ok && prefix[i] != '\0'; i++)
-		{
-			if (!(isalnum((unsigned char)prefix[i]) || prefix[i] == '_'))
-			{
-				ok = 0;
-			}
-		}
-		if (ok && i > BBS_section_name_max_len)
+		if (!(isalnum((unsigned char)buffer[i]) || buffer[i] == '_'))
 		{
 			ok = 0;
 		}
-		if (!ok)
+	}
+	if (ok && i > BBS_section_name_max_len)
+	{
+		ok = 0;
+	}
+
+	if (buffer[0] == '\0')
+	{
+		if (key == CR)
 		{
 			moveto(3, 1);
-			clrtoeol();
-			prints("版块名称格式非法");
-			press_any_key();
-			continue;
+			prints("请输入版块名称或前缀");
 		}
-
-		clrline(3, screen_rows);
-
-		ret = query_section_info_by_name_prefix(prefix, max_section_cnt, sid_list, sname_list);
+	}
+	else if (!ok)
+	{
+		moveto(3, 1);
+		prints("版块名称格式非法");
+	}
+	else
+	{
+		ret = query_section_info_by_name_prefix(buffer, max_section_cnt, sid_list, sname_list);
 		if (ret < 0)
 		{
-			log_error("query_section_info_by_name_prefix(%s) error", prefix);
-			return -1;
+			log_error("query_section_info_by_name_prefix(%s) error", buffer);
+			p_search->error = -1;
+			return 0;
 		}
 
 		// Keep only the sections this user may read
@@ -1913,7 +1912,12 @@ int section_list_search_select(char *p_sname, size_t sname_size)
 		}
 		ret = j;
 
-		if (ret > 1)
+		if (ret == 0)
+		{
+			moveto(3, 1);
+			prints("没有找到符合条件的版块");
+		}
+		else
 		{
 			for (i = 0; i < MIN(ret, max_display_cnt); i++)
 			{
@@ -1927,44 +1931,60 @@ int section_list_search_select(char *p_sname, size_t sname_size)
 			}
 
 			moveto(3, 1);
-			prints("存在多个匹配的版块，按\033[1;33mEnter\033[m精确查找");
-			iflush();
-
-			ch = igetch_t(BBS_max_user_idle_time);
-			switch (ch)
+			if (key == CR)
 			{
-			case KEY_NULL:
-			case KEY_TIMEOUT:
-				return -1;
-			case KEY_ESC:
-				return 0;
-			case CR:
-				ret = (strcasecmp(sname_list[0], prefix) == 0 ? 1 : 0);
-				break;
-			default:
-				i = (int)strnlen(prefix, sizeof(prefix) - 1);
-				if (i + 1 <= BBS_section_name_max_len && (isalnum((unsigned char)ch) || ch == '_'))
-				{
-					prefix[i] = (char)ch;
-					prefix[i + 1] = '\0';
-				}
-				continue;
+				snprintf(p_search->sname, sizeof(p_search->sname), "%s", sname_list[0]);
+				p_search->selected = 1;
+				selected = 1;
+			}
+			else if (ret > 1)
+			{
+				prints("存在多个匹配的版块，请继续输入或按\033[1;33mEnter\033[m选择第一个");
+			}
+			else
+			{
+				prints("匹配到版块: %s，按\033[1;33mEnter\033[m选择", sname_list[0]);
 			}
 		}
+	}
 
+	moveto(2, 1 + str_length(SECTION_SEARCH_PROMPT, 1) + str_length(buffer, 1));
+	iflush();
+	return (selected ? 0 : 1);
+}
+
+int section_list_search_select(char *p_sname, size_t sname_size)
+{
+	char prefix[BBS_section_name_max_len + 1];
+	SECTION_LIST_SEARCH_CTX search_ctx;
+	int len;
+
+	if (p_sname == NULL || sname_size == 0)
+	{
+		log_error("NULL pointer error");
+		return -1;
+	}
+
+	*p_sname = '\0';
+	prefix[0] = '\0';
+	memset(&search_ctx, 0, sizeof(search_ctx));
+
+	clearscr();
+	moveto(2, 1);
+	prints("%s", SECTION_SEARCH_PROMPT);
+	iflush();
+
+	len = str_input_ex(prefix, sizeof(prefix), DOECHO, section_list_search_input_handler, &search_ctx);
+	if (len < 0 || search_ctx.error < 0)
+	{
+		return -1;
+	}
+
+	if (search_ctx.selected)
+	{
+		snprintf(p_sname, sname_size, "%s", search_ctx.sname);
 		clrline(3, screen_rows);
-		if (ret == 0)
-		{
-			moveto(3, 1);
-			prints("没有找到符合条件的版块");
-			press_any_key();
-			return 0;
-		}
-		else // ret == 1
-		{
-			snprintf(p_sname, sname_size, "%s", sname_list[0]);
-			return 1;
-		}
+		return 1;
 	}
 
 	return 0;
