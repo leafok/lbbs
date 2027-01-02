@@ -363,7 +363,7 @@ ALTER TABLE `user_list`
 
 ALTER TABLE `user_login_log`
   ADD PRIMARY KEY (`ID`),
-  ADD KEY `UID` (`UID`),
+  ADD KEY `UID_login_dt_ID` (`UID`,`login_dt` DESC,`ID` DESC),
   ADD KEY `login_dt` (`login_dt`);
 
 ALTER TABLE `user_nickname`
