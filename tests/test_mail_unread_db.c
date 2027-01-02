@@ -63,10 +63,15 @@ static int check_mids(int32_t uid, int32_t mid_private, int32_t mid_reply, int32
 					  const char *what)
 {
 	MAIL_UNREAD_MIDS mids;
+	int32_t slot;
 	int ret;
 
 	memset(&mids, 0, sizeof(mids));
-	ret = mail_unread_get(uid, &mids);
+	ret = mail_unread_find_slot(uid, &slot);
+	if (ret == 1)
+	{
+		ret = mail_unread_read_slot(slot, &mids);
+	}
 	check_count++;
 	if (ret != expect_found ||
 		(expect_found && (mids.mid_private != mid_private || mids.mid_reply != mid_reply ||
@@ -130,10 +135,9 @@ int main(int argc, char *argv[])
 	CHECK(mail_unread_pool_init(NULL) < 0, "NULL pool filename is refused");
 	CHECK(mail_unread_pool_init(MAIL_UNREAD_SHM_FILE) == 0, "pool initializes");
 	CHECK(mail_unread_pool_init(MAIL_UNREAD_SHM_FILE) < 0, "double pool initialization is refused");
-	CHECK(mail_unread_get(1, NULL) < 0, "NULL mids pointer is refused");
-	CHECK(mail_unread_get(0, &mids) == 0 && mids.mid_private == 0 && mids.mid_reply == 0 && mids.mid_sysop == 0,
-		  "uid 0 has no entry");
-	CHECK(mail_unread_get(1, &mids) == 0, "empty map has no entry");
+	CHECK(mail_unread_read_slot(0, NULL) < 0, "NULL mids pointer is refused");
+	CHECK(mail_unread_find_slot(0, &slot) == 0, "uid 0 has no entry");
+	CHECK(mail_unread_find_slot(1, &slot) == 0, "empty map has no entry");
 	CHECK(mail_unread_find_slot(1, NULL) < 0, "NULL slot pointer is refused");
 	CHECK(mail_unread_find_slot(1, &slot) == 0, "empty index has no slot");
 	CHECK(mail_unread_read_slot(0, &mids) == 0, "empty slot table rejects slot 0");
@@ -228,7 +232,7 @@ int main(int argc, char *argv[])
 	CHECK(run_sql(db, "DROP TEMPORARY TABLE bbs_msg") == 0, "drop bbs_msg");
 	CHECK(mail_unread_load_incremental(db, &watermark) < 0, "incremental query failure is reported");
 	mail_unread_pool_cleanup();
-	CHECK(mail_unread_get(3, &mids) < 0, "lookup fails after pool cleanup");
+	CHECK(mail_unread_find_slot(3, &slot) < 0, "lookup fails after pool cleanup");
 	CHECK(detach_mail_unread_pool_shm() == 0, "detach is safe without an attached pool");
 
 	mysql_close(db);

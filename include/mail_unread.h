@@ -42,6 +42,5 @@ extern int mail_unread_find_slot(int32_t uid, int32_t *p_slot);
 extern int mail_unread_read_slot(int32_t slot, MAIL_UNREAD_MIDS *p_mids);
 // Return 0 on success, or <0 on error.
 extern int mail_unread_get_generation(uint32_t *p_generation);
-extern int mail_unread_get(int32_t uid, MAIL_UNREAD_MIDS *p_mids);
 
 #endif //_MAIL_UNREAD_H_

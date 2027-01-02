@@ -629,29 +629,3 @@ int mail_unread_get_generation(uint32_t *p_generation)
 	*p_generation = __atomic_load_n(&(p_mail_unread_pool->generation), __ATOMIC_ACQUIRE);
 	return 0;
 }
-
-int mail_unread_get(int32_t uid, MAIL_UNREAD_MIDS *p_mids)
-{
-	int32_t slot;
-	int ret;
-
-	if (p_mids == NULL)
-	{
-		return -1;
-	}
-
-	memset(p_mids, 0, sizeof(*p_mids));
-	if (uid <= 0)
-	{
-		return 0;
-	}
-
-	ret = mail_unread_find_slot(uid, &slot);
-	if (ret <= 0)
-	{
-		return ret;
-	}
-
-	ret = mail_unread_read_slot(slot, p_mids);
-	return (ret == 0 ? 0 : ret);
-}
