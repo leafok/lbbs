@@ -32,7 +32,6 @@
 
 static const char TRIE_DICT_SHM_FILE[] = "~test_menu_trie_dict_shm.dat";
 static const char MAIN_CONF_FILE[] = "~test_menu_main.conf";
-static const char FILTER_CONF_FILE[] = "~test_menu_filter.conf";
 static const char VARIANT_CONF_FILE[] = "~test_menu_variant.conf";
 
 #if !defined(__APPLE__)
@@ -139,7 +138,6 @@ int press_any_key(void)
 
 static int action_calls;
 static char action_name[MAX_MENUITEM_NAME_LENGTH];
-static int filter_calls;
 static int section_search_calls;
 static int display_file_calls;
 static char display_file_last[FILE_PATH_LEN];
@@ -174,17 +172,6 @@ static int test_action_handler(void *p_param)
 	return 0;
 }
 
-// A filtered menu narrows its list down by asking the item itself, which is what
-// use_filter hands to the handler
-static int test_filter_handler(void *p_param)
-{
-	const MENU_ITEM *p_item = (const MENU_ITEM *)p_param;
-
-	filter_calls++;
-
-	return (p_item->level >= 1 ? 1 : 0);
-}
-
 bbs_cmd_handler get_cmd_handler(const char *cmd)
 {
 	if (cmd == NULL)
@@ -197,11 +184,6 @@ bbs_cmd_handler get_cmd_handler(const char *cmd)
 		return test_action_handler;
 	}
 
-	if (strcmp(cmd, "FILTERMENU") == 0)
-	{
-		return test_filter_handler;
-	}
-
 	return NULL;
 }
 
@@ -209,7 +191,6 @@ static int check_count = 0;
 static int failed_count = 0;
 
 static MENU_SET ms_main;
-static MENU_SET ms_filter;
 
 // A config shaped like conf/menu.conf: screen blocks first, then menus of items. Item 3
 // asks for a level the tested user does not have, so the display layer drops it.
@@ -239,20 +220,6 @@ static const char MAIN_CONF[] =
 	"%\n"
 	"%menu SUB2\n"
 	"screen 0, 0, S_SUB\n"
-	"%\n";
-
-static const char FILTER_CONF[] =
-	"%S_F\n"
-	"filter screen\n"
-	"%\n"
-	"%menu SUBX\n"
-	"screen 0, 0, S_F\n"
-	"%\n"
-	"%menu FILTERMENU\n"
-	"screen 0, 0, S_F\n"
-	"use_filter\n"
-	"!SUBX 0, 0, 0, 0, \"F1\", \"level 0 hidden by filter\"\n"
-	"!SUBX 0, 0, 0, 1, \"F2\", \"level 1 kept by filter\"\n"
 	"%\n";
 
 static void check_int(long actual, long expected, const char *what)
@@ -328,7 +295,6 @@ static void reset_screen_log(void)
 	press_any_key_count = 0;
 	action_calls = 0;
 	memset(action_name, 0, sizeof(action_name));
-	filter_calls = 0;
 }
 
 // One level and one privilege word, with no per-section records so that getpriv() of
@@ -697,18 +663,14 @@ static void test_load_main(void)
 	check_int(rec_int(p_menu, page_row), 12, "TOPMENU page row");
 	check_int(rec_int(p_menu, page_col), 5, "TOPMENU page col");
 	check_int(rec_int(p_menu, page_item_limit), 2, "TOPMENU page item limit");
-	check_int(rec_int(p_menu, use_filter), 0, "TOPMENU use_filter");
-	check_true(p_menu != NULL && p_menu->filter_handler == NULL, "TOPMENU filter handler");
 	check_int(rec_int(p_menu, item_count), 4, "TOPMENU item count");
 
-	// A menu that leaves title, page or filter out starts clean: the values of the
+	// A menu that leaves title or page out starts clean: the values of the
 	// previous menu do not carry over
 	p_menu = get_menu(&ms_main, "SUB1");
 	check_record(p_menu, "SUB1 record");
 	check_int(rec_int(p_menu, title.show), 0, "SUB1 title hidden");
 	check_int(rec_int(p_menu, page_item_limit), 0, "SUB1 page limit");
-	check_int(rec_int(p_menu, use_filter), 0, "SUB1 use_filter");
-	check_true(p_menu != NULL && p_menu->filter_handler == NULL, "SUB1 filter handler");
 	check_int(rec_int(p_menu, item_count), 2, "SUB1 item count");
 	check_int(rec_int(p_menu, screen_id), 1, "SUB1 screen id");
 
@@ -1170,56 +1132,6 @@ static void test_navigation(void)
 	ms_main.menu_id_path[0] = 0;
 }
 
-static void test_filter(void)
-{
-	MENU *p_menu;
-	char expected[2 * LINE_BUFFER_LEN];
-
-	if (write_text_file(FILTER_CONF_FILE, FILTER_CONF) != 0)
-	{
-		return;
-	}
-
-	check_int(load_menu(&ms_filter, FILTER_CONF_FILE), 0, "load_menu(filter config)");
-	check_int(ms_filter.menu_count, 2, "filter config menu_count");
-	check_int(ms_filter.menu_item_count, 2, "filter config menu_item_count");
-
-	p_menu = get_menu(&ms_filter, "FILTERMENU");
-	check_record(p_menu, "FILTERMENU record");
-	check_int(rec_int(p_menu, use_filter), 1, "FILTERMENU use_filter");
-	check_true(p_menu != NULL && p_menu->filter_handler == test_filter_handler, "FILTERMENU filter handler");
-	check_int(rec_int(p_menu, item_count), 2, "FILTERMENU item count");
-	check_int(rec_int(p_menu, screen_id), 0, "FILTERMENU screen id");
-
-	// A filtered menu asks its handler instead of the priv and level columns, so even a
-	// guest sees the item the filter keeps
-	set_priv(P_GUEST, S_NONE);
-	ms_filter.choose_step = 0;
-	ms_filter.menu_id_path[0] = 1;
-	set_cursor(&ms_filter, 0);
-	reset_screen_log();
-	check_int(display_menu(&ms_filter), 0, "display_menu(FILTERMENU)");
-	check_int(filter_calls, 2, "the filter ran once per item");
-	check_int(ms_filter.menu_item_display[0], 0, "the filter hid the level 0 item");
-	check_int(ms_filter.menu_item_display[1], 1, "the filter kept the level 1 item");
-	check_int(get_cursor(&ms_filter), 1, "the cursor moved onto the only visible item");
-	check_int(ms_filter.menu_item_page_id[0], 0, "no paging without a page limit");
-
-	check_int(menu_control(&ms_filter, KEY_UP), NOREDRAW, "KEY_UP with one visible item");
-	check_int(get_cursor(&ms_filter), 1, "KEY_UP stays on the only visible item");
-	check_int(menu_control(&ms_filter, KEY_DOWN), NOREDRAW, "KEY_DOWN with one visible item");
-	check_int(get_cursor(&ms_filter), 1, "KEY_DOWN stays on the only visible item");
-	check_int(menu_control(&ms_filter, 'f'), NOREDRAW, "hotkey for a name both items share");
-	check_int(get_cursor(&ms_filter), 1, "the hotkey lands on the item the filter kept");
-
-	snprintf(expected, sizeof(expected), "%sfilter screen\r\n", CTRL_SEQ_CLR_LINE);
-	check_str(printed_first, expected, "FILTERMENU screen block text");
-
-	check_int(unload_menu(&ms_filter), 0, "unload_menu() of the filter set");
-	check_true(!shm_object_exists(ms_filter.shm_name), "filter shm object gone");
-	unlink(FILTER_CONF_FILE);
-}
-
 // A background whose glyphs are ambiguous-width gets an "_eaw" sibling padded to the width a
 // variable-width client measures, and each width mode draws the block that fits it
 static void test_screen_variant(void)
@@ -1342,9 +1254,6 @@ static void test_syntax(void)
 	build_conf(conf, sizeof(conf), "screen 0, 0, S\n@.. 0, 0, 0, 0, \"N\", \"t\"\n");
 	check_conf("an @action pointing at the parent", conf, -1);
 
-	build_conf(conf, sizeof(conf), "screen 0, 0, S\nuse_filter\n!.. 0, 0, 0, 0, \"N\", \"t\"\n");
-	check_conf("use_filter of a menu with no filter handler", conf, -1);
-
 	// The action column of an item is both a name and a limit of its own
 	build_conf(conf, sizeof(conf), "screen 0, 0, S\n!SU!B 0, 0, 0, 0, \"N\", \"t\"\n");
 	check_conf("an action with a character that is not allowed", conf, -1);
@@ -1459,9 +1368,6 @@ static void test_syntax(void)
 
 	build_conf(conf, sizeof(conf), "screen 0, 0, S\npage 1, 2, x\n");
 	check_conf("a page limit that is not a number", conf, -1);
-
-	build_conf(conf, sizeof(conf), "screen 0, 0, S\nuse_filter yes\n");
-	check_conf("a use_filter line with an argument", conf, -1);
 
 	// A screen block that never meets its terminator is reported and left as it is
 	memset(&ms, 0, sizeof(ms));
@@ -1811,25 +1717,21 @@ int main(int argc, char *argv[])
 	test_navigation();
 	printf("Completed testing #5: %d of %d checks passed\n", check_count - failed_count, check_count);
 
-	printf("Testing #6: a menu with use_filter ...\n");
-	test_filter();
+	printf("Testing #6: menu config syntax ...\n");
+	test_syntax();
 	printf("Completed testing #6: %d of %d checks passed\n", check_count - failed_count, check_count);
 
-	printf("Testing #7: menu config syntax ...\n");
-	test_syntax();
+	printf("Testing #7: menu config capacity limits ...\n");
+	test_limits();
 	printf("Completed testing #7: %d of %d checks passed\n", check_count - failed_count, check_count);
 
-	printf("Testing #8: menu config capacity limits ...\n");
-	test_limits();
+	printf("Testing #8: menu depth, hidden items and key ranges ...\n");
+	test_hardening();
 	printf("Completed testing #8: %d of %d checks passed\n", check_count - failed_count, check_count);
 
-	printf("Testing #9: menu depth, hidden items and key ranges ...\n");
-	test_hardening();
-	printf("Completed testing #9: %d of %d checks passed\n", check_count - failed_count, check_count);
-
-	printf("Testing #10: variable-width background variants ...\n");
+	printf("Testing #9: variable-width background variants ...\n");
 	test_screen_variant();
-	printf("Completed testing #10: %d of %d checks passed\n", check_count - failed_count, check_count);
+	printf("Completed testing #9: %d of %d checks passed\n", check_count - failed_count, check_count);
 
 	unload_menu(&ms_main);
 	unlink(MAIN_CONF_FILE);

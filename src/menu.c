@@ -219,8 +219,6 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 				p_menu->title.show = 0;
 				p_menu->screen_show = 0;
 				p_menu->page_item_limit = 0;
-				p_menu->use_filter = 0;
-				p_menu->filter_handler = NULL;
 
 				q = strtok_r(NULL, MENU_CONF_DELIM_WITH_SPACE, &saveptr);
 				if (q == NULL)
@@ -758,19 +756,6 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 							goto cleanup;
 						}
 					}
-					else if (strcmp(p, "use_filter") == 0)
-					{
-						p_menu->use_filter = 1;
-
-						// Check syntax
-						q = strtok_r(NULL, MENU_CONF_DELIM_WITH_SPACE, &saveptr);
-						if (q != NULL)
-						{
-							log_error("Unknown extra content in menu config line %d", fin_line);
-							ret = -1;
-							goto cleanup;
-						}
-					}
 				}
 			}
 			else // BEGIN of menu screen
@@ -910,16 +895,6 @@ int load_menu(MENU_SET *p_menu_set, const char *conf_file)
 		if (trie_dict_get(p_menu_set->p_menu_screen_dict, screen_name_variant, &screen_id_variant) == 1)
 		{
 			p_menu->screen_id_eaw = (MENU_SCREEN_ID)screen_id_variant;
-		}
-
-		// Set menu->filter_handler of each menu pointing to filter
-		if (p_menu->use_filter == 1)
-		{
-			if ((p_menu->filter_handler = get_cmd_handler(p_menu->name)) == NULL)
-			{
-				log_error("Undefined menu filter handler [%s]", p_menu->name);
-				return -1;
-			}
 		}
 	}
 
@@ -1137,9 +1112,8 @@ int display_menu(MENU_SET *p_menu_set)
 	}
 
 	if (menu_item_pos > 0 &&
-		!(p_menu->use_filter ? (p_menu->filter_handler((void *)p_menu_item) == 0)
-							 : (checkpriv(&BBS_priv, 0, p_menu_item->priv) == 0 ||
-								checklevel2(&BBS_priv, p_menu_item->level) == 0)))
+		!(checkpriv(&BBS_priv, 0, p_menu_item->priv) == 0 ||
+		  checklevel2(&BBS_priv, p_menu_item->level) == 0))
 	{
 		menu_selectable = 1;
 	}
@@ -1160,9 +1134,8 @@ int display_menu(MENU_SET *p_menu_set)
 
 		p_menu_set->menu_item_page_id[menu_item_pos] = page_id;
 
-		if (p_menu->use_filter ? (p_menu->filter_handler((void *)p_menu_item) == 0)
-							   : (checkpriv(&BBS_priv, 0, p_menu_item->priv) == 0 ||
-								  checklevel2(&BBS_priv, p_menu_item->level) == 0))
+		if (checkpriv(&BBS_priv, 0, p_menu_item->priv) == 0 ||
+			checklevel2(&BBS_priv, p_menu_item->level) == 0)
 		{
 			p_menu_set->menu_item_display[menu_item_pos] = 0;
 			p_menu_set->menu_item_r_row[menu_item_pos] = 0;

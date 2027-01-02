@@ -3638,7 +3638,7 @@ static void test_native_board_list(void)
 	check_contains(out_buf, "Alpha", "guest sees guest-readable boards in order");
 	check_int(strstr(out_buf, "sBeta") == NULL, 1, "guest does not see user-level boards");
 
-	// Favorite list still calls the use_filter handler with each candidate's sid and level
+	// The favorite list still calls the favorite filter function with each candidate's sid and level
 	board_fixture_reset();
 	favor_filter_allow_sid = 10;
 	set_select_keys(k_esc, 1);
