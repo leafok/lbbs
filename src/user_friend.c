@@ -77,20 +77,6 @@ int user_friend_save_inc_db(MYSQL *db, const USER_FRIEND *p_friend)
 	return xor_id_list_save_inc_db(db, &view);
 }
 
-int user_friend_merge_inc(USER_FRIEND *p_friend)
-{
-	XOR_ID_LIST view;
-
-	if (p_friend == NULL)
-	{
-		log_error("NULL pointer error");
-		return -1;
-	}
-
-	user_friend_init_view(&view, p_friend);
-	return xor_id_list_merge_inc(&view);
-}
-
 int user_friend_check(int32_t fuid, const USER_FRIEND *p_friend)
 {
 	XOR_ID_LIST view;

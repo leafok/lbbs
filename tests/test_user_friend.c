@@ -11,6 +11,7 @@
 #endif
 
 #include "user_friend.h"
+#include "xor_id_list.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -27,6 +28,17 @@ static int failed_count = 0;
 			printf("FAIL: %s (line %d)\n", (what), __LINE__); \
 		}                                                     \
 	} while (0)
+
+static int merge_friend_inc(USER_FRIEND *p_friend)
+{
+	XOR_ID_LIST view;
+
+	xor_id_list_init(&view, p_friend->uid,
+					 p_friend->fuid_base, &p_friend->fuid_base_cnt, MAX_FRIEND_UID_BASE_CNT,
+					 p_friend->fuid_inc, &p_friend->fuid_inc_cnt, MAX_FRIEND_UID_INC_CNT,
+					 NULL);
+	return xor_id_list_merge_inc(&view);
+}
 
 static USER_INFO stub_users[8];
 static int stub_user_count = 0;
@@ -114,7 +126,7 @@ int main(int argc, char *argv[])
 		  "refused add leaves the list unchanged");
 	CHECK(user_friend_check(1000, &friend) == 1, "incremental friend is present");
 
-	CHECK(user_friend_merge_inc(&friend) == 0, "explicit merge succeeds");
+	CHECK(merge_friend_inc(&friend) == 0, "explicit merge succeeds");
 	CHECK(friend.fuid_base_cnt == MAX_FRIEND_UID_BASE_CNT && friend.fuid_inc_cnt == 0,
 		  "explicit merge folds the remainder up to the base cap");
 	CHECK(user_friend_check(1000, &friend) == 1, "retained friend is present");

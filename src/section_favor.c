@@ -75,20 +75,6 @@ int section_favor_save_inc_db(MYSQL *db, const SECTION_FAVOR *p_favor)
 	return xor_id_list_save_inc_db(db, &view);
 }
 
-int section_favor_merge_inc(SECTION_FAVOR *p_favor)
-{
-	XOR_ID_LIST view;
-
-	if (p_favor == NULL)
-	{
-		log_error("NULL pointer error");
-		return -1;
-	}
-
-	section_favor_init_view(&view, p_favor);
-	return xor_id_list_merge_inc(&view);
-}
-
 int section_favor_check(int32_t sid, const SECTION_FAVOR *p_favor)
 {
 	XOR_ID_LIST view;

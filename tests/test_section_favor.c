@@ -11,6 +11,7 @@
 #endif
 
 #include "section_favor.h"
+#include "xor_id_list.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -27,6 +28,17 @@ static int failed_count = 0;
 			printf("FAIL: %s (line %d)\n", (what), __LINE__); \
 		}                                                     \
 	} while (0)
+
+static int merge_favor_inc(SECTION_FAVOR *p_favor)
+{
+	XOR_ID_LIST view;
+
+	xor_id_list_init(&view, p_favor->uid,
+					 p_favor->sid_base, &p_favor->sid_base_cnt, MAX_FAVOR_SID_BASE_CNT,
+					 p_favor->sid_inc, &p_favor->sid_inc_cnt, MAX_FAVOR_SID_INC_CNT,
+					 NULL);
+	return xor_id_list_merge_inc(&view);
+}
 
 int main(int argc, char *argv[])
 {
@@ -47,7 +59,6 @@ int main(int argc, char *argv[])
 	CHECK(section_favor_slots_used(NULL) == -1, "NULL favorite count is rejected");
 	CHECK(section_favor_slots_used(&favor) == 0, "empty favorite list count is zero");
 	CHECK(section_favor_set(1, NULL, 1) == -1, "NULL favorite list set is rejected");
-	CHECK(section_favor_merge_inc(NULL) == -1, "NULL favorite list merge is rejected");
 	CHECK(section_favor_unload(NULL) == -1, "NULL favorite list unload is rejected");
 
 	// Toggle the same section through the incremental list
@@ -82,7 +93,7 @@ int main(int argc, char *argv[])
 		  "refused favorite stays absent");
 	CHECK(section_favor_check(1, &favor) == 1, "incremental favorite is present");
 
-	CHECK(section_favor_merge_inc(&favor) == 0, "explicit merge succeeds");
+	CHECK(merge_favor_inc(&favor) == 0, "explicit merge succeeds");
 	CHECK(favor.sid_base_cnt == MAX_FAVOR_SID_BASE_CNT && favor.sid_inc_cnt == 0,
 		  "explicit merge folds the incremental list into the baseline");
 	CHECK(section_favor_check(1, &favor) == 1 && section_favor_check(MAX_FAVOR_SID_BASE_CNT, &favor) == 1,

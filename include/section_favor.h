@@ -46,8 +46,6 @@ extern int section_favor_load_db(MYSQL *db, int uid, SECTION_FAVOR *p_favor, int
 extern int section_favor_unload(SECTION_FAVOR *p_favor);
 // Save incremental section favorite to DB
 extern int section_favor_save_inc_db(MYSQL *db, const SECTION_FAVOR *p_favor);
-// Merge incremental section favorite to baseline, without DB read / write
-extern int section_favor_merge_inc(SECTION_FAVOR *p_favor);
 
 // Check if specific section was set as favorite
 extern int section_favor_check(int32_t sid, const SECTION_FAVOR *p_favor);

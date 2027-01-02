@@ -29,6 +29,14 @@ static MYSQL *test_db = NULL;
 #undef db_open
 #undef mysql_close
 
+static int merge_favor_inc(SECTION_FAVOR *p_favor)
+{
+	XOR_ID_LIST view;
+
+	section_favor_init_view(&view, p_favor);
+	return xor_id_list_merge_inc(&view);
+}
+
 static int check_count = 0;
 static int failed_count = 0;
 
@@ -180,7 +188,7 @@ int main(int argc, char *argv[])
 	CHECK(query_long(db, "SELECT COUNT(*) FROM section_favorite WHERE UID = 2") == 1,
 		  "save leaves other uid untouched");
 
-	CHECK(section_favor_merge_inc(&favor) == 0, "section_favor_merge_inc() == 0");
+	CHECK(merge_favor_inc(&favor) == 0, "merge the incremental changes into the baseline");
 	CHECK(favor.sid_inc_cnt == 0 && favor.sid_base_cnt == 3 && favor.sid_base[1] == 25,
 		  "merge updates in-memory baseline");
 
@@ -197,7 +205,7 @@ int main(int argc, char *argv[])
 	CHECK(section_favor_save_inc_db(test_db, &favor) == 0, "mixed-batch save");
 	CHECK(query_long(db, "SELECT COUNT(*) FROM section_favorite WHERE UID = 1") == 108,
 		  "save inserts all 105 favorite rows");
-	CHECK(section_favor_merge_inc(&favor) == 0, "merge after batch save");
+	CHECK(merge_favor_inc(&favor) == 0, "merge after batch save");
 	CHECK(favor.sid_base_cnt == 108, "baseline count after batch merge");
 
 	memset(&loaded, 0, sizeof(loaded));
@@ -222,7 +230,7 @@ int main(int argc, char *argv[])
 	CHECK(query_long(db, "SELECT COUNT(*) FROM section_favorite WHERE UID = 4") == 0,
 		  "refused add did not save to the DB");
 	CHECK(section_favor_save_inc_db(test_db, &favor) == 0, "save the incremental favorites");
-	CHECK(section_favor_merge_inc(&favor) == 0, "merge the incremental favorites");
+	CHECK(merge_favor_inc(&favor) == 0, "merge the incremental favorites");
 	CHECK(favor.sid_base_cnt == MAX_FAVOR_SID_BASE_CNT && favor.sid_inc_cnt == 0,
 		  "merged baseline is capped at MAX_FAVOR_SID_BASE_CNT");
 	CHECK(query_long(db, "SELECT COUNT(*) FROM section_favorite WHERE UID = 4") == MAX_FAVOR_SID_BASE_CNT,
@@ -236,7 +244,7 @@ int main(int argc, char *argv[])
 	CHECK(section_favor_save_inc_db(test_db, &favor) == 0, "save the favorite removals");
 	CHECK(query_long(db, "SELECT COUNT(*) FROM section_favorite WHERE UID = 4") == 0,
 		  "favorite removals deleted the DB rows");
-	CHECK(section_favor_merge_inc(&favor) == 0, "merge the favorite removals");
+	CHECK(merge_favor_inc(&favor) == 0, "merge the favorite removals");
 	CHECK(favor.sid_base_cnt == 0 && favor.sid_inc_cnt == 0, "baseline is empty after removals");
 
 	printf("section_favor_db: %d of %d checks passed\n", check_count - failed_count, check_count);

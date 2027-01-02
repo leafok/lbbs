@@ -45,8 +45,6 @@ extern int user_friend_load_db(MYSQL *db, int uid, USER_FRIEND *p_friend, int ke
 extern int user_friend_unload(USER_FRIEND *p_friend);
 // Save incremental friend UIDs to DB
 extern int user_friend_save_inc_db(MYSQL *db, const USER_FRIEND *p_friend);
-// Merge incremental friend UIDs to baseline, without DB read / write
-extern int user_friend_merge_inc(USER_FRIEND *p_friend);
 
 // Check if specific user was set as friend
 extern int user_friend_check(int32_t fuid, const USER_FRIEND *p_friend);
