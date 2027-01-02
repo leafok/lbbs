@@ -32,7 +32,6 @@ static const BBS_CMD bbs_cmd_list[] = {
 	{"RELOADCONF", reload_bbs_conf},
 	{"DATAMGR", data_file_mgr},
 	{"SHUTDOWN", shutdown_bbs},
-	{"M_FAVOR_SECTION", favor_section_filter},
 	{"VIEW_EX_ARTICLE", view_ex_article},
 	{"LIST_EX_SECTION", list_ex_section},
 	{"TOP10", show_top10_menu},

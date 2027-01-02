@@ -72,7 +72,6 @@ int copyright(void *param) { return stub_handler(param); }
 int version(void *param) { return stub_handler(param); }
 int reload_bbs_conf(void *param) { return stub_handler(param); }
 int shutdown_bbs(void *param) { return stub_handler(param); }
-int favor_section_filter(void *param) { return stub_handler(param); }
 int view_ex_article(void *param) { return stub_handler(param); }
 int list_ex_section(void *param) { return stub_handler(param); }
 int show_top10_menu(void *param) { return stub_handler(param); }
@@ -147,8 +146,6 @@ static void test_lookup(void)
 	check_ptr(get_cmd_handler("RELOADCONF"), (bbs_cmd_handler)reload_bbs_conf, "\"RELOADCONF\" maps to reload_bbs_conf");
 	check_ptr(get_cmd_handler("DATAMGR"), (bbs_cmd_handler)data_file_mgr, "\"DATAMGR\" maps to data_file_mgr");
 	check_ptr(get_cmd_handler("SHUTDOWN"), (bbs_cmd_handler)shutdown_bbs, "\"SHUTDOWN\" maps to shutdown_bbs");
-	check_ptr(get_cmd_handler("M_FAVOR_SECTION"), (bbs_cmd_handler)favor_section_filter,
-			"\"M_FAVOR_SECTION\" maps to favor_section_filter");
 	check_ptr(get_cmd_handler("VIEW_EX_ARTICLE"), (bbs_cmd_handler)view_ex_article,
 			"\"VIEW_EX_ARTICLE\" maps to view_ex_article");
 	check_ptr(get_cmd_handler("LIST_EX_SECTION"), (bbs_cmd_handler)list_ex_section,
