@@ -634,7 +634,7 @@ int bbs_backend_phpbb_online_delete(BBS_BACKEND_PHPBB *backend, int32_t uid,
 	return 0;
 }
 
-int setpriv(BBS_user_priv *p_priv, int sid, int priv, int is_favor)
+int setpriv(BBS_user_priv *p_priv, int sid, int priv)
 {
 	int i;
 
@@ -648,7 +648,6 @@ int setpriv(BBS_user_priv *p_priv, int sid, int priv, int is_favor)
 		if (p_priv->s_priv_list[i].sid == sid)
 		{
 			p_priv->s_priv_list[i].s_priv = priv;
-			p_priv->s_priv_list[i].is_favor = is_favor;
 			return 0;
 		}
 	}
@@ -658,7 +657,6 @@ int setpriv(BBS_user_priv *p_priv, int sid, int priv, int is_favor)
 	}
 	p_priv->s_priv_list[p_priv->s_count].sid = sid;
 	p_priv->s_priv_list[p_priv->s_count].s_priv = priv;
-	p_priv->s_priv_list[p_priv->s_count].is_favor = is_favor;
 	p_priv->s_count++;
 	return 0;
 }

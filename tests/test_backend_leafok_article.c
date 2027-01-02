@@ -197,15 +197,11 @@ size_t db_escape_string(MYSQL *db, char *dst, size_t dst_size, const char *src, 
 	return out;
 }
 
-int getpriv(BBS_user_priv *p_priv, int sid, int *p_is_favor)
+int getpriv(BBS_user_priv *p_priv, int sid)
 {
 	(void)p_priv;
 	getpriv_calls++;
 	getpriv_last_sid = sid;
-	if (p_is_favor != NULL)
-	{
-		*p_is_favor = 0;
-	}
 	return getpriv_rc;
 }
 

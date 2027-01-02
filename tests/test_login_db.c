@@ -22,6 +22,7 @@
 #include "login.h"
 #include "mail_unread.h"
 #include "screen.h"
+#include "section_favor.h"
 #include "user_friend.h"
 #include "user_priv.h"
 #include <mysql.h>
@@ -44,6 +45,7 @@ static const char MAIL_UNREAD_SHM_FILE[] = "~test_login_db_mail_unread.dat";
 
 ARTICLE_VIEW_LOG BBS_article_view_log;
 ARTICLE_FAVOR BBS_article_favor;
+SECTION_FAVOR BBS_section_favor;
 USER_FRIEND BBS_user_friend;
 int BBS_register_pending = 0;
 
@@ -93,6 +95,33 @@ int article_favor_unload(ARTICLE_FAVOR *p_favor)
 	}
 	p_favor->aid_base_cnt = 0;
 	p_favor->aid_inc_cnt = 0;
+	return 0;
+}
+
+int section_favor_load_db(MYSQL *db, int uid, SECTION_FAVOR *p_favor, int keep_inc)
+{
+	(void)db;
+	(void)uid;
+	(void)p_favor;
+	(void)keep_inc;
+	return 0;
+}
+
+int section_favor_save_inc_db(MYSQL *db, const SECTION_FAVOR *p_favor)
+{
+	(void)db;
+	(void)p_favor;
+	return 0;
+}
+
+int section_favor_unload(SECTION_FAVOR *p_favor)
+{
+	if (p_favor == NULL)
+	{
+		return -1;
+	}
+	p_favor->sid_base_cnt = 0;
+	p_favor->sid_inc_cnt = 0;
 	return 0;
 }
 
@@ -359,7 +388,7 @@ static int create_tables(MYSQL *db)
 	static const char *ddl[] = {
 		"DROP TEMPORARY TABLE IF EXISTS user_list, user_pubinfo, user_login_log, user_err_login_log, "
 		"visit_log, user_online, admin_config, section_master, section_config, section_class, "
-		"ban_user_list, section_favorite, bbs_msg",
+		"ban_user_list, bbs_msg",
 		"CREATE TEMPORARY TABLE user_list ("
 		" UID mediumint NOT NULL PRIMARY KEY, username varchar(20) NOT NULL, password varchar(64) NOT NULL, "
 		" temp_password varchar(64) NOT NULL DEFAULT '', "
@@ -413,7 +442,6 @@ static int create_tables(MYSQL *db)
 		" SID smallint NOT NULL, UID mediumint NOT NULL, enable tinyint NOT NULL DEFAULT 1, "
 		" ban_dt datetime DEFAULT NULL, unban_dt datetime DEFAULT NULL"
 		") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
-		"CREATE TEMPORARY TABLE section_favorite (SID smallint NOT NULL, UID mediumint NOT NULL) ENGINE=InnoDB",
 		NULL};
 
 	for (int i = 0; ddl[i] != NULL; i++)

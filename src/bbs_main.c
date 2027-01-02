@@ -26,6 +26,7 @@
 #include "mail_unread.h"
 #include "menu.h"
 #include "screen.h"
+#include "section_favor.h"
 #include "section_list.h"
 #include "section_list_display.h"
 #include "str_process.h"
@@ -496,6 +497,9 @@ cleanup:
 
 	// Unload article favor
 	article_favor_unload(&BBS_article_favor);
+
+	// Unload section favor
+	section_favor_unload(&BBS_section_favor);
 
 	// Unload user friends
 	user_friend_unload(&BBS_user_friend);

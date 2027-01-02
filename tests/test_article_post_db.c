@@ -393,7 +393,7 @@ static void reset_state(void)
 	memset(&BBS_priv, 0, sizeof(BBS_priv));
 	BBS_priv.uid = 7;
 	BBS_priv.level = P_USER;
-	setpriv(&BBS_priv, 0, S_ALL, 0);
+	setpriv(&BBS_priv, 0, S_ALL);
 	BBS_sys_id = 1;
 	strncpy(BBS_username, "poster", sizeof(BBS_username) - 1);
 	BBS_username[sizeof(BBS_username) - 1] = '\0';
@@ -629,7 +629,7 @@ int main(int argc, char *argv[])
 	CHECK(cleanup_count == 0 && get_data_calls == 0, "argument errors do not load the editor or prompt");
 
 	reset_state();
-	setpriv(&BBS_priv, 0, S_GETEXP, 0);
+	setpriv(&BBS_priv, 0, S_GETEXP);
 	CHECK(article_post(&section, &new_article) == 0, "post without S_POST is refused");
 	CHECK(press_count == 1 && strstr(print_buf, "没有权限") != NULL, "permission refusal is shown");
 	CHECK(get_data_calls == 0 && cleanup_count == 0, "permission refusal does not touch the editor");
@@ -808,7 +808,7 @@ int main(int argc, char *argv[])
 	CHECK(article_reply(&section, NULL, &new_article) == -1, "reply rejects NULL article");
 
 	reset_state();
-	setpriv(&BBS_priv, 0, S_GETEXP, 0);
+	setpriv(&BBS_priv, 0, S_GETEXP);
 	set_target(&article, 100, 0, "Hello root", "author", "Author Nick");
 	CHECK(article_reply(&section, &article, &new_article) == 0, "reply without S_POST is refused");
 	CHECK(press_count == 1 && strstr(print_buf, "没有权限") != NULL, "reply permission refusal is shown");

@@ -197,8 +197,8 @@ int main(int argc, char *argv[])
 	// Actor uid 7 may set excerption everywhere except section 2
 	memset(&BBS_priv, 0, sizeof(BBS_priv));
 	BBS_priv.uid = 7;
-	setpriv(&BBS_priv, 0, S_ALL, 0);
-	setpriv(&BBS_priv, 2, S_LIST, 0);
+	setpriv(&BBS_priv, 0, S_ALL);
+	setpriv(&BBS_priv, 2, S_LIST);
 
 	memset(&section, 0, sizeof(section));
 	section.sid = 1;

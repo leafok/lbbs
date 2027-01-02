@@ -22,6 +22,7 @@
 #include "login.h"
 #include "mail_unread.h"
 #include "screen.h"
+#include "section_favor.h"
 #include "user_friend.h"
 #include "user_priv.h"
 #include "user_register.h"
@@ -1240,6 +1241,13 @@ int backend_leafok_session_load(void)
 		return -1;
 	}
 
+	// Load section favorite
+	if (section_favor_load_db(db, BBS_priv.uid, &BBS_section_favor, 0) < 0)
+	{
+		log_error("section_favor_load() error");
+		return -1;
+	}
+
 	// Load user friends
 	if (user_friend_load_db(db, BBS_priv.uid, &BBS_user_friend, 0) < 0)
 	{
@@ -1283,6 +1291,12 @@ int backend_leafok_session_save(void)
 	if (article_favor_save_inc_db(db, &BBS_article_favor) < 0)
 	{
 		log_error("article_favor_save_inc() error");
+	}
+
+	// Save incremental section favorite
+	if (section_favor_save_inc_db(db, &BBS_section_favor) < 0)
+	{
+		log_error("section_favor_save_inc() error");
 	}
 
 	// Save incremental user friends

@@ -54,7 +54,7 @@ static int search_priv(BBS_user_priv *p_priv, int sid, int *p_offset)
 	return (found);
 }
 
-int setpriv(BBS_user_priv *p_priv, int sid, int priv, int is_favor)
+int setpriv(BBS_user_priv *p_priv, int sid, int priv)
 {
 	int offset;
 
@@ -67,7 +67,6 @@ int setpriv(BBS_user_priv *p_priv, int sid, int priv, int is_favor)
 	if (search_priv(p_priv, sid, &offset)) // found
 	{
 		p_priv->s_priv_list[offset].s_priv = priv;
-		p_priv->s_priv_list[offset].is_favor = is_favor;
 		return 0;
 	}
 
@@ -89,22 +88,19 @@ int setpriv(BBS_user_priv *p_priv, int sid, int priv, int is_favor)
 	// insert new item at offset
 	p_priv->s_priv_list[offset].sid = sid;
 	p_priv->s_priv_list[offset].s_priv = priv;
-	p_priv->s_priv_list[offset].is_favor = is_favor;
 
 	return 0;
 }
 
-int getpriv(BBS_user_priv *p_priv, int sid, int *p_is_favor)
+int getpriv(BBS_user_priv *p_priv, int sid)
 {
 	int offset;
 
 	if (search_priv(p_priv, sid, &offset)) // found
 	{
-		*p_is_favor = p_priv->s_priv_list[offset].is_favor;
 		return p_priv->s_priv_list[offset].s_priv;
 	}
 
-	*p_is_favor = 0;
 	return (sid >= 0 ? p_priv->g_priv : S_NONE);
 }
 
@@ -138,7 +134,6 @@ int load_priv(MYSQL *db, BBS_user_priv *p_priv, int uid)
 	MYSQL_ROW row;
 	char sql[SQL_SHORT_BUFFER_LEN];
 	int priv;
-	int is_favor;
 	int sid;
 	int dropped;
 	int first_sid;
@@ -219,8 +214,8 @@ int load_priv(MYSQL *db, BBS_user_priv *p_priv, int uid)
 	{
 		sid = atoi(row[0]);
 		p_priv->level |= (atoi(row[1]) ? P_MAN_M : P_MAN_S);
-		priv = (getpriv(p_priv, sid, &is_favor) | (atoi(row[1]) ? S_MAN_M : S_MAN_S));
-		if (setpriv(p_priv, sid, priv, is_favor) < 0)
+		priv = (getpriv(p_priv, sid) | (atoi(row[1]) ? S_MAN_M : S_MAN_S));
+		if (setpriv(p_priv, sid, priv) < 0)
 		{
 			count_priv_dropped(&dropped, &first_sid, sid);
 		}
@@ -249,7 +244,7 @@ int load_priv(MYSQL *db, BBS_user_priv *p_priv, int uid)
 	while ((row = mysql_fetch_row(rs)))
 	{
 		sid = atoi(row[0]);
-		priv = getpriv(p_priv, sid, &is_favor);
+		priv = getpriv(p_priv, sid);
 		if (p_priv->level < atoi(row[2]))
 		{
 			priv &= (~S_LIST);
@@ -262,7 +257,7 @@ int load_priv(MYSQL *db, BBS_user_priv *p_priv, int uid)
 		{
 			priv &= (~S_GETEXP);
 		}
-		if (setpriv(p_priv, sid, priv, is_favor) < 0)
+		if (setpriv(p_priv, sid, priv) < 0)
 		{
 			count_priv_dropped(&dropped, &first_sid, sid);
 		}
@@ -290,46 +285,14 @@ int load_priv(MYSQL *db, BBS_user_priv *p_priv, int uid)
 	while ((row = mysql_fetch_row(rs)))
 	{
 		sid = atoi(row[0]);
-		priv = getpriv(p_priv, sid, &is_favor) & (~S_POST);
-		if (setpriv(p_priv, sid, priv, is_favor) < 0)
+		priv = getpriv(p_priv, sid) & (~S_POST);
+		if (setpriv(p_priv, sid, priv) < 0)
 		{
 			count_priv_dropped(&dropped, &first_sid, sid);
 		}
 	}
 	mysql_free_result(rs);
 	log_priv_dropped(uid, "section ban", dropped, first_sid);
-
-	// User favor section
-	snprintf(sql, sizeof(sql),
-			 "SELECT SID FROM section_favorite WHERE UID = %d",
-			 uid);
-	if (mysql_query(db, sql) != 0)
-	{
-		log_error("Query section_favorite error: %s", mysql_error(db));
-		return -1;
-	}
-	if ((rs = mysql_store_result(db)) == NULL)
-	{
-		log_error("Get section_favorite data failed");
-		return -1;
-	}
-
-	dropped = 0;
-	while ((row = mysql_fetch_row(rs)))
-	{
-		sid = atoi(row[0]);
-		priv = getpriv(p_priv, sid, &is_favor);
-		if (!is_favor)
-		{
-			if (setpriv(p_priv, sid, priv, 1) < 0)
-			{
-				count_priv_dropped(&dropped, &first_sid, sid);
-			}
-			priv = getpriv(p_priv, sid, &is_favor);
-		}
-	}
-	mysql_free_result(rs);
-	log_priv_dropped(uid, "section favorite", dropped, first_sid);
 
 	return 0;
 }

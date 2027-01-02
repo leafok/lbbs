@@ -1,5 +1,5 @@
 EXTRA_DIST = test_innbbsd_inn.sh
-unit_TESTS = test_trie_dict test_file_loader test_section_list test_lml test_article_favor test_article_view_log test_article_favor_db \
+unit_TESTS = test_trie_dict test_file_loader test_section_list test_lml test_article_favor test_article_view_log test_article_favor_db test_section_favor test_section_favor_db \
 			 test_article_view_log_db test_article_store test_innbbsd_nntp test_innbbsd_passive test_innbbsd_out test_innbbsd_cli \
 			 test_memory_pool test_bbs test_bwf test_deny_reg test_hash_dict test_ip_mask test_user_priv test_user_priv_db test_str_process \
 			 test_user_stat test_menu test_editor test_article_cache test_common test_bbs_cmd test_init test_io test_log \
@@ -167,6 +167,9 @@ test_user_list_db_SOURCES = ${SRC}/bbs.c ${SRC}/common.c ${SRC}/database.c ${SRC
 test_chicken_CPPFLAGS = -I${top_srcdir}/utils/game
 test_chicken_SOURCES = test_chicken.c
 test_mail_unread_db_SOURCES = ${SRC}/log.c ${SRC}/mail_unread.c test_mail_unread_db.c
+test_section_favor_SOURCES = ${SRC}/database.c ${SRC}/log.c ${SRC}/section_favor.c ${SRC}/xor_id_list.c test_section_favor.c
+test_section_favor_db_CPPFLAGS = -I${top_srcdir}/src
+test_section_favor_db_SOURCES = ${SRC}/database.c ${SRC}/log.c test_section_favor_db.c
 test_user_friend_SOURCES = ${SRC}/database.c ${SRC}/log.c ${SRC}/user_friend.c ${SRC}/xor_id_list.c test_user_friend.c
 test_user_friend_db_CPPFLAGS = -I${top_srcdir}/src
 test_user_friend_db_SOURCES = ${SRC}/database.c ${SRC}/log.c test_user_friend_db.c

@@ -22,6 +22,7 @@
 #include "menu.h"
 #include "menu_proc.h"
 #include "screen.h"
+#include "section_favor.h"
 #include "section_list.h"
 #include "section_list_display.h"
 #include "user_info_update.h"
@@ -53,8 +54,47 @@ static int test_kill(pid_t pid, int sig)
 #include <menu_proc.c>
 #undef kill
 
+int section_favor_check(int32_t sid, const SECTION_FAVOR *p_favor)
+{
+	int in_base = 0;
+	int in_inc = 0;
+	int i;
+
+	if (p_favor == NULL)
+	{
+		return -1;
+	}
+	for (i = 0; i < p_favor->sid_base_cnt; i++)
+	{
+		if (p_favor->sid_base[i] == sid)
+		{
+			in_base = 1;
+		}
+	}
+	for (i = 0; i < p_favor->sid_inc_cnt; i++)
+	{
+		if (p_favor->sid_inc[i] == sid)
+		{
+			in_inc = 1;
+		}
+	}
+
+	return (in_base != in_inc);
+}
+
+static void set_section_favor(int32_t sid, int state)
+{
+	memset(&BBS_section_favor, 0, sizeof(BBS_section_favor));
+	if (state)
+	{
+		BBS_section_favor.sid_base[0] = sid;
+		BBS_section_favor.sid_base_cnt = 1;
+	}
+}
+
 ARTICLE_FAVOR BBS_article_favor;
 ARTICLE_VIEW_LOG BBS_article_view_log;
+SECTION_FAVOR BBS_section_favor;
 USER_FRIEND BBS_user_friend;
 MENU_SET top10_menu;
 int screen_cols = 80;
@@ -569,6 +609,7 @@ static void reset_state(void)
 	memset(&BBS_priv, 0, sizeof(BBS_priv));
 	BBS_priv.uid = 7;
 	BBS_priv.level = P_USER;
+	memset(&BBS_section_favor, 0, sizeof(BBS_section_favor));
 }
 
 // bbsd fills these in with paths_init(); this tester links common.c but never runs it, so it pins
@@ -627,11 +668,11 @@ int main(int argc, char *argv[])
 	memset(&item, 0, sizeof(item));
 	item.priv = 5;
 	item.level = P_USER;
-	setpriv(&BBS_priv, 5, S_LIST, 1);
+	set_section_favor(5, 1);
 	CHECK(favor_section_filter(&item) == 1, "favorite section passes the filter");
-	setpriv(&BBS_priv, 5, S_LIST, 0);
+	set_section_favor(5, 0);
 	CHECK(favor_section_filter(&item) == 0, "non-favorite section is filtered out");
-	setpriv(&BBS_priv, 5, S_LIST, 1);
+	set_section_favor(5, 1);
 	BBS_priv.level = P_USER;
 	item.level = P_ADMIN_M;
 	CHECK(favor_section_filter(&item) == 0, "higher required level is filtered out");
@@ -804,7 +845,7 @@ int main(int argc, char *argv[])
 	memset(&item, 0, sizeof(item));
 	item.priv = 5;
 	item.level = P_USER;
-	setpriv(&BBS_priv, 5, S_LIST, 0);
+	set_section_favor(5, 0);
 	CHECK(favor_section_filter(&item) == 0, "favorite filter hides sections when is_favor is clear");
 	{
 		static const struct

@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /*
  * test_user_priv_db
- *   - DB-tier tester for load_priv(): permissions, admin/master, section status,
- *     bans and favorite boards
+ *   - DB-tier tester for load_priv(): permissions, admin/master, section status
+ *     and bans
  *
  * Copyright (C) 2004-2005, 2025-2027  Ling YE <leaflet@leafok.com>
  */
@@ -91,11 +91,6 @@ static int create_temp_schema(MYSQL *db)
 		"  unban_dt datetime DEFAULT NULL,"
 		"  enable tinyint unsigned NOT NULL DEFAULT 1,"
 		"  PRIMARY KEY (BID))",
-		"CREATE TEMPORARY TABLE section_favorite ("
-		"  ID int NOT NULL,"
-		"  UID mediumint NOT NULL DEFAULT 0,"
-		"  SID smallint NOT NULL DEFAULT 0,"
-		"  PRIMARY KEY (ID))",
 		NULL};
 
 	for (int i = 0; ddl[i] != NULL; i++)
@@ -116,7 +111,6 @@ int main(int argc, char *argv[])
 	const char *database = getenv("LBBS_TEST_DB_DATABASE");
 	BBS_user_priv priv;
 	MYSQL *db;
-	int favor = -1;
 
 	(void)argc;
 	(void)argv;
@@ -179,11 +173,9 @@ int main(int argc, char *argv[])
 					  "(1, 101, 10, DATE_SUB(NOW(), INTERVAL 1 DAY), DATE_ADD(NOW(), INTERVAL 1 DAY), 1),"
 					  "(2, 104, 10, DATE_SUB(NOW(), INTERVAL 1 DAY), DATE_ADD(NOW(), INTERVAL 1 DAY), 0)") == 0,
 		  "seed ban_user_list");
-	CHECK(run_sql(db, "INSERT INTO section_favorite (ID, UID, SID) VALUES (1, 10, 102)") == 0,
-		  "seed section_favorite");
 
 	// Normal user: verified, can post but not message; active masters, expired admin,
-	// section rules, active ban and favorite board
+	// section rules and active ban
 	memset(&priv, 0, sizeof(priv));
 	CHECK(load_priv(db, &priv, 10) == 0, "load_priv(10) == 0");
 	CHECK(priv.uid == 10, "priv uid");
@@ -192,12 +184,10 @@ int main(int argc, char *argv[])
 	CHECK(priv.g_priv == (S_DEFAULT | S_POST), "global privileges from user_list");
 	CHECK(checkpriv(&priv, 101, S_MAN_S) == 1, "section 101 keeps S_MAN_S");
 	CHECK(checkpriv(&priv, 101, S_POST) == 0, "ban clears S_POST on section 101");
-	CHECK(getpriv(&priv, 101, &favor) == (S_MAN_S | S_LIST | S_GETEXP) && favor == 0,
+	CHECK(getpriv(&priv, 101) == (S_MAN_S | S_LIST | S_GETEXP),
 		  "banned section keeps non-post privileges");
 	CHECK(checkpriv(&priv, 102, S_MAN_M) == 1, "section 102 keeps S_MAN_M");
 	CHECK(checkpriv(&priv, 102, S_GETEXP) == 0, "exp_get=0 clears S_GETEXP on section 102");
-	CHECK(is_favor(&priv, 102) == 1 && is_favor(&priv, 101) == 0,
-		  "section favorite flag loaded");
 	CHECK(checkpriv(&priv, 103, S_MAN_S) == 1 && checkpriv(&priv, 103, S_LIST) == 0,
 		  "high read level clears S_LIST but keeps S_MAN_S");
 	CHECK(checkpriv(&priv, 104, S_POST) == 0 && checkpriv(&priv, 104, S_MAN_M) == 0,
@@ -218,7 +208,6 @@ int main(int argc, char *argv[])
 	CHECK(priv.level == (P_USER | P_ADMIN_M), "admin level value");
 	CHECK(priv.g_priv == S_ALL, "active admin gets S_ALL");
 	CHECK(checkpriv(&priv, 101, S_ALL) == 1, "admin has all privileges on sections");
-	CHECK(is_favor(&priv, 102) == 0, "other user has no favorite flag");
 
 	// More enabled sections than BBS_max_section: the list stops at the limit and logs the drop
 	{
@@ -250,8 +239,8 @@ int main(int argc, char *argv[])
 		// Four original sections precede the extras; the last accepted extra is SID 1195
 		CHECK(priv.s_count == BBS_max_section && priv.s_priv_list[BBS_max_section - 1].sid == 1195,
 			  "the first 200 sections in SID order fill the list");
-		CHECK(getpriv(&priv, 1195, &favor) == S_LIST, "accepted section keeps its computed privileges");
-		CHECK(getpriv(&priv, 1200, &favor) == S_DEFAULT, "dropped section falls back to the global word");
+		CHECK(getpriv(&priv, 1195) == S_LIST, "accepted section keeps its computed privileges");
+		CHECK(getpriv(&priv, 1200) == S_DEFAULT, "dropped section falls back to the global word");
 		CHECK(accepted - BBS_max_section == 5, "five sections were dropped");
 	}
 

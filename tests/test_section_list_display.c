@@ -1490,7 +1490,7 @@ static void display_reset(void)
 	memset(&BBS_priv, 0, sizeof(BBS_priv));
 	BBS_priv.uid = 7;
 	BBS_priv.level = P_USER;
-	setpriv(&BBS_priv, 1, S_LIST | S_POST, 0);
+	setpriv(&BBS_priv, 1, S_LIST | S_POST);
 	memset(fake_articles, 0, sizeof(fake_articles));
 	article_post_ret = 0;
 	article_post_count = 0;
@@ -2187,7 +2187,7 @@ static void test_display_flow(void)
 	fake_section.sid = 1;
 	BBS_priv.g_priv = 0;
 	BBS_priv.s_count = 0;
-	setpriv(&BBS_priv, 1, S_POST, 0);
+	setpriv(&BBS_priv, 1, S_POST);
 	ret = section_list_display("S1", 0);
 	check_int(ret, -1, "section without list privilege is refused");
 
@@ -2520,7 +2520,7 @@ static void test_display_commands(void)
 	check_int(article_post_count, 1, "post failure invoked");
 
 	flow_reset(1, 1);
-	setpriv(&BBS_priv, 1, S_LIST, 0);
+	setpriv(&BBS_priv, 1, S_LIST);
 	set_select_keys(k_edit_left, 2);
 	check_int(section_list_display("S1", 0), 0, "edit without post privilege is ignored");
 	check_int(article_modify_count, 0, "edit did not run without privilege");
@@ -2544,7 +2544,7 @@ static void test_display_commands(void)
 	check_int(article_modify_count, 1, "edit failure invoked");
 
 	flow_reset(1, 1);
-	setpriv(&BBS_priv, 1, S_LIST, 0);
+	setpriv(&BBS_priv, 1, S_LIST);
 	set_select_keys(k_del_left, 2);
 	check_int(section_list_display("S1", 0), 0, "delete without post privilege is ignored");
 	check_int(article_del_count, 0, "delete did not run without privilege");
@@ -2556,7 +2556,7 @@ static void test_display_commands(void)
 	check_int(article_del_count, 0, "delete did not run for another user");
 
 	flow_reset(1, 1);
-	setpriv(&BBS_priv, 1, S_LIST | S_POST | S_MAN_S, 0);
+	setpriv(&BBS_priv, 1, S_LIST | S_POST | S_MAN_S);
 	fake_articles[0].uid = 99;
 	article_del_ret = 1;
 	set_select_keys(k_del_left, 2);
@@ -2627,7 +2627,7 @@ static void test_display_commands(void)
 	check_contains(out_buf, "收藏数量已达上限", "favor limit notice shown");
 
 	flow_reset(1, 1);
-	setpriv(&BBS_priv, 1, S_LIST | S_POST | S_MAN_S, 0);
+	setpriv(&BBS_priv, 1, S_LIST | S_POST | S_MAN_S);
 	fake_articles[0].excerption = 0;
 	set_select_keys(k_exc_left, 2);
 	check_int(section_list_display("S1", 0), 0, "excerption set returns to the list");
@@ -2635,7 +2635,7 @@ static void test_display_commands(void)
 	check_int(excerption_set_value, 1, "excerption toggles on");
 
 	flow_reset(1, 1);
-	setpriv(&BBS_priv, 1, S_LIST | S_POST | S_MAN_S, 0);
+	setpriv(&BBS_priv, 1, S_LIST | S_POST | S_MAN_S);
 	fake_articles[0].excerption = 1;
 	set_select_keys(k_exc_left, 2);
 	check_int(section_list_display("S1", 0), 0, "excerption unset returns to the list");
@@ -2647,7 +2647,7 @@ static void test_display_commands(void)
 	check_int(excerption_set_count, 0, "excerption did not run without privilege");
 
 	flow_reset(1, 1);
-	setpriv(&BBS_priv, 1, S_LIST | S_POST | S_MAN_S, 0);
+	setpriv(&BBS_priv, 1, S_LIST | S_POST | S_MAN_S);
 	excerption_set_ret = -1;
 	set_select_keys(k_exc_left, 2);
 	check_int(section_list_display("S1", 0), 0, "excerption failure returns to the list");
@@ -3197,7 +3197,7 @@ static void board_fixture_reset(void)
 	display_reset();
 	memset(&board_pool, 0, sizeof(board_pool));
 	p_section_list_pool = &board_pool;
-	setpriv(&BBS_priv, 0, S_LIST | S_POST, 0);
+	setpriv(&BBS_priv, 0, S_LIST | S_POST);
 
 	board_pool.section_count = 5;
 	board_pool.class_count = 3;
@@ -3451,7 +3451,7 @@ static void test_native_board_list(void)
 
 	// Global list privilege removes the category list too
 	board_fixture_reset();
-	setpriv(&BBS_priv, 0, S_POST, 0);
+	setpriv(&BBS_priv, 0, S_POST);
 	check_int(section_list_group_display(), 0, "group list without S_LIST returns");
 	check_int(press_count, 1, "group list without S_LIST shows the empty notice");
 	check_contains(out_buf, "没有可选项", "group list without S_LIST shows the existing notice");
@@ -3732,40 +3732,40 @@ static void test_native_ex_section_lists(void)
 
 	// Section-level S_LIST controls both normal and excerption lists.
 	board_fixture_reset();
-	setpriv(&BBS_priv, 20, S_NONE, 0);
+	setpriv(&BBS_priv, 20, S_NONE);
 	set_select_keys(k_esc, 1);
 	section_list_group_display();
 	check_int(drawn_rows[4][0] == '>' && strstr(drawn_rows[4] + 3, "catA") != NULL, 1,
 			  "category list still shows category with remaining readable section");
 	check_contains(drawn_rows[4] + 3, " 1 ＋  catA", "category count excludes section without S_LIST");
 	board_fixture_reset();
-	setpriv(&BBS_priv, 20, S_NONE, 0);
+	setpriv(&BBS_priv, 20, S_NONE);
 	section_list_class_display(1, "Cat A");
 	check_contains(out_buf, "Zero", "board list keeps section with S_LIST");
 	check_int(strstr(out_buf, "Alpha") == NULL, 1, "board list hides section without S_LIST");
 
 	board_fixture_reset();
-	setpriv(&BBS_priv, 30, S_NONE, 0);
-	setpriv(&BBS_priv, 20, S_NONE, 0);
+	setpriv(&BBS_priv, 30, S_NONE);
+	setpriv(&BBS_priv, 20, S_NONE);
 	set_select_keys(k_esc, 1);
 	section_list_ex_group_display();
 	check_int(strstr(out_buf, "catA") == NULL, 1, "ex group list hides category with all section S_LIST revoked");
 	board_fixture_reset();
-	setpriv(&BBS_priv, 30, S_NONE, 0);
+	setpriv(&BBS_priv, 30, S_NONE);
 	section_list_ex_class_display(1, "Cat A");
 	check_contains(out_buf, "Alpha", "ex board list keeps readable zero-count section after S_LIST revoke");
 	check_int(strstr(out_buf, "Zero") == NULL, 1, "ex board list hides zero ex section without S_LIST");
 
 	// Missing global S_LIST hides both categories and sections.
 	board_fixture_reset();
-	setpriv(&BBS_priv, 0, S_POST, 0);
+	setpriv(&BBS_priv, 0, S_POST);
 	set_select_keys(k_esc, 1);
 	check_int(section_list_ex_group_display(), 0, "ex group list requires S_LIST");
 	check_int(press_count == 1 && strstr(out_buf, "没有可选项") != NULL, 1,
 			  "ex group list without S_LIST shows the empty notice");
 
 	board_fixture_reset();
-	setpriv(&BBS_priv, 0, S_POST, 0);
+	setpriv(&BBS_priv, 0, S_POST);
 	section_list_ex_class_display(1, "Cat A");
 	check_int(press_count == 1 && strstr(out_buf, "没有可选项") != NULL, 1,
 			  "ex board list without S_LIST shows the empty notice");

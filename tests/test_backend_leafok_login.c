@@ -23,6 +23,7 @@
 #include "login.h"
 #include "mail_unread.h"
 #include "screen.h"
+#include "section_favor.h"
 #include "user_friend.h"
 #include "user_priv.h"
 #include "user_register.h"
@@ -79,6 +80,7 @@ int SSH_v2;
 volatile int SYS_server_exit;
 ARTICLE_VIEW_LOG BBS_article_view_log;
 ARTICLE_FAVOR BBS_article_favor;
+SECTION_FAVOR BBS_section_favor;
 USER_FRIEND BBS_user_friend;
 
 static MYSQL session_db;
@@ -102,6 +104,11 @@ static int favor_load_rc = 0;
 static MYSQL *favor_load_db = NULL;
 static int favor_load_uid = -1;
 static int favor_load_keep = -1;
+static int section_favor_load_calls = 0;
+static int section_favor_load_rc = 0;
+static MYSQL *section_favor_load_ptr_db = NULL;
+static int section_favor_load_uid = -1;
+static int section_favor_load_keep = -1;
 static int friend_load_calls = 0;
 static int friend_load_rc = 0;
 static MYSQL *friend_load_db = NULL;
@@ -113,6 +120,9 @@ static MYSQL *view_save_db = NULL;
 static int favor_save_calls = 0;
 static int favor_save_rc = 0;
 static MYSQL *favor_save_db = NULL;
+static int section_favor_save_calls = 0;
+static int section_favor_save_rc = 0;
+static MYSQL *section_favor_save_db = NULL;
 static int friend_save_calls = 0;
 static int friend_save_rc = 0;
 static MYSQL *friend_save_db = NULL;
@@ -167,6 +177,11 @@ static void reset_state_common(void)
 	favor_load_db = NULL;
 	favor_load_uid = -1;
 	favor_load_keep = -1;
+	section_favor_load_calls = 0;
+	section_favor_load_rc = 0;
+	section_favor_load_ptr_db = NULL;
+	section_favor_load_uid = -1;
+	section_favor_load_keep = -1;
 	friend_load_calls = 0;
 	friend_load_rc = 0;
 	friend_load_db = NULL;
@@ -178,6 +193,9 @@ static void reset_state_common(void)
 	favor_save_calls = 0;
 	favor_save_rc = 0;
 	favor_save_db = NULL;
+	section_favor_save_calls = 0;
+	section_favor_save_rc = 0;
+	section_favor_save_db = NULL;
 	friend_save_calls = 0;
 	friend_save_rc = 0;
 	friend_save_db = NULL;
@@ -238,6 +256,7 @@ static void reset_state_common(void)
 	SYS_server_exit = 0;
 	memset(&BBS_article_view_log, 0, sizeof(BBS_article_view_log));
 	memset(&BBS_article_favor, 0, sizeof(BBS_article_favor));
+	memset(&BBS_section_favor, 0, sizeof(BBS_section_favor));
 	memset(&BBS_user_friend, 0, sizeof(BBS_user_friend));
 
 	leafok_session_db = NULL;
@@ -492,6 +511,24 @@ int article_favor_save_inc_db(MYSQL *db, const ARTICLE_FAVOR *p_favor)
 	favor_save_db = db;
 	(void)p_favor;
 	return favor_save_rc;
+}
+
+int section_favor_load_db(MYSQL *db, int uid, SECTION_FAVOR *p_favor, int keep_inc)
+{
+	section_favor_load_calls++;
+	section_favor_load_ptr_db = db;
+	section_favor_load_uid = uid;
+	section_favor_load_keep = keep_inc;
+	(void)p_favor;
+	return section_favor_load_rc;
+}
+
+int section_favor_save_inc_db(MYSQL *db, const SECTION_FAVOR *p_favor)
+{
+	section_favor_save_calls++;
+	section_favor_save_db = db;
+	(void)p_favor;
+	return section_favor_save_rc;
 }
 
 int user_friend_load_db(MYSQL *db, int uid, USER_FRIEND *p_friend, int keep_inc)
@@ -1136,6 +1173,7 @@ static void test_session_load(void)
 	check_int(view_load_uid, 42, "view load uid");
 	check_int(view_load_keep, 0, "view load keep_inc");
 	check_int(favor_load_calls, 0, "view failure skips favor");
+	check_int(section_favor_load_calls, 0, "view failure skips section favor");
 	check_int(friend_load_calls, 0, "view failure skips friend");
 	check_int(fake_mysql.close_count, 0, "view failure leaves session db open");
 	check_int(leafok_session_db == &session_db ? 1 : 0, 1, "view failure keeps session db");
@@ -1147,8 +1185,19 @@ static void test_session_load(void)
 	check_int(backend_leafok_session_load(), -1, "favor load failure returns -1");
 	check_int(view_load_calls, 1, "view load before favor failure");
 	check_int(favor_load_calls, 1, "favor load attempted");
+	check_int(section_favor_load_calls, 0, "favor failure skips section favor");
 	check_int(friend_load_calls, 0, "favor failure skips friend");
 	check_int(leafok_session_db == &session_db ? 1 : 0, 1, "favor failure keeps session db");
+
+	reset_state();
+	BBS_priv.uid = 42;
+	leafok_session_db = &session_db;
+	section_favor_load_rc = -1;
+	check_int(backend_leafok_session_load(), -1, "section favor load failure returns -1");
+	check_int(favor_load_calls, 1, "favor load before section favor failure");
+	check_int(section_favor_load_calls, 1, "section favor load attempted");
+	check_int(friend_load_calls, 0, "section favor failure skips friend");
+	check_int(leafok_session_db == &session_db ? 1 : 0, 1, "section favor failure keeps session db");
 
 	reset_state();
 	BBS_priv.uid = 42;
@@ -1156,6 +1205,7 @@ static void test_session_load(void)
 	friend_load_rc = -1;
 	check_int(backend_leafok_session_load(), -1, "friend load failure returns -1");
 	check_int(favor_load_calls, 1, "favor load before friend failure");
+	check_int(section_favor_load_calls, 1, "section favor load before friend failure");
 	check_int(friend_load_calls, 1, "friend load attempted");
 	check_int(leafok_session_db == &session_db ? 1 : 0, 1, "friend failure keeps session db");
 
@@ -1169,8 +1219,10 @@ static void test_session_load(void)
 	check_int(backend_leafok_session_load(), 0, "session load succeeds");
 	check_int(view_load_keep, 0, "session load view keep_inc 0");
 	check_int(favor_load_keep, 0, "session load favor keep_inc 0");
+	check_int(section_favor_load_keep, 0, "session load section favor keep_inc 0");
 	check_int(friend_load_keep, 0, "session load friend keep_inc 0");
 	check_int(favor_load_uid, 42, "favor load uid");
+	check_int(section_favor_load_uid, 42, "section favor load uid");
 	check_int(friend_load_uid, 42, "friend load uid");
 	check_int(fake_mysql.close_count, 1, "session load closes db");
 	check_int(leafok_session_db == NULL ? 1 : 0, 1, "session load clears session db");
@@ -1211,9 +1263,11 @@ static void test_session_save_cleanup(void)
 	check_int(backend_leafok_session_save(), 0, "session save succeeds");
 	check_int(view_save_calls, 1, "save view called");
 	check_int(favor_save_calls, 1, "save favor called");
+	check_int(section_favor_save_calls, 1, "save section favor called");
 	check_int(friend_save_calls, 1, "save friend called");
 	check_int(view_save_db == &fake_mysql.db ? 1 : 0, 1, "view save db");
 	check_int(favor_save_db == &fake_mysql.db ? 1 : 0, 1, "favor save db");
+	check_int(section_favor_save_db == &fake_mysql.db ? 1 : 0, 1, "section favor save db");
 	check_int(friend_save_db == &fake_mysql.db ? 1 : 0, 1, "friend save db");
 	check_int(fake_mysql.close_count, 1, "save closes db");
 	check_query_has(0, "UPDATE user_pubinfo SET exp = exp + FLOOR", "save updates exp");
@@ -1223,11 +1277,13 @@ static void test_session_save_cleanup(void)
 	BBS_priv.uid = 42;
 	view_save_rc = -1;
 	favor_save_rc = -1;
+	section_favor_save_rc = -1;
 	friend_save_rc = -1;
 	fake_mysql_push_fail();
 	check_int(backend_leafok_session_save(), 0, "save helper failures still succeed");
 	check_int(view_save_calls, 1, "failing save still calls view");
 	check_int(favor_save_calls, 1, "failing save still calls favor");
+	check_int(section_favor_save_calls, 1, "failing save still calls section favor");
 	check_int(friend_save_calls, 1, "failing save still calls friend");
 	check_int(fake_mysql.close_count, 1, "failing save closes db");
 	check_int(log_count > 0 ? 1 : 0, 1, "save failures logged");

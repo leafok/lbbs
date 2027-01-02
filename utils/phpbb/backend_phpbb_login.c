@@ -112,7 +112,7 @@ static int login_phpbb_board_cb(void *ctx, const BBS_BACKEND_BOARD *board)
 		priv |= (S_MAN_S | S_POST);
 		pc->p_priv->level |= P_MAN_S;
 	}
-	(void)setpriv(pc->p_priv, board->board_id, priv, 0);
+	(void)setpriv(pc->p_priv, board->board_id, priv);
 	pc->count++;
 	return 0;
 }

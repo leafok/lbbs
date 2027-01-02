@@ -25,6 +25,7 @@
 #include "login.h"
 #include "mail.h"
 #include "menu.h"
+#include "section_favor.h"
 #include "section_list_display.h"
 #include "screen.h"
 #include "user_friend_display.h"
@@ -257,7 +258,7 @@ int favor_section_filter(void *param)
 		return 0;
 	}
 
-	return (is_favor(&BBS_priv, p_menu_item->priv) && checklevel2(&BBS_priv, p_menu_item->level));
+	return (section_favor_check(p_menu_item->priv, &BBS_section_favor) && checklevel2(&BBS_priv, p_menu_item->level));
 }
 
 static int display_ex_article_key_handler(int *p_key, DISPLAY_CTX *p_ctx)
