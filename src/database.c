@@ -136,7 +136,21 @@ MYSQL *db_open(void)
 		}
 #endif
 	}
-#ifndef HAVE_MARIADB_CLIENT
+#ifdef HAVE_MARIADB_CLIENT
+	else
+	{
+		// MariaDB Connector/C >= 3.4 assumes TLS with server certificate verification
+		// by default (DEFAULT_SSL_VERIFY_SERVER_CERT), so it would fail against a server
+		// using a self-signed certificate even when db_use_tls is 0. Reset the default
+		// to match the SSL_MODE_DISABLED behavior of the MySQL client library.
+		if (mysql_optionsv(db, MYSQL_OPT_SSL_VERIFY_SERVER_CERT, &verify_server_cert) != 0)
+		{
+			log_error("mysql_optionsv() error");
+			mysql_close(db);
+			return NULL;
+		}
+	}
+#else
 	else
 	{
 		bool option_error = 0;
