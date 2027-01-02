@@ -23,7 +23,6 @@
 #include "menu_proc.h"
 #include "screen.h"
 #include "section_favor.h"
-#include "section_list.h"
 #include "section_list_display.h"
 #include "user_info_update.h"
 #include "user_list_display.h"
@@ -150,11 +149,6 @@ static int section_group_display_count = 0;
 static int section_all_display_count = 0;
 static int section_favor_display_count = 0;
 static int section_ex_group_display_count = 0;
-
-static SECTION_LIST stub_section;
-static SECTION_LIST *section_find_result = NULL;
-static int ex_dir_count = 0;
-static int ex_dir_ret = 0;
 
 static ARTICLE stub_article;
 static ARTICLE *article_find_result = NULL;
@@ -370,19 +364,6 @@ int section_list_ex_group_display(void)
 	return 0;
 }
 
-SECTION_LIST *section_list_find_by_name(const char *sname)
-{
-	(void)sname;
-	return section_find_result;
-}
-
-int section_list_ex_dir_display(SECTION_LIST *p_section)
-{
-	(void)p_section;
-	ex_dir_count++;
-	return ex_dir_ret;
-}
-
 ARTICLE *article_block_find_by_aid(int32_t aid)
 {
 	(void)aid;
@@ -566,9 +547,6 @@ static void reset_state(void)
 	section_display_name[0] = '\0';
 	section_display_aid = -1;
 	section_display_ret = 0;
-	section_find_result = NULL;
-	ex_dir_count = 0;
-	ex_dir_ret = 0;
 	article_find_result = NULL;
 	online_update_count = 0;
 	online_update_action[0] = '\0';
@@ -641,9 +619,6 @@ int main(int argc, char *argv[])
 	printf("Testing #1: simple handlers ...\n");
 	reset_state();
 	CHECK(exit_bbs(NULL) == EXITBBS, "exit_bbs returns EXITBBS");
-	CHECK(list_section("S1") == REDRAW && section_display_count == 1 &&
-			  strcmp(section_display_name, "S1") == 0 && section_display_aid == 0,
-		  "list_section displays the named section");
 	CHECK(list_section_group(NULL) == REDRAW && section_group_display_count == 1,
 		  "list_section_group opens the native section group list");
 	CHECK(list_section_all(NULL) == REDRAW && section_all_display_count == 1,
@@ -698,7 +673,7 @@ int main(int argc, char *argv[])
 		  "edit_sign edits the signed-in user");
 	BBS_priv.uid = 7;
 
-	printf("Testing #3: locate and excerption directory ...\n");
+	printf("Testing #3: locate_article ...\n");
 	reset_state();
 	CHECK(locate_article("S1|123") == REDRAW && section_display_count == 1 &&
 			  strcmp(section_display_name, "S1") == 0 && section_display_aid == 123,
@@ -706,14 +681,6 @@ int main(int argc, char *argv[])
 	reset_state();
 	CHECK(locate_article("missing-aid") == NOREDRAW && section_display_count == 0,
 		  "locate_article refuses a malformed parameter");
-	reset_state();
-	CHECK(list_ex_section("S1") == -1 && ex_dir_count == 0, "missing section is reported");
-	memset(&stub_section, 0, sizeof(stub_section));
-	stub_section.sid = 1;
-	section_find_result = &stub_section;
-	CHECK(list_ex_section("S1") == REDRAW && ex_dir_count == 1, "existing section opens the ex directory");
-	ex_dir_ret = -1;
-	CHECK(list_ex_section("S1") == REDRAW && ex_dir_count == 2, "ex directory failure still returns REDRAW");
 
 	printf("Testing #4: view_ex_article ...\n");
 	reset_state();
@@ -854,7 +821,6 @@ int main(int argc, char *argv[])
 			int (*fn)(void *);
 		} cases[] = {
 			{"view_ex_article", view_ex_article},
-			{"list_ex_section", list_ex_section},
 			{"list_ex_section_group", list_ex_section_group},
 			{"show_top10_menu", show_top10_menu},
 			{"edit_intro", edit_intro},

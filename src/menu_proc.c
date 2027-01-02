@@ -43,13 +43,6 @@
 #include <sys/param.h>
 #include <sys/types.h>
 
-int list_section(void *param)
-{
-	section_list_display(param, 0);
-
-	return REDRAW;
-}
-
 int list_section_group(void *param)
 {
 	(void)param;
@@ -358,30 +351,6 @@ int view_ex_article(void *param)
 	if (article_view_log_set_viewed(p_article->aid, &BBS_article_view_log) < 0)
 	{
 		log_error("article_view_log_set_viewed(aid=%d) error", p_article->aid);
-	}
-
-	return REDRAW;
-}
-
-int list_ex_section(void *param)
-{
-	SECTION_LIST *p_section;
-
-	if (!bbs_backend_feature_available(BBS_BACKEND_FEATURE_EXCERPTION))
-	{
-		return feature_unavailable(NULL);
-	}
-
-	p_section = section_list_find_by_name(param);
-	if (p_section == NULL)
-	{
-		log_error("Section %s not found", (const char *)param);
-		return -1;
-	}
-
-	if (section_list_ex_dir_display(p_section) < 0)
-	{
-		log_error("section_list_ex_dir_display(sid=%d) error", p_section->sid);
 	}
 
 	return REDRAW;

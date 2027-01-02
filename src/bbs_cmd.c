@@ -17,7 +17,6 @@
 #include <string.h>
 
 static const BBS_CMD bbs_cmd_list[] = {
-	{"LIST_SECTION", list_section},
 	{"LIST_SECTION_GROUP", list_section_group},
 	{"LIST_SECTION_ALL", list_section_all},
 	{"LIST_SECTION_FAVOR", list_section_favor},
@@ -33,7 +32,6 @@ static const BBS_CMD bbs_cmd_list[] = {
 	{"DATAMGR", data_file_mgr},
 	{"SHUTDOWN", shutdown_bbs},
 	{"VIEW_EX_ARTICLE", view_ex_article},
-	{"LIST_EX_SECTION", list_ex_section},
 	{"TOP10", show_top10_menu},
 	{"LOCATE_ARTICLE", locate_article},
 	{"FAVOR_TOPIC", favor_topic},

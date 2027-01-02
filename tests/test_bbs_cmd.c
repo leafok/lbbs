@@ -58,7 +58,6 @@ static int stub_handler(void *param)
 	return MENU_OK;
 }
 
-int list_section(void *param) { return stub_handler(param); }
 int list_section_group(void *param) { return stub_handler(param); }
 int list_section_all(void *param) { return stub_handler(param); }
 int list_section_favor(void *param) { return stub_handler(param); }
@@ -73,7 +72,6 @@ int version(void *param) { return stub_handler(param); }
 int reload_bbs_conf(void *param) { return stub_handler(param); }
 int shutdown_bbs(void *param) { return stub_handler(param); }
 int view_ex_article(void *param) { return stub_handler(param); }
-int list_ex_section(void *param) { return stub_handler(param); }
 int show_top10_menu(void *param) { return stub_handler(param); }
 int locate_article(void *param) { return stub_handler(param); }
 int favor_topic(void *param) { return stub_handler(param); }
@@ -101,7 +99,7 @@ static void test_load_state(void)
 	printf("Testing #1 ...\n");
 
 	// Before load_cmd() the dictionary pointer is NULL and no lookup should succeed
-	h = get_cmd_handler("LIST_SECTION");
+	h = get_cmd_handler("LIST_SECTION_GROUP");
 	check_ptr(h, NULL, "get_cmd_handler() is NULL before load_cmd()");
 	h = get_cmd_handler("");
 	check_ptr(h, NULL, "get_cmd_handler(\"\") is NULL before load_cmd()");
@@ -113,7 +111,7 @@ static void test_load_state(void)
 	unload_cmd();
 
 	// unload_cmd() drops the dictionary pointer, so lookups return NULL again
-	h = get_cmd_handler("LIST_SECTION");
+	h = get_cmd_handler("LIST_SECTION_GROUP");
 	check_ptr(h, NULL, "get_cmd_handler() is NULL after unload_cmd()");
 
 	section_report(1);
@@ -126,7 +124,6 @@ static void test_lookup(void)
 	check_int(load_cmd(), 0, "load_cmd() re-arms the dictionary");
 
 	// Every registered command resolves to the handler named in bbs_cmd_list
-	check_ptr(get_cmd_handler("LIST_SECTION"), (bbs_cmd_handler)list_section, "\"LIST_SECTION\" maps to list_section");
 	check_ptr(get_cmd_handler("LIST_SECTION_GROUP"), (bbs_cmd_handler)list_section_group,
 			  "\"LIST_SECTION_GROUP\" maps to list_section_group");
 	check_ptr(get_cmd_handler("LIST_SECTION_ALL"), (bbs_cmd_handler)list_section_all,
@@ -148,8 +145,6 @@ static void test_lookup(void)
 	check_ptr(get_cmd_handler("SHUTDOWN"), (bbs_cmd_handler)shutdown_bbs, "\"SHUTDOWN\" maps to shutdown_bbs");
 	check_ptr(get_cmd_handler("VIEW_EX_ARTICLE"), (bbs_cmd_handler)view_ex_article,
 			"\"VIEW_EX_ARTICLE\" maps to view_ex_article");
-	check_ptr(get_cmd_handler("LIST_EX_SECTION"), (bbs_cmd_handler)list_ex_section,
-			"\"LIST_EX_SECTION\" maps to list_ex_section");
 	check_ptr(get_cmd_handler("TOP10"), (bbs_cmd_handler)show_top10_menu, "\"TOP10\" maps to show_top10_menu");
 	check_ptr(get_cmd_handler("LOCATE_ARTICLE"), (bbs_cmd_handler)locate_article,
 			"\"LOCATE_ARTICLE\" maps to locate_article");
@@ -172,10 +167,12 @@ static void test_unknown(void)
 	printf("Testing #3 ...\n");
 
 	// The trie is case-sensitive, so a lowercase variant of a real command has to miss
-	check_ptr(get_cmd_handler("list_section"), NULL, "the lookup is case sensitive");
-	check_ptr(get_cmd_handler("LIST-SECTION"), NULL, "\"LIST-SECTION\" is not registered");
-	check_ptr(get_cmd_handler("LIST_SECTIO"), NULL, "a prefix of a registered command does not resolve");
-	check_ptr(get_cmd_handler("LIST_SECTION!"), NULL, "a suffix breaks the lookup");
+	check_ptr(get_cmd_handler("list_section_group"), NULL, "the lookup is case sensitive");
+	check_ptr(get_cmd_handler("LIST-SECTION_GROUP"), NULL, "\"LIST-SECTION_GROUP\" is not registered");
+	check_ptr(get_cmd_handler("LIST_SECTION_GROU"), NULL, "a prefix of a registered command does not resolve");
+	check_ptr(get_cmd_handler("LIST_SECTION_GROUP!"), NULL, "a suffix breaks the lookup");
+	check_ptr(get_cmd_handler("LIST_SECTION"), NULL, "\"LIST_SECTION\" is no longer registered");
+	check_ptr(get_cmd_handler("LIST_EX_SECTION"), NULL, "\"LIST_EX_SECTION\" is no longer registered");
 	check_ptr(get_cmd_handler(""), NULL, "the empty command does not resolve");
 	check_ptr(get_cmd_handler("NOSUCHKEY"), NULL, "an unknown key does not resolve");
 

@@ -1801,7 +1801,7 @@ int main(int argc, char *argv[])
 				   "%menu M_EGROUP\n"
 				   "title       0, 0, \"Sections\"\n"
 				   "screen      2, 0, S_EGROUP\n"
-				   "@LIST_SECTION 4, 2, 1, 0,   \"S1\",    \"(1) E2E-Section\"\n"
+				   "@LOCATE_ARTICLE 4, 2, 1, 0, \"S1|1\", \"(1) E2E-Section\"\n"
 				   "!..         6, 2, 0, 0,   \"Back\",   \"(B) Back\"\n"
 				   "%\n"
 				   "%S_SERVICE\n"
