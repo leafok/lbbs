@@ -25,6 +25,7 @@
 #include "menu.h"
 #include "menu_proc.h"
 #include "section_list_display.h"
+#include "section_favor.h"
 #include "section_list_loader.h"
 #include "screen.h"
 #include "str_process.h"
@@ -2027,6 +2028,7 @@ typedef struct _section_board_entry_t
 	char master_list[(BBS_username_max_len + 1) * 3 + 1];
 	int32_t ex_article_count;
 	time_t ex_menu_tm;
+	int is_favor;
 } SECTION_BOARD_ENTRY;
 
 typedef struct _section_group_entry_t
@@ -2154,6 +2156,12 @@ static int section_board_snapshot(SECTION_BOARD_ENTRY entries[], int max_entries
 			entry.master_list[sizeof(entry.master_list) - 1] = '\0';
 			entry.ex_article_count = p_section->ex_article_count;
 			entry.ex_menu_tm = p_section->ex_menu_tm;
+			entry.is_favor = section_favor_check(p_section->sid, &BBS_section_favor);
+			if (entry.is_favor < 0)
+			{
+				log_error("section_favor_check(sid=%d) error", p_section->sid);
+				entry.is_favor = 0;
+			}
 			p_class = section_class_find_by_id(p_section->class_id);
 			if (p_class != NULL)
 			{
@@ -2382,8 +2390,9 @@ static void section_board_format_entry(char *buf, size_t buf_size, const SECTION
 	class_title_width = str_length_mode(p_entry->class_title, 1, STR_WIDTH_MODE_WIDEST);
 	stitle_width = str_length_mode(p_entry->stitle, 1, STR_WIDTH_MODE_WIDEST);
 
-	snprintf(buf, buf_size, "%6d ＋  %s%*s[%s]%*s%s%*s%s",
+	snprintf(buf, buf_size, "%6d ＋ %c%s%*s[%s]%*s%s%*s%s",
 			 (int)p_entry->visible_article_count,
+			 (p_entry->is_favor ? '@' : ' '),
 			 p_entry->sname,
 			 MAX(0, 20 - sname_len), "",
 			 p_entry->class_title,
@@ -2410,8 +2419,9 @@ static void section_board_format_ex_entry(char *buf, size_t buf_size, const SECT
 	class_title_width = str_length_mode(p_entry->class_title, 1, STR_WIDTH_MODE_WIDEST);
 	stitle_width = str_length_mode(p_entry->stitle, 1, STR_WIDTH_MODE_WIDEST);
 
-	snprintf(buf, buf_size, "%6d ＋  %s%*s[%s]%*s%s%*s%s",
+	snprintf(buf, buf_size, "%6d ＋ %c%s%*s[%s]%*s%s%*s%s",
 			 (int)p_entry->ex_article_count,
+			 (p_entry->is_favor ? '@' : ' '),
 			 p_entry->sname,
 			 MAX(0, 20 - sname_len), "",
 			 p_entry->class_title,
@@ -2816,6 +2826,115 @@ static void section_list_board_display(int mode, int32_t class_id, const char *t
 			show_top10_menu(NULL);
 			full_redraw = 1;
 			break;
+		case 'a':
+		case 'd':
+		{
+			int ret;
+
+			if (!bbs_backend_feature_available(BBS_BACKEND_FEATURE_FAVOR))
+			{
+				feature_unavailable(NULL);
+				full_redraw = 1;
+				break;
+			}
+			if (ch == 'd')
+			{
+				char confirm_buf[2] = "N";
+				char confirm_prompt[BBS_section_name_max_len + 64];
+				int confirm_ret;
+
+				snprintf(confirm_prompt, sizeof(confirm_prompt),
+						 "确定删除收藏版块 %s 吗[y/N]? ", entries[item_pos].sname);
+				moveto(1, 0);
+				clrtoeol();
+				confirm_ret = get_data(1, 1, confirm_prompt, confirm_buf, sizeof(confirm_buf), 1);
+				if (confirm_ret < 0 || toupper((unsigned char)confirm_buf[0]) != 'Y')
+				{
+					full_redraw = 1;
+					break;
+				}
+			}
+			ret = section_favor_set(entries[item_pos].sid, &BBS_section_favor, ch == 'a' ? 1 : 0);
+			if (ret < 0)
+			{
+				log_error("section_favor_set(sid=%d, %d) error", entries[item_pos].sid, ch == 'a' ? 1 : 0);
+			}
+			else if (ret == SECTION_FAVOR_SET_LIMITED)
+			{
+				clearscr();
+				prints("收藏数量已达上限");
+				press_any_key();
+				full_redraw = 1;
+			}
+			else if (ret != SECTION_FAVOR_SET_NO_CHANGE)
+			{
+				if (ch == 'd')
+				{
+					full_redraw = 1;
+				}
+				else
+				{
+					need_redraw = 1;
+				}
+			}
+			else if (ch == 'd')
+			{
+				full_redraw = 1;
+			}
+		}
+		break;
+		case 'A':
+		{
+			int search_ret;
+			int ret;
+			char confirm_buf[2] = "Y";
+			char confirm_prompt[BBS_section_name_max_len + 64];
+			SECTION_LIST *p_section;
+
+			if (!bbs_backend_feature_available(BBS_BACKEND_FEATURE_FAVOR))
+			{
+				feature_unavailable(NULL);
+				full_redraw = 1;
+				break;
+			}
+			search_ret = section_list_search_select(sname, sizeof(sname));
+			if (search_ret < 0)
+			{
+				log_error("section_list_search_select() error");
+				full_redraw = 1;
+				break;
+			}
+			if (search_ret == 1)
+			{
+				p_section = section_list_find_by_name(sname);
+				if (p_section == NULL)
+				{
+					log_error("Section %s not found", sname);
+					full_redraw = 1;
+					break;
+				}
+				snprintf(confirm_prompt, sizeof(confirm_prompt), "确定收藏版块 %s 吗(Y/n)? ", sname);
+				moveto(1, 0);
+				clrtoeol();
+				search_ret = get_data(1, 1, confirm_prompt, confirm_buf, sizeof(confirm_buf), 1);
+				if (search_ret >= 0 && confirm_buf[0] != 'n' && confirm_buf[0] != 'N')
+				{
+					ret = section_favor_set(p_section->sid, &BBS_section_favor, 1);
+					if (ret < 0)
+					{
+						log_error("section_favor_set(sid=%d, 1) error", p_section->sid);
+					}
+					else if (ret == SECTION_FAVOR_SET_LIMITED)
+					{
+						clearscr();
+						prints("收藏数量已达上限");
+						press_any_key();
+					}
+				}
+			}
+			full_redraw = 1;
+		}
+		break;
 		case KEY_UP:
 		case KEY_DOWN:
 		case KEY_PGUP:

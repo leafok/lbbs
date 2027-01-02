@@ -13,6 +13,7 @@
 #include "article_cache.h"
 #include "article_del.h"
 #include "article_favor.h"
+#include "section_favor.h"
 #include "article_op.h"
 #include "article_post.h"
 #include "article_view_log.h"
@@ -140,6 +141,7 @@ static int query_user_by_name_ret = 0;
 static int32_t query_user_uid_value = 0;
 static int get_data_ret = -1;
 static char get_data_value[64];
+static char last_get_data_prompt[128];
 static int get_data_queue_active = 0;
 static char get_data_queue[4][64];
 static int get_data_queue_len = 0;
@@ -494,8 +496,9 @@ int get_data(int row, int col, char *prompt, char *buffer, int buffer_length, in
 {
 	(void)row;
 	(void)col;
-	(void)prompt;
 	(void)max_display_len;
+
+	snprintf(last_get_data_prompt, sizeof(last_get_data_prompt), "%s", prompt != NULL ? prompt : "");
 
 	if (get_data_queue_active)
 	{
@@ -656,6 +659,38 @@ int article_view_log_set_viewed(int32_t aid, ARTICLE_VIEW_LOG *p_view_log)
 
 ARTICLE_FAVOR BBS_article_favor;
 ARTICLE_VIEW_LOG BBS_article_view_log;
+SECTION_FAVOR BBS_section_favor;
+
+static int32_t section_favor_check_sid = -1;
+static int section_favor_set_ret = SECTION_FAVOR_SET_CHANGED;
+static int section_favor_set_calls = 0;
+static int32_t section_favor_set_sid = -1;
+static int section_favor_set_state = -1;
+
+int section_favor_check(int32_t sid, const SECTION_FAVOR *p_favor)
+{
+	(void)p_favor;
+
+	return (sid == section_favor_check_sid ? 1 : 0);
+}
+
+int section_favor_set(int32_t sid, SECTION_FAVOR *p_favor, int state)
+{
+	(void)p_favor;
+	section_favor_set_calls++;
+	section_favor_set_sid = sid;
+	section_favor_set_state = state;
+	if (state)
+	{
+		section_favor_check_sid = sid;
+	}
+	else if (section_favor_check_sid == sid)
+	{
+		section_favor_check_sid = -1;
+	}
+
+	return section_favor_set_ret;
+}
 
 static SECTION_LIST *section_find_result = NULL;
 static char last_section_find_name[BBS_section_name_max_len + 1] = "";
@@ -1470,6 +1505,11 @@ static void display_reset(void)
 	last_search_row4[0] = '\0';
 	last_search_row5[0] = '\0';
 	favor_check_ret = 0;
+	section_favor_check_sid = -1;
+	section_favor_set_ret = SECTION_FAVOR_SET_CHANGED;
+	section_favor_set_calls = 0;
+	section_favor_set_sid = -1;
+	section_favor_set_state = -1;
 	view_check_ret = 0;
 	section_find_result = NULL;
 	last_section_find_name[0] = '\0';
@@ -1527,6 +1567,7 @@ static void display_reset(void)
 	query_user_uid_value = 0;
 	get_data_ret = -1;
 	get_data_value[0] = '\0';
+	last_get_data_prompt[0] = '\0';
 	get_data_queue_active = 0;
 	get_data_queue_len = 0;
 	get_data_queue_pos = 0;
@@ -3478,6 +3519,116 @@ static void test_native_board_list(void)
 	check_int(strstr(out_buf, "Hidden") == NULL, 1, "unreadable sections are hidden in the all-boards list");
 	check_int(strstr(out_buf, "Disabled") == NULL, 1, "disabled sections are hidden in the all-boards list");
 
+	// Favorite boards are marked with @ in the blank before the section name
+	board_fixture_reset();
+	section_favor_check_sid = 20;
+	set_select_keys(k_esc, 1);
+	check_int(section_list_all_display(), 0, "favorite-marker board list exits on ESC");
+	check_contains(drawn_rows[4] + 3, "＋  Zero", "non-favorite board keeps the blank marker");
+	check_contains(drawn_rows[5] + 3, "＋ @Alpha", "favorite board shows @ before the section name");
+	check_int(strstr(out_buf, "@sBeta") == NULL, 1, "non-favorite boards have no @ marker");
+
+	// Lowercase a/d adds or removes the selected board from favorites
+	board_fixture_reset();
+	{
+		int ks[] = {'a', KEY_ESC};
+
+		set_select_keys(ks, 2);
+		check_int(section_list_all_display(), 0, "board list exits after adding a favorite");
+	}
+	check_int(section_favor_set_calls, 1, "a calls section_favor_set once");
+	check_int(section_favor_set_sid, 30, "a targets the selected section");
+	check_int(section_favor_set_state, 1, "a sets the favorite flag");
+	check_contains(drawn_rows[4] + 3, "＋ @Zero", "a redraws the board with the favorite marker");
+
+	board_fixture_reset();
+	section_favor_check_sid = 30;
+	queue_search_data("y");
+	{
+		int ks[] = {'d', KEY_ESC};
+
+		set_select_keys(ks, 2);
+		check_int(section_list_all_display(), 0, "board list exits after removing a favorite");
+	}
+	check_contains(last_get_data_prompt, "确定删除收藏版块 Zero 吗[y/N]? ", "d asks for delete confirmation");
+	check_int(section_favor_set_calls, 1, "d calls section_favor_set once after confirmation");
+	check_int(section_favor_set_sid, 30, "d targets the selected section");
+	check_int(section_favor_set_state, 0, "d clears the favorite flag");
+	check_contains(drawn_rows[4] + 3, "＋  Zero", "d redraws the board without the favorite marker");
+
+	board_fixture_reset();
+	section_favor_check_sid = 30;
+	queue_search_data("n");
+	{
+		int ks[] = {'d', KEY_ESC};
+
+		set_select_keys(ks, 2);
+		check_int(section_list_all_display(), 0, "board list exits after declining favorite deletion");
+	}
+	check_int(section_favor_set_calls, 0, "declined delete does not modify favorites");
+	check_contains(drawn_rows[4] + 3, "＋ @Zero", "declined delete keeps the favorite marker");
+
+	board_fixture_reset();
+	section_favor_set_ret = SECTION_FAVOR_SET_LIMITED;
+	{
+		int ks[] = {'a', KEY_ESC};
+
+		set_select_keys(ks, 2);
+		check_int(section_list_all_display(), 0, "board list exits after hitting the favorite limit");
+	}
+	check_contains(out_buf, "收藏数量已达上限", "favorite limit notice is shown");
+
+	board_fixture_reset();
+	section_favor_check_sid = 30;
+	section_favor_set_ret = SECTION_FAVOR_SET_NO_CHANGE;
+	{
+		int ks[] = {'a', KEY_ESC};
+
+		set_select_keys(ks, 2);
+		check_int(section_list_all_display(), 0, "board list exits after a no-change favorite");
+	}
+	check_int(iflush_count, 1, "no-change favorite does not redraw the board list");
+
+	// Uppercase A searches all boards, asks Y/n, then favorites the first selected board
+	board_fixture_reset();
+	section_query_ret = 1;
+	section_query_sids[0] = 30;
+	snprintf(section_query_names[0], sizeof(section_query_names[0]), "Zero");
+	fake_section.sid = 30;
+	section_find_result = &fake_section;
+	queue_search_data("y");
+	{
+		int ks[] = {'A', 'z', 'e', CR, KEY_ESC};
+
+		set_select_keys(ks, 5);
+		check_int(section_list_all_display(), 0, "board list exits after searching a favorite");
+	}
+	check_int(str_input_ex_calls, 1, "A opens the section search input");
+	check_int(section_query_calls, 3, "A searches all boards on every input update");
+	check_str(section_query_last_prefix, "ze", "A search uses the typed prefix");
+	check_contains(last_get_data_prompt, "Y/n", "A asks for Y/n confirmation before adding");
+	check_int(section_favor_set_calls, 1, "confirmed search adds one favorite");
+	check_int(section_favor_set_sid, 30, "confirmed search favorites the selected board");
+	check_int(section_favor_set_state, 1, "confirmed search sets the favorite flag");
+	check_contains(drawn_rows[4] + 3, "＋ @Zero", "confirmed search redraws the favorite marker");
+
+	board_fixture_reset();
+	section_query_ret = 1;
+	section_query_sids[0] = 30;
+	snprintf(section_query_names[0], sizeof(section_query_names[0]), "Zero");
+	fake_section.sid = 30;
+	section_find_result = &fake_section;
+	queue_search_data("n");
+	{
+		int ks[] = {'A', 'z', CR, KEY_ESC};
+
+		set_select_keys(ks, 4);
+		check_int(section_list_all_display(), 0, "board list exits after declining the search favorite");
+	}
+	check_int(section_query_calls, 2, "A search queries on every input update before declining");
+	check_int(section_favor_set_calls, 0, "declined confirmation does not add a favorite");
+	check_contains(drawn_rows[4] + 3, "＋  Zero", "declined confirmation leaves the row unmarked");
+
 	// Read level filters the all-boards list live
 	board_fixture_reset();
 	BBS_priv.level = P_GUEST;
@@ -3767,6 +3918,13 @@ static void test_native_ex_section_lists(void)
 	row_text = drawn_rows[5] + 3;
 	check_contains(row_text, "0 ＋  Alpha", "ex board row keeps sections with zero ex articles");
 	check_int(strstr(out_buf, "Alpha") != NULL, 1, "zero ex article section remains visible");
+
+	board_fixture_reset();
+	section_favor_check_sid = 20;
+	board_pool.sections[1].ex_menu_tm = 0;
+	set_select_keys(k_esc, 1);
+	section_list_ex_class_display(1, "Cat A");
+	check_contains(drawn_rows[5] + 3, "0 ＋ @Alpha", "ex board favorite row shows @ before the section name");
 
 	// Selecting a section opens its ex directory; a closed directory shows the notice.
 	board_fixture_reset();
