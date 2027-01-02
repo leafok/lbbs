@@ -731,54 +731,6 @@ int user_list_pool_publish_online_list(const int *p_login_count)
 	return 0;
 }
 
-int user_list_pool_replace_online(const USER_ONLINE_LIST *src)
-{
-	USER_ONLINE_LIST *dst;
-	int i;
-
-	if (p_user_list_pool == NULL)
-	{
-		log_error("p_user_list_pool not initialized");
-		return -1;
-	}
-	if (src == NULL)
-	{
-		log_error("NULL pointer error");
-		return -1;
-	}
-	if (src->user_count < 0 || src->user_count > BBS_max_user_online_count)
-	{
-		log_error("Invalid online user count %d", src->user_count);
-		return -1;
-	}
-	if (src->guest_count < 0)
-	{
-		log_error("Invalid online guest count %d", src->guest_count);
-		return -1;
-	}
-
-	dst = user_list_pool_get_new_online_list();
-	if (dst == NULL)
-	{
-		return -1;
-	}
-
-	for (i = 0; i < src->user_count; i++)
-	{
-		USER_ONLINE_INFO row = src->users[i];
-		dst->users[i] = row;
-	}
-	dst->user_count = src->user_count;
-	dst->guest_count = src->guest_count;
-
-	if (user_online_list_prepare(dst) != 0)
-	{
-		log_error("user_online_list_prepare() error");
-		return -1;
-	}
-	return user_list_pool_publish_online_list(NULL);
-}
-
 int user_list_try_rd_lock(int wait_sec)
 {
 #ifdef HAVE_SYSTEM_V
@@ -1531,39 +1483,6 @@ int get_user_login_count(int *p_login_cnt)
 	return 0;
 }
 
-int query_user_info(int32_t id, USER_INFO *p_user)
-{
-	int ret = 0;
-
-	if (p_user == NULL)
-	{
-		log_error("NULL pointer error");
-		return -1;
-	}
-
-	// acquire lock of user list
-	if (user_list_rd_lock() < 0)
-	{
-		log_error("user_list_rd_lock() error");
-		return -2;
-	}
-
-	if (id >= 0 && id < p_user_list_pool->user_list[p_user_list_pool->user_list_index_current].user_count) // Found
-	{
-		*p_user = p_user_list_pool->user_list[p_user_list_pool->user_list_index_current].users[id];
-		ret = 1;
-	}
-
-	// release lock of user list
-	if (user_list_rd_unlock() < 0)
-	{
-		log_error("user_list_rd_unlock() error");
-		ret = -1;
-	}
-
-	return ret;
-}
-
 int query_user_info_by_uid(int32_t uid, USER_INFO *p_user, char *p_intro_buf, size_t intro_buf_len)
 {
 	int left;
@@ -1748,39 +1667,6 @@ int query_user_info_by_username(const char *username_prefix, int max_user_cnt,
 	}
 
 cleanup:
-	// release lock of user list
-	if (user_list_rd_unlock() < 0)
-	{
-		log_error("user_list_rd_unlock() error");
-		ret = -1;
-	}
-
-	return ret;
-}
-
-int query_user_online_info(int32_t id, USER_ONLINE_INFO *p_user)
-{
-	int ret = 0;
-
-	if (p_user == NULL)
-	{
-		log_error("NULL pointer error");
-		return -1;
-	}
-
-	// acquire lock of user list
-	if (user_list_rd_lock() < 0)
-	{
-		log_error("user_list_rd_lock() error");
-		return -2;
-	}
-
-	if (id >= 0 && id < p_user_list_pool->user_online_list[p_user_list_pool->user_online_list_index_current].user_count) // Found
-	{
-		*p_user = p_user_list_pool->user_online_list[p_user_list_pool->user_online_list_index_current].users[id];
-		ret = 1;
-	}
-
 	// release lock of user list
 	if (user_list_rd_unlock() < 0)
 	{

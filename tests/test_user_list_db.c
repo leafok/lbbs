@@ -168,7 +168,6 @@ int main(int argc, char *argv[])
 	USER_INFO users[20];
 	USER_INFO u;
 	USER_ONLINE_INFO online_users[20];
-	USER_ONLINE_INFO ou;
 	int32_t uid_list[10];
 	char username_list[10][BBS_username_max_len + 1];
 	char intro_buf[64];
@@ -226,7 +225,7 @@ int main(int argc, char *argv[])
 	CHECK(backend_leafok_user_list_load(NULL) == -1, "NULL list is rejected by leafok load");
 	CHECK(backend_leafok_user_online_list_load(NULL, NULL) == -1, "NULL list is rejected by leafok online load");
 
-	CHECK(user_list_pool_reload(0) == 0, "user list reload succeeds");
+	CHECK(user_list_reload() == 0, "user list reload succeeds");
 	CHECK(get_user_list_count(&cnt) == 0 && cnt == 5, "five enabled users are loaded");
 	CHECK(get_user_list_count(NULL) == -1, "NULL user count pointer is rejected");
 	CHECK(query_user_list(0, 20, users, &user_count, &page_count) == 0 && user_count == 5 && page_count == 1,
@@ -268,24 +267,20 @@ int main(int argc, char *argv[])
 	CHECK(query_user_info_by_username("a", 10, NULL, username_list) == -1, "NULL uid list is rejected");
 	CHECK(query_user_info_by_username("a", 10, uid_list, NULL) == -1, "NULL name list is rejected");
 
-	CHECK(query_user_info(0, &u) == 1 && u.uid == 1, "lookup by sorted id works");
-	CHECK(query_user_info(99, &u) == 0, "lookup by out-of-range id returns 0");
-	CHECK(query_user_info(0, NULL) == -1, "NULL user is rejected by query_user_info");
-
 	printf("Testing #3: reload changes ...\n");
 	CHECK(run_sql(db, "DELETE FROM user_list WHERE UID = 5") == 0, "disable alicia");
 	CHECK(run_sql(db, "UPDATE user_pubinfo SET nickname = 'Bobby' WHERE UID = 2") == 0, "rename bob");
-	CHECK(user_list_pool_reload(0) == 0, "reload after count change");
+	CHECK(user_list_reload() == 0, "reload after count change");
 	CHECK(query_user_info_by_uid(5, &u, NULL, 0) == 0, "removed user disappears");
 	CHECK(query_user_info_by_uid(2, &u, NULL, 0) == 1 && strcmp(u.nickname, "Bobby") == 0, "changed nickname is visible");
 
 	CHECK(run_sql(db, "UPDATE user_pubinfo SET nickname = 'Caz' WHERE UID = 3") == 0, "rename carol");
-	CHECK(user_list_pool_reload(0) == 0, "reload without count or tail change");
+	CHECK(user_list_reload() == 0, "reload without count or tail change");
 	CHECK(query_user_info_by_uid(3, &u, NULL, 0) == 1 && strcmp(u.nickname, "Caz") == 0, "same-count reload updates fields");
 
 	printf("Testing #4: online list load ...\n");
 	reset_db(db);
-	CHECK(user_list_pool_reload(0) == 0, "user list reload before online");
+	CHECK(user_list_reload() == 0, "user list reload before online");
 	CHECK(run_sql(db, "INSERT INTO user_online (SID, UID, ip, current_action, login_tm, last_tm) VALUES "
 					  "('guest', 0, '1.1.1.1', 'LOGIN', DATE_SUB(NOW(), INTERVAL 200 SECOND), DATE_SUB(NOW(), INTERVAL 1 SECOND)),"
 					  "('s-alice', 1, '2.2.2.2', 'LOGIN', DATE_SUB(NOW(), INTERVAL 120 SECOND), DATE_SUB(NOW(), INTERVAL 120 SECOND)),"
@@ -295,7 +290,7 @@ int main(int argc, char *argv[])
 		  "seed online rows");
 	CHECK(run_sql(db, "INSERT INTO user_login_log (ID) VALUES (41), (42)") == 0, "seed login log");
 
-	CHECK(user_list_pool_reload(1) == 0, "online reload succeeds");
+	CHECK(user_online_list_reload() == 0, "online reload succeeds");
 	CHECK(get_user_online_list_count(&cnt, &guest_cnt) == 0 && cnt == 3 && guest_cnt == 1,
 		  "online counts exclude stale rows and count guests");
 	CHECK(get_user_online_list_count(NULL, &guest_cnt) == -1 &&
@@ -319,15 +314,12 @@ int main(int argc, char *argv[])
 			  online_users[2].login_tm != 0 && online_users[2].last_tm != 0,
 		  "session fields are loaded");
 
-	CHECK(query_user_online_info(0, &ou) == 1 && strcmp(ou.session_id, "s-carol") == 0, "online lookup by id");
-	CHECK(query_user_online_info(99, &ou) == 0, "online lookup out of range returns 0");
-	CHECK(query_user_online_info(0, NULL) == -1, "NULL online output is rejected");
 	CHECK(query_user_online_info_by_uid(1, online_users, &user_count, 0) == 1 && user_count == 1 &&
 			  strcmp(online_users[0].session_id, "s-alice") == 0,
 		  "online lookup by uid finds only the fresh session");
 
 	CHECK(run_sql(db, "DELETE FROM user_login_log") == 0, "clear login log");
-	CHECK(user_list_pool_reload(1) == 0 && get_user_login_count(&login_cnt) == 0 && login_cnt == 0,
+	CHECK(user_online_list_reload() == 0 && get_user_login_count(&login_cnt) == 0 && login_cnt == 0,
 		  "empty login log resets the login count");
 
 	printf("Testing #5: external online list publishing ...\n");
@@ -377,17 +369,26 @@ int main(int argc, char *argv[])
 			strcpy(src->users[5].session_id, "s-long-action");
 			memset(src->users[5].current_action, 'A', sizeof(src->users[5].current_action));
 
-			CHECK(user_list_pool_replace_online(NULL) == -1, "NULL source is rejected");
-			src->user_count = -1;
-			CHECK(user_list_pool_replace_online(src) == -1, "negative user count is rejected");
-			src->user_count = BBS_max_user_online_count + 1;
-			CHECK(user_list_pool_replace_online(src) == -1, "oversized user count is rejected");
 			src->user_count = 6;
-			src->guest_count = -1;
-			CHECK(user_list_pool_replace_online(src) == -1, "negative guest count is rejected");
 			src->guest_count = 7;
-
-			CHECK(user_list_pool_replace_online(src) == 0, "external online list publish succeeds");
+			{
+				USER_ONLINE_LIST *dst = user_list_pool_get_new_online_list();
+				CHECK(dst != NULL, "get new online list for publishing");
+				if (dst != NULL)
+				{
+					*dst = *src;
+					dst->user_count = -1;
+					CHECK(user_online_list_prepare(dst) == -1, "negative user count is rejected");
+					dst->user_count = BBS_max_user_online_count + 1;
+					CHECK(user_online_list_prepare(dst) == -1, "oversized user count is rejected");
+					dst->user_count = src->user_count;
+					dst->guest_count = -1;
+					CHECK(user_online_list_prepare(dst) == -1, "negative guest count is rejected");
+					dst->guest_count = src->guest_count;
+					CHECK(user_online_list_prepare(dst) == 0, "external online list is prepared");
+					CHECK(user_list_pool_publish_online_list(NULL) == 0, "external online list publish succeeds");
+				}
+			}
 			CHECK(get_user_online_list_count(&cnt, &guest_cnt) == 0 && cnt == 5 && guest_cnt == 7,
 				  "invalid rows are skipped and unknown actions are kept");
 			CHECK(query_user_online_list(0, 20, online_users, &user_count, &page_count) == 0 &&
@@ -441,7 +442,16 @@ int main(int argc, char *argv[])
 
 			src->user_count = 0;
 			src->guest_count = 0;
-			CHECK(user_list_pool_replace_online(src) == 0, "empty online list publish succeeds");
+			{
+				USER_ONLINE_LIST *dst = user_list_pool_get_new_online_list();
+				CHECK(dst != NULL, "get new online list for empty publish");
+				if (dst != NULL)
+				{
+					*dst = *src;
+					CHECK(user_online_list_prepare(dst) == 0, "empty online list is prepared");
+					CHECK(user_list_pool_publish_online_list(NULL) == 0, "empty online list publish succeeds");
+				}
+			}
 			CHECK(get_user_online_list_count(&cnt, &guest_cnt) == 0 && cnt == 0 && guest_cnt == 0,
 				  "empty online list clears counts");
 			free(src);
@@ -450,32 +460,24 @@ int main(int argc, char *argv[])
 
 	printf("Testing #6: database failure paths ...\n");
 	test_db = NULL;
-	CHECK(user_list_pool_reload(0) == -1, "reload without connection returns -1");
+	CHECK(user_list_reload() == -1, "reload without connection returns -1");
 	test_db = db;
 
 	CHECK(run_sql(db, "DROP TEMPORARY TABLE user_list") == 0, "drop user_list");
-	CHECK(user_list_pool_reload(0) == -2, "user list query failure returns -2");
+	CHECK(user_list_reload() == -2, "user list query failure returns -2");
 
 	reset_db(db);
 	CHECK(run_sql(db, "DROP TEMPORARY TABLE user_online") == 0, "drop user_online");
-	CHECK(user_list_pool_reload(1) == -2, "online query failure returns -2");
+	CHECK(user_online_list_reload() == -2, "online query failure returns -2");
 
 	reset_db(db);
-	CHECK(user_list_pool_reload(0) == 0, "user list reload again");
+	CHECK(user_list_reload() == 0, "user list reload again");
 	CHECK(run_sql(db, "DROP TEMPORARY TABLE user_login_log") == 0, "drop user_login_log");
-	CHECK(user_list_pool_reload(1) == -2, "login count failure returns -2");
+	CHECK(user_online_list_reload() == -2, "login count failure returns -2");
 
 	cleanup_trie_and_pool();
-	CHECK(user_list_pool_reload(0) == -1, "reload after cleanup returns -1");
-	{
-		USER_ONLINE_LIST *empty_src = calloc(1, sizeof(*empty_src));
-		CHECK(empty_src != NULL, "allocate empty source online list");
-		if (empty_src != NULL)
-		{
-			CHECK(user_list_pool_replace_online(empty_src) == -1, "replace after cleanup returns -1");
-			free(empty_src);
-		}
-	}
+	CHECK(user_list_reload() == -1, "reload after cleanup returns -1");
+	CHECK(user_list_pool_get_new_online_list() == NULL, "online list pool is unavailable after cleanup");
 
 	mysql_close(db);
 

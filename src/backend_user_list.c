@@ -126,12 +126,3 @@ int user_online_list_reload(void)
 	}
 	return user_list_pool_publish_online_list(&login_count);
 }
-
-int user_list_pool_reload(int online_user)
-{
-	if (online_user)
-	{
-		return user_online_list_reload();
-	}
-	return user_list_reload();
-}

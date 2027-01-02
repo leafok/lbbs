@@ -509,44 +509,6 @@ static void test_user_online_list_reload(USER_ONLINE_LIST *online)
 	check_int(publish_online_login_count, -99, "failed online reload publish not called");
 }
 
-static void test_pool_reload(USER_LIST *list, USER_ONLINE_LIST *online)
-{
-	printf("Testing #6: user_list_pool_reload ...\n");
-	reset_mocks();
-	fake_list = list;
-	check_int(user_list_pool_reload(0), 0, "pool reload full list succeeds");
-	check_str(calls, "get_new_list,leafok_user_list_load,user_list_prepare,publish_list",
-			  "pool reload full list target");
-
-	reset_mocks();
-	fake_online = online;
-	raw_online_login_count = 71;
-	check_int(user_list_pool_reload(1), 0, "pool reload online list succeeds");
-	check_str(calls, "get_new_online_list,leafok_user_online_list_load,user_online_list_prepare,publish_online_list",
-			  "pool reload online list target");
-	check_int(publish_online_login_count, 71, "pool reload online publishes login count");
-
-	reset_mocks();
-	fake_online = online;
-	raw_online_login_count = 72;
-	check_int(user_list_pool_reload(-1), 0, "pool reload truthy flag selects online list");
-	check_str(calls, "get_new_online_list,leafok_user_online_list_load,user_online_list_prepare,publish_online_list",
-			  "pool reload nonzero selects online list");
-
-	reset_mocks();
-	fake_list = list;
-	raw_list_rc = -2;
-	check_int(user_list_pool_reload(0), -2, "pool reload propagates full list failure");
-	check_str(calls, "get_new_list,leafok_user_list_load", "failed pool reload full skips prepare and publish");
-
-	reset_mocks();
-	fake_online = online;
-	raw_online_rc = -3;
-	check_int(user_list_pool_reload(1), -3, "pool reload propagates online list failure");
-	check_str(calls, "get_new_online_list,leafok_user_online_list_load",
-			  "failed pool reload online skips prepare and publish");
-}
-
 int main(void)
 {
 	USER_LIST *list;
@@ -567,7 +529,6 @@ int main(void)
 	test_user_list_reload(list);
 	test_user_online_list_load(online);
 	test_user_online_list_reload(online);
-	test_pool_reload(list, online);
 
 	fake_list = NULL;
 	fake_online = NULL;

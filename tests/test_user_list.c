@@ -93,13 +93,6 @@ int main(int argc, char *argv[])
 		return -3;
 	}
 
-	ret = query_user_info(0, NULL);
-	if (ret != -1)
-	{
-		printf("query_user_info() with NULL p_user should return -1, got %d\n", ret);
-		return -3;
-	}
-
 	ret = query_user_info_by_uid(0, NULL, NULL, 0);
 	if (ret != -1)
 	{
@@ -111,13 +104,6 @@ int main(int argc, char *argv[])
 	if (ret != -1)
 	{
 		printf("query_user_online_list() with NULL p_online_users should return -1, got %d\n", ret);
-		return -3;
-	}
-
-	ret = query_user_online_info(0, NULL);
-	if (ret != -1)
-	{
-		printf("query_user_online_info() with NULL p_user should return -1, got %d\n", ret);
 		return -3;
 	}
 
@@ -140,13 +126,6 @@ int main(int argc, char *argv[])
 	if (page_count != 0)
 	{
 		printf("Empty list should have page_count=0, got %d\n", page_count);
-		return -4;
-	}
-
-	ret = query_user_info(0, &user_info);
-	if (ret != 0)
-	{
-		printf("query_user_info() on empty list should return 0, got %d\n", ret);
 		return -4;
 	}
 

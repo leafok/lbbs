@@ -719,14 +719,6 @@ int main(void)
 	check_str(calls, "get_new_online_list,leafok_user_online_list_load", "failed online reload skips publish");
 	raw_online_rc = 0;
 
-	reset_calls();
-	check_int(user_list_pool_reload(0), 0, "pool reload full list succeeds");
-	check_str(calls, "get_new_list,leafok_user_list_load,user_list_prepare,publish_list", "pool reload full target");
-	reset_calls();
-	check_int(user_list_pool_reload(1), 0, "pool reload online list succeeds");
-	check_str(calls, "get_new_online_list,leafok_user_online_list_load,user_online_list_prepare,publish_online_list",
-			  "pool reload online target");
-
 	free(fake_list);
 	free(fake_online);
 	fake_list = NULL;
