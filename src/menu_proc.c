@@ -305,7 +305,7 @@ int view_ex_article(void *param)
 		width = article_cache_width_select(screen_cols);
 		if (article_cache_load_width(&cache, VAR_ARTICLE_CACHE_DIR, p_article, width) < 0)
 		{
-			log_error("article_cache_load(aid=%d, cid=%d, cols=%d) error",
+			log_error("article_cache_load_width(aid=%d, cid=%d, cols=%d) error",
 					  p_article->aid, p_article->cid, width);
 			return NOREDRAW;
 		}

@@ -789,28 +789,28 @@ static void test_contracts(void)
 	make_section();
 	make_article(&article, 100, 1, "tester", "Tester", "Hello");
 
-	ret = article_cache_generate(NULL, &article, &section, "body", "1.2.3.4");
-	check_int(ret, -1, "article_cache_generate() without a cache directory");
+	ret = article_cache_generate_width(NULL, &article, &section, "body", "1.2.3.4", ARTICLE_CACHE_WIDTH_DEFAULT);
+	check_int(ret, -1, "article_cache_generate_width() without a cache directory");
 
-	ret = article_cache_generate(CACHE_DIR_PATH, NULL, &section, "body", "1.2.3.4");
-	check_int(ret, -1, "article_cache_generate() without an article");
+	ret = article_cache_generate_width(CACHE_DIR_PATH, NULL, &section, "body", "1.2.3.4", ARTICLE_CACHE_WIDTH_DEFAULT);
+	check_int(ret, -1, "article_cache_generate_width() without an article");
 
-	ret = article_cache_generate(CACHE_DIR_PATH, &article, &section, NULL, "1.2.3.4");
-	check_int(ret, -1, "article_cache_generate() without content");
+	ret = article_cache_generate_width(CACHE_DIR_PATH, &article, &section, NULL, "1.2.3.4", ARTICLE_CACHE_WIDTH_DEFAULT);
+	check_int(ret, -1, "article_cache_generate_width() without content");
 
-	ret = article_cache_generate(MISSING_DIR_PATH, &article, &section, "body", "1.2.3.4");
-	check_int(ret, -2, "article_cache_generate() into a directory that is not there");
+	ret = article_cache_generate_width(MISSING_DIR_PATH, &article, &section, "body", "1.2.3.4", ARTICLE_CACHE_WIDTH_DEFAULT);
+	check_int(ret, -2, "article_cache_generate_width() into a directory that is not there");
 
 	check_int(file_size(cache_path_of(&article)), -1, "a refused call leaves no cache file");
 
-	ret = article_cache_load(NULL, CACHE_DIR_PATH, &article);
-	check_int(ret, -1, "article_cache_load() without a struct to fill");
+	ret = article_cache_load_width(NULL, CACHE_DIR_PATH, &article, ARTICLE_CACHE_WIDTH_DEFAULT);
+	check_int(ret, -1, "article_cache_load_width() without a struct to fill");
 
-	ret = article_cache_load(&loaded, NULL, &article);
-	check_int(ret, -1, "article_cache_load() without a cache directory");
+	ret = article_cache_load_width(&loaded, NULL, &article, ARTICLE_CACHE_WIDTH_DEFAULT);
+	check_int(ret, -1, "article_cache_load_width() without a cache directory");
 
-	ret = article_cache_load(&loaded, CACHE_DIR_PATH, NULL);
-	check_int(ret, -1, "article_cache_load() without an article");
+	ret = article_cache_load_width(&loaded, CACHE_DIR_PATH, NULL, ARTICLE_CACHE_WIDTH_DEFAULT);
+	check_int(ret, -1, "article_cache_load_width() without an article");
 
 	ret = article_cache_unload(NULL);
 	check_int(ret, -1, "article_cache_unload() without a struct");
@@ -978,8 +978,8 @@ static void test_file_names_and_reuse(void)
 
 	make_article(&article, 5001, 77, "tester", "Tester", "Named");
 
-	ret = article_cache_generate(CACHE_DIR_PATH, &article, &section, "body\n", "1.2.3.4");
-	check_int(ret, 0, "article_cache_generate() an article to name");
+	ret = article_cache_generate_width(CACHE_DIR_PATH, &article, &section, "body\n", "1.2.3.4", ARTICLE_CACHE_WIDTH_DEFAULT);
+	check_int(ret, 0, "article_cache_generate_width() an article to name");
 
 	snprintf(path, sizeof(path), "%s/%d/%d", CACHE_DIR_PATH, ARTICLE_CACHE_WIDTH_DEFAULT, article.cid);
 	check_true(file_size(path) > 0, "the cache of an article is named by its content id");
@@ -989,8 +989,8 @@ static void test_file_names_and_reuse(void)
 
 	article.cid = 5002;
 
-	ret = article_cache_generate(CACHE_DIR_PATH, &article, &section, "body\n", "1.2.3.4");
-	check_int(ret, 0, "article_cache_generate() the same article under another content id");
+	ret = article_cache_generate_width(CACHE_DIR_PATH, &article, &section, "body\n", "1.2.3.4", ARTICLE_CACHE_WIDTH_DEFAULT);
+	check_int(ret, 0, "article_cache_generate_width() the same article under another content id");
 
 	snprintf(path, sizeof(path), "%s/%d/%d", CACHE_DIR_PATH, ARTICLE_CACHE_WIDTH_DEFAULT, article.cid);
 	check_true(file_size(path) > 0, "another content id is another file");
@@ -999,9 +999,10 @@ static void test_file_names_and_reuse(void)
 	// whatever document the caller has in its hands
 	before = file_size(path);
 
-	ret = article_cache_generate(CACHE_DIR_PATH, &article, &section,
-								 "a longer body, with more lines than the one before it held\n", "1.2.3.4");
-	check_int(ret, 0, "article_cache_generate() over a cache that is already there");
+	ret = article_cache_generate_width(CACHE_DIR_PATH, &article, &section,
+									   "a longer body, with more lines than the one before it held\n", "1.2.3.4",
+									   ARTICLE_CACHE_WIDTH_DEFAULT);
+	check_int(ret, 0, "article_cache_generate_width() over a cache that is already there");
 	check_int(file_size(path), before, "a cache that is already there is left as it is");
 
 	check_document("the cache that was left alone", &article, "body\n", TEST_SUB_IP, NULL, 0);
@@ -1118,8 +1119,8 @@ static void test_load_and_unload(void)
 
 	memset(&loaded, 0, sizeof(loaded));
 
-	ret = article_cache_load(&loaded, CACHE_DIR_PATH, &article);
-	check_int(ret, 0, "article_cache_load()");
+	ret = article_cache_load_width(&loaded, CACHE_DIR_PATH, &article, ARTICLE_CACHE_WIDTH_DEFAULT);
+	check_int(ret, 0, "article_cache_load_width()");
 
 	check_true(loaded.p_mmap != NULL, "the loaded cache holds a mapping");
 	check_true(loaded.p_data != NULL, "the loaded cache points at its data");
@@ -1192,30 +1193,30 @@ static void test_unreadable_caches(void)
 
 	memset(&loaded, 0, sizeof(loaded));
 
-	ret = article_cache_load(&loaded, CACHE_DIR_PATH, &article);
-	check_int(ret, -2, "article_cache_load() of a cache that is not there");
+	ret = article_cache_load_width(&loaded, CACHE_DIR_PATH, &article, ARTICLE_CACHE_WIDTH_DEFAULT);
+	check_int(ret, -2, "article_cache_load_width() of a cache that is not there");
 
 	// A file the size of nothing cannot be mapped at all
 	write_broken_cache(article.cid, "", 0);
 
 	memset(&loaded, 0, sizeof(loaded));
-	ret = article_cache_load(&loaded, CACHE_DIR_PATH, &article);
-	check_int(ret, -2, "article_cache_load() of an empty cache file");
+	ret = article_cache_load_width(&loaded, CACHE_DIR_PATH, &article, ARTICLE_CACHE_WIDTH_DEFAULT);
+	check_int(ret, -2, "article_cache_load_width() of an empty cache file");
 	check_true(loaded.p_mmap == NULL, "an empty cache file is not mapped");
 
 	// Shorter than its own header: the length it claims is the nothing that follows it
 	write_broken_cache(article.cid, "0123456789", 10);
 
 	memset(&loaded, 0, sizeof(loaded));
-	ret = article_cache_load(&loaded, CACHE_DIR_PATH, &article);
-	check_int(ret, -3, "article_cache_load() of a cache file with no header");
+	ret = article_cache_load_width(&loaded, CACHE_DIR_PATH, &article, ARTICLE_CACHE_WIDTH_DEFAULT);
+	check_int(ret, -3, "article_cache_load_width() of a cache file with no header");
 	check_true(loaded.p_mmap == NULL, "a cache file with no header is not mapped");
 
 	write_broken_cache(article.cid, "This is not an article cache.", 29);
 
 	memset(&loaded, 0, sizeof(loaded));
-	ret = article_cache_load(&loaded, CACHE_DIR_PATH, &article);
-	check_int(ret, -3, "article_cache_load() of a cache file of prose");
+	ret = article_cache_load_width(&loaded, CACHE_DIR_PATH, &article, ARTICLE_CACHE_WIDTH_DEFAULT);
+	check_int(ret, -3, "article_cache_load_width() of a cache file of prose");
 	check_true(loaded.p_mmap == NULL, "a cache file of prose is not mapped");
 
 	// A cache cut short keeps the header of the whole document, which no longer describes it
@@ -1232,8 +1233,8 @@ static void test_unreadable_caches(void)
 	if (whole > 0 && truncate(path, (off_t)(whole / 2)) == 0)
 	{
 		memset(&loaded, 0, sizeof(loaded));
-		ret = article_cache_load(&loaded, CACHE_DIR_PATH, &article);
-		check_int(ret, -3, "article_cache_load() of a cache file cut in half");
+		ret = article_cache_load_width(&loaded, CACHE_DIR_PATH, &article, ARTICLE_CACHE_WIDTH_DEFAULT);
+		check_int(ret, -3, "article_cache_load_width() of a cache file cut in half");
 		check_true(loaded.p_mmap == NULL, "a cache file cut in half is not mapped");
 	}
 	else
@@ -1275,8 +1276,8 @@ static void test_index_limit(void)
 
 	content[2 * (MAX_SPLIT_FILE_LINES - 4)] = '\0';
 
-	ret = article_cache_generate(CACHE_DIR_PATH, &article, &section, content, "1.2.3.4");
-	check_int(ret, 0, "article_cache_generate() a document longer than the index");
+	ret = article_cache_generate_width(CACHE_DIR_PATH, &article, &section, content, "1.2.3.4", ARTICLE_CACHE_WIDTH_DEFAULT);
+	check_int(ret, 0, "article_cache_generate_width() a document longer than the index");
 
 	check_true(read_cache(&article) == 0, "the long cache file can be read back");
 
@@ -1498,11 +1499,11 @@ static void test_generate_needs_widest_mode(void)
 	// a cache is read back by every later viewer, so a process that measures narrower than the screen
 	// can not be allowed to write one
 	UTF8_fixed_width = 0;
-	ret = article_cache_generate(CACHE_DIR_PATH, &article, &section, "body\n", "1.2.3.4");
+	ret = article_cache_generate_width(CACHE_DIR_PATH, &article, &section, "body\n", "1.2.3.4", ARTICLE_CACHE_WIDTH_DEFAULT);
 	check_int(ret, -5, "a narrow-mode process is refused as a cache generator");
 
 	UTF8_fixed_width = saved;
-	ret = article_cache_generate(CACHE_DIR_PATH, &article, &section, "body\n", "1.2.3.4");
+	ret = article_cache_generate_width(CACHE_DIR_PATH, &article, &section, "body\n", "1.2.3.4", ARTICLE_CACHE_WIDTH_DEFAULT);
 	check_int(ret, 0, "the widest-mode process still generates the same article");
 
 	printf("Completed testing #13: %d of %d checks passed\n", check_count - failed_count, check_count);
@@ -1521,9 +1522,9 @@ static void test_meta_attachments(void)
 	make_section();
 	make_article(&article, 11214, 14, "tester", "Tester", "Meta attachments");
 
-	ret = article_cache_generate(CACHE_DIR_PATH, &article, &section,
-								 "see [article 77] and [article 88]\n", TEST_SUB_IP);
-	check_int(ret, 0, "article_cache_generate() for meta attachments");
+	ret = article_cache_generate_width(CACHE_DIR_PATH, &article, &section,
+									   "see [article 77] and [article 88]\n", TEST_SUB_IP, ARTICLE_CACHE_WIDTH_DEFAULT);
+	check_int(ret, 0, "article_cache_generate_width() for meta attachments");
 
 	ret = article_cache_load_meta(CACHE_DIR_PATH, &article, &meta);
 	check_int(ret, 0, "article_cache_load_meta() after generation");

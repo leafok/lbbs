@@ -238,13 +238,6 @@ static int article_cache_mkdir(const char *cache_dir, int cols)
 	return 0;
 }
 
-int article_cache_generate(const char *cache_dir, const ARTICLE *p_article, const SECTION_LIST *p_section,
-						   const char *content, const char *sub_ip)
-{
-	return article_cache_generate_width(cache_dir, p_article, p_section, content, sub_ip,
-										ARTICLE_CACHE_WIDTH_DEFAULT);
-}
-
 int article_cache_generate_width(const char *cache_dir, const ARTICLE *p_article, const SECTION_LIST *p_section,
 								 const char *content, const char *sub_ip, int cols)
 {
@@ -545,11 +538,6 @@ static int article_cache_load_file(ARTICLE_CACHE *p_cache, const ARTICLE *p_arti
 	p_cache->p_data = (char *)p_mmap + (p_cache->mmap_len - p_cache->data_len);
 
 	return 0;
-}
-
-int article_cache_load(ARTICLE_CACHE *p_cache, const char *cache_dir, const ARTICLE *p_article)
-{
-	return article_cache_load_width(p_cache, cache_dir, p_article, ARTICLE_CACHE_WIDTH_DEFAULT);
 }
 
 int article_cache_load_width(ARTICLE_CACHE *p_cache, const char *cache_dir, const ARTICLE *p_article, int cols)
